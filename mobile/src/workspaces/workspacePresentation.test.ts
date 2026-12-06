@@ -8,6 +8,7 @@ import {
   workspaceStorage,
   workspaceSubtitle,
   workspaceSystem,
+  type WorkspaceGroup,
 } from "./workspacePresentation";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
@@ -24,6 +25,11 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   });
 }
 
+/** A group's id and the names of its workspaces. */
+function groupNames(group: WorkspaceGroup): [string, string[]] {
+  return [group.id, group.workspaces.map((item) => item.name)];
+}
+
 describe("workspace list presentation", () => {
   it("groups running, stopped and unavailable workspaces and hides removed ones", () => {
     const rows = [
@@ -38,12 +44,7 @@ describe("workspace list presentation", () => {
       workspace({ name: "offline", runner_online: false }),
       workspace({ name: "gone", status: "deleted" }),
     ];
-    expect(
-      groupWorkspaces(rows).map((group) => [
-        group.id,
-        group.workspaces.map((item) => item.name),
-      ]),
-    ).toEqual([
+    expect(groupWorkspaces(rows).map(groupNames)).toEqual([
       ["running", ["Alpha", "zeta"]],
       ["stopped", ["idle"]],
       ["unavailable", ["broken", "offline"]],
@@ -52,8 +53,8 @@ describe("workspace list presentation", () => {
       "removed",
     );
     expect(
-      groupWorkspaces(rows, { query: "ZET" }).flatMap((group) =>
-        group.workspaces.map((item) => item.name),
+      groupWorkspaces(rows, { query: "ZET" }).flatMap(
+        (group) => groupNames(group)[1],
       ),
     ).toEqual(["zeta"]);
   });

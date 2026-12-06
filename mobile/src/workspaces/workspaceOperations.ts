@@ -139,7 +139,7 @@ export function confirmRecreateWorkspace(
       ]);
       return;
     }
-    const repos = workspace.repos?.length
+    const repos = workspace.repos.length
       ? `\n\nCloned again: ${workspace.repos.join(", ")}`
       : "";
     Alert.alert(
@@ -158,8 +158,8 @@ export function confirmRecreateWorkspace(
         ...options.map((option) => ({
           text:
             option.kind === "update"
-              ? `Update to v${option.version ?? "?"}`
-              : `Reset to v${option.version ?? "?"}`,
+              ? `Update to v${String(option.version ?? "?")}`
+              : `Reset to v${String(option.version ?? "?")}`,
           style: "destructive" as const,
           onPress: () => {
             void run(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type {
   CapturedImage,
   ImageDefinition,
@@ -59,24 +59,51 @@ async function loadDefinitions(client: OpenCuriaClient): Promise<{
   return { definitions, buildsByDefinition: Object.fromEntries(pairs) };
 }
 
-/**
- * Loads runners, plugins, credentials and images while `active`, and again on
- * `reload()`. Results of an older client or request are discarded.
- */
-export function useWorkspaceCatalog(
-  client: OpenCuriaClient,
-  active: boolean,
-): WorkspaceCatalog {
-  const [data, setData] = useState(EMPTY);
-  const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [imageError, setImageError] = useState<string | null>(null);
-  const generation = useRef(0);
+type CatalogState = Omit<WorkspaceCatalog, "reload">;
 
-  const reload = useCallback(async () => {
-    const request = ++generation.current;
-    setLoading(true);
+const EMPTY_STATE: CatalogState = {
+  ...EMPTY,
+  ready: false,
+  loading: false,
+  error: null,
+  imageError: null,
+};
+
+type Loaded<T> = PromiseSettledResult<T>;
+
+function value<T>(result: Loaded<T>, fallback: T): T {
+  return result.status === "fulfilled" ? result.value : fallback;
+}
+
+function failure(results: Loaded<unknown>[], fallback: string): string | null {
+  const failed = results.find((result) => result.status === "rejected");
+  return failed?.status === "rejected"
+    ? errorText(failed.reason, fallback)
+    : null;
+}
+
+/**
+ * The catalogs of one client, read by React as an external store. Answers
+ * to requests made before `invalidate` are dropped.
+ */
+class CatalogStore {
+  private state = EMPTY_STATE;
+  private generation = 0;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly client: OpenCuriaClient) {}
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): CatalogState => this.state;
+
+  async reload(): Promise<void> {
+    const client = this.client;
+    const request = ++this.generation;
+    this.set({ loading: true });
     const [runners, plugins, credentials, captured, definitions] =
       await Promise.allSettled([
         settle(() => client.runners.list()),
@@ -85,60 +112,65 @@ export function useWorkspaceCatalog(
         settle(() => client.images.listCaptured()),
         settle(() => loadDefinitions(client)),
       ]);
-    if (request !== generation.current) return;
-    setData({
-      runners: runners.status === "fulfilled" ? runners.value : [],
-      plugins: plugins.status === "fulfilled" ? plugins.value : [],
-      credentials: credentials.status === "fulfilled" ? credentials.value : [],
-      capturedImages: captured.status === "fulfilled" ? captured.value : [],
-      definitions:
-        definitions.status === "fulfilled" ? definitions.value.definitions : [],
-      buildsByDefinition:
-        definitions.status === "fulfilled"
-          ? definitions.value.buildsByDefinition
-          : {},
+    if (request !== this.generation) return;
+    const images = value(definitions, {
+      definitions: [],
+      buildsByDefinition: {},
     });
-    const selectionFailure = [plugins, credentials].find(
-      (result) => result.status === "rejected",
+    const error = failure(
+      [plugins, credentials],
+      "Could not load plugins and credentials.",
     );
-    const imageFailure = [runners, captured, definitions].find(
-      (result) => result.status === "rejected",
-    );
-    setError(
-      selectionFailure?.status === "rejected"
-        ? errorText(
-            selectionFailure.reason,
-            "Could not load plugins and credentials.",
-          )
-        : null,
-    );
-    setImageError(
-      imageFailure?.status === "rejected"
-        ? errorText(imageFailure.reason, "Could not load images and runners.")
-        : null,
-    );
-    setReady(!selectionFailure);
-    setLoading(false);
-  }, [client]);
+    this.set({
+      runners: value(runners, []),
+      plugins: value(plugins, []),
+      credentials: value(credentials, []),
+      capturedImages: value(captured, []),
+      definitions: images.definitions,
+      buildsByDefinition: images.buildsByDefinition,
+      error,
+      imageError: failure(
+        [runners, captured, definitions],
+        "Could not load images and runners.",
+      ),
+      ready: !error,
+      loading: false,
+    });
+  }
 
+  invalidate(): void {
+    this.generation += 1;
+  }
+
+  private set(change: Partial<CatalogState>): void {
+    this.state = { ...this.state, ...change };
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+/**
+ * Loads runners, plugins, credentials and images while `active`, and again on
+ * `reload()`. Results of an older client or request are discarded.
+ */
+export function useWorkspaceCatalog(
+  client: OpenCuriaClient,
+  active: boolean,
+): WorkspaceCatalog {
+  const store = useMemo(() => new CatalogStore(client), [client]);
+  const state = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
+  const reload = useCallback(() => store.reload(), [store]);
   useEffect(() => {
-    generation.current += 1;
-    setData(EMPTY);
-    setReady(false);
-    setError(null);
-    setImageError(null);
-  }, [client]);
-
-  useEffect(() => {
-    if (active) void reload();
-  }, [active, reload]);
-
+    if (active) void store.reload();
+  }, [active, store]);
   useEffect(
     () => () => {
-      generation.current += 1;
+      store.invalidate();
     },
-    [],
+    [store],
   );
-
-  return { ...data, ready, loading, error, imageError, reload };
+  return { ...state, reload };
 }

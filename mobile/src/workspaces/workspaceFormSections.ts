@@ -4,6 +4,7 @@
  */
 import {
   evaluateWorkspacePluginSelection,
+  type WorkspacePluginSelection,
   autoAttachCredentials,
   isCredentialConnected,
   pluginsUsingCredential,
@@ -42,7 +43,7 @@ function pluginSubtitle(
   selected: boolean,
   credentials: Credential[],
   selectedCredentials: Credential[],
-): { text?: string; tone?: "muted" | "warning" } {
+): { text?: string | undefined; tone?: "muted" | "warning" } {
   // Credentials the plugin brings itself need nothing from the workspace.
   const required = plugin.credential_requirements.filter(
     (requirement) => requirement.required && !requirement.credential_id,
@@ -89,11 +90,9 @@ const NONE = "__none__";
  */
 function requirementRows(
   plugin: Plugin,
-  credentials: Credential[],
-  credentialIds: string[],
-  onCredentialIds: (ids: string[]) => void,
-  disabled?: boolean,
+  { catalog, credentialIds, onCredentialIds, disabled }: SelectionContext,
 ): NativeFormRow[] {
+  const credentials = catalog.credentials;
   return plugin.credential_requirements
     .filter((requirement) => !requirement.credential_id)
     .flatMap((requirement): NativeFormRow[] => {
@@ -158,73 +157,62 @@ function requirementRows(
     });
 }
 
-/** Plugin and credential sections plus whether the selection can be saved. */
-export function pluginCredentialSections({
-  catalog,
-  organizationId,
-  pluginIds,
-  credentialIds,
-  onPluginIds,
-  onCredentialIds,
-  disabled,
-}: {
+/** The inputs of the plugin and credential sections. */
+interface SelectionOptions {
   catalog: WorkspaceCatalog;
   organizationId: string | null;
   pluginIds: string[];
   credentialIds: string[];
   onPluginIds: (ids: string[]) => void;
   onCredentialIds: (ids: string[]) => void;
-  disabled?: boolean;
-}): {
-  sections: NativeFormSection[];
-  valid: boolean;
-  /** One line for a row linking to these sections; `null` while loading. */
-  summary: WorkspaceSelectionSummary | null;
-} {
+  disabled?: boolean | undefined;
+}
+
+/** The options with the evaluated selection the rows are built from. */
+type SelectionContext = SelectionOptions & {
+  selection: WorkspacePluginSelection<Plugin, Credential>;
+};
+
+/** The catalog failed or is loading: one section that says so. */
+function catalogStateSection(
+  catalog: WorkspaceCatalog,
+): NativeFormSection | null {
   if (catalog.error)
     return {
-      valid: false,
-      summary: { text: "Couldn’t load", issue: catalog.error },
-      sections: [
-        {
-          id: "catalog",
-          title: "Plugins & credentials",
-          rows: errorRows(
-            "catalog",
-            catalog.error,
-            () => void catalog.reload(),
-            catalog.loading,
-          ),
-        },
-      ],
+      id: "catalog",
+      title: "Plugins & credentials",
+      rows: errorRows(
+        "catalog",
+        catalog.error,
+        () => void catalog.reload(),
+        catalog.loading,
+      ),
     };
-  if (!catalog.ready)
-    return {
-      valid: false,
-      summary: null,
-      sections: [
-        {
-          id: "catalog",
-          title: "Plugins & credentials",
-          rows: [
-            {
-              kind: "note",
-              id: "catalog-loading",
-              text: "Loading plugins and credentials…",
-              busy: true,
-            },
-          ],
-        },
-      ],
-    };
-  const selection = evaluateWorkspacePluginSelection({
-    plugins: catalog.plugins,
-    credentials: catalog.credentials,
-    organizationId,
-    pluginIds,
-    credentialIds,
-  });
-  const togglePlugin = (id: string) => {
+  if (catalog.ready) return null;
+  return {
+    id: "catalog",
+    title: "Plugins & credentials",
+    rows: [
+      {
+        kind: "note",
+        id: "catalog-loading",
+        text: "Loading plugins and credentials…",
+        busy: true,
+      },
+    ],
+  };
+}
+
+/** Turns a plugin on or off; on, it gets its only matching credential. */
+function pluginToggle({
+  catalog,
+  pluginIds,
+  credentialIds,
+  onPluginIds,
+  onCredentialIds,
+  selection,
+}: SelectionContext): (id: string) => void {
+  return (id) => {
     if (pluginIds.includes(id)) {
       onPluginIds(pluginIds.filter((entry) => entry !== id));
       return;
@@ -237,7 +225,30 @@ export function pluginCredentialSections({
       : credentialIds;
     if (attached !== credentialIds) onCredentialIds(attached);
   };
-  const pluginRows: NativeFormRow[] = [
+}
+
+function unavailableRow(
+  kind: "plugin" | "credential",
+  id: string,
+  onChange: () => void,
+  disabled: boolean | undefined,
+): NativeFormRow {
+  return {
+    kind: "toggle",
+    id: `${kind}-${id}`,
+    label: `Unavailable ${kind} (${id.slice(0, 8)})`,
+    subtitle: "Turn off to save",
+    subtitleTone: "danger",
+    value: true,
+    onChange,
+    disabled,
+  };
+}
+
+function pluginRows(context: SelectionContext): NativeFormRow[] {
+  const { catalog, pluginIds, selection, disabled } = context;
+  const toggle = pluginToggle(context);
+  return [
     ...selection.catalog.flatMap((plugin): NativeFormRow[] => {
       const selected = pluginIds.includes(plugin.id);
       const subtitle = pluginSubtitle(
@@ -255,92 +266,94 @@ export function pluginCredentialSections({
           subtitleTone: subtitle.tone,
           value: selected,
           onChange: () => {
-            togglePlugin(plugin.id);
+            toggle(plugin.id);
           },
           disabled,
         },
-        ...(selected
-          ? requirementRows(
-              plugin,
-              catalog.credentials,
-              credentialIds,
-              onCredentialIds,
-              disabled,
-            )
-          : []),
+        ...(selected ? requirementRows(plugin, context) : []),
       ];
     }),
-    ...selection.unavailablePluginIds.map(
-      (id): NativeFormRow => ({
-        kind: "toggle",
-        id: `plugin-${id}`,
-        label: `Unavailable plugin (${id.slice(0, 8)})`,
-        subtitle: "Turn off to save",
-        subtitleTone: "danger",
-        value: true,
-        onChange: () => {
-          togglePlugin(id);
+    ...selection.unavailablePluginIds.map((id) =>
+      unavailableRow(
+        "plugin",
+        id,
+        () => {
+          toggle(id);
         },
         disabled,
-      }),
+      ),
     ),
   ];
-  const credentialRows: NativeFormRow[] = [
-    ...catalog.credentials.map((credential): NativeFormRow => {
-      const connected = isCredentialConnected(credential);
-      const selected = credentialIds.includes(credential.id);
-      const users = selected
-        ? pluginsUsingCredential(selection.catalog, pluginIds, credential)
-        : [];
-      return {
-        kind: "toggle",
-        id: `credential-${credential.id}`,
-        label: credential.name,
-        subtitle: [
-          credential.service_name,
-          credential.scope === "organization" ? "Organization" : "Personal",
-          users.length
-            ? `Used by ${users.map((plugin) => plugin.name).join(", ")}`
-            : null,
-          connected ? null : "Reconnect in the web app",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        subtitleTone: connected ? "muted" : "warning",
-        value: selected,
-        disabled: disabled || (!connected && !selected),
-        onChange: () => {
-          onCredentialIds(
-            toggleWorkspaceCredentialSelection(
-              credentialIds,
-              credential,
-              catalog.credentials,
-            ),
-          );
-        },
-      };
-    }),
-    ...selection.unavailableCredentialIds.map(
-      (id): NativeFormRow => ({
-        kind: "toggle",
-        id: `credential-${id}`,
-        label: `Unavailable credential (${id.slice(0, 8)})`,
-        subtitle: "Turn off to save",
-        subtitleTone: "danger",
-        value: true,
-        onChange: () => {
+}
+
+function credentialRow(
+  credential: Credential,
+  context: SelectionContext,
+): NativeFormRow {
+  const { catalog, pluginIds, credentialIds, selection } = context;
+  const connected = isCredentialConnected(credential);
+  const selected = credentialIds.includes(credential.id);
+  const users = selected
+    ? pluginsUsingCredential(selection.catalog, pluginIds, credential)
+    : [];
+  return {
+    kind: "toggle",
+    id: `credential-${credential.id}`,
+    label: credential.name,
+    subtitle: [
+      credential.service_name,
+      credential.scope === "organization" ? "Organization" : "Personal",
+      users.length
+        ? `Used by ${users.map((plugin) => plugin.name).join(", ")}`
+        : null,
+      connected ? null : "Reconnect in the web app",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    subtitleTone: connected ? "muted" : "warning",
+    value: selected,
+    disabled: Boolean(context.disabled) || (!connected && !selected),
+    onChange: () => {
+      context.onCredentialIds(
+        toggleWorkspaceCredentialSelection(
+          credentialIds,
+          credential,
+          catalog.credentials,
+        ),
+      );
+    },
+  };
+}
+
+function credentialRows(context: SelectionContext): NativeFormRow[] {
+  const { credentialIds, onCredentialIds, selection, disabled } = context;
+  return [
+    ...context.catalog.credentials.map((credential) =>
+      credentialRow(credential, context),
+    ),
+    ...selection.unavailableCredentialIds.map((id) =>
+      unavailableRow(
+        "credential",
+        id,
+        () => {
           onCredentialIds(credentialIds.filter((entry) => entry !== id));
         },
         disabled,
-      }),
+      ),
     ),
   ];
+}
+
+function selectionSections(context: SelectionContext): NativeFormSection[] {
+  const { selection } = context;
+  const plugins = pluginRows(context);
+  const credentials = credentialRows(context);
   const sections: NativeFormSection[] = [];
-  if (pluginRows.length)
+  if (plugins.length)
     sections.push({
       id: "plugins",
       title: "Plugins",
-      rows: pluginRows,
+      rows: plugins,
       footer: selection.missingRequired.length
         ? "Choose the credentials the selected plugins need before saving."
         : "Skills and tools for agents in this workspace.",
@@ -349,8 +362,8 @@ export function pluginCredentialSections({
   sections.push({
     id: "credentials",
     title: "Credentials",
-    rows: credentialRows.length
-      ? credentialRows
+    rows: credentials.length
+      ? credentials
       : [
           {
             kind: "note",
@@ -363,8 +376,35 @@ export function pluginCredentialSections({
       : "One credential per service. Secrets stay on the server.",
     footerTone: selection.duplicateServiceIds.length ? "danger" : "muted",
   });
+  return sections;
+}
+
+/** Plugin and credential sections plus whether the selection can be saved. */
+export function pluginCredentialSections(options: SelectionOptions): {
+  sections: NativeFormSection[];
+  valid: boolean;
+  /** One line for a row linking to these sections; `null` while loading. */
+  summary: WorkspaceSelectionSummary | null;
+} {
+  const { catalog, pluginIds, credentialIds } = options;
+  const state = catalogStateSection(catalog);
+  if (state)
+    return {
+      valid: false,
+      summary: catalog.error
+        ? { text: "Couldn’t load", issue: catalog.error }
+        : null,
+      sections: [state],
+    };
+  const selection = evaluateWorkspacePluginSelection({
+    plugins: catalog.plugins,
+    credentials: catalog.credentials,
+    organizationId: options.organizationId,
+    pluginIds,
+    credentialIds,
+  });
   return {
-    sections,
+    sections: selectionSections({ ...options, selection }),
     valid: selection.valid,
     summary: workspaceSelectionSummary(selection, pluginIds, credentialIds),
   };

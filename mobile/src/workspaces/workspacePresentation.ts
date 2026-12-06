@@ -81,6 +81,15 @@ export function workspaceState(workspace: Workspace): WorkspaceState {
   };
 }
 
+/** Whether a workspace's name or id contains `needle` (lowercase). */
+function matchesQuery(workspace: Workspace, needle: string): boolean {
+  return (
+    !needle ||
+    workspace.name.toLowerCase().includes(needle) ||
+    workspace.id.toLowerCase().includes(needle)
+  );
+}
+
 /**
  * Running (and transitioning) workspaces first, then stopped, then those that
  * cannot run right now; removed ones only on request. Names sort A–Z.
@@ -95,12 +104,7 @@ export function groupWorkspaces(
   const needle = query.trim().toLowerCase();
   const groups = new Map<WorkspaceGroupId, Workspace[]>();
   for (const workspace of workspaces) {
-    if (
-      needle &&
-      !workspace.name.toLowerCase().includes(needle) &&
-      !workspace.id.toLowerCase().includes(needle)
-    )
-      continue;
+    if (!matchesQuery(workspace, needle)) continue;
     const group = GROUP_OF_TONE[workspaceState(workspace).tone];
     if (group === "removed" && !showRemoved) continue;
     groups.set(group, [...(groups.get(group) ?? []), workspace]);
@@ -143,7 +147,7 @@ export function workspacePickerActions(
         return {
           id: workspace.id,
           title: workspace.name,
-          subtitle: state.tone === "running" ? undefined : state.label,
+          ...(state.tone === "running" ? {} : { subtitle: state.label }),
           selected: workspace.id === activeWorkspaceId,
         };
       }),
@@ -298,13 +302,15 @@ export function resetActionTitle(workspace: Workspace): string {
   const update = workspaceRecreateOptions(workspace).find(
     (option) => option.kind === "update",
   );
-  return update ? `Update to v${update.version ?? "?"}` : "Reset workspace";
+  return update
+    ? `Update to v${String(update.version ?? "?")}`
+    : "Reset workspace";
 }
 
 /** Reset is offered for workspaces based on a tracked image, as in the webapp. */
 export function canRecreate(workspace: Workspace): boolean {
   return (
-    Boolean(workspace.base_image || workspace.pending_base_image) &&
+    Boolean(workspace.base_image ?? workspace.pending_base_image) &&
     workspace.runner_online &&
     ["running", "stopped", "failed"].includes(workspace.status)
   );
