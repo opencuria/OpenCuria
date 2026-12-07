@@ -215,15 +215,19 @@ function isExceptionDetails(
   );
 }
 
-/** Why an evaluation failed: its exception, else the inspector's error. */
+/**
+ * Why an evaluation failed: its exception, else the inspector's error. V8
+ * ends an evaluation past its timeout with a bare inspector error ("Internal
+ * error"); the supervisor needs to know that it timed out.
+ */
 function failureOf(
   error: Error | null,
   result: object | undefined,
+  timedOut: boolean,
 ): string | undefined {
   const details = isRecord(result) ? result["exceptionDetails"] : undefined;
-  return isExceptionDetails(details)
-    ? exceptionMessage(details)
-    : error?.message;
+  if (isExceptionDetails(details)) return exceptionMessage(details);
+  return error && timedOut ? "JavaScript execution timed out" : error?.message;
 }
 
 function finish(objectGroup: string, error: string | undefined): void {
@@ -243,6 +247,7 @@ function finish(objectGroup: string, error: string | undefined): void {
 function run(request: WorkerRequest): void {
   current = request;
   pendingConsoleNewline = false;
+  const startedAt = performance.now();
   execution.run(request.id, () => {
     session.post(
       "Runtime.evaluate",
@@ -256,7 +261,8 @@ function run(request: WorkerRequest): void {
       // replMode and timeout are V8 options the Node typings lack, so the
       // untyped overload answers; the reply is narrowed below.
       (error, result) => {
-        finish(request.id, failureOf(error, result));
+        const timedOut = performance.now() - startedAt >= request.timeout;
+        finish(request.id, failureOf(error, result, timedOut));
       },
     );
   });

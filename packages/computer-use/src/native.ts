@@ -57,6 +57,8 @@ export class NativeClient {
       { env: driverEnvironment(this.context), stdio: ["pipe", "pipe", "pipe"] },
     );
     this.process = child;
+    // A write to a driver that died unnoticed fails with EPIPE; its "exit" fails the request.
+    child.stdin.on("error", () => undefined);
     child.stderr.resume(); // Native errors are returned as bounded protocol errors.
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -117,13 +119,15 @@ export class NativeClient {
     if (typeof id !== "number") return;
     const entry = this.pending.get(id);
     if (!entry) return;
-    this.pending.delete(id);
     const output = reply["output"];
     if (reply["ok"]) {
+      // Still pending: the protocol failure rejects this request with the others.
       if (!isRecord(output)) throw protocolError();
+      this.pending.delete(id);
       entry.resolve(output);
       return;
     }
+    this.pending.delete(id);
     const code = reply["code"];
     const effectStatus = reply["effect_status"];
     entry.reject(

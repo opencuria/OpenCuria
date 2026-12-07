@@ -78,6 +78,8 @@ export class Supervisor {
   private worker: ChildProcess | undefined;
   private native: NativeClient | undefined;
   private active: Execution | undefined;
+  /** A call is past its checks but not yet running (the driver may be restarting). */
+  private starting = false;
   private ended = false;
   private finishing: Promise<void> | undefined;
   private context: RuntimeContext | undefined;
@@ -231,7 +233,7 @@ export class Supervisor {
         "TURN_ENDED",
         "This runtime cannot resume an ended turn",
       );
-    if (this.active || this.finishing)
+    if (this.active || this.finishing || this.starting)
       return new CuaError("BUSY", "Another JavaScript execution is active");
     return undefined;
   }
@@ -266,7 +268,15 @@ export class Supervisor {
     if (parsed instanceof CuaError) return errorResult(parsed);
     const contextError = this.contextError(context);
     if (contextError) return errorResult(contextError);
-    const notice = await this.restartNotice(context);
+    // Calls arriving together (parallel tool calls) are checked in one tick:
+    // the second must see this one before it awaits anything.
+    this.starting = true;
+    let notice: string;
+    try {
+      notice = await this.restartNotice(context);
+    } finally {
+      this.starting = false;
+    }
     this.context = context;
     const worker = this.startWorker();
     return await this.run(worker, { ...parsed, context, signal, notice });

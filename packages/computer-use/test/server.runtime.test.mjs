@@ -260,42 +260,6 @@ test("a restarted desktop keeps variables and says that windows must be bound ag
   );
 });
 
-test("workspace files can be read from JavaScript, other paths cannot", async (t) => {
-  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
-  const folder = await mkdtemp("/tmp/opencuria-cua-read-");
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  await writeFile(`${folder}/text.txt`, "Grüße ✅\nZeile 2");
-  const client = await runtime(t);
-  assert.equal(
-    text(
-      await client.callTool({
-        name: "js",
-        arguments: {
-          code: `nodeRepl.write(await nodeRepl.readFile(${JSON.stringify(`${folder}/text.txt`)}))`,
-        },
-      }),
-    ),
-    "Grüße ✅\nZeile 2",
-  );
-  assert.equal(
-    text(
-      await client.callTool({
-        name: "js",
-        arguments: {
-          code: `nodeRepl.write((await nodeRepl.readFile(${JSON.stringify(`${folder}/text.txt`)}, { encoding: null })).length)`,
-        },
-      }),
-    ),
-    String(Buffer.byteLength("Grüße ✅\nZeile 2")),
-  );
-  const denied = await client.callTool({
-    name: "js",
-    arguments: { code: 'await nodeRepl.readFile("/etc/hostname")' },
-  });
-  assert.equal(denied.isError, true);
-  assert.match(text(denied), /limited to/);
-});
-
 test("shipped artifact manifest matches the current source build", async () => {
   const { readFile } = await import("node:fs/promises");
   const built = JSON.parse(

@@ -1,10 +1,21 @@
 /**
  * Helpers shared by the Computer Use runtime tests: tool results, the built
- * server and the desktop session environment of the real-desktop tests.
+ * server and worker, bundled sources, the fake Linux driver and desktop, and
+ * the desktop session environment of the real-desktop tests.
  */
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import {
+  copyFile,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { build } from "esbuild";
 
@@ -14,6 +25,11 @@ import { build } from "esbuild";
 /** The built MCP server the tests start. */
 export const SERVER = fileURLToPath(
   new URL("../dist/server.js", import.meta.url),
+);
+
+/** The built JavaScript worker (src/worker.ts) the supervisor forks. */
+export const WORKER = fileURLToPath(
+  new URL("../dist/worker.js", import.meta.url),
 );
 
 /** Whether the real-desktop tests run (they need a workspace desktop). */
@@ -151,13 +167,11 @@ export async function callMethod(target, method, args) {
 }
 
 /**
- * Source modules bundled together with their imports, as the tests import
- * them: classes shared by several modules keep one identity.
- * @template T The modules' exports, e.g. `typeof import("../src/tree.js")`.
- * @param {...URL} sources e.g. `new URL("../src/tree.ts", import.meta.url)`
- * @returns {Promise<T>}
+ * One ES module of the sources and their imports.
+ * @param {URL[]} sources
+ * @returns {Promise<string>}
  */
-export async function loadSource(...sources) {
+async function bundle(sources) {
   const bundled = await build({
     stdin: {
       contents: sources
@@ -173,11 +187,77 @@ export async function loadSource(...sources) {
     format: "esm",
     platform: "node",
   });
-  const [bundle] = bundled.outputFiles;
-  if (!bundle) throw new Error("esbuild wrote no bundle");
+  const [output] = bundled.outputFiles;
+  if (!output) throw new Error("esbuild wrote no bundle");
+  return output.text;
+}
+
+/**
+ * Source modules bundled together with their imports, as the tests import
+ * them: classes shared by several modules keep one identity.
+ * @template T The modules' exports, e.g. `typeof import("../src/tree.js")`.
+ * @param {...URL} sources e.g. `new URL("../src/tree.ts", import.meta.url)`
+ * @returns {Promise<T>}
+ */
+export async function loadSource(...sources) {
+  const text = await bundle(sources);
   return import(
-    `data:text/javascript;base64,${Buffer.from(bundle.text).toString("base64")}`
+    `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
   );
+}
+
+/**
+ * Source modules bundled into `directory` and imported from there: the files
+ * they start next to themselves (the driver's linux.py, the worker.js) are
+ * the ones the test put into that directory.
+ * @template T The modules' exports.
+ * @param {string} directory
+ * @param {...URL} sources
+ * @returns {Promise<T>}
+ */
+export async function loadSourceIn(directory, ...sources) {
+  const file = path.join(directory, "bundle.mjs");
+  await writeFile(file, await bundle(sources));
+  return import(pathToFileURL(file).href);
+}
+
+/**
+ * A temporary runtime folder as the runner installs it, with the fake Linux
+ * driver (test/fixtures/fake_driver.py) as linux.py and the built worker.
+ * @param {import("node:test").TestContext} t removes the folder afterwards
+ * @returns {Promise<string>}
+ */
+export async function runtimeFolder(t) {
+  const folder = await mkdtemp(path.join(tmpdir(), "opencuria-cua-test-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await copyFile(
+    fileURLToPath(new URL("./fixtures/fake_driver.py", import.meta.url)),
+    path.join(folder, "linux.py"),
+  );
+  await copyFile(WORKER, path.join(folder, "worker.js"));
+  await writeFile(path.join(folder, "package.json"), '{"type":"module"}\n');
+  return folder;
+}
+
+/**
+ * The requests the fake driver of a runtime folder received, in order.
+ * @param {string} folder
+ * @returns {Promise<{ op: string; args: Record<string, unknown> }[]>}
+ */
+export async function driverRequests(folder) {
+  let log = "";
+  try {
+    log = await readFile(path.join(folder, "requests.jsonl"), "utf8");
+  } catch {
+    return []; // No driver started yet.
+  }
+  return log
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const request = JSON.parse(line);
+      return { op: String(request.op), args: request.args };
+    });
 }
 
 /**
@@ -188,6 +268,217 @@ export async function loadCreateCua() {
   /** @type {typeof import("../src/api.js")} */
   const api = await loadSource(new URL("../src/api.ts", import.meta.url));
   return api.createCua;
+}
+
+/** @typedef {{ id: number; app: string; title: string; window_type?: string }} FakeWindow */
+/** @typedef {{ id: string; displayName: string; windows?: FakeWindow[] }} FakeApp */
+/** @typedef {ReturnType<typeof treeNode>} FakeNode */
+/** @typedef {Record<string, unknown>} FakeArgs */
+/**
+ * @typedef {object} FakeState
+ * @property {FakeWindow[]} windows
+ * @property {FakeNode[]} nodes
+ * @property {number} reads
+ * @property {[string, string][]} failures
+ * @property {((state: FakeState) => void) | undefined} onRead
+ * @property {{ scale: number; region: number[] | null }} shot what `state` adds to an image
+ * @property {{ truncated?: boolean }} tree what `state` adds to the nodes
+ */
+
+const ROLES = [
+  "push button",
+  "menu item",
+  "combo box",
+  "radio button",
+  "check box",
+  "entry",
+  "frame",
+  "dialog",
+  "text",
+];
+/**
+ * One accessibility node as the driver reports it; role and name come from
+ * the line unless given.
+ * @param {number} id
+ * @param {string} line
+ * @param {{ role?: string; name?: string; parent?: number; depth?: number; value?: string; context?: string; states?: string[]; actions?: string[] }} [extra]
+ */
+export const treeNode = (id, line, extra = {}) => {
+  const role =
+    extra.role ??
+    ROLES.find((candidate) => line.startsWith(`${candidate} `)) ??
+    line.split(" ")[0] ??
+    "";
+  const name =
+    extra.name ??
+    line
+      .slice(role.length)
+      .replace(/^ \([^)]*\)/, "")
+      .replace(/,.*$/, "")
+      .trim();
+  const fields = {
+    /** @type {number | null} */
+    parent: null,
+    depth: 1,
+    value: "",
+    context: "",
+    states: ["enabled"],
+    /** @type {string[]} */
+    actions: [],
+    ...extra,
+  };
+  return {
+    id,
+    parent: fields.parent,
+    depth: fields.depth,
+    role,
+    name,
+    value: fields.value,
+    description: "",
+    context: fields.context,
+    states: fields.states,
+    actions: fields.actions,
+    line,
+  };
+};
+
+/**
+ * Replies of the fake driver per operation.
+ * @param {FakeState} state
+ * @param {FakeApp[]} apps
+ * @returns {Map<string, (args: FakeArgs) => FakeArgs>}
+ */
+function fakeReplies(state, apps) {
+  /** @type {[string, (args: FakeArgs) => FakeArgs][]} */
+  const entries = [
+    ["windows", () => ({ items: state.windows })],
+    ["apps", () => ({ items: apps })],
+    [
+      "launch_app",
+      () => {
+        state.windows = [
+          ...state.windows,
+          { id: 9, app: "Mousepad", title: "Untitled - Mousepad" },
+        ];
+        return {};
+      },
+    ],
+    ["bind", (args) => ({ identity: `bound-${String(args["windowId"])}` })],
+    [
+      "state",
+      (args) => {
+        state.reads++;
+        if (state.onRead) state.onRead(state);
+        const result = { source: "at_spi", nodes: state.nodes, ...state.tree };
+        if (args["image"])
+          Object.assign(result, {
+            image: Buffer.from([1, 2]).toString("base64"),
+            width: 2,
+            height: 1,
+            ...state.shot,
+          });
+        return result;
+      },
+    ],
+    ["set_value", (args) => ({ value: args["value"] })],
+    [
+      "choose_files",
+      (args) => ({ files: [args["paths"]].flat(), dialog: "Open Files" }),
+    ],
+    ["drop_files", (args) => ({ files: [args["paths"]].flat() })],
+    ["bounds", () => ({ x: 1, y: 2, width: 3, height: 4 })],
+    [
+      "type_characters",
+      (args) => ({ charactersSent: String(args["text"]).length }),
+    ],
+  ];
+  return new Map(entries);
+}
+
+/**
+ * A fake Linux driver with windows, installed apps and one window's tree, and
+ * the output an agent API writes. Every driver call is recorded.
+ * @param {{ windows?: FakeWindow[]; apps?: FakeApp[]; nodes?: FakeNode[] }} [options]
+ */
+export function fakeDesktop({
+  windows = [{ id: 5, app: "Chrome", title: "Form - Chrome" }],
+  apps = [],
+  nodes,
+} = {}) {
+  /** @type {[string, FakeArgs][]} */
+  const calls = [];
+  /** @type {string[]} */
+  const output = [];
+  /** @type {[string | undefined, string][]} */
+  const writes = [];
+  /** @type {FakeState} */
+  const state = {
+    windows,
+    nodes: nodes ?? [
+      treeNode(1, "frame Form", { depth: 0, name: "Form" }),
+      treeNode(2, "text Keywords", {
+        parent: 1,
+        role: "static",
+        name: "Keywords",
+      }),
+      treeNode(3, "entry (settable) Keywords", {
+        parent: 1,
+        states: ["enabled", "editable", "settable", "focusable"],
+      }),
+      treeNode(4, "push button Save", { parent: 1, actions: ["press"] }),
+      treeNode(5, "push button Save draft", { parent: 1, actions: ["press"] }),
+    ],
+    reads: 0,
+    failures: [],
+    onRead: undefined,
+    shot: { scale: 1, region: null },
+    tree: {},
+  };
+  const replies = fakeReplies(state, apps);
+  /**
+   * @param {string} op
+   * @param {FakeArgs} [args]
+   */
+  const native = async (op, args = {}) => {
+    calls.push([op, args]);
+    const failure = state.failures[0];
+    if (failure && failure[0] === op) {
+      state.failures.shift();
+      throw new Error(failure[1]);
+    }
+    return (replies.get(op) ?? (() => ({})))(args);
+  };
+  /**
+   * @param {unknown} value
+   * @param {string} [name]
+   */
+  const write = (value, name) => {
+    output.push(String(value));
+    writes.push([name, String(value)]);
+  };
+  /** Shows an image (the fake only notes it). */
+  const emitImage = async () => {
+    output.push("[image]");
+  };
+  return {
+    native,
+    write,
+    emitImage,
+    calls,
+    writes,
+    output,
+    state,
+    /** The argument `key` of the last driver call. @param {string} key */
+    arg: (key) => {
+      const call = calls.at(-1);
+      assert.ok(call);
+      return call[1][key];
+    },
+    /** The last text the API wrote. */
+    last: () => output.at(-1) ?? "",
+    printed: () =>
+      output.filter((text) => !text.startsWith("## Computer Use")).join(""),
+  };
 }
 
 /** Whether PyQt5 is installed for the Qt fixtures. */
