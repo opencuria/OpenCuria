@@ -146,6 +146,17 @@ describe("row rules", () => {
     expect(renderFormRow(renderers, "item", item(), "Row")).toEqual(
       <Text>Row Build</Text>,
     );
+    const header: NativeFormHeaderRow = {
+      kind: "header",
+      id: "h",
+      title: "api",
+      symbol: "xserve",
+      actions: [],
+      onAction: jest.fn(),
+    };
+    expect(renderFormRow(renderers, "header", header, "Row")).toEqual(
+      <Text>Row header api</Text>,
+    );
   });
 
   it("puts a header's subtitle centered under its title", () => {
