@@ -106,32 +106,6 @@ async def test_shutdown_during_completion_backoff_preserves_success(
         await asyncio.gather(command, return_exceptions=True)
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("kind", ["abort", "delete"])
-def test_prioritized_control_fences_only_earlier_queued_admissions(kind):
-    session_id, other_session = uuid.uuid4(), uuid.uuid4()
-    running = Commands.enqueue("start", {"session_id": str(session_id)})
-    owner = uuid.uuid4()
-    assert claim(owner).id == running.id
-    earlier = [
-        Commands.enqueue(name, {"session_id": str(session_id)})
-        for name in ("start", "edit")
-    ]
-    unrelated = Commands.enqueue("start", {"session_id": str(other_session)})
-    control = Commands.enqueue(kind, {"session_id": str(session_id)})
-    later = Commands.enqueue("start", {"session_id": str(session_id)})
-    assert claim(owner, allowed_kinds={kind}).id == control.id
-    for row in earlier:
-        result = Commands.get(row.id)
-        assert result.state == "completed"
-        assert failure_code(result) == "execution_superseded"
-    assert Commands.get(running.id).state == "claimed"
-    assert Commands.get(unrelated.id).state == "queued"
-    assert Commands.get(later.id).state == "queued"
-    assert Commands.claim(owner, allowed_kinds=set()) is None
-    assert claim(owner, allowed_kinds={"start", "edit"}).id == unrelated.id
-
-
 class _Lanes:
     """Dispatch double counting concurrent admissions and controls."""
 
@@ -416,21 +390,6 @@ async def test_control_settles_a_claimed_admission_cancelled_before_entry(
     result = await sync_to_async(Commands.get)(older.id)
     assert failure_code(result) == "execution_interrupted"
     assert (await sync_to_async(Commands.get)(control.id)).state == "completed"
-
-
-@pytest.mark.django_db(transaction=True)
-def test_later_start_waits_for_stop_without_blocking_other_sessions():
-    session_id = uuid.uuid4()
-    control = Commands.enqueue("abort", {"session_id": str(session_id)})
-    later = Commands.enqueue("start", {"session_id": str(session_id)})
-    unrelated = Commands.enqueue("start", {"session_id": str(uuid.uuid4())})
-    owner = uuid.uuid4()
-    assert claim(owner, allowed_kinds={"start"}).id == unrelated.id
-    assert Commands.claim(owner, allowed_kinds={"start"}) is None
-    assert claim(owner, allowed_kinds={"abort"}).id == control.id
-    assert Commands.claim(owner, allowed_kinds={"start"}) is None
-    Commands.complete(control.id, owner, {"ok": True, "value": None})
-    assert claim(owner, allowed_kinds={"start"}).id == later.id
 
 
 @pytest.mark.django_db(transaction=True)

@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Collection
+from datetime import timedelta
 from unittest.mock import AsyncMock, NonCallableMock
+
+from django.utils import timezone
 
 from apps.harness.execution.worker import (
     BackgroundWorker,
@@ -14,7 +17,11 @@ from apps.harness.execution.worker import (
     SupervisedJobs,
     WorkerSettings,
 )
-from apps.harness.models.commands import HarnessCommand
+from apps.harness.models.commands import (
+    EXECUTION_HEARTBEAT_TTL_SECONDS,
+    HarnessCommand,
+    HarnessExecutionHeartbeat,
+)
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.services import HarnessService
 from common.process_ownership import ExecutionProcessGuard
@@ -100,3 +107,10 @@ def failure_code(command: HarnessCommand) -> str:
     result = Commands.decode_result(command)
     assert result["ok"] is False
     return result["error"]["code"]
+
+
+def expire_presence(owner_id: uuid.UUID) -> None:
+    """Age an owner's heartbeat past the presence TTL."""
+    HarnessExecutionHeartbeat.objects.filter(owner_id=owner_id).update(
+        beat_at=timezone.now() - timedelta(seconds=EXECUTION_HEARTBEAT_TTL_SECONDS + 1)
+    )

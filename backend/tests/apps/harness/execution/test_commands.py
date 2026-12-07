@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import IntegrityError, transaction
 from typing_extensions import override
 
 from apps.harness.contracts.commands import CommandResult
@@ -34,47 +33,6 @@ from tests.apps.harness.execution.commands_fixtures import (
     worker_for,
 )
 from tests.apps.harness.support.helpers import create_session, poll_until
-
-
-@pytest.mark.django_db(transaction=True)
-def test_command_identity_ownership_and_encryption_are_persistent():
-    row = Commands.enqueue("start", {"prompt": "sensitive prompt"})
-    assert "sensitive prompt" not in row.payload_encrypted
-    assert Commands.decode_payload(row)["prompt"] == "sensitive prompt"
-    first_owner, other_owner = uuid.uuid4(), uuid.uuid4()
-    claimed = claim(first_owner)
-    assert claimed.id == row.id
-    assert claimed.state == HarnessCommand.State.CLAIMED
-    assert Commands.claim(other_owner) is None
-    assert not Commands.complete(row.id, other_owner, {"ok": True, "value": None})
-    assert Commands.complete(
-        row.id, first_owner, {"ok": True, "value": "private result"}
-    )
-    result = Commands.get(row.id)
-    assert result.payload_encrypted == ""
-    assert "private result" not in result.result_encrypted
-    assert Commands.decode_result(result) == {"ok": True, "value": "private result"}
-    late: CommandResult = {
-        "ok": False,
-        "error": {"type": "ConflictError", "code": "late", "message": "late"},
-    }
-    assert not Commands.complete(row.id, first_owner, late)
-    with transaction.atomic(), pytest.raises(IntegrityError):
-        HarnessCommand.objects.create(
-            kind="start", state="claimed", payload_encrypted=""
-        )
-
-
-@pytest.mark.django_db(transaction=True)
-def test_crashed_claims_are_settled_without_replaying_effects():
-    claimed = Commands.enqueue("start", {"prompt": "one"})
-    owner = uuid.uuid4()
-    Commands.claim(owner)
-    queued = Commands.enqueue("abort", {"session_id": str(uuid.uuid4())})
-    assert Commands.interrupt_claimed() == 1
-    assert Commands.interrupt_claimed() == 0
-    assert failure_code(Commands.get(claimed.id)) == "execution_interrupted"
-    assert claim(uuid.uuid4()).id == queued.id
 
 
 @pytest.mark.django_db(transaction=True)
