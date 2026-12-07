@@ -3,12 +3,14 @@
 import uuid
 
 import pytest
+from django.utils import timezone
 
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
-from apps.scheduled_tasks.models import ScheduledTask
+from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
@@ -60,3 +62,22 @@ def scheduled_run_setup(db):
         payload={"api_key": "sk-test", "base_url": "https://example.com/v1"},
     )
     return org, owner, outsider, workspace, task
+
+
+@pytest.fixture
+def completed_run(scheduled_run_setup):
+    """A running scheduled run whose assistant already finished."""
+    org, _, _, workspace, task = scheduled_run_setup
+    session = HarnessSession.objects.create(
+        workspace=workspace, organization_id=org.id, mode="build", agent_name="build"
+    )
+    assistant = HarnessMessage.objects.create(
+        session=session, role="assistant", completed_at=timezone.now(), finish="stop"
+    )
+    return ScheduledTaskRun.objects.create(
+        scheduled_task=task,
+        scheduled_for=timezone.now(),
+        session=session,
+        assistant_message=assistant,
+        status=ScheduledTaskRun.Status.RUNNING,
+    )

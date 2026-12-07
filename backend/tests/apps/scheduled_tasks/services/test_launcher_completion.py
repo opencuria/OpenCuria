@@ -20,24 +20,6 @@ from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from tests.apps.scheduled_tasks.launch_fixtures import HarnessStub
 
 
-@pytest.fixture
-def completed_run(scheduled_run_setup):
-    org, _, _, workspace, task = scheduled_run_setup
-    session = HarnessSession.objects.create(
-        workspace=workspace, organization_id=org.id, mode="build", agent_name="build"
-    )
-    assistant = HarnessMessage.objects.create(
-        session=session, role="assistant", completed_at=timezone.now(), finish="stop"
-    )
-    return ScheduledTaskRun.objects.create(
-        scheduled_task=task,
-        scheduled_for=timezone.now(),
-        session=session,
-        assistant_message=assistant,
-        status=ScheduledTaskRun.Status.RUNNING,
-    )
-
-
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("finish", "error", "expected"),
