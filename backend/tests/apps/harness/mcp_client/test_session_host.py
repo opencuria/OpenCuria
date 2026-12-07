@@ -1,7 +1,8 @@
-"""A chat keeps one Computer Use REPL process and desktop lease across its runs."""
+"""Tests for the Computer Use host a chat keeps across its runs (REPL and lease)."""
 
 import asyncio
 import json
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -13,7 +14,15 @@ import pytest
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
-from apps.harness.mcp_client.session_host import ComputerUseSessionHost, session_hosts
+from apps.harness.mcp_client.session_host import (
+    DEFAULT_IDLE_SECONDS,
+    ComputerUseSessionHost,
+    HostAttachment,
+    HostRequest,
+    connection_fingerprint,
+    idle_timeout_seconds,
+    session_hosts,
+)
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.bundled.computer_use import PLUGIN_ID, TOOL_POLICY
@@ -184,7 +193,8 @@ class HostWorld:
 
 
 @pytest.fixture
-async def world(desktop_workspace: DesktopWorld) -> AsyncIterator[HostWorld]:
+async def world() -> AsyncIterator[HostWorld]:
+    desktop_workspace = DesktopWorld.create()
     processes: list[ReplProcess] = []
 
     async def open_process(launch: ProcessStreamLaunch) -> ReplProcess:
@@ -195,6 +205,7 @@ async def world(desktop_workspace: DesktopWorld) -> AsyncIterator[HostWorld]:
     desktop_workspace.accessor.opener = open_process
     yield HostWorld(desktop_workspace, processes)
     await session_hosts.close_all(reason="test")
+    await desktop_workspace.aclose()
 
 
 def rows(world: HostWorld) -> list[tuple[str, str, bool]]:
@@ -466,3 +477,184 @@ async def test_chat_deletion_closes_hosts_of_the_chat_and_its_subagents(
     monkeypatch.setattr(session_hosts, "close_sessions", close_sessions)
     await HarnessService(emit=emit).delete_session(root.id)
     assert closed == [({str(root.id), str(child.id)}, "chat_deleted")]
+
+
+async def test_the_fingerprint_follows_the_server_setup(world):
+    first = await run(world, plan=lambda r: r.js("x = 1"))
+    connection = first.connection
+
+    def digest(**changes: Any) -> str:
+        options: dict[str, Any] = {"server_version": "v1", "runtime_artifact": {}}
+        options.update(changes)
+        return connection_fingerprint(connection, **options)
+
+    baseline = digest()
+    assert baseline == digest()
+    assert len(baseline) == 64
+    assert digest(server_version="v2") != baseline
+    assert digest(runtime_artifact={"sha256": "abc"}) != baseline
+    connection.env = {**connection.env, "EXTRA": "1"}
+    assert digest() != baseline
+
+
+def test_the_idle_timeout_comes_from_the_settings(settings):
+    settings.COMPUTER_USE_SESSION_IDLE_SECONDS = 42
+    assert idle_timeout_seconds() == 42.0
+    del settings.COMPUTER_USE_SESSION_IDLE_SECONDS
+    assert idle_timeout_seconds() == DEFAULT_IDLE_SECONDS
+
+
+async def test_closing_an_idle_chat_spares_an_attached_run(world):
+    attached, proceed = asyncio.Event(), asyncio.Event()
+
+    async def hold(result):
+        await result.js("x = 1")
+        attached.set()
+        await proceed.wait()
+
+    running = run(world, plan=hold)
+    await attached.wait()
+    host = host_of()
+
+    await session_hosts.close_idle("chat", reason="chat_settings_changed")
+    assert not host.closing
+    proceed.set()
+    await running
+
+    await session_hosts.close_idle("chat", reason="chat_settings_changed")
+    assert host.closed
+    assert host.close_reason == "chat_settings_changed"
+    assert not rows(world)
+
+
+async def test_workspace_matches_close_hosts_from_another_thread(world):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    host = host_of()
+
+    await asyncio.to_thread(
+        session_hosts.close_workspaces, lambda _ws: False, reason="other"
+    )
+    assert not host.closing
+    await asyncio.to_thread(
+        session_hosts.close_workspaces,
+        lambda workspace: workspace == str(world.workspace),
+        reason="workspace_stopped",
+    )
+
+    assert host._task is not None
+    await asyncio.wait_for(asyncio.shield(host._task), 5)
+    assert host.close_reason == "workspace_stopped"
+    assert session_hosts.get("chat") is None
+
+
+async def test_an_unconfirmed_run_end_closes_the_host(world):
+    async def break_connection(result):
+        await result.js("x = 1")
+        result.connection.healthy = False
+
+    await run(world, plan=break_connection)
+
+    assert session_hosts.get("chat") is None
+    assert world.processes[0].close_count == 1
+    assert not rows(world)
+
+
+async def test_a_dead_mcp_server_is_replaced_on_the_next_run(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old = host_of()
+
+    async def dead(_wait_seconds: float = 5.0) -> bool:
+        return False
+
+    monkeypatch.setattr(old.connection, "check_alive", dead)
+    second = await run(world, turn="turn-2", plan=lambda r: r.js("x"))
+
+    assert old.close_reason == "unhealthy"
+    assert second.value == "undefined"
+    assert host_of() is not old
+
+
+async def test_a_lease_status_the_runner_refuses_makes_the_host_unhealthy(world):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old = host_of()
+
+    world.runner.fail_next("lease_status", "unknown lease")
+
+    assert await old.healthy() is False
+    assert await old.healthy() is True
+
+
+async def test_only_the_attached_run_binds_the_host(world):
+    attached, proceed = asyncio.Event(), asyncio.Event()
+
+    async def hold(result):
+        await result.js("x = 1")
+        attached.set()
+        await proceed.wait()
+
+    running = run(world, plan=hold)
+    await attached.wait()
+    host = host_of()
+    stranger = HostAttachment(host, None)
+    request = HostRequest(
+        session_id="chat",
+        workspace_id=str(world.workspace),
+        connection=host.connection,
+        fingerprint=host.fingerprint,
+        accessor=world.accessor,
+        open_connection=lambda _connection: asyncio.sleep(0),
+        run_context={},
+        recording_owner="turn-x",
+        task=None,
+    )
+
+    with pytest.raises(RuntimeError, match="Only the attached run"):
+        host.bind(stranger, request)
+    assert host.try_attach(None) is None
+    proceed.set()
+    await running
+
+
+async def test_a_closed_host_is_forgotten_by_the_registry(world):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    host = host_of()
+    await host.aclose("test")
+
+    session_hosts._hosts["chat"] = host
+
+    assert session_hosts.get("chat") is None
+    assert "chat" not in session_hosts._hosts
+
+
+async def test_a_lease_reported_for_another_runner_epoch_is_unhealthy(world):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    host = host_of()
+    assert await host.healthy() is True
+
+    # Even a live lease row of the restarted runner is not the reserved lease.
+    world.runner.epoch = "restarted"
+    world.runner.leases[lease_of(host)].epoch = "restarted"
+
+    assert await host.healthy() is False
+
+
+async def test_closes_from_other_threads_run_on_the_hosts_loop(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    host = host_of()
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+    request_close = host.request_close
+
+    def recording(reason: str) -> None:
+        seen.append(threading.get_ident())
+        request_close(reason)
+
+    monkeypatch.setattr(host, "request_close", recording)
+
+    await asyncio.to_thread(host.request_close_threadsafe, "runner_restarted")
+    host.request_close_threadsafe("again")
+    assert host._task is not None
+    await asyncio.wait_for(asyncio.shield(host._task), 5)
+
+    assert seen == [loop_thread, loop_thread]
+    assert host.close_reason == "runner_restarted"
