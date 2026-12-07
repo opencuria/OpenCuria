@@ -563,6 +563,23 @@ def test_status_of_a_differently_bound_grant_requires_a_reconnect(context) -> No
     )
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "stored",
+    ["not-a-fernet-token", encrypt_value("not json"), encrypt_value('["list"]')],
+    ids=["undecryptable", "not-json", "not-an-object"],
+)
+def test_unreadable_grants_fail_closed(context, stored: str) -> None:
+    """Regression (BE-6): unreadable grants read as reconnect required."""
+    credential = _connected(context, expires_at="")
+    Credential.objects.filter(pk=credential.pk).update(encrypted_value=stored)
+    credential.refresh_from_db()
+
+    result = tokens.oauth_credential_status(credential)
+
+    assert (result.status, result.connected) == ("reconnect_required", False)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_tokens_resolve_only_for_the_bound_service_and_server(context) -> None:
     """Another service id or MCP URL gets no token."""
