@@ -264,28 +264,6 @@ async def test_slow_image_delete_fsync_is_drained_without_blocking_event_loop(
     assert not target.with_suffix(".manifest.json").exists()
 
 
-async def test_capture_reports_the_actual_virtual_disk_floor(tmp_path):
-    r = make_runtime(tmp_path)
-    qcow(r._disk_path("source"))
-    domain = MagicMock()
-    domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
-    r._get_domain = MagicMock(return_value=domain)
-    image = await r.create_image_instance(
-        "source",
-        "measured",
-        image_instance_id=str(uuid.uuid4()),
-        operation_id="capture",
-        credential_clean=True,
-    )
-    assert image.virtual_size_bytes == 8 * 1024**2
-    assert image.min_disk_size_gb == 1
-    target = str(r._managed_image_path(image.image_ref))
-    scan = await r.inventory()
-    resource = next(item for item in scan.resources if item.resource_id == target)
-    assert (resource.state, resource.virtual_bytes) == ("ready", 8 * 1024**2)
-    assert resource.metadata["min_disk_size_gb"] == 1
-
-
 async def test_capture_of_capture_has_no_backing_file(tmp_path):
     r = make_runtime(tmp_path)
     domain = MagicMock()

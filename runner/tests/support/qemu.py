@@ -57,6 +57,20 @@ class ScratchRuntime(QemuRuntime):
         return self.conn
 
 
+def bare_runtime(tmp_path: Path) -> QemuRuntime:
+    """A QEMU runtime with only small build settings and *tmp_path* for disks."""
+    runtime = object.__new__(QemuRuntime)
+    runtime._settings = RunnerSettings.model_validate(
+        {
+            "qemu_generalize_timeout": 5,
+            "qemu_build_vcpus": 1,
+            "qemu_build_memory_mb": 2048,
+        }
+    )
+    runtime._disk_dir = tmp_path
+    return runtime
+
+
 def make_runtime(tmp_path: Path) -> ScratchRuntime:
     """Build a runtime over scratch storage roots with a mocked libvirt."""
     r = object.__new__(ScratchRuntime)

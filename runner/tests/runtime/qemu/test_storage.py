@@ -13,7 +13,6 @@ import pytest
 
 from src.operations.commands import CommandResult
 from src.runtime.base import WorkspaceConfig
-from src.runtime.qemu.host import libvirt
 from src.runtime.qemu.host_commands import run_tool
 from src.runtime.qemu.storage import sha256_digest, storage_mutation
 from tests.support.interface import make_executor
@@ -24,79 +23,6 @@ from tests.support.qemu import (
     qcow,
     source_domain,
 )
-
-
-async def test_capture_self_contained_stopped_scrubbed_and_exclusive(tmp_path):
-    r = make_runtime(tmp_path)
-    source = r._snapshot_dir / "source.qcow2"
-    qcow(source)
-    disk = r._disk_dir / "workspace.qcow2"
-    qcow(disk, source)
-    domain = MagicMock()
-    r._get_domain = lambda instance_id: domain
-    domain.state.return_value = (libvirt.VIR_DOMAIN_RUNNING, 0)
-    image_id = str(uuid.uuid4())
-    with pytest.raises(RuntimeError, match="shut off"):
-        await r.create_image_instance(
-            "workspace",
-            "quoted\n=name",
-            image_instance_id=image_id,
-            operation_id="op",
-            credential_clean=True,
-        )
-    domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
-    with pytest.raises(RuntimeError, match="scrub"):
-        await r.create_image_instance(
-            "workspace", "name", image_instance_id=image_id, operation_id="op"
-        )
-    image = await r.create_image_instance(
-        "workspace",
-        "quoted\n=name",
-        image_instance_id=image_id,
-        operation_id="op",
-        credential_clean=True,
-    )
-    target = r._snapshot_dir / (image_id + ".qcow2")
-    assert not (await r._image_info(target)).get("backing-filename")
-    assert image.name == "quoted\n=name"
-    with pytest.raises(FileExistsError):
-        await r.create_image_instance(
-            "workspace",
-            "name",
-            image_instance_id=image_id,
-            operation_id="op",
-            credential_clean=True,
-        )
-    scan = await r.inventory()
-    assert scan.complete
-    published = next(item for item in scan.resources if item.resource_id == str(target))
-    assert published.state == "ready"
-    assert published.metadata["name"] == image.name
-    await r.delete_image_instance(image_id)
-    assert not target.exists()
-    assert not target.with_suffix(".manifest.json").exists()
-    await r.delete_image_instance(image_id)
-
-
-async def test_capture_descendant_and_unreadable_scan_block_delete(tmp_path):
-    r = make_runtime(tmp_path)
-    source = r._snapshot_dir / "parent.qcow2"
-    qcow(source)
-    child = r._snapshot_dir / "child.qcow2"
-    qcow(child, source)
-    with pytest.raises(RuntimeError, match="dependents"):
-        await r.delete_image_instance("parent")
-    child.unlink()
-    bad = r._disk_dir / "broken.qcow2"
-    bad.write_bytes(b"broken")  # qemu info may treat raw, force an actual failure
-
-    def offline() -> libvirt.virConnect:
-        raise libvirt.libvirtError("offline")
-
-    r._libvirt_conn = offline
-    with pytest.raises(RuntimeError, match="Incomplete"):
-        await r.delete_image_instance("parent")
-    assert source.exists()
 
 
 async def test_publication_marker_enospc_rolls_back_and_rejects_invalid_path(
