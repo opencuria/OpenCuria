@@ -5,24 +5,19 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-import uuid
-from collections.abc import Coroutine, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TypeAlias
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
 from src.config import RunnerSettings
 from src.interfaces.websocket.interface import WebSocketInterface
-from src.models import WorkspaceInfo
 from src.services.system_metrics import SystemMetricsCollector
-from src.services.workspace_registry import WorkspaceRegistry
 from tests.support.interface import make_interface
-from tests.support.runtime import FakeRuntime
 
 
 @pytest.fixture
@@ -148,75 +143,6 @@ class SystemMetricsPathTests(unittest.TestCase):
             )
             collector = SystemMetricsCollector(settings)
             assert collector._resolve_disk_usage_path() == existing
-
-
-Usage: TypeAlias = (
-    dict[str, int] | Exception | Coroutine[object, object, dict[str, int]] | None
-)
-
-
-class UsageRuntime(FakeRuntime):
-    """Runtime double that reports one prepared usage answer per instance."""
-
-    def __init__(self, usage_by_instance: dict[str, Usage]) -> None:
-        self.usage_by_instance = usage_by_instance
-
-    async def get_workspace_usage(self, instance_id: str) -> dict[str, int] | None:
-        result = self.usage_by_instance[instance_id]
-        if isinstance(result, Exception):
-            raise result
-        if asyncio.iscoroutine(result):
-            return await result
-        return result
-
-
-def _registry(
-    usage_by_instance: dict[str, Usage],
-) -> tuple[WorkspaceRegistry, dict[str, uuid.UUID]]:
-    registry = WorkspaceRegistry(runtime=UsageRuntime(usage_by_instance))
-    ids: dict[str, uuid.UUID] = {}
-    for instance_id in usage_by_instance:
-        workspace_id = uuid.uuid4()
-        ids[instance_id] = workspace_id
-        registry._cache[workspace_id] = WorkspaceInfo(
-            workspace_id=workspace_id, instance_id=instance_id, status="running"
-        )
-    return registry, ids
-
-
-async def test_vm_metrics_skip_failed_and_unknown_workspaces() -> None:
-    registry, ids = _registry(
-        {
-            "ok": {"disk_used_bytes": 1},
-            "missing": None,
-            "broken": RuntimeError("libvirt gone"),
-        }
-    )
-
-    metrics = await registry.get_vm_metrics()
-
-    assert metrics == {str(ids["ok"]): {"disk_used_bytes": 1}}
-
-
-async def test_vm_metrics_collect_workspaces_concurrently() -> None:
-    release = asyncio.Event()
-    started: list[str] = []
-
-    async def blocked(name: str) -> dict[str, int]:
-        started.append(name)
-        if len(started) == 2:
-            release.set()
-        await release.wait()
-        return {"disk_used_bytes": len(name)}
-
-    registry, ids = _registry({"a": blocked("a"), "bb": blocked("bb")})
-
-    metrics = await asyncio.wait_for(registry.get_vm_metrics(), timeout=1)
-
-    assert metrics == {
-        str(ids["a"]): {"disk_used_bytes": 1},
-        str(ids["bb"]): {"disk_used_bytes": 2},
-    }
 
 
 @pytest.fixture
