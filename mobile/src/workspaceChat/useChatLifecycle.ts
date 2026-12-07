@@ -35,12 +35,18 @@ interface LatestChat {
   conversations: HarnessConversation[];
 }
 
+/** What the lifecycle uses of the live chat controller. */
+type LifecycleController = Pick<
+  ChatController,
+  "newChat" | "openWorkspace" | "refresh" | "subscribe" | "getSnapshot"
+>;
+
 export interface LifecycleInput {
-  controller: ChatController | null;
+  controller: LifecycleController | null;
   navigator: ChatNavigator;
   offline: boolean;
-  saved: OfflineAccount | null;
-  savedView: SavedChatView;
+  saved: Pick<OfflineAccount, "saveChat"> | null;
+  savedView: Pick<SavedChatView, "open">;
   loadOverview: (background?: boolean) => Promise<void>;
   loadCatalogs: () => Promise<void>;
   setError: (error: string | null) => void;
@@ -76,8 +82,8 @@ function useChatLoads({
 /** Where a navigation opens its chat. */
 interface ChatSources {
   offline: boolean;
-  controller: ChatController | null;
-  savedView: SavedChatView;
+  controller: LifecycleController | null;
+  savedView: Pick<SavedChatView, "open">;
 }
 
 /** Opens what a navigation asks for, offline from the copy saved here. */
