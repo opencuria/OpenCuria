@@ -17,6 +17,7 @@ from src.services.sessions.desktop.lease_store import (
     LeaseIntent,
     LeaseRow,
 )
+from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import (
     DESKTOP_STOP_COMMAND,
 )
@@ -96,6 +97,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             runtime=self.runtime,
             settings=RunnerSettings(state_dir=self.directory.name),
         )
+        self.desktop: DesktopManager = self.service.desktop
         self.workspace_id = uuid.uuid4()
         self.service.registry._cache[self.workspace_id] = WorkspaceInfo(
             workspace_id=self.workspace_id,
@@ -105,7 +107,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.epoch = "desktop-test-epoch"
         self.lease_store = DesktopLeaseStore(self.directory.name)
         self.close_owner_streams = AsyncMock(return_value=True)
-        self.service.desktop.configure_leases(
+        self.desktop.configure_leases(
             self.lease_store, self.epoch, self.close_owner_streams
         )
 
@@ -131,13 +133,11 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         return row
 
     async def reserve(self, intent: dict[str, object]) -> None:
-        await self.service.desktop.desktop_action(self.workspace_id, "reserve", intent)
+        await self.desktop.desktop_action(self.workspace_id, "reserve", intent)
 
     async def hold(self, intent: dict[str, object]) -> JsonObject:
         await self.reserve(intent)
-        return await self.service.desktop.desktop_action(
-            self.workspace_id, "hold", intent
-        )
+        return await self.desktop.desktop_action(self.workspace_id, "hold", intent)
 
     async def test_hold_starts_xvnc_without_remote_resize(self) -> None:
         """A fresh display uses fixed geometry and disables remote resize."""
@@ -186,7 +186,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.reserve(viewer)
         viewer_task = asyncio.create_task(
-            self.service.desktop.desktop_action(self.workspace_id, "hold", viewer)
+            self.desktop.desktop_action(self.workspace_id, "hold", viewer)
         )
         await asyncio.wait_for(entered_start.wait(), timeout=5)
 
@@ -198,7 +198,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             viewer_task, computeruse_task
         )
 
-        session = self.service.desktop._desktop_sessions[self.workspace_id]
+        session = self.desktop._desktop_sessions[self.workspace_id]
         assert viewer_result["ok"]
         assert computeruse_result["ok"]
         assert session.viewer_held
@@ -226,16 +226,12 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             for _, command, _ in self.runtime.exec_calls
         )
 
-        result = await self.service.desktop.desktop_action(
-            self.workspace_id, "release", viewer
-        )
+        result = await self.desktop.desktop_action(self.workspace_id, "release", viewer)
 
         assert result["ok"]
         assert result["lease_state"] == "released"
         assert (await self.lease("computeruse-lease"))["state"] == "held"
-        assert self.service.desktop._desktop_sessions[
-            self.workspace_id
-        ].computeruse_run_ids
+        assert self.desktop._desktop_sessions[self.workspace_id].computeruse_run_ids
         self.close_owner_streams.assert_awaited_once_with("viewer-lease")
         assert stop_calls == sum(
             command == ["bash", "-lc", DESKTOP_STOP_COMMAND]
@@ -244,7 +240,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_heartbeat_stale_negative_does_not_prune_replacement(self) -> None:
         await self.hold(self.intent("viewer-old"))
-        old_session = self.service.desktop._desktop_sessions[self.workspace_id]
+        old_session = self.desktop._desktop_sessions[self.workspace_id]
         initial_probe_started = asyncio.Event()
         finish_initial_probe = asyncio.Event()
         probe_count = 0
@@ -260,21 +256,19 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         self.service.registry.desktop_live = heartbeat_probe
-        self.service.desktop._is_desktop_session_live = AsyncMock(
-            side_effect=[False, True]
-        )
+        self.desktop._is_desktop_session_live = AsyncMock(side_effect=[False, True])
         heartbeat = asyncio.create_task(
             self.service.registry.get_workspace_heartbeat_statuses()
         )
         await asyncio.wait_for(initial_probe_started.wait(), timeout=1)
 
         await self.hold(self.intent("viewer-new", owner_id="new-owner"))
-        replacement = self.service.desktop._desktop_sessions[self.workspace_id]
+        replacement = self.desktop._desktop_sessions[self.workspace_id]
         assert replacement is not old_session
         finish_initial_probe.set()
         payload = await heartbeat
 
-        assert self.service.desktop._desktop_sessions[self.workspace_id] is replacement
+        assert self.desktop._desktop_sessions[self.workspace_id] is replacement
         assert payload[0]["desktop"] is not None
         assert payload[0]["desktop_session_tracked"]
         assert payload[0]["desktop"]["viewer"]
@@ -282,20 +276,20 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_heartbeat_probe_exception_preserves_cached_session(self) -> None:
         await self.hold(self.intent("viewer-lease"))
-        session = self.service.desktop._desktop_sessions[self.workspace_id]
+        session = self.desktop._desktop_sessions[self.workspace_id]
         probes = AsyncMock(side_effect=RuntimeError("transient runtime error"))
         self.service.registry.desktop_live = probes
 
         payload = await self.service.registry.get_workspace_heartbeat_statuses()
 
-        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
+        assert self.desktop._desktop_sessions[self.workspace_id] is session
         assert payload[0]["desktop_session_tracked"]
         assert payload[0]["desktop"] is None
         probes.assert_awaited_once_with(self.workspace_id)
 
     async def test_heartbeat_confirmed_stop_prunes_stale_session(self) -> None:
         await self.hold(self.intent("viewer-lease"))
-        generation = self.service.desktop.get_desktop_generation(self.workspace_id)
+        generation = self.desktop.get_desktop_generation(self.workspace_id)
         self.service.registry.desktop_live = AsyncMock(return_value=False)
 
         payload = await self.service.registry.get_workspace_heartbeat_statuses()
@@ -303,19 +297,19 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         assert payload[0]["desktop"] is None
         assert not payload[0]["desktop_session_tracked"]
         assert payload[0]["desktop_generation"] == generation
-        assert self.workspace_id not in self.service.desktop._desktop_sessions
+        assert self.workspace_id not in self.desktop._desktop_sessions
         assert self.service.registry.desktop_live.await_count == 2
 
     async def test_recovery_repairs_leases_without_pruning_cached_session(self) -> None:
         session = DesktopSession(self.workspace_id, "instance-1", generation=5)
-        self.service.desktop._desktop_sessions[self.workspace_id] = session
-        self.service.desktop._desktop_generations[self.workspace_id] = 5
+        self.desktop._desktop_sessions[self.workspace_id] = session
+        self.desktop._desktop_generations[self.workspace_id] = 5
         self.runtime.commands.reset_mock()
 
         await self.service.recover_desktop_sessions_from_runtime()
 
-        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
-        assert self.service.desktop.get_desktop_generation(self.workspace_id) == 5
+        assert self.desktop._desktop_sessions[self.workspace_id] is session
+        assert self.desktop.get_desktop_generation(self.workspace_id) == 5
         self.runtime.commands.assert_not_awaited()
 
     async def test_stale_session_restart_increments_generation(self) -> None:
@@ -324,15 +318,15 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             instance_id="instance-1",
             generation=3,
         )
-        self.service.desktop._desktop_sessions[self.workspace_id] = stale
+        self.desktop._desktop_sessions[self.workspace_id] = stale
 
         await self.hold(self.intent("viewer-lease"))
-        session = self.service.desktop.get_desktop_session(self.workspace_id)
+        session = self.desktop.get_desktop_session(self.workspace_id)
 
         assert session is not None
         assert session is not stale
         assert session.generation == 4
-        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
+        assert self.desktop._desktop_sessions[self.workspace_id] is session
 
     async def test_remove_waits_for_physical_disposal_before_forgetting_workspace(
         self,

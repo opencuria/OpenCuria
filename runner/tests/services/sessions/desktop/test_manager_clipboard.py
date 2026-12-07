@@ -13,6 +13,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import GuestCommand
 from src.service import WorkspaceService
 from src.services.sessions.desktop.lease_store import LeaseIntent
+from src.services.sessions.desktop.manager import DesktopManager
 from tests.support.interface import make_interface
 from tests.support.mocks import mocked
 from tests.support.runtime import FakeRuntime
@@ -39,34 +40,35 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             RunnerSettings(state_dir=self.state_dir.name),
         )
         self.service.configure_desktop_leases(self.state_dir.name, "clipboard-epoch")
+        self.desktop: DesktopManager = self.service.desktop
         self.workspace_id = uuid.uuid4()
         self.service.registry._cache[self.workspace_id] = WorkspaceInfo(
             self.workspace_id,
             "guest",
             "running",
         )
-        self.service.desktop._is_desktop_session_live = AsyncMock(return_value=True)
-        self.service.desktop._exec_desktop_shell = AsyncMock(
+        self.desktop._is_desktop_session_live = AsyncMock(return_value=True)
+        self.desktop._exec_desktop_shell = AsyncMock(
             return_value=(0, "fresh unicode 🧪")
         )
 
     async def test_default_read_preserves_existing_snapshot_operation(self):
-        result = await self.service.desktop.read_desktop_clipboard(self.workspace_id)
+        result = await self.desktop.read_desktop_clipboard(self.workspace_id)
         assert result == "snapshot"
         assert self.runtime.commands.await_args is not None
         args = self.runtime.commands.await_args.args
         assert "xclip -selection clipboard -o" in args[1][2]
-        mocked(self.service.desktop._exec_desktop_shell).assert_not_awaited()
+        mocked(self.desktop._exec_desktop_shell).assert_not_awaited()
 
     async def test_selection_copy_uses_bounded_local_python_and_returns_fresh_text(
         self,
     ):
-        result = await self.service.desktop.read_desktop_clipboard(
+        result = await self.desktop.read_desktop_clipboard(
             self.workspace_id, copy_selection=True, shift=True
         )
         assert result == "fresh unicode 🧪"
-        mocked(self.service.desktop._exec_desktop_shell).assert_awaited_once()
-        shell = mocked(self.service.desktop._exec_desktop_shell).await_args
+        mocked(self.desktop._exec_desktop_shell).assert_awaited_once()
+        shell = mocked(self.desktop._exec_desktop_shell).await_args
         assert shell is not None
         command = shell.args[1]
         assert "timeout --signal=TERM 2.5s python3 -c" in command
@@ -86,15 +88,13 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
                     ValueError, match=r"must be a boolean|shift requires copy_selection"
                 ),
             ):
-                await self.service.desktop.read_desktop_clipboard(
-                    self.workspace_id, **kwargs
-                )
-        mocked(self.service.desktop._exec_desktop_shell).assert_not_awaited()
+                await self.desktop.read_desktop_clipboard(self.workspace_id, **kwargs)
+        mocked(self.desktop._exec_desktop_shell).assert_not_awaited()
 
     async def test_unactivated_agent_and_computeruse_leases_block_keyboard(self):
         for kind in ("agent", "computeruse"):
             with self.subTest(kind=kind):
-                await self.service.desktop.lease_store.reserve(
+                await self.desktop.lease_store.reserve(
                     LeaseIntent(
                         str(self.workspace_id),
                         "guest",
@@ -107,20 +107,20 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
                     180,
                 )
                 with pytest.raises(RuntimeError, match="during computer use"):
-                    await self.service.desktop.read_desktop_clipboard(
+                    await self.desktop.read_desktop_clipboard(
                         self.workspace_id, copy_selection=True
                     )
-        mocked(self.service.desktop._exec_desktop_shell).assert_not_awaited()
+        mocked(self.desktop._exec_desktop_shell).assert_not_awaited()
 
     async def test_guest_failure_and_outer_timeout_are_generic(self):
-        mocked(self.service.desktop._exec_desktop_shell).return_value = (
+        mocked(self.desktop._exec_desktop_shell).return_value = (
             1,
             "previous clipboard secret",
         )
         with pytest.raises(
             RuntimeError, match="Failed to copy desktop selection"
         ) as exc:
-            await self.service.desktop.read_desktop_clipboard(
+            await self.desktop.read_desktop_clipboard(
                 self.workspace_id, copy_selection=True
             )
         assert "secret" not in str(exc.value)
@@ -128,9 +128,9 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         async def hang(*args):
             await asyncio.sleep(4)
 
-        mocked(self.service.desktop._exec_desktop_shell).side_effect = hang
+        mocked(self.desktop._exec_desktop_shell).side_effect = hang
         with pytest.raises(RuntimeError, match="Failed to copy desktop selection"):
-            await self.service.desktop.read_desktop_clipboard(
+            await self.desktop.read_desktop_clipboard(
                 self.workspace_id, copy_selection=True
             )
 
@@ -138,12 +138,12 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.service.capture_fence._capturing.add(self.workspace_id)
         try:
             with pytest.raises(RuntimeError, match="capturing"):
-                await self.service.desktop.read_desktop_clipboard(
+                await self.desktop.read_desktop_clipboard(
                     self.workspace_id, copy_selection=True
                 )
         finally:
             self.service.capture_fence._capturing.discard(self.workspace_id)
-        mocked(self.service.desktop._exec_desktop_shell).assert_not_awaited()
+        mocked(self.desktop._exec_desktop_shell).assert_not_awaited()
 
 
 class _Desktop:

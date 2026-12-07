@@ -10,6 +10,7 @@ from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop.lease_store import LeaseRow
+from src.services.sessions.desktop.manager import DesktopManager
 from tests.support.interface import make_interface
 from tests.support.mocks import mocked
 from tests.support.runtime import FakeRuntime
@@ -25,6 +26,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.settings = RunnerSettings(state_dir=self.directory.name)
         self.service = WorkspaceService(FakeRuntime(), self.settings)
+        self.desktop: DesktopManager = self.service.desktop
         self.interface = make_interface(self.service, self.settings)
         self.interface._sio.emit = AsyncMock()
         self.ws = uuid.uuid4()
@@ -33,7 +35,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             instance_id="guest",
             status="running",
         )
-        self.desktop = self.service.desktop
+        self.desktop = self.desktop
         self.desktop._ensure_desktop_process_locked = AsyncMock(
             side_effect=lambda *a, **kw: self.desktop._desktop_sessions.setdefault(
                 self.ws, DesktopSession(self.ws, "guest")

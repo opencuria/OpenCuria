@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
+from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import (
     DesktopSession,
     WorkspaceCreation,
@@ -121,7 +122,7 @@ def journaled_result(journal: Journal, operation_id: str = OPERATION) -> JsonObj
     return result
 
 
-def make_interface(service, settings):
+def make_interface(service, settings) -> WebSocketInterface:
     """Construct the same application graph used by the runner entry point."""
     return RunnerApplication(service, settings).interface
 

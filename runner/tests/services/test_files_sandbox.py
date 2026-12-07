@@ -15,6 +15,7 @@ from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.runtime.base import GuestCommand
 from src.service import WorkspaceService
+from src.services.files import FileManager
 from src.services.harness_exec import HarnessExecService
 from tests.support.runtime import FakeRuntime
 
@@ -165,7 +166,7 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
         for requested_path in ("/etc/target.txt", "/workspace/link"):
             with self.subTest(path=requested_path):
                 service, runtime, workspace_id = self._service("/etc/target.txt")
-                manager = service.files
+                manager: FileManager = service.files
                 encoded = base64.b64encode(b"written externally").decode()
 
                 read_result = await manager.read_file(

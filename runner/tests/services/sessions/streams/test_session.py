@@ -16,6 +16,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.qemu.runtime import QemuRuntime
+from src.services.sessions.streams.session import STREAM_CHUNK_SIZE
 from src.services.sessions.streams.tcp_relay import (
     TCP_RELAY_ARGV,
 )
@@ -76,7 +77,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         service, _rt, ws_id = stream_service()
         await service.streams.stream_start_process(ws_id, "w1", ["cat"])
         with pytest.raises(ValueError, match="stream write exceeds the chunk limit"):
-            await service.streams.stream_write("w1", b"x" * (1024 * 1024 + 1))
+            await service.streams.stream_write("w1", b"x" * (STREAM_CHUNK_SIZE + 1))
         await service.streams.stream_write("w1", b"hello")
 
     async def test_close_unknown_returns_closed_false(self) -> None:
