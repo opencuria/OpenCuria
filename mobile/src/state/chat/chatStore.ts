@@ -34,12 +34,12 @@ import {
   cloneScheduledMessage,
   cloneSession,
   cloneTodo,
-  errorMessage,
   freezeMessages,
   freezeTree,
   type ChatControllerSnapshot,
 } from "./chatSnapshot";
 import { nonEmpty } from "@opencuria/chat-core/text";
+import { errorMessage } from "../errors";
 
 /** Messages a chat opens with; the rest is added in front afterwards. */
 export const TAIL_MESSAGES = 30;

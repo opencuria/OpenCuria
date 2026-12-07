@@ -2,6 +2,7 @@ import { assert, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
 import { ChatController } from "./chatController";
+import type { ChatTurns } from "./chatTurns";
 import {
   deferred,
   session,
@@ -11,14 +12,14 @@ import {
   openRoot,
 } from "./chatController.fixtures";
 
-describe("ChatController", () => {
+describe("ChatTurns", () => {
   it("shows a follow-up at once and keeps its row through the server echo", async () => {
     const root = session("root");
     const { client } = makeClient([root]);
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(root, [{ ...message("u1", "user", "existing"), position: 0 }]),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
     const accepted = deferred<HarnessSession>();
     vi.mocked(client.harness.send).mockReturnValueOnce(accepted.promise);
@@ -55,7 +56,7 @@ describe("ChatController", () => {
 
   it("shows a new chat's first prompt while the chat is created", async () => {
     const { client, rows } = makeClient();
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await controller.openWorkspace("workspace-a");
     const created = deferred<HarnessSession>();
     vi.mocked(client.harness.createSession).mockImplementationOnce(
@@ -94,7 +95,7 @@ describe("ChatController", () => {
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(root, [{ ...message("u1", "user", "existing"), position: 0 }]),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
 
     const dropPreview = controller.previewPrompt("What is this?");
@@ -129,7 +130,7 @@ describe("ChatController", () => {
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(root, [{ ...message("u1", "user", "existing"), position: 0 }]),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
     const before = controller.getSnapshot().messages;
 
@@ -148,7 +149,7 @@ describe("ChatController", () => {
 
   it("clears a new chat's prompt when the chat cannot be created", async () => {
     const { client } = makeClient();
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await controller.openWorkspace("workspace-a");
     vi.mocked(client.harness.createSession).mockRejectedValueOnce(
       new Error("No provider"),
@@ -166,7 +167,7 @@ describe("ChatController", () => {
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(root, [message("u1", "user", "existing")]),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
     const before = controller.getSnapshot().messages;
     vi.mocked(client.harness.send).mockRejectedValueOnce(
@@ -201,7 +202,7 @@ describe("ChatController", () => {
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(rows.get("root") ?? session("root"), [original, stopped]),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
     const sent = deferred<HarnessSession>();
     vi.mocked(client.harness.edit).mockReturnValueOnce(sent.promise);
@@ -265,7 +266,7 @@ describe("ChatController", () => {
     vi.mocked(client.harness.timeline).mockResolvedValue(
       timeline(rows.get("root") ?? session("root"), original),
     );
-    const controller = new ChatController(client);
+    const controller: ChatTurns = new ChatController(client);
     await openRoot(controller);
     vi.mocked(client.harness.edit).mockRejectedValueOnce(
       new ApiRequestError(409, "Harness session already has an active run"),

@@ -7,13 +7,13 @@ import type {
   HarnessSession,
 } from "@opencuria/chat-core/harness";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
-import type { ChatController } from "./chatController";
+import type { ChatSync } from "./chatSync";
 import {
   buildHarnessSession,
   buildScheduledMessage,
 } from "@opencuria/chat-core/harness.fixtures";
 
-/** Sessions, timelines and a fake client shared by the ChatController tests. */
+/** Sessions, timelines and a fake client shared by the chat controller layer tests. */
 
 export function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -230,7 +230,8 @@ export function makeClient(initialSessions: HarnessSession[] = []) {
   };
 }
 
-export async function openRoot(controller: ChatController): Promise<void> {
+/** Opens workspace-a and its chat "root" (the opening steps of ChatSync). */
+export async function openRoot(controller: ChatSync): Promise<void> {
   await controller.openWorkspace("workspace-a");
   await controller.openSession("root");
 }

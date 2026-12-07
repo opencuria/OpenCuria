@@ -1,0 +1,232 @@
+import { describe, expect, it, vi } from "vitest";
+import type { HarnessSession } from "@opencuria/chat-core/harness";
+import { ChatController } from "./chatController";
+import type { ChatEvents } from "./chatEvents";
+import {
+  deferred,
+  session,
+  message,
+  timeline,
+  makeClient,
+  openRoot,
+} from "./chatController.fixtures";
+import type { HarnessTimeline } from "@opencuria/client/types/harness";
+
+describe("ChatEvents", () => {
+  it("reduces streamed text/tool deltas in order without mutating prior snapshots", async () => {
+    const root = session("root");
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline).mockResolvedValue(timeline(root));
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    realtime.emit("harness.session_status", {
+      workspace_id: "workspace-a",
+      session_id: "root",
+      status: "busy",
+      message_id: "assistant-1",
+    });
+    const before = controller.getSnapshot();
+    realtime.emit("harness.part_updated", {
+      workspace_id: "workspace-a",
+      session_id: "root",
+      message_id: "assistant-1",
+      part_id: "text-1",
+      part_position: 1,
+      delta: { text: "Hello" },
+    });
+    const afterText = controller.getSnapshot();
+    realtime.emit("harness.part_updated", {
+      workspace_id: "workspace-a",
+      session_id: "root",
+      message_id: "assistant-1",
+      part_id: "tool-1",
+      part_position: 2,
+      delta: { tool_started: "shell", state: "running" },
+    });
+    const afterTool = controller.getSnapshot();
+
+    expect(before.messages[0]?.content).toBe("");
+    expect(before.messages[0]?.parts).toHaveLength(0);
+    expect(afterText.messages[0]?.content).toBe("Hello");
+    expect(afterTool.messages[0]?.parts.map((part) => part.id)).toEqual([
+      "text-1",
+      "tool-1",
+    ]);
+    expect(afterText.messages[0]?.parts).toHaveLength(1);
+    expect(controller.getSnapshot()).toBe(afterTool);
+    controller.dispose();
+  });
+
+  it("does not let a prefetched chat drop a gate that arrived after it", async () => {
+    const root = session("root");
+    const list = deferred<HarnessSession[]>();
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.listSessions).mockReturnValue(list.promise);
+    const controller: ChatEvents = new ChatController(client);
+
+    const opening = controller.openWorkspace("workspace-a", "root");
+    const [prefetch] = vi.mocked(client.harness.timeline).mock.calls;
+    // The prefetched response predates this gate.
+    realtime.emit("harness.permission_required", {
+      request_id: "gate-late",
+      session_id: "root",
+      workspace_id: "workspace-a",
+      tool: "shell",
+      pattern: "ls",
+      title: "List files",
+    });
+    vi.mocked(client.harness.timeline).mockResolvedValueOnce(
+      timeline(
+        root,
+        [],
+        [
+          {
+            request_id: "gate-late",
+            session_id: "root",
+            workspace_id: "workspace-a",
+            tool: "shell",
+            pattern: "ls",
+            title: "List files",
+            status: "pending",
+          },
+        ],
+      ),
+    );
+    list.resolve([root]);
+    await opening;
+
+    expect(prefetch?.[1]?.aborted).toBe(true);
+    expect(client.harness.timeline).toHaveBeenCalledTimes(2);
+    expect(
+      controller.getSnapshot().permissions.map((row) => row.request_id),
+    ).toEqual(["gate-late"]);
+    controller.dispose();
+  });
+
+  it("waits for an in-flight busy timeline before taking the post-idle snapshot", async () => {
+    const root = session("root", { status: "busy" });
+    const first = deferred<HarnessTimeline>();
+    const final = timeline(root, [
+      message("answer", "assistant", "final answer"),
+    ]);
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline)
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(final);
+    const controller: ChatEvents = new ChatController(client);
+    await controller.openWorkspace("workspace-a");
+    const opening = controller.openSession("root");
+    await Promise.resolve();
+    realtime.emit("harness.session_status", {
+      workspace_id: "workspace-a",
+      session_id: "root",
+      status: "idle",
+    });
+    first.resolve(timeline(root));
+    await opening;
+    await vi.waitFor(() => {
+      expect(client.harness.timeline).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().messages[0]?.content).toBe(
+        "final answer",
+      );
+    });
+    controller.dispose();
+  });
+
+  it("reconciles the current workspace after a realtime reconnect", async () => {
+    const root = session("root");
+    const { client, realtime } = makeClient([root]);
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    vi.mocked(client.harness.listSessions).mockResolvedValue([
+      session("root", { title: "Updated title" }),
+    ]);
+    realtime.reconnect?.();
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().activeSession?.title).toBe(
+        "Updated title",
+      );
+    });
+    expect(client.harness.timeline).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
+  it("releases realtime resources on dispose and ignores late responses", async () => {
+    const pending = deferred<HarnessSession[]>();
+    const { client, realtime } = makeClient();
+    vi.mocked(client.harness.listSessions).mockReturnValue(pending.promise);
+    const controller: ChatEvents = new ChatController(client);
+    let notifications = 0;
+    controller.subscribe(() => {
+      notifications += 1;
+    });
+    const opening = controller.openWorkspace("workspace-a");
+    controller.dispose();
+    const disposedNotifications = notifications;
+    pending.resolve([session("late")]);
+    await opening;
+
+    expect(realtime.releases).toHaveBeenCalledOnce();
+    expect(notifications).toBe(disposedNotifications);
+    expect(controller.getSnapshot().sessions).toEqual([]);
+  });
+
+  it("follows todos and gates of the open workspace and drops answered gates", async () => {
+    const { client, realtime } = makeClient([session("root")]);
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    realtime.emit("harness.todo_updated", {
+      session_id: "root",
+      workspace_id: "workspace-b",
+      todos: [{ id: "t0", content: "Elsewhere", status: "pending" }],
+    });
+    expect(controller.getSnapshot().todos).toEqual([]);
+    realtime.emit("harness.todo_updated", {
+      session_id: "root",
+      workspace_id: "workspace-a",
+      todos: [{ id: "t1", content: "Write tests", status: "in_progress" }],
+    });
+    expect(controller.getSnapshot().todos).toMatchObject([
+      { id: "t1", content: "Write tests" },
+    ]);
+    const gate = {
+      session_id: "root",
+      workspace_id: "workspace-a",
+      tool: "shell",
+      pattern: "ls",
+      title: "List",
+    };
+    realtime.emit("harness.permission_required", { ...gate, request_id: "" });
+    realtime.emit("harness.permission_required", { ...gate, request_id: "p1" });
+    realtime.emit("harness.question_required", {
+      session_id: "root",
+      workspace_id: "workspace-a",
+      request_id: "q1",
+      questions: [{ question: "Which branch?" }],
+      status: "pending",
+    });
+    expect(controller.getSnapshot()).toMatchObject({
+      permissions: [{ request_id: "p1", status: "pending" }],
+      questions: [{ request_id: "q1" }],
+    });
+    realtime.emit("harness.permission_required", {
+      ...gate,
+      request_id: "p1",
+      decision: "once",
+    });
+    realtime.emit("harness.question_required", {
+      session_id: "root",
+      workspace_id: "workspace-a",
+      request_id: "q1",
+      questions: [],
+      status: "answered",
+    });
+    expect(controller.getSnapshot()).toMatchObject({
+      permissions: [],
+      questions: [],
+    });
+    controller.dispose();
+  });
+});
