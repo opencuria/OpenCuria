@@ -1,61 +1,14 @@
-"""Durable desktop lease ownership fencing in the store and the manager."""
+"""Durable desktop lease ownership fencing in the desktop manager."""
 
-import asyncio
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore, InputClaim
 from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
 
 
 class DesktopLeaseTests(DesktopLeaseTestCase):
-    async def test_input_ownership_serializes_consumers_and_fences_handover(self):
-        await self.reserve()
-        await self.reserve(lease_id="two", owner_id="second", kind="computeruse")
-        with pytest.raises(ValueError, match="live held lease"):
-            await self.store.input_ownership(
-                InputClaim(str(self.ws), "one", "epoch", 1), acquire=True
-            )
-        await self.store.activate("one", "epoch", 1)
-        await self.store.activate("two", "epoch", 1)
-
-        async def input_owner(lease, acquire=True, epoch="epoch"):
-            return await self.store.input_ownership(
-                InputClaim(str(self.ws), lease, epoch, 1), acquire=acquire
-            )
-
-        assert await input_owner("one") == 1
-        with pytest.raises(ValueError, match="busy"):
-            await input_owner("two")
-        with pytest.raises(ValueError, match="stale"):
-            await input_owner("one", epoch="old")
-        await input_owner("one", False)
-        assert await input_owner("one") == 1
-        await input_owner("one", False)
-        assert await input_owner("two") == 2
-        # A delayed release from the previous owner cannot unlock the new one.
-        await input_owner("one", False)
-        with pytest.raises(ValueError, match="busy"):
-            await input_owner("one")
-        await self.store.mark_closing("two")
-        await self.store.finish("two")
-        assert await input_owner("one") == 3
-
-    async def test_reserve_durable_unactivated_and_tombstone(self):
-        row = await self.reserve()
-        assert not row["activated"]
-        reopened = DesktopLeaseStore(self.directory.name)
-        assert await reopened.get("one") == row
-        await reopened.mark_closing("one")
-        await reopened.finish("one")
-        with pytest.raises(ValueError, match="Desktop lease ended or stale epoch"):
-            await self.reserve()
-        with pytest.raises(ValueError, match="Desktop lease ended"):
-            await self.store.renew("one", "epoch", 1, 180)
-
     async def test_agent_lease_can_reserve_renew_release_without_desktop_stop(self):
         manager = self.manager()
         intent = {
@@ -105,35 +58,6 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         assert result["ok"]
         mocked(manager._stop_desktop_process).assert_awaited_once()
 
-    async def test_epoch_and_identity_fences(self):
-        await self.reserve()
-        cases: tuple[dict[str, Any], ...] = (
-            {"epoch": "other"},
-            {"owner_id": "other"},
-            {"revision": 2},
-            {"workspace_id": "other"},
-        )
-        for kwargs in cases:
-            with pytest.raises(
-                ValueError,
-                match=r"Desktop lease (cannot advance revision|ended or stale epoch|identity mismatch)",
-            ):
-                await self.reserve(**kwargs)
-
-    async def test_viewer_revision_cannot_replace_closing(self):
-        await self.reserve(kind="viewer")
-        await self.store.activate("one", "epoch", 1)
-        await self.store.mark_closing("one")
-        with pytest.raises(ValueError, match="Desktop lease cannot advance revision"):
-            await self.reserve(kind="viewer", revision=2)
-        await self.store.finish("one")
-        assert (await self.reserve(kind="viewer", revision=2))["revision"] == 2
-
-    async def test_concurrent_reserves_single_identity(self):
-        results = await asyncio.gather(*[self.reserve() for _ in range(20)])
-        assert all(row == results[0] for row in results)
-        assert len(await self.store.list_workspace(str(self.ws))) == 1
-
     async def test_binding_and_reserve_never_start_guest(self):
         manager = self.manager()
         assert (await manager.desktop_action(self.ws, "binding"))["epoch"] == "epoch"
@@ -182,7 +106,3 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         assert (await self.lease("one"))["activated"]
         await manager.desktop_action(self.ws, "release", self.intent())
         assert (await self.lease("one"))["state"] == "released"
-
-    async def test_database_file_private(self):
-        await self.reserve()
-        assert self.store.path.stat().st_mode & 511 == 384

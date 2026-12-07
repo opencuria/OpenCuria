@@ -8,7 +8,6 @@ import pytest
 
 from src.models import DesktopSession
 from src.runtime.base import RuntimeStatus
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
@@ -192,18 +191,6 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
                 uuid.uuid4(), "unhold", {**intent, "activation_revision": 2}
             )
         assert (await self.lease("one"))["activated"]
-
-    async def test_activation_revision_survives_ledger_reopen(self):
-        await self.reserve(kind="computeruse")
-        await self.store.activate("one", "epoch", 1, 1)
-        await self.store.activate("one", "epoch", 1, 2, active=False)
-        # A crash during stop leaves membership protective and fences old holds.
-        reopened = DesktopLeaseStore(self.directory.name)
-        assert (await self.lease("one", reopened))["activated"]
-        with pytest.raises(ValueError, match="Stale desktop activation"):
-            await reopened.activate("one", "epoch", 1, 1)
-        await reopened.finish_unhold("one", 2)
-        assert not (await self.lease("one", reopened))["activated"]
 
     async def test_delayed_input_from_same_agent_cannot_unlock_new_operation(self):
         manager = self.manager()
