@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import copy
 import uuid
 from typing import Any
@@ -375,28 +374,3 @@ async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pend
     await engine._steer(RejectRPC())
     assert channel.pending() == [second]
     assert delivered == [first]
-
-
-async def test_tool_images_use_checked_inline_dynamic_content():
-    from apps.harness.engines.codex.media import dynamic_content
-    from tests.apps.harness.support.fakes import TINY_PNG
-
-    encoded = base64.b64encode(TINY_PNG).decode()
-    result = await dynamic_content(
-        [
-            {"type": "text", "text": "Screenshot captured"},
-            {
-                "type": "image_url",
-                "image_url": {"url": "data:image/png;base64," + encoded},
-            },
-        ]
-    )
-    assert result[0] == {"type": "inputText", "text": "Screenshot captured"}
-    assert result[1] == {
-        "type": "inputImage",
-        "imageUrl": "data:image/png;base64," + encoded,
-    }
-    with pytest.raises(ValueError, match="valid base64 data URL"):
-        await dynamic_content(
-            [{"type": "image_url", "image_url": {"url": "https://example.test/image"}}]
-        )

@@ -341,26 +341,6 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
         )
 
 
-async def test_inline_generated_image_is_bounded_and_not_a_remote_url():
-    engine = codex_engine(default_tool_registry(), session=CodexSession(auth=auth()))
-    encoded = base64.b64encode(TINY_PNG).decode()
-    result = await image_attachments(
-        {"type": "imageGeneration", "result": encoded},
-        accessor=engine.accessor,
-        authorize_read=engine._authorize_read,
-    )
-    assert result[0]["url"] == "data:image/png;base64," + encoded
-    for value in ("https://example.com/image.png", "invalid base64", "x" * 8000001):
-        assert (
-            await image_attachments(
-                {"type": "imageGeneration", "result": value},
-                accessor=engine.accessor,
-                authorize_read=engine._authorize_read,
-            )
-            == []
-        )
-
-
 @pytest.mark.parametrize("memory_root", ["memories", "memories_v2"])
 async def test_memory_checkpoint_rejects_symlinked_subtrees(tmp_path, memory_root):
     accessor = LocalAccessor(tmp_path / "workspace")

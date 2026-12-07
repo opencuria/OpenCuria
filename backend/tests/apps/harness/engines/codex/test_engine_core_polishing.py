@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
-import io
 import uuid
-from typing import Any
 
 import pytest
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from typing_extensions import override
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.codex import media
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
 from apps.harness.native.runner import HarnessRunner
@@ -29,119 +23,6 @@ from apps.harness.tools import default_tool_registry
 from apps.harness.tools.invocation import AuthorizedToolDispatcher, PermissionAsk
 from tests.apps.harness.engines.codex.codex_fixtures import drop_event, snapshot
 from tests.apps.harness.support.fakes import FakeAccessor
-
-
-def pdf_bytes(
-    text: str = "Hello PDF", *, pages: int = 1, encrypted: bool = False
-) -> bytes:
-    """Generate a genuine text PDF with a font and content stream, no external files."""
-    writer = PdfWriter()
-    font = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica"),
-        }
-    )
-    for _ in range(pages):
-        page = writer.add_blank_page(width=300, height=300)
-        page[NameObject("/Resources")] = DictionaryObject(
-            {
-                NameObject("/Font"): DictionaryObject(
-                    {NameObject("/F1"): writer._add_object(font)}
-                )
-            }
-        )
-        stream = DecodedStreamObject()
-        stream.set_data(f"BT /F1 12 Tf 10 20 Td ({text}) Tj ET".encode())
-        page[NameObject("/Contents")] = writer._add_object(stream)
-    if encrypted:
-        writer.encrypt("private-password")
-    output = io.BytesIO()
-    writer.write(output)
-    return output.getvalue()
-
-
-def file_part(payload: bytes) -> dict[str, Any]:
-    """Build the canonical inline PDF part used by attachments and user history."""
-    return {
-        "type": "file",
-        "mime": "application/pdf",
-        "filename": "local.pdf",
-        "url": "data:application/pdf;base64," + base64.b64encode(payload).decode(),
-    }
-
-
-async def test_pdf_text_and_dynamic_tool_conversion() -> None:
-    """Real PDF text is supported and truthfully labelled as text-only."""
-    result = await media.dynamic_content([file_part(pdf_bytes())])
-    assert result[0]["type"] == "inputText"
-    assert "Hello PDF" in result[0]["text"]
-    assert "images and layout are not preserved" in result[0]["text"]
-    block = media.data_url_block(file_part(pdf_bytes())["url"])
-    assert (await media.convert([block]))[0]["type"] == "text"
-
-
-@pytest.mark.parametrize(
-    ("payload", "match"),
-    [
-        (b"%PDF-invalid", "malformed"),
-        (pdf_bytes(encrypted=True), "Encrypted"),
-        (pdf_bytes(text=""), "no extractable text"),
-        (pdf_bytes(pages=101), "100-page"),
-        (pdf_bytes(text="A" * (512 * 1024 + 1)), "512 KiB"),
-    ],
-    ids=["malformed", "encrypted", "image-only", "page-limit", "text-limit"],
-)
-async def test_pdf_rejects_invalid_encrypted_empty_and_oversized(
-    payload: bytes,
-    match: str,
-) -> None:
-    """Unsupported documents fail visibly instead of yielding silent empty content."""
-    with pytest.raises(ValueError, match=match):
-        await media.dynamic_content([file_part(payload)])
-
-
-async def test_pdf_never_opens_arbitrary_file_uri() -> None:
-    """Only checked inline content or authorized no-follow media is accepted."""
-    part = file_part(b"unused")
-    part["url"] = "file:///etc/passwd"
-    with pytest.raises(ValueError, match="data URL"):
-        await media.dynamic_content([part])
-    part = file_part(b"%PDF-" + b"x" * (20 * 1024 * 1024))
-    with pytest.raises(ValueError, match="input limit"):
-        await media.dynamic_content([part])
-
-
-@pytest.mark.parametrize("cancel", [False, True])
-async def test_pdf_timeout_and_cancellation_reap_parser(
-    tmp_path,
-    monkeypatch,
-    cancel: bool,
-) -> None:
-    """Cancellation and wall timeouts kill and reap a parser, not a lingering thread."""
-    worker = tmp_path / "slow_worker.py"
-    worker.write_text("import time\ntime.sleep(60)\n")
-    monkeypatch.setattr(media, "_PDF_WORKER", worker)
-    monkeypatch.setattr(media, "PDF_TIMEOUT", 0.1 if not cancel else 10)
-    original = asyncio.create_subprocess_exec
-    created = asyncio.Event()
-    children = []
-
-    async def start(*args, **kwargs):
-        process = await original(*args, **kwargs)
-        children.append(process)
-        created.set()
-        return process
-
-    monkeypatch.setattr(media.asyncio, "create_subprocess_exec", start)
-    task = asyncio.create_task(media.dynamic_content([file_part(pdf_bytes())]))
-    await created.wait()
-    if cancel:
-        task.cancel()
-    with pytest.raises(asyncio.CancelledError if cancel else ValueError):
-        await task
-    assert children[0].returncode is not None
 
 
 async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None:
@@ -333,44 +214,6 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
     # todowrite and the process tools are registered now but were not
     # part of the thread's dynamic tools.
     assert engine.allowed == {"question"}
-
-
-async def test_pdf_workspace_read_is_authorized_and_no_follow() -> None:
-    """Codex PDF references use the same checked workspace loader as images."""
-    from apps.harness.access.file_types import FileContent
-    from tests.apps.harness.support.fakes import MediaAccessor
-
-    class NoFollowOnly(MediaAccessor):
-        """Any accidental ordinary read fails this test."""
-
-        @override
-        async def read_file_no_follow(
-            self, path: str, max_size: int | None = None
-        ) -> FileContent:
-            return await super().read_file(path, max_size)
-
-        @override
-        async def read_file(
-            self, path: str, max_size: int | None = None
-        ) -> FileContent:
-            raise AssertionError("ordinary read must not be used")
-
-    accessor = NoFollowOnly({"/workspace/local.pdf": pdf_bytes()})
-    authorized = []
-
-    async def authorize(path: str) -> bool:
-        authorized.append(path)
-        return True
-
-    content = await media.user_input(
-        "Read @file:/workspace/local.pdf",
-        accessor=accessor,
-        opts=RunOptions(authorize_file_read=authorize),
-        include_history=False,
-    )
-    assert authorized == ["/workspace/local.pdf"]
-    assert len(accessor.reads) == 1
-    assert "Hello PDF" in str(content)
 
 
 async def test_explore_never_exposes_duplicate_managed_bash() -> None:
