@@ -20,6 +20,7 @@ from apps.harness.provider_accounts.chatgpt_credentials import (
     ChatGPTCredentialService,
     _Claim,
     get_fresh_chatgpt_credentials,
+    get_fresh_workspace_chatgpt_credentials,
 )
 from apps.harness.provider_accounts.resolver import ProviderResolver
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -369,3 +370,127 @@ def test_same_plaintext_reconnect_still_fences_save(refresh_account):
     )
     with pytest.raises(ProviderAuthError):
         service._save(claim, _tokens())
+
+
+async def test_missing_refresh_token_requires_a_reconnect(refresh_account, monkeypatch):
+    """Expired tokens without a refresh token never reach the exchange."""
+    calls = []
+
+    async def exchange(credentials, budget):
+        calls.append(credentials)
+        return _tokens()
+
+    monkeypatch.setattr(module, "_exchange", exchange)
+    service = _service(refresh_account)
+    monkeypatch.setattr(
+        service.accounts, "get_credentials", lambda account: {"access": "old"}
+    )
+    with pytest.raises(ProviderAuthError, match="Reconnect ChatGPT"):
+        await service.get_fresh_credentials()
+    assert calls == []
+
+
+@pytest.mark.parametrize("missing", ["access", "refresh"])
+async def test_exchange_without_both_tokens_requires_a_reconnect(
+    refresh_account, monkeypatch, missing
+):
+    """A partial token answer is never saved over the working refresh token."""
+    tokens = _tokens()
+    partial = OAuthTokens(
+        "" if missing == "access" else tokens.access,
+        "" if missing == "refresh" else tokens.refresh,
+        tokens.expires,
+        None,
+        None,
+    )
+
+    async def exchange(refresh, client=None):
+        return partial
+
+    monkeypatch.setattr(module, "refresh_tokens", exchange)
+    with pytest.raises(ProviderAuthError):
+        await _service(refresh_account).get_fresh_credentials()
+    _, _, account, accounts = refresh_account
+    stored = await sync_to_async(accounts.get_credentials)(
+        await sync_to_async(accounts.get_account)(
+            refresh_account[0].id, refresh_account[1].id, account.id
+        )
+    )
+    assert stored["refresh"] == "refresh-old"
+
+
+@pytest.mark.parametrize("expires", ["soon", None, 0])
+async def test_malformed_or_missing_expiry_counts_as_expired(
+    refresh_account, monkeypatch, expires
+):
+    """Only a well-formed future expiry skips the exchange."""
+    _, _, account, accounts = refresh_account
+    calls = []
+
+    async def exchange(refresh, client=None):
+        calls.append(refresh)
+        return _tokens()
+
+    monkeypatch.setattr(module, "refresh_tokens", exchange)
+    await sync_to_async(accounts.update_credentials)(
+        account.id, {"access": "a", "refresh": "refresh-old", "expires": expires}
+    )
+    result = await _service(refresh_account).get_fresh_credentials()
+    assert result["access"] == "access-new"
+    assert calls == ["refresh-old"]
+
+
+async def test_saved_tokens_add_the_answered_identity(refresh_account, monkeypatch):
+    """The account id and residency of the answer are stored with the tokens."""
+    _, _, account, accounts = refresh_account
+
+    async def exchange(refresh, client=None):
+        return OAuthTokens("a2", "r2", int((time.time() + 3600) * 1000), "acct-2", "eu")
+
+    monkeypatch.setattr(module, "refresh_tokens", exchange)
+    await sync_to_async(accounts.update_credentials)(
+        account.id, {"refresh": "refresh-old", "expires": 1}
+    )
+    result = await _service(refresh_account).get_fresh_credentials()
+    assert result["account_id"] == "acct-2"
+    assert result["residency"] == "eu"
+    assert (result["access"], result["refresh"]) == ("a2", "r2")
+
+
+async def test_answer_without_identity_keeps_the_stored_one(
+    refresh_account, monkeypatch
+):
+    _, _, account, accounts = refresh_account
+
+    async def exchange(refresh, client=None):
+        return OAuthTokens("a2", "r2", int((time.time() + 3600) * 1000), None, None)
+
+    monkeypatch.setattr(module, "refresh_tokens", exchange)
+    await sync_to_async(accounts.update_credentials)(
+        account.id,
+        {"refresh": "refresh-old", "expires": 1, "account_id": "a", "residency": "us"},
+    )
+    result = await _service(refresh_account).get_fresh_credentials()
+    assert (result["account_id"], result["residency"]) == ("a", "us")
+
+
+async def test_personal_accounts_serve_workspace_tokens(refresh_account):
+    """The caller's own personal account qualifies for a workspace."""
+    org, user, account, accounts = refresh_account
+    await sync_to_async(accounts.update_credentials)(
+        account.id, {"access": "live", "expires": int((time.time() + 3600) * 1000)}
+    )
+    result = await get_fresh_workspace_chatgpt_credentials(org.id, user.id, account.id)
+    assert result["access"] == "live"
+
+
+async def test_other_providers_never_serve_chatgpt_tokens(refresh_account):
+    org, user, _, accounts = refresh_account
+    other = await sync_to_async(accounts.save_account)(
+        organization_id=org.id,
+        user=user,
+        provider="openrouter",
+        payload={"api_key": "sk-test"},
+    )
+    with pytest.raises(ProviderAuthError, match="Reconnect ChatGPT"):
+        await get_fresh_chatgpt_credentials(org.id, user.id, other.id)

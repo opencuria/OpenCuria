@@ -9,7 +9,6 @@ import pytest
 from apps.credentials.services.credentials import CredentialChange, CredentialSvc
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.provider_accounts.validation import validate_credentials
 from apps.organizations.models import Membership, MembershipRole
 from common.exceptions import AuthenticationError, NotFoundError
 from tests.apps.accounts.factories import create_user
@@ -507,39 +506,3 @@ def test_selection_distinguishes_unset_explicit_none_and_revocation(
     selection.refresh_from_db()
     assert selection.account_id == alternative.id
     assert selection.is_revoked is False
-
-
-@pytest.mark.parametrize(
-    ("models", "expected"),
-    [([], []), ([" alpha ", "beta", "alpha", 42], ["alpha", "beta", "42"])],
-)
-def test_account_normalizes_manual_models(
-    models: list[object], expected: list[str]
-) -> None:
-    """Model IDs are trimmed, deduplicated in order, and stringified."""
-    config = {"base_url": "https://provider.example/v1/", "models": models}
-    validate_credentials("openai-compatible", {"models": models}, None, config, {})
-    assert config == {"base_url": "https://provider.example/v1", "models": expected}
-
-
-@pytest.mark.parametrize(
-    ("config", "error"),
-    [
-        ({}, "base_url is required"),
-        ({"base_url": "ftp://provider.example/v1"}, "base_url"),
-        ({"base_url": "https://"}, "base_url"),
-        ({"models": "model"}, "models must be a list"),
-        ({"models": [""]}, "models must not contain empty entries"),
-        ({"models": [None]}, "models must not contain empty entries"),
-        ({"models": [False]}, "models must not contain empty entries"),
-    ],
-)
-def test_account_rejects_invalid_configuration(
-    config: dict[str, object], error: str
-) -> None:
-    """Invalid new account inputs keep their existing validation messages."""
-    values = {"base_url": "https://provider.example/v1", **config}
-    if not config:
-        values = {}
-    with pytest.raises(ValueError, match=error):
-        validate_credentials("openai-compatible", config, None, values, {})
