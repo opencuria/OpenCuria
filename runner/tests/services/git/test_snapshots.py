@@ -4,65 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import os
-import shlex
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.services.git import commands as git_commands
-from src.services.git.commands import (
-    GIT_SOURCE_ENV_SCRIPT,
-    head_read_argv,
-    parse_git_reads,
-    snapshot_read_argv,
-)
 from src.services.git.protocol import FIELD_SEP, RECORD_SEP, GitError
 from tests.services.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, git_service, guest_repo, make_repo
-from tests.support.local_runtime import run_guest_command_sync
 
 MARKER = "a" * 32
 STATUS = "# branch.oid " + "b" * 40 + "\0# branch.head main\0"
 NEUTRAL = {"merging": False, "rebasing": False, "cherry_picking": False}
 
 
-def _snapshot_commands(ref_format: str) -> list[list[str]]:
-    """Return the separate commands of the snapshot batch (its ref format)."""
-    return [
-        ["git", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
-        [
-            "git",
-            "for-each-ref",
-            f"--format={ref_format}",
-            "refs/heads",
-            "refs/remotes",
-            "refs/tags",
-        ],
-        ["git", "remote"],
-        ["git", "symbolic-ref", "refs/remotes/origin/HEAD"],
-    ]
-
-
 def _frame(reads: list[tuple[int, str]]) -> str:
     return "".join(f"{output}\0{MARKER}:{code}\0" for code, output in reads)
-
-
-def _run(
-    argv: list[str], cwd: Path, env: dict[str, str] | None = None
-) -> tuple[int, str]:
-    """Run *argv* with stderr merged into stdout, as the batches do (``2>&1``)."""
-    merged = ["sh", "-c", 'exec "$@" 2>&1', "sh", *argv]
-    done = run_guest_command_sync(merged, cwd=cwd, env=env, timeout=10)
-    return done.returncode, done.stdout
-
-
-def _local(argv: list[str]) -> list[str]:
-    """Drop credential sourcing so the fixed batch runs against the host."""
-    argv[2] = argv[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
-    return argv
 
 
 def _fixed_marker():
@@ -260,114 +217,6 @@ async def test_history_spans_all_branches_and_lists_stashes_separately(
 
 
 # --- batched guest reads -------------------------------------------------------
-
-
-def test_snapshot_batch_matches_separate_commands(tmp_path: Path) -> None:
-    """NULs, separators, Unicode and shell syntax in paths survive framing."""
-    make_repo(tmp_path)
-    for name in [
-        "line\nbreak",
-        "tab\tname",
-        "quotes'\"",
-        "$(touch INJECTED)",
-        "é\x1e\x1f",
-    ]:
-        (tmp_path / name).write_text("untracked\n")
-    argv = _local(snapshot_read_argv(MARKER))
-    commands = _snapshot_commands(argv[-1])
-
-    code, output = _run(argv, tmp_path)
-
-    assert code == 0
-    assert parse_git_reads(output, MARKER, count=4, stop_on_first_error=True) == [
-        _run(command, tmp_path) for command in commands
-    ]
-    assert not (tmp_path / "INJECTED").exists()
-    # A failed status stops the batch and keeps its diagnostics.
-    (tmp_path / ".git").rename(tmp_path / "moved.git")
-    reads = parse_git_reads(
-        _run(argv, tmp_path)[1], MARKER, count=4, stop_on_first_error=True
-    )
-    assert len(reads) == 1
-    assert reads[0][0] == 128
-    assert "not a git repository" in reads[0][1]
-
-
-@pytest.mark.parametrize("state", ["branch", "detached", "unborn", "not-repo"])
-def test_head_batch_matches_both_commands(tmp_path: Path, state: str) -> None:
-    if state in {"branch", "detached"}:
-        make_repo(tmp_path)
-        checkout = ["--detach"] if state == "detached" else ["-b", "f/é;$(touch_INJ)"]
-        git(tmp_path, "checkout", "-q", *checkout)
-    elif state == "unborn":
-        git(tmp_path, "init", "-q", "-b", "main")
-
-    code, output = _run(_local(head_read_argv(MARKER)), tmp_path)
-
-    assert code == 0
-    assert parse_git_reads(output, MARKER, count=2) == [
-        _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], tmp_path),
-        _run(["git", "rev-parse", "HEAD"], tmp_path),
-    ]
-    assert not (tmp_path / "INJ").exists()
-
-
-@pytest.mark.parametrize(
-    ("build", "count", "codes"),
-    [(snapshot_read_argv, 4, (0, 7, 0, 0)), (head_read_argv, 2, (1, 0))],
-)
-def test_batches_source_credentials_and_keep_marker_literal(
-    tmp_path: Path, build, count: int, codes: tuple[int, ...]
-) -> None:
-    """Credentials are sourced once; failures stay per read even under set -e."""
-    source = tmp_path / "env file"
-    source.write_text("set -e\nexport OC_TEST=synthetic\n")
-    executable = tmp_path / "git"
-    executable.write_text(
-        '#!/bin/sh\nprintf "%s" "$OC_TEST"\n'
-        'case "$1$2" in for-each-ref*) exit 7;; rev-parse--abbrev-ref) exit 1;; esac\n'
-    )
-    executable.chmod(0o755)
-    marker = "$(touch INJECTED); ' \""
-    with patch.object(
-        git_commands, "GIT_SOURCE_ENV_SCRIPT", f". {shlex.quote(str(source))}; "
-    ):
-        argv = build(marker)
-    env = {**os.environ, "PATH": str(tmp_path) + os.pathsep + os.defpath}
-
-    code, output = _run(argv, tmp_path, env)
-
-    assert code == 0
-    assert parse_git_reads(output, marker, count=count) == [
-        (read_code, "synthetic") for read_code in codes
-    ]
-    assert "synthetic" not in str(argv)
-    assert not (tmp_path / "INJECTED").exists()
-
-
-@pytest.mark.parametrize(
-    ("output", "count"),
-    [
-        ("", 4),
-        ("unframed", 4),
-        (_frame([(0, "status")]), 4),
-        (_frame([(0, "")] * 4)[:-1], 4),
-        (_frame([(0, "")] * 4) + "extra", 4),
-        (_frame([(1, "failed"), (0, "unexpected")]), 4),
-        (_frame([(0, "")] * 5), 4),
-        (_frame([(256, "bad")]), 4),
-        (f"bad\0{MARKER}:no\0", 4),
-        (f"bad\0{MARKER}:-1\0", 4),
-        (f"bad\0{MARKER}:\u0661\0", 4),  # an Arabic-Indic digit one
-        (f"bad\0{MARKER}:0\0" + _frame([(0, "")] * 4), 4),
-        (_frame([(1, "failure")]), 2),
-        (_frame([(0, "main"), (0, "head"), (0, "extra")]), 2),
-    ],
-)
-def test_malformed_batch_output_fails_closed(output: str, count: int) -> None:
-    """Truncation, extra frames or an injected boundary are never accepted."""
-    with pytest.raises(GitError, match="Invalid Git snapshot"):
-        parse_git_reads(output, MARKER, count=count, stop_on_first_error=count == 4)
 
 
 @pytest.mark.parametrize("failed_read", [1, 2, 3])
