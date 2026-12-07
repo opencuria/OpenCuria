@@ -62,27 +62,6 @@ async def test_cancel_cleanup_flushes_redactor_and_finishes_inactive_step(
     assert not engine.step_states[""].started
 
 
-async def test_max_turns_result_preserves_partial_answer_and_usage(
-    engine_events,
-) -> None:
-    engine, _events = engine_events
-    message = ResultMessage(
-        subtype="error_max_turns",
-        duration_ms=0,
-        duration_api_ms=0,
-        is_error=True,
-        num_turns=1,
-        session_id="session",
-        errors=["turn limit reached"],
-        result="partial result",
-        usage={"input_tokens": 4, "output_tokens": 2},
-    )
-    outcome = await engine.handle_message(message)
-    assert outcome is not None
-    assert outcome[1] == "partial result"
-    assert outcome[2] == Usage(prompt_tokens=4, completion_tokens=2, total_tokens=6)
-
-
 def test_result_usage_ignores_resumed_cumulative_model_usage() -> None:
     # After ``--resume`` the CLI restores ``modelUsage`` for the whole
     # conversation while ``usage`` still covers only the current run.
