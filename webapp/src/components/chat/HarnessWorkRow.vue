@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch, type Component } from 'vue'
+import { computed, type Component } from 'vue'
 import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { ChevronRight } from '@lucide/vue'
 
@@ -47,13 +47,9 @@ const props = withDefaults(
   { grouped: false },
 )
 
-const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part)
-watch(
-  () => props.part.state,
-  (state) => {
-    if (open.value && (state === 'completed' || state === 'error')) void loadDetail()
-  },
-)
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part, {
+  reloadWhenSettled: true,
+})
 
 const label = computed(() => toolDisplayLabel(props.part))
 const icon = computed<Component>(() => toolDisplayIcon(props.part))

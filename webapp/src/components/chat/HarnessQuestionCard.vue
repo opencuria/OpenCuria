@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { MessageCircleQuestion } from '@lucide/vue'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
 import { parseQuestionRows, questionCardStatus } from '@opencuria/chat-core/harnessQuestion'
 
 const props = defineProps<{ part: HarnessPart }>()
-const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part)
-watch(
-  () => props.part.state,
-  (state) => {
-    if (open.value && (state === 'completed' || state === 'error')) void loadDetail()
-  },
-)
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part, {
+  reloadWhenSettled: true,
+})
 const rows = computed(() =>
   props.part.detail_loaded === false && props.part.display?.question_rows?.length
     ? props.part.display.question_rows.map((row) => ({
