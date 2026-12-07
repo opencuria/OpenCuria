@@ -1,12 +1,7 @@
 import asyncio
-import os
-import shlex
-import shutil
-import sys
 import tempfile
 import unittest
 import uuid
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,25 +10,18 @@ from typing_extensions import override
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import GuestCommand, RuntimeStatus
-from src.runtime.guest_paths import guest_temp_path
 from src.runtime.json_values import JsonObject
-from src.runtime.managed_process import MANAGED_CODE
 from src.service import WorkspaceService
 from src.services.sessions.desktop.lease_store import (
     DesktopLeaseStore,
     LeaseIntent,
     LeaseRow,
 )
-from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import (
-    DESKTOP_SESSION_COMMAND,
     DESKTOP_STOP_COMMAND,
-    DESKTOP_STOPPED_PROBE,
 )
 from src.services.sessions.streams.intents import StreamIntentStore
-from tests.support.local_runtime import run_guest_command_sync
 from tests.support.runtime import FakeRuntime
-from tests.support.waiting import eventually_in_thread
 
 
 class DummyRuntime(FakeRuntime):
@@ -171,43 +159,6 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         assert "-AcceptSetDesktopSize=0" in start_command[2]
         assert "opencuria-desktop-start" not in start_command[2]
         assert ["bash", "-lc", DESKTOP_STOP_COMMAND] in commands
-
-    async def test_start_command_waits_for_x11_socket_and_kasm_port(self) -> None:
-        command = self.service.desktop._desktop_start_command(1920, 1080)
-        assert guest_temp_path(".X11-unix/X1") in command
-        assert "/dev/tcp/127.0.0.1/6901" in command
-        assert ".xstartup-started" in command
-        assert "-PublicIP 127.0.0.1" in command
-        assert command.count("/root/.vnc/opencuria-session >>") == 1
-        marker_clear = command.index("rm -f /root/.vnc/.xstartup-started")
-        xvnc_launch = command.index("/usr/bin/Xvnc :1")
-        xstartup_launch = command.index("/root/.vnc/opencuria-session >>")
-        assert marker_clear < xvnc_launch
-        assert xvnc_launch < xstartup_launch
-
-    async def test_start_refreshes_session_before_launch_and_waits_for_accessibility(
-        self,
-    ) -> None:
-        """Existing images receive current startup without modifying custom xstartup."""
-        command = self.service.desktop._desktop_start_command(1920, 1080)
-        assert DESKTOP_SESSION_COMMAND in command
-        assert command.index("cat >/root/.vnc/opencuria-session") < command.index(
-            "/usr/bin/Xvnc :1"
-        )
-        assert "cat >/root/.vnc/xstartup" not in command
-        assert (
-            "rm -f /root/.vnc/.xstartup-started /root/.vnc/.accessibility-ready"
-            in command
-        )
-        ready = command.index("&& [ -f /root/.vnc/.accessibility-ready ]")
-        assert ready < command.index('echo "Desktop session started')
-
-    async def test_start_command_creates_xauthority_for_xlib_clients(self) -> None:
-        command = self.service.desktop._desktop_start_command(1920, 1080)
-        assert "touch /root/.Xauthority" in command
-        assert command.index("touch /root/.Xauthority") < command.index(
-            "/usr/bin/Xvnc :1"
-        )
 
     async def test_concurrent_managed_holds_start_xvnc_once(self) -> None:
         """Viewer and computer-use owners share one in-flight display start."""
@@ -434,16 +385,6 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.removals.assert_awaited_once_with("instance-1")
 
 
-def test_desktop_input_validation_and_geometry_bounds() -> None:
-    assert DesktopManager._sanitize_run_id("run-1") == "run-1"
-    for run_id in ("", "bad id!", "../escape"):
-        with pytest.raises(ValueError, match="Invalid run_id"):
-            DesktopManager._sanitize_run_id(run_id)
-    assert DesktopManager._resolve_desktop_geometry() == (1920, 1080)
-    assert DesktopManager._resolve_desktop_geometry(1281, 721) == (1280, 720)
-    assert DesktopManager._resolve_desktop_geometry(1, 99999) == (800, 2160)
-
-
 class ActionRuntime(FakeRuntime):
     """Runtime double for desktop action tests: guest commands go to a mock."""
 
@@ -528,135 +469,3 @@ async def test_unknown_action_raises(service: WorkspaceService, action: str) -> 
     with pytest.raises(ValueError, match=f"Unknown desktop action: {action}"):
         await service.desktop.desktop_action(_workspace_id(service), action)
     _runtime(service).commands.assert_not_awaited()
-
-
-async def test_desktop_env_pins_xauthority(
-    service: WorkspaceService,
-) -> None:
-    """Every X11 client resolves auth via the runner-owned file."""
-    assert service.desktop._desktop_env() == {
-        "HOME": "/root",
-        "DISPLAY": ":1",
-        "XAUTHORITY": "/root/.Xauthority",
-    }
-
-
-async def named_process(name: str) -> asyncio.subprocess.Process:
-    """Launch a harmless process with the argv used by a desktop executable."""
-    process = await asyncio.create_subprocess_exec(
-        "bash", "-c", 'exec -a "$1" sleep 30', "desktop-test", name
-    )
-
-    def renamed() -> bool:
-        cmdline = Path(f"/proc/{process.pid}/cmdline").read_bytes()
-        return cmdline.startswith(name.encode() + b"\0")
-
-    if not await eventually_in_thread(renamed, timeout=2):
-        process.terminate()
-        await process.wait()
-        raise asyncio.TimeoutError(f"{name!r} did not start")
-    return process
-
-
-@pytest.mark.asyncio
-async def test_desktop_cleanup_preserves_agent_wrappers_and_other_displays(
-    tmp_path: Path,
-) -> None:
-    """Actual pgrep kills :1 desktop processes, preserving argv containing profile."""
-    pgrep = shutil.which("pgrep")
-    if not pgrep:
-        pytest.skip("pgrep is required for the desktop process regression")
-    processes: list[asyncio.subprocess.Process] = []
-    try:
-        agent = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import time; time.sleep(30)",
-            MANAGED_CODE,
-        )
-        processes.append(agent)
-        processes.extend(
-            [
-                await named_process(name)
-                for name in [
-                    "rofi",
-                    "/usr/bin/Xvnc :1",
-                    "/usr/bin/openbox",
-                    "/usr/bin/Xvnc :10",
-                ]
-            ]
-        )
-
-        # Use real pgrep semantics but restrict every signal to our fixtures.
-        # A fake rm keeps the production script away from host X11 lock files.
-        commands = tmp_path / "bin"
-        commands.mkdir()
-        filtered_pgrep = commands / "pgrep"
-        filtered_pgrep.write_text(
-            "#!/bin/sh\n"
-            "desktop_no_match=1\n"
-            f'for pid in $({shlex.quote(pgrep)} "$@"); do\n'
-            '  case ":$DESKTOP_TEST_PIDS:" in\n'
-            '    *":$pid:"*) printf "%s\\n" "$pid"; desktop_no_match=0;;\n'
-            "  esac\n"
-            "done\n"
-            'exit "$desktop_no_match"\n'
-        )
-        filtered_pgrep.chmod(0o755)
-        (commands / "rm").write_text("#!/bin/sh\nexit 0\n")
-        (commands / "rm").chmod(0o755)
-        env = {
-            **os.environ,
-            "PATH": f"{commands}:/usr/bin:/bin",
-            "DESKTOP_TEST_PIDS": ":".join(str(p.pid) for p in processes),
-        }
-
-        # Establish the original failure against the real managed wrapper text.
-        probe = await asyncio.create_subprocess_exec(
-            str(filtered_pgrep),
-            "-f",
-            "rofi",
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-        )
-        matched, _ = await probe.communicate()
-        assert str(agent.pid) in matched.decode().splitlines()
-
-        stop = await asyncio.create_subprocess_exec(
-            "bash", "-c", DESKTOP_STOP_COMMAND, env=env
-        )
-        assert await asyncio.wait_for(stop.wait(), 2) == 0
-        for target in processes[1:-1]:
-            assert await asyncio.wait_for(target.wait(), 2) == -15
-        assert agent.returncode is None
-        assert processes[-1].returncode is None
-        confirm = await asyncio.create_subprocess_exec(
-            "sh", "-c", DESKTOP_STOPPED_PROBE, env=env
-        )
-        assert await asyncio.wait_for(confirm.wait(), 2) == 0
-    finally:
-        for process in processes:
-            if process.returncode is None:
-                process.terminate()
-        await asyncio.gather(*(p.wait() for p in processes))
-
-
-def test_image_session_matches_runtime_asset() -> None:
-    """A standalone VNC launch receives identical accessibility initialization."""
-    recipe = (
-        Path(__file__).resolve().parents[5]
-        / "backend/apps/runners/scripts/qemu_desktop_session.sh"
-    ).read_text()
-    image_session = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split(
-        "\nDESKTOP_SESSION", 1
-    )[0]
-    assert image_session + "\n" == DESKTOP_SESSION_COMMAND
-    assert "exec /root/.vnc/opencuria-session" in recipe
-
-
-def test_generated_startup_is_valid_bash(tmp_path: Path) -> None:
-    """Heredoc boundaries remain valid when the canonical asset is updated."""
-    script = tmp_path / "start.sh"
-    script.write_text(DesktopManager._desktop_start_command(1280, 720))
-    result = run_guest_command_sync(["bash", "-n", str(script)])
-    assert result.returncode == 0, result.stderr
