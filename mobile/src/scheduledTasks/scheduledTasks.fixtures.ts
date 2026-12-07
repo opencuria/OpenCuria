@@ -59,7 +59,7 @@ export function task(overrides: Partial<ScheduledTask>): ScheduledTask {
 }
 
 export const deps = task({ id: "task-deps", name: "Dependency review" });
-export const nightly = task({
+const nightly = task({
   id: "task-nightly",
   name: "Nightly test sweep",
   recurrence: "daily",

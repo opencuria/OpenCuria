@@ -7,7 +7,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 
 type Handler = (event: Record<string, unknown>) => void;
 
-export function heldStatus(revision: number) {
+function heldStatus(revision: number) {
   return {
     active: true,
     proxy_url: "/ws/desktop/ws/",

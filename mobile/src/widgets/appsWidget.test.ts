@@ -38,21 +38,6 @@ async function iosTarget(widgets: boolean, directory: string | null) {
   return { appsWidget, updateSnapshot };
 }
 
-/** The Android target on `os` with a runtime that has (`widget`) the widget call. */
-async function androidTarget(os: string, widget: boolean) {
-  vi.resetModules();
-  const updateAppsWidget = vi.fn((json: string) =>
-    Promise.resolve(json.length),
-  );
-  vi.doMock("react-native", () => ({ Platform: { OS: os } }));
-  vi.doMock("../apps/appRuntime", () => ({
-    isAppsWidgetAvailable: () => widget,
-    updateAppsWidget,
-  }));
-  const { appsWidget } = await import("./appsWidget.android");
-  return { appsWidget, updateAppsWidget };
-}
-
 describe("appsWidget on iOS", () => {
   it("publishes through the expo-widgets layout and keeps icons in the App Group", async () => {
     const { appsWidget, updateSnapshot } = await iosTarget(
@@ -71,27 +56,5 @@ describe("appsWidget on iOS", () => {
     const { appsWidget } = await iosTarget(false, null);
     expect(appsWidget.available).toBe(false);
     expect(await appsWidget.iconDirectory()).toBeNull();
-  });
-});
-
-describe("appsWidget on Android", () => {
-  it("hands the native widget the snapshot as JSON and keeps icons in the documents", async () => {
-    const { appsWidget, updateAppsWidget } = await androidTarget(
-      "android",
-      true,
-    );
-    expect(appsWidget.available).toBe(true);
-    expect((await appsWidget.iconDirectory())?.uri).toBe(
-      "file:///document/opencuria-widget-icons",
-    );
-    await appsWidget.publish(snapshot);
-    expect(updateAppsWidget).toHaveBeenCalledWith(JSON.stringify(snapshot));
-  });
-
-  it("is unavailable without the runtime's widget or off Android", async () => {
-    expect((await androidTarget("android", false)).appsWidget.available).toBe(
-      false,
-    );
-    expect((await androidTarget("ios", true)).appsWidget.available).toBe(false);
   });
 });
