@@ -28,7 +28,7 @@ import { nth, present } from '@/components/queries.fixtures'
  * mock vue-sonner and the stores (PluginEditorDialog.stores.fixtures) themselves.
  */
 
-function service(overrides: Partial<CredentialService>): CredentialService {
+export function service(overrides: Partial<CredentialService>): CredentialService {
   return {
     id: 'svc-1',
     name: 'Playwright Auth',
