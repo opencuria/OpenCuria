@@ -52,6 +52,24 @@ def test_post_form_sends_the_form_and_returns_the_answer() -> None:
     }
 
 
+def test_post_form_never_follows_a_redirect() -> None:
+    """Regression (BE-6): a 3xx answer is returned, the form is not re-sent."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(
+            302, headers={"Location": "https://attacker.example/collect"}
+        )
+
+    response = sso_transport.post_form(
+        TOKEN_URL, {"code": "abc"}, transport=httpx.MockTransport(handler)
+    )
+
+    assert response == sso_transport.SsoResponse(302, b"")
+    assert seen == [TOKEN_URL]
+
+
 def test_post_form_reports_an_unreachable_provider() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
@@ -74,9 +92,26 @@ def test_post_form_reports_an_unreachable_provider() -> None:
             sso_transport.SsoResponse(200, b'["id_token"]'),
             "SSO response did not include an ID token",
         ),
+        (sso_transport.SsoResponse(302, b""), "SSO code exchange failed"),
+        (
+            sso_transport.SsoResponse(200, b"<html>login</html>"),
+            "SSO response did not include an ID token",
+        ),
+        (
+            sso_transport.SsoResponse(200, b"\xff\xfe"),
+            "SSO response did not include an ID token",
+        ),
         (None, "SSO provider is unreachable"),
     ],
-    ids=["refused", "no-id-token", "not-an-object", "unreachable"],
+    ids=[
+        "refused",
+        "no-id-token",
+        "not-an-object",
+        "redirect",
+        "not-json",
+        "not-utf8",
+        "unreachable",
+    ],
 )
 def test_code_exchange_refuses_failed_answers(
     service: KeycloakSsoService,

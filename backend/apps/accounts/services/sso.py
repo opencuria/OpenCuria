@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 import jwt
@@ -15,6 +14,7 @@ from apps.accounts.models import User
 from apps.accounts.repositories import SsoIdentityRepository, UserRepository
 from apps.accounts.services import sso_transport
 from common.exceptions import AuthenticationError
+from common.json_values import parse_json
 
 logger = structlog.get_logger(__name__)
 
@@ -111,7 +111,8 @@ class KeycloakSsoService:
         except sso_transport.SsoProviderUnreachableError as exc:
             logger.warning("sso_code_exchange_unreachable", error=str(exc))
             raise AuthenticationError("SSO provider is unreachable") from None
-        if response.status_code >= 400:
+        # Redirects are never followed: a 3xx is no token answer either.
+        if response.status_code >= 300:
             logger.warning(
                 "sso_code_exchange_failed",
                 status=response.status_code,
@@ -119,7 +120,12 @@ class KeycloakSsoService:
             )
             raise AuthenticationError("SSO code exchange failed")
 
-        token_payload: JsonValue = json.loads(response.body.decode("utf-8"))
+        try:
+            token_payload: JsonValue = parse_json(response.body)
+        except ValueError:
+            raise AuthenticationError(
+                "SSO response did not include an ID token"
+            ) from None
         id_token = (
             token_payload.get("id_token") if isinstance(token_payload, dict) else None
         )
