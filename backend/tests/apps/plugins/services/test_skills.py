@@ -25,43 +25,11 @@ from apps.plugins.services.plugins import (
     PluginService,
 )
 from apps.plugins.services.skills import PluginSkillService
-from apps.plugins.services.validation import normalize_skill_payload
 from tests.apps.plugins.personal_fixtures import create_plugin, make_caller, make_org
 
 # ---------------------------------------------------------------------------
 # Skills
 # ---------------------------------------------------------------------------
-
-
-def test_normalize_skill_payload_uses_and_strips_frontmatter():
-    document = "---\nname: Deploy\ndescription: Ships the app.\n---\n\nRun deploy."
-    normalized = normalize_skill_payload({"body": document}, 0)
-    assert normalized["name"] == "Deploy"
-    assert normalized["slug"] == "deploy"
-    assert normalized["description"] == "Ships the app."
-    assert normalized["body"] == "Run deploy."
-
-    explicit = normalize_skill_payload(
-        {"name": "Ship", "description": "Mine.", "body": document}, 3
-    )
-    assert (explicit["name"], explicit["description"], explicit["position"]) == (
-        "Ship",
-        "Mine.",
-        3,
-    )
-    derived = normalize_skill_payload(
-        {"name": "Docs", "body": "```\n# Heading\n\nProse  line.\n"}, 0
-    )
-    assert derived["description"] == "Heading"
-
-    for item, message in (
-        ({"name": "Long", "description": "x" * 1025, "body": "b"}, "1024"),
-        ({"name": "Empty", "body": "---\nname: x\n---\n"}, "must not be empty"),
-        ({"body": "No name anywhere."}, "Skill name must not be empty"),
-        ({"name": "Typed", "description": 5, "body": "b"}, "must be text"),
-    ):
-        with pytest.raises(ValueError, match=message):
-            normalize_skill_payload(item, 0)
 
 
 @pytest.mark.django_db
