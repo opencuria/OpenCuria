@@ -151,23 +151,33 @@ export async function callMethod(target, method, args) {
 }
 
 /**
- * The agent API (src/api.ts) bundled for Node, as the worker loads it.
- * @returns {Promise<typeof import("../src/api.js").createCua>}
+ * A source module, bundled with its imports, as the tests import it.
+ * @template T The module's exports, e.g. `typeof import("../src/tree.js")`.
+ * @param {URL} source e.g. `new URL("../src/tree.ts", import.meta.url)`
+ * @returns {Promise<T>}
  */
-export async function loadCreateCua() {
-  const source = await build({
-    entryPoints: [fileURLToPath(new URL("../src/api.ts", import.meta.url))],
+export async function loadSource(source) {
+  const bundled = await build({
+    entryPoints: [fileURLToPath(source)],
     bundle: true,
     write: false,
     format: "esm",
     platform: "node",
   });
-  const [bundle] = source.outputFiles;
+  const [bundle] = bundled.outputFiles;
   if (!bundle) throw new Error("esbuild wrote no bundle");
-  /** @type {{ createCua: typeof import("../src/api.js").createCua }} */
-  const api = await import(
+  return import(
     `data:text/javascript;base64,${Buffer.from(bundle.text).toString("base64")}`
   );
+}
+
+/**
+ * The agent API (src/api.ts) bundled for Node, as the worker loads it.
+ * @returns {Promise<typeof import("../src/api.js").createCua>}
+ */
+export async function loadCreateCua() {
+  /** @type {typeof import("../src/api.js")} */
+  const api = await loadSource(new URL("../src/api.ts", import.meta.url));
   return api.createCua;
 }
 
