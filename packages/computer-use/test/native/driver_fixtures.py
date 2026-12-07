@@ -17,7 +17,15 @@ def load_driver() -> SimpleNamespace:
         return SimpleNamespace(
             **{
                 name: importlib.import_module(name)
-                for name in ("common", "driver", "input_events", "linux")
+                for name in (
+                    "atspi",
+                    "common",
+                    "driver",
+                    "input_events",
+                    "linux",
+                    "observation",
+                    "windows",
+                )
             }
         )
 
