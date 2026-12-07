@@ -155,7 +155,10 @@ class ScheduledMessageRepository:
         stale = HarnessScheduledMessage.objects.filter(
             status=Status.SENDING, claimed_at__lt=before
         )
-        session_ids = list(stale.values_list("session_id", flat=True).distinct())
+        # Without the default ordering, DISTINCT applies to the session alone.
+        session_ids = list(
+            stale.order_by().values_list("session_id", flat=True).distinct()
+        )
         if session_ids:
             stale.update(
                 status=Status.FAILED,
