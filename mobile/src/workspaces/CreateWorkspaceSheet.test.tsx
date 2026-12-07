@@ -18,19 +18,9 @@ import {
 import type { WorkspaceCatalog } from "./useWorkspaceCatalog";
 import { asClient, mockClient, workspaceCatalog } from "./workspaces.fixtures";
 
-jest.mock("lucide-react-native", () =>
-  jest
-    .requireActual<
-      typeof import("../ui/testing.fixtures")
-    >("../ui/testing.fixtures")
-    .lucideIconsHidden(),
-);
-jest.mock("react-native-safe-area-context", () =>
-  jest
-    .requireActual<
-      typeof import("../ui/testing.fixtures")
-    >("../ui/testing.fixtures")
-    .noSafeAreaInsets(),
+jest.mock(
+  "lucide-react-native",
+  () => new Proxy({}, { get: () => () => null }),
 );
 jest.mock("../ui/toast", () => ({
   ...jest.requireActual<typeof import("../ui/toast")>("../ui/toast"),

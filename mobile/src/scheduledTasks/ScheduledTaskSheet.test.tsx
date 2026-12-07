@@ -22,19 +22,9 @@ import {
   workspace,
 } from "./scheduledTasks.fixtures";
 
-jest.mock("lucide-react-native", () =>
-  jest
-    .requireActual<
-      typeof import("../ui/testing.fixtures")
-    >("../ui/testing.fixtures")
-    .lucideIconsHidden(),
-);
-jest.mock("react-native-safe-area-context", () =>
-  jest
-    .requireActual<
-      typeof import("../ui/testing.fixtures")
-    >("../ui/testing.fixtures")
-    .noSafeAreaInsets(),
+jest.mock(
+  "lucide-react-native",
+  () => new Proxy({}, { get: () => () => null }),
 );
 jest.mock("../ui/toast", () => ({
   ...jest.requireActual<typeof import("../ui/toast")>("../ui/toast"),
@@ -53,7 +43,7 @@ function renderTaskSheet(
     onDeleted: jest.fn(),
     onOpenChat: jest.fn(),
   };
-  const tree = render(
+  const element = (overrides: Partial<ScheduledTaskSheetProps>) => (
     <ThemeProvider>
       <ScheduledTaskSheet
         task={deps}
@@ -64,10 +54,15 @@ function renderTaskSheet(
         catalog={catalog}
         {...handlers}
         {...props}
+        {...overrides}
       />
-    </ThemeProvider>,
+    </ThemeProvider>
   );
-  return { client, tree, ...handlers };
+  const tree = render(element({}));
+  const rerender = (overrides: Partial<ScheduledTaskSheetProps>) => {
+    tree.rerender(element(overrides));
+  };
+  return { client, tree, rerender, ...handlers };
 }
 
 const save = () => screen.getByTestId("scheduled-task-save");
@@ -170,32 +165,15 @@ describe("ScheduledTaskSheet", () => {
     expect(save()).toBeEnabled();
   });
 
-  it("follows server changes until the form is edited", () => {
-    const { tree } = renderTaskSheet();
-    const rerender = (name: string) => {
-      tree.rerender(
-        <ThemeProvider>
-          <ScheduledTaskSheet
-            task={{ ...deps, name }}
-            visible
-            client={asClient(mockClient())}
-            workspaces={[billing, api]}
-            skills={skills}
-            catalog={catalog}
-            onClose={jest.fn()}
-            onSaved={jest.fn()}
-            onDeleted={jest.fn()}
-            onOpenChat={jest.fn()}
-          />
-        </ThemeProvider>,
-      );
-    };
-    rerender("Renamed on the server");
+  it("follows server changes until the form is edited", async () => {
+    const { rerender } = renderTaskSheet();
+    await actAsync(() => undefined);
+    rerender({ task: { ...deps, name: "Renamed on the server" } });
     expect(screen.getByLabelText("Name").props).toMatchObject({
       value: "Renamed on the server",
     });
     fireEvent.changeText(screen.getByLabelText("Name"), "Mine");
-    rerender("Renamed again");
+    rerender({ task: { ...deps, name: "Renamed again" } });
     expect(screen.getByLabelText("Name").props).toMatchObject({
       value: "Mine",
     });
