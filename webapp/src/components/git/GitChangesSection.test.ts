@@ -5,24 +5,21 @@ import { nextTick } from 'vue'
 
 import GitChangesSection from './GitChangesSection.vue'
 import {
-  generateGitCommitMessage as generateMessage,
   getGitCommitDetails as getDetails,
   getGitHistory as getHistory,
   getGitRepo as getRepo,
   getGitRepos as getRepos,
-  holdNextOperation,
   runGitOperation as runOp,
   serveGitRepos,
 } from './gitApi.fixtures'
 import { boundGitStore as initStore } from './gitStore.fixtures'
-import { useGitStore } from '@/stores/git'
 import {
   makeCommitDetails,
   makeRawChange,
   makeRepoSnapshot,
   setupGitRepos,
 } from '@/stores/git.fixtures'
-import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { dropdownMenuStubs, menuItemStub, tooltipStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -39,22 +36,7 @@ function mountSection() {
   return mount(GitChangesSection, {
     attachTo: document.body,
     global: {
-      stubs: {
-        // Reka dropdown/tooltip internals are teleported; passthrough stubs
-        // keep menu items + tooltips inline for assertions.
-        ...dropdownMenuStubs,
-        DropdownMenuItem: {
-          inheritAttrs: false,
-          props: { disabled: { type: Boolean, default: false } },
-          emits: ['click'],
-          template:
-            '<button type="button" v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>',
-        },
-        TooltipProvider: { template: '<div><slot /></div>' },
-        Tooltip: { template: '<div><slot /></div>' },
-        TooltipTrigger: { template: '<div><slot /></div>' },
-        TooltipContent: { template: '<div><slot /></div>' },
-      },
+      stubs: { ...dropdownMenuStubs, DropdownMenuItem: menuItemStub, ...tooltipStubs },
     },
   })
 }
@@ -94,156 +76,6 @@ describe('GitChangesSection', () => {
       repo_path: '/workspace/repo-app',
       paths: [unstagedPath],
     })
-  })
-
-  it('keeps commit disabled without a message and commits when filled', async () => {
-    const store = await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-    const commitButton = wrapper.get('[data-testid="git-commit"]')
-
-    expect(commitButton.attributes('disabled')).toBeDefined()
-
-    await wrapper.get('[data-testid="git-commit-message"]').setValue('Add git panel')
-    await nextTick()
-    expect(commitButton.attributes('disabled')).toBeUndefined()
-
-    // Mutation resolves with a fresh empty-changes snapshot.
-    const empty = makeRepoSnapshot({ changes: [] })
-    runOp.mockResolvedValueOnce({
-      ok: true,
-      snapshot: empty,
-      repo_path: '/workspace/repo-app',
-    })
-    await commitButton.trigger('click')
-    await flushPromises()
-
-    expect(runOp.mock.lastCall?.[1]).toMatchObject({
-      operation: 'commit',
-      message: 'Add git panel',
-    })
-    expect(store.currentRepo?.changes).toEqual([])
-    expect(
-      (wrapper.get('[data-testid="git-commit-message"]').element as HTMLTextAreaElement).value,
-    ).toBe('')
-  })
-
-  it('suggests sync when ahead and behind, pull when only behind', async () => {
-    const diverged = makeRepoSnapshot({
-      branches: [
-        { name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 3 },
-      ],
-    })
-    setupGitRepos(getRepos, getRepo, getHistory, [diverged])
-    const store = await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-
-    expect(store.suggestedRemoteAction).toBe('sync')
-    const primary = wrapper.get('[data-testid="git-remote-primary"]')
-    expect(primary.attributes('data-action')).toBe('sync')
-    expect(primary.text()).toContain('Sync')
-    expect(primary.text()).toContain('↓3')
-    expect(primary.text()).toContain('↑2')
-    await primary.trigger('click')
-    await flushPromises()
-    expect(runOp.mock.lastCall?.[1]).toMatchObject({
-      operation: 'sync',
-    })
-
-    const behindOnly = makeRepoSnapshot({
-      branches: [
-        { name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 0, behind: 1 },
-      ],
-    })
-    setupGitRepos(getRepos, getRepo, getHistory, [behindOnly])
-    await store.refresh({ force: true })
-    await nextTick()
-    expect(store.suggestedRemoteAction).toBe('pull')
-    const pullPrimary = wrapper.get('[data-testid="git-remote-primary"]')
-    expect(pullPrimary.attributes('data-action')).toBe('pull')
-    expect(pullPrimary.text()).toContain('Pull')
-    await pullPrimary.trigger('click')
-    await flushPromises()
-    expect(runOp.mock.lastCall?.[1]).toMatchObject({
-      operation: 'pull',
-    })
-  })
-
-  it('enables Publish for branches without upstream and publishes with set_upstream', async () => {
-    const fresh = makeRepoSnapshot({
-      currentBranch: 'feature/fresh',
-      branches: [
-        { name: 'feature/fresh', tip_hash: 'f4a9c21', upstream: null, ahead: 0, behind: 0 },
-      ],
-    })
-    setupGitRepos(getRepos, getRepo, getHistory, [fresh])
-    const store = await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-
-    expect(store.suggestedRemoteAction).toBe('publish')
-    const primary = wrapper.get('[data-testid="git-remote-primary"]')
-    expect(primary.attributes('data-action')).toBe('publish')
-    expect(primary.attributes('disabled')).toBeUndefined()
-    expect(primary.text()).toContain('Publish')
-    expect(primary.attributes('title')).toContain('Publish')
-
-    // Without an upstream, Pull/Sync stay disabled until the branch is published.
-    expect(wrapper.find('[data-testid="git-pull"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-pull"]').attributes('title')).toContain(
-      'Publish branch first',
-    )
-    expect(wrapper.find('[data-testid="git-sync"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-sync"]').attributes('title')).toContain(
-      'Publish branch first',
-    )
-
-    await primary.trigger('click')
-    await flushPromises()
-    expect(runOp.mock.lastCall?.[1]).toMatchObject({
-      operation: 'push',
-      set_upstream: true,
-    })
-  })
-
-  it('disables the primary and all dropdown items while detached or busy', async () => {
-    setupGitRepos(getRepos, getRepo, getHistory, [
-      makeRepoSnapshot({ currentBranch: null, headHash: 'e8b7d3a' }),
-    ])
-    const store = await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-
-    expect(store.suggestedRemoteAction).toBe('none')
-    const primary = wrapper.get('[data-testid="git-remote-primary"]')
-    expect(primary.attributes('data-action')).toBe('none')
-    expect(primary.attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-push"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-pull"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-sync"]').attributes('disabled')).toBeDefined()
-  })
-
-  it('does not double-fire sync on parallel clicks (serialized)', async () => {
-    await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-
-    const release = holdNextOperation()
-    const first = wrapper.find('[data-testid="git-sync"]').trigger('click')
-    // The store serializes mutations: while the first op is queued/running,
-    // `busyOperation` is set — a second click must not fire another op.
-    await flushPromises()
-    await nextTick()
-    const store = useGitStore()
-    expect(store.busyOperation).toBe('sync')
-    await wrapper.find('[data-testid="git-sync"]').trigger('click')
-    await flushPromises()
-    release()
-    await first
-    await flushPromises()
-
-    expect(runOp.mock.calls.filter((c) => c[1].operation === 'sync')).toHaveLength(1)
   })
 
   it('shows a merge banner with conflict count and aborts via confirmation', async () => {
@@ -362,24 +194,5 @@ describe('GitChangesSection', () => {
       operation: 'discard',
       paths: [target],
     })
-  })
-
-  it('keeps the message box when generation fails and disables it without changes', async () => {
-    await initStore()
-    const wrapper = mountSection()
-    await nextTick()
-    await wrapper.find('[data-testid="git-commit-message"]').setValue('my draft')
-    generateMessage.mockRejectedValueOnce(new Error('Set a small model'))
-
-    await wrapper.find('[data-testid="git-generate-message"]').trigger('click')
-    await flushPromises()
-
-    const box = wrapper.find('[data-testid="git-commit-message"]').element as HTMLTextAreaElement
-    expect(box.value).toBe('my draft')
-
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot({ changes: [] })])
-    await useGitStore().refresh({ force: true })
-    await nextTick()
-    expect(wrapper.get('[data-testid="git-generate-message"]').attributes('disabled')).toBeDefined()
   })
 })

@@ -22,3 +22,19 @@ export const dropdownMenuStubs = {
   DropdownMenuSubTrigger: slot,
   DropdownMenuSubContent: slot,
 }
+
+/** A menu item as a plain button: `disabled` and the click reach the test. */
+export const menuItemStub = {
+  inheritAttrs: false,
+  props: { disabled: { type: Boolean, default: false } },
+  emits: ['click'],
+  template:
+    '<button type="button" v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>',
+}
+
+export const tooltipStubs = {
+  TooltipProvider: slot,
+  Tooltip: slot,
+  TooltipTrigger: slot,
+  TooltipContent: slot,
+}
