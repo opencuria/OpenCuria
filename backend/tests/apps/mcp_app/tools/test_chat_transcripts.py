@@ -1,0 +1,319 @@
+"""Chat transcripts for MCP callers: state, pending input, messages and steps."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from django.utils import timezone
+
+from apps.harness.execution import service as process_service
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.services import HarnessService
+from apps.mcp_app import resolve
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.tools.chat_transcripts import (
+    TranscriptPage,
+    chat_state,
+    part_detail,
+    pending_inputs,
+    reply_since,
+    transcript,
+    wait_for_chat,
+)
+from tests.apps.mcp_app.conftest import World, _build_world
+
+pytestmark = pytest.mark.django_db
+
+#: A part spec: (type, state, fields of the part).
+Part = tuple[str, str, dict[str, Any]]
+
+
+@pytest.fixture
+def world(db, monkeypatch) -> World:
+    monkeypatch.setattr(process_service._process, "service", HarnessService())
+    return _build_world()
+
+
+def session_of(world: World, **fields: Any) -> HarnessSession:
+    return HarnessSession.objects.create(
+        workspace=world.workspace,
+        organization_id=world.org.id,
+        created_by=world.user,
+        title=fields.pop("title", "Chat"),
+        last_message_at=timezone.now(),
+        **fields,
+    )
+
+
+def add_turn(
+    session: HarnessSession, prompt: str, parts: list[Part], **reply: Any
+) -> HarnessMessage:
+    position = HarnessMessage.objects.filter(session=session).count()
+    HarnessMessage.objects.create(
+        session=session, role="user", content=prompt, position=position
+    )
+    message = HarnessMessage.objects.create(
+        session=session,
+        role="assistant",
+        position=position + 1,
+        completed_at=timezone.now(),
+        **{"finish": "stop", **reply},
+    )
+    for index, (kind, state, fields) in enumerate(parts):
+        HarnessPart.objects.create(
+            message=message, type=kind, state=state, position=index, **fields
+        )
+    return message
+
+
+def text(output: str) -> Part:
+    return ("text", "completed", {"output": output})
+
+
+def tool(title: str, name: str = "bash", state: str = "completed") -> Part:
+    return ("tool", state, {"title": title, "display": {"tool": name}})
+
+
+def read(
+    world: World,
+    session: HarnessSession,
+    *,
+    limit: int = 10,
+    before: int | None = None,
+    detail: str = "concise",
+) -> dict[str, Any]:
+    label = resolve.WorkspaceLabel(id=world.workspace.id, name=world.workspace.name)
+    return transcript(
+        world.ctx(), session, label, TranscriptPage(limit, before, detail)
+    )
+
+
+def last_reply(data: dict[str, Any]) -> dict[str, Any]:
+    return data["messages"][-1]
+
+
+# -- Steps of a turn ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "title", "label"),
+    [
+        ("bash", "Run tests", "bash: Run tests"),
+        ("browser_click", "Playwright / browser_click", "Playwright / browser_click"),
+        (
+            "mcp__pw__Browser_Click",
+            "Playwright / browser_click",
+            "Playwright / browser_click",
+        ),
+        ("bash", "  Run / Run /  tests ", "bash: Run / tests"),
+        ("bash", "", "bash"),
+    ],
+)
+def test_tool_steps_are_named_once(world, name, title, label):
+    session = session_of(world)
+    add_turn(session, "go", [tool(title, name), text("done")])
+    assert last_reply(read(world, session))["activity"] == [label]
+
+
+def test_patches_subagents_and_compactions_are_steps(world):
+    session = session_of(world)
+    add_turn(
+        session,
+        "go",
+        [
+            (
+                "patch",
+                "completed",
+                {"display": {"path": "a.py", "additions": 3, "deletions": 1}},
+            ),
+            (
+                "subtask",
+                "running",
+                {"display": {"agent": "explore", "summary": "Find", "status": "error"}},
+            ),
+            ("compaction", "completed", {}),
+            ("reasoning", "completed", {"display": {"summary": "plan"}}),
+            ("step-start", "completed", {}),
+            tool("Long", state="error"),
+        ],
+    )
+    assert last_reply(read(world, session))["activity"] == [
+        "edited a.py (+3 -1)",
+        "subagent explore: Find [error]",
+        "conversation context was compacted",
+        "bash: Long [error]",
+    ]
+
+
+def test_repeated_steps_fold_and_long_turns_keep_the_latest(world):
+    session = session_of(world)
+    add_turn(
+        session,
+        "go",
+        [tool("Same")] * 3 + [tool(f"Step {number}") for number in range(20)],
+    )
+    reply = last_reply(read(world, session))
+    assert reply["earlier_steps_omitted"] == 6
+    assert len(reply["activity"]) == 15
+    assert reply["activity"][-1] == "bash: Step 19"
+    full = last_reply(read(world, session, detail="full"))
+    assert full["activity"][0]["summary"] == "bash: Same"
+    assert "earlier_steps_omitted" not in full
+    folded = session_of(world)
+    add_turn(folded, "go", [tool("Same")] * 3)
+    assert last_reply(read(world, folded))["activity"] == ["bash: Same (\u00d73)"]
+
+
+def test_full_detail_names_part_ids_reasoning_and_the_model(world):
+    session = session_of(world)
+    add_turn(
+        session,
+        "go",
+        [("reasoning", "completed", {"display": {"summary": "plan"}}), text("ok")],
+        model="claude-x",
+    )
+    reply = last_reply(read(world, session, detail="full"))
+    (thinking,) = reply["activity"]
+    assert (thinking["kind"], thinking["summary"]) == ("reasoning", "thinking: plan")
+    assert uuid.UUID(str(thinking["part_id"]))
+    assert reply["model"] == "claude-x"
+    assert "model" not in last_reply(read(world, session))
+
+
+def test_texts_steers_finish_reasons_and_errors(world):
+    session = session_of(world)
+    add_turn(
+        session,
+        "go",
+        [
+            text("first"),
+            text("   "),
+            ("steer", "completed", {"output": "also check b"}),
+            text("second"),
+        ],
+        finish="length",
+        error="Context window exceeded",
+    )
+    reply = last_reply(read(world, session))
+    assert reply["text"] == "first\n\nsecond"
+    assert reply["messages_sent_during_turn"] == ["also check b"]
+    assert (reply["finish"], reply["error"]) == ("length", "Context window exceeded")
+    normal = session_of(world)
+    add_turn(normal, "go", [], finish="end_turn")
+    assert "finish" not in last_reply(read(world, normal))
+
+
+# -- Paging, state and replies --------------------------------------------
+
+
+def test_pages_count_back_from_the_end(world):
+    session = session_of(world, model="gpt-x", cost=0.123456)
+    for turn in range(3):
+        add_turn(session, f"q{turn}", [text(f"a{turn}")])
+    page = read(world, session, limit=2)
+    assert [message["index"] for message in page["messages"]] == [4, 5]
+    assert (page["total_messages"], page["older_messages"], page["next_before"]) == (
+        6,
+        4,
+        4,
+    )
+    assert page["chat"]["model"] == "gpt-x"
+    assert page["chat"]["cost_usd"] == 0.1235
+    older = read(world, session, limit=3, before=2)
+    assert [message["index"] for message in older["messages"]] == [0, 1]
+    assert "next_before" not in older
+    assert read(world, session, limit=3, before=99)["messages"][-1]["index"] == 5
+
+
+def test_pending_questions_put_the_chat_in_waiting_state(world):
+    session = session_of(world, status="busy")
+    add_turn(session, "go", [tool("Ask")])
+    assert chat_state(session, []) == "running"
+    QuestionRequest.objects.create(
+        organization_id=world.org.id,
+        workspace_id=world.workspace.id,
+        session_id=session.id,
+        status="pending",
+        questions=[
+            {"question": "Which?", "options": [{"label": "A"}, "B"], "multiple": True},
+            "malformed",
+        ],
+    )
+    (pending,) = pending_inputs(session)
+    assert pending["type"] == "question"
+    assert pending["questions"] == [
+        {"question": "Which?", "options": ["A", "B"], "multiple": True}
+    ]
+    assert "subagent_chat_id" not in pending
+    page = read(world, session)
+    assert page["state"] == "waiting_for_input"
+    assert page["waiting_for_input"] == [pending]
+
+
+def test_replies_since_an_index_or_the_last_answer(world):
+    session = session_of(world)
+    add_turn(session, "q0", [text("a0")])
+    add_turn(session, "q1", [text("a1")])
+    since = reply_since(session.id, 2)
+    assert [reply["text"] for reply in since["reply"]] == ["a1"]
+    assert since["state"] == "idle"
+    assert "next_step" not in since
+    later = reply_since(session.id, 10)
+    assert [reply["index"] for reply in later["reply"]] == [3]
+    HarnessSession.objects.filter(id=session.id).update(status="busy")
+    assert "chat_read with wait_seconds" in reply_since(session.id, 0)["next_step"]
+
+
+def test_a_chat_without_answers_replies_with_nothing(world):
+    session = session_of(world)
+    HarnessMessage.objects.create(
+        session=session, role="user", content="hi", position=0
+    )
+    assert reply_since(session.id, 0)["reply"] == []
+
+
+async def test_waiting_zero_seconds_returns_at_once():
+    await wait_for_chat(uuid.uuid4(), 0)
+
+
+# -- Step details ---------------------------------------------------------
+
+
+def test_step_details_show_input_and_output(world):
+    session = session_of(world)
+    message = add_turn(session, "go", [])
+    part = HarnessPart.objects.create(
+        message=message,
+        type="tool",
+        state="completed",
+        title="Run tests",
+        input={"command": "pytest"},
+        output="42 passed",
+        display={"tool": "bash"},
+        position=0,
+    )
+    detail = part_detail(session, str(part.id))["part"]
+    assert detail == {
+        "part_id": str(part.id),
+        "kind": "tool",
+        "tool": "bash",
+        "title": "Run tests",
+        "state": "completed",
+        "input": '{"command": "pytest"}',
+        "output": "42 passed",
+    }
+
+
+def test_step_details_refuse_foreign_or_malformed_ids(world):
+    session, other = session_of(world), session_of(world, title="Other")
+    message = add_turn(other, "go", [])
+    part = HarnessPart.objects.create(
+        message=message, type="text", state="completed", position=0
+    )
+    with pytest.raises(ToolError, match="part_id must be a UUID"):
+        part_detail(session, "step-1")
+    with pytest.raises(ToolError, match=f"does not belong to chat {session.id}"):
+        part_detail(session, str(part.id))
