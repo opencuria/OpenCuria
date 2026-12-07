@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import structlog.testing
+from typing_extensions import override
 
 from src.runtime.guest_paths import guest_temp_path
 from src.services.git import commands as git_commands
@@ -16,8 +18,11 @@ from src.services.git.commands import (
     GIT_ASKPASS_SCRIPT_BODY,
     GIT_SOURCE_ENV_SCRIPT,
     build_git_env,
+    discovery_find_args,
     git_exec_wrapper_argv,
+    github_askpass_context,
     head_read_argv,
+    merge_state_probe_args,
     parse_git_reads,
     snapshot_read_argv,
 )
@@ -30,6 +35,7 @@ from tests.support.git import (
     unwrap_git_exec_argv,
 )
 from tests.support.local_runtime import run_guest_command_sync
+from tests.support.runtime import FakeRuntime
 
 
 def test_git_env_is_non_interactive_and_never_offers_the_token_to_ssh() -> None:
@@ -230,3 +236,133 @@ def test_malformed_batch_output_fails_closed(output: str, count: int) -> None:
     """Truncation, extra frames or an injected boundary are never accepted."""
     with pytest.raises(GitError, match="Invalid Git snapshot"):
         parse_git_reads(output, MARKER, count=count, stop_on_first_error=count == 4)
+
+
+# --- askpass lifecycle and fixed probes --------------------------------------------
+
+
+class AskpassRuntime(FakeRuntime):
+    """A guest whose credential file, token and mktemp answers are configurable."""
+
+    def __init__(
+        self,
+        *,
+        credential_file: bool = True,
+        token: bool = True,
+        created: str = guest_temp_path("opencuria-git-askpass-AbC123.sh"),
+        cleanup_error: Exception | None = None,
+    ) -> None:
+        self.answers = {"test -s": 0 if credential_file else 1}
+        self.answers["GITHUB_TOKEN:-"] = 0 if token else 1
+        self.created = created
+        self.cleanup_error = cleanup_error
+        self.commands: list[list[str]] = []
+
+    @override
+    async def exec_command_wait(
+        self,
+        instance_id: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str]:
+        self.commands.append(command)
+        if command[:2] == ["rm", "-f"]:
+            if self.cleanup_error is not None:
+                raise self.cleanup_error
+            return 0, ""
+        if "mktemp" in command[2]:
+            return (0, self.created + "\n") if self.created else (1, "")
+        return next(
+            code for probe, code in self.answers.items() if probe in command[2]
+        ), ""
+
+
+async def _askpass(runtime: AskpassRuntime) -> str | None:
+    async with github_askpass_context(runtime, "instance") as path:
+        return path
+
+
+@pytest.mark.parametrize(
+    ("runtime", "probes"),
+    [
+        (AskpassRuntime(credential_file=False), 1),
+        (AskpassRuntime(token=False), 2),
+        (AskpassRuntime(created=""), 3),
+        (AskpassRuntime(created="/workspace/repo/askpass.sh"), 3),
+    ],
+)
+async def test_askpass_degrades_to_none_without_a_token_or_a_safe_script(
+    runtime: AskpassRuntime, probes: int
+) -> None:
+    assert await _askpass(runtime) is None
+    assert len(runtime.commands) == probes
+    assert not any(command[:2] == ["rm", "-f"] for command in runtime.commands)
+
+
+async def test_the_askpass_script_is_removed_after_use_even_on_failure() -> None:
+    runtime = AskpassRuntime()
+
+    seen: list[str | None] = []
+
+    async def fail_inside() -> None:
+        async with github_askpass_context(runtime, "instance") as path:
+            seen.append(path)
+            raise RuntimeError("git failed")
+
+    with pytest.raises(RuntimeError, match="git failed"):
+        await fail_inside()
+
+    assert seen == [runtime.created]
+
+    assert runtime.commands[-1] == ["rm", "-f", runtime.created]
+
+
+async def test_a_failed_askpass_cleanup_is_logged_not_raised() -> None:
+    runtime = AskpassRuntime(cleanup_error=ConnectionError("ssh dropped"))
+
+    with structlog.testing.capture_logs() as logs:
+        assert await _askpass(runtime) == runtime.created
+
+    assert logs == [
+        {
+            "event": "git_askpass_cleanup_failed",
+            "log_level": "warning",
+            "exc_info": True,
+        }
+    ]
+
+
+def test_merge_state_markers_are_read_with_literal_paths(tmp_path: Path) -> None:
+    git_dir = tmp_path / 'it\'s a "dir" $(touch INJECTED)'
+    git_dir.mkdir()
+    for marker in ("MERGE_HEAD", "rebase-apply", "CHERRY_PICK_HEAD"):
+        (git_dir / marker).touch()
+
+    done = run_guest_command_sync(merge_state_probe_args(str(git_dir)), cwd=tmp_path)
+
+    assert done.stdout.split() == ["merging", "rebasing", "cherry_picking"]
+    assert not (tmp_path / "INJECTED").exists()
+    assert run_guest_command_sync(
+        merge_state_probe_args(str(tmp_path)), cwd=tmp_path
+    ).stdout == ("")
+
+
+def test_discovery_prunes_git_directories_below_the_root() -> None:
+    assert discovery_find_args() == [
+        "find",
+        "/workspace",
+        "-maxdepth",
+        "4",
+        "-name",
+        ".git",
+        "-prune",
+        "-print0",
+    ]
+    assert discovery_find_args("/workspace/a", 2)[1:4] == [
+        "/workspace/a",
+        "-maxdepth",
+        "2",
+    ]

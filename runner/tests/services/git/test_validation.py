@@ -15,6 +15,7 @@ from src.services.git.validation import (
     validate_commit_hash,
     validate_optional_branch,
     validate_remote_ref,
+    validate_stash_selector,
 )
 
 
@@ -95,3 +96,106 @@ def test_author_identity_validation() -> None:
             match=r"Invalid author(_email| identity)|author_email (must be non-empty|too long)",
         ):
             validate_author_email(bad)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "x" * 256,
+        "/lead",
+        "trail/",
+        "a.lock",
+        "a.",
+        "a/.hidden",
+        ".hidden",
+        "a\tb",
+        "a?b",
+        "a*b",
+        "a[b",
+        "a\\b",
+        "é",
+        "_lead",
+    ],
+)
+def test_branch_names_git_would_refuse_or_misread_are_invalid(name: str) -> None:
+    with pytest.raises(ValueError, match="Invalid target"):
+        validate_branch_name(name, field="target")
+
+
+def test_valid_branch_names_are_trimmed_and_kept() -> None:
+    assert validate_branch_name("  release/1.2-rc_3  ") == "release/1.2-rc_3"
+    assert validate_branch_name("x" * 255) == "x" * 255
+    assert validate_optional_branch(42) == "42"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("abcd", "abcd"), ("A" * 40, "a" * 40), ("f" * 64, "f" * 64)],
+)
+def test_commit_hashes_are_four_to_sixty_four_hex_digits(value, expected) -> None:
+    assert validate_commit_hash(f" {value} ") == expected
+
+
+@pytest.mark.parametrize("value", ["abc", "f" * 65, "abcg", "HEAD", "-abc1"])
+def test_other_commit_values_are_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="Invalid parent"):
+        validate_commit_hash(value, field="parent")
+
+
+@pytest.mark.parametrize("value", ["stash@{0}", " stash@{12} ", "stash@{999999999}"])
+def test_plain_stash_selectors_are_accepted(value: str) -> None:
+    assert validate_stash_selector(value) == value.strip()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "stash@{1000000000}",
+        "stash@{-1}",
+        "stash@{0}..stash@{1}",
+        "stash@{0}^",
+        "stash",
+        "--all",
+        "refs/stash",
+        "stash@{now}",
+    ],
+)
+def test_other_stash_selectors_are_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="Invalid source"):
+        validate_stash_selector(value, field="source")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (None, "path must be a non-empty string"),
+        (7, "path must be a non-empty string"),
+        (".", "path escapes repository"),
+        ("a/../..", "path escapes repository"),
+        ("a\nb", "Invalid path"),
+    ],
+)
+def test_relative_paths_must_name_something_inside_the_repository(
+    value: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        normalize_relative_path(value)
+
+
+def test_relative_paths_are_normalized() -> None:
+    assert normalize_relative_path("a/./b/../c.txt") == "a/c.txt"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", "/workspace"), ("  ", "/workspace"), ("/workspace/a/", "/workspace/a")],
+)
+def test_empty_repo_arguments_mean_the_workspace_root(value, expected) -> None:
+    assert normalize_repo_arg(value) == expected
+
+
+def test_remote_refs_need_a_single_component_remote() -> None:
+    with pytest.raises(ValueError, match="Invalid remote_ref"):
+        validate_remote_ref("origin/bad..branch")
+    with pytest.raises(ValueError, match="Invalid remote_ref"):
+        validate_remote_ref("ori gin/main")

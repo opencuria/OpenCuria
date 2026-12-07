@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.services.git import patches as git_patches
-from src.services.git.patches import parse_diff_z
+from src.services.git.patches import parse_diff_z, split_patch_per_file
 from src.services.git.protocol import GIT_MAX_DIFF_BYTES, GIT_MAX_DIFF_FILES_WITH_PATCH
 from tests.services.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, make_repo
@@ -172,3 +172,88 @@ def test_patches_respect_per_file_count_and_total_budgets(
     assert ["patch" in row for row in rows] == [True, True, False, False]
     assert sum(len(row.get("patch", "")) for row in rows) <= 400 * 1024
     assert all(row["additions"] == 180 for row in rows)
+
+
+# --- split_patch_per_file over synthetic patches ---------------------------------
+
+MODIFIED = (
+    "diff --git a/src/app.py b/src/app.py\n"
+    "index 1..2 100644\n"
+    "--- a/src/app.py\n"
+    "+++ b/src/app.py\n"
+    "@@ -1 +1 @@\n"
+    "-old\n"
+    "+new\n"
+)
+
+
+def test_sections_are_keyed_by_their_new_path() -> None:
+    deleted = (
+        "diff --git a/gone.txt b/gone.txt\n"
+        "deleted file mode 100644\n"
+        "--- a/gone.txt\n"
+        "+++ /dev/null\n"
+        "@@ -1 +0,0 @@\n"
+        "-bye\n"
+    )
+
+    files = split_patch_per_file("preamble\n" + MODIFIED + deleted)
+
+    assert files == {"src/app.py": MODIFIED, "gone.txt": deleted}
+
+
+def test_quoted_and_spaced_paths_resolve_exactly() -> None:
+    quoted = (
+        'diff --git "a/caf\\303\\251 \\"x\\"\\tz" "b/caf\\303\\251 \\"x\\"\\tz"\n'
+        '--- "a/caf\\303\\251 \\"x\\"\\tz"\n'
+        '+++ "b/caf\\303\\251 \\"x\\"\\tz"\n'
+        "@@ -1 +1 @@\n-a\n+b\n"
+    )
+    spaced = (
+        "diff --git a/my file.txt b/my file.txt\n"
+        "--- a/my file.txt\t\n"
+        "+++ b/my file.txt\t\n"
+        "@@ -1 +1 @@\n-a\n+b\n"
+    )
+
+    assert list(split_patch_per_file(quoted + spaced)) == [
+        'café "x"\tz',
+        "my file.txt",
+    ]
+
+
+def test_renames_and_binary_sections_without_markers() -> None:
+    renamed = (
+        "diff --git a/old name.txt b/new name.txt\n"
+        "similarity index 100%\n"
+        "rename from old name.txt\n"
+        "rename to new name.txt\n"
+    )
+    binary = (
+        "diff --git a/logo.png b/logo.png\n"
+        "index 1..2 100644\n"
+        "Binary files a/logo.png and b/logo.png differ\n"
+    )
+    quoted_binary = (
+        'diff --git "a/\\303\\244.bin" "b/\\303\\244.bin"\nBinary files differ\n'
+    )
+    ambiguous = "diff --git a/x y.bin b/x y.bin\nBinary files differ\n"
+
+    files = split_patch_per_file(renamed + binary + quoted_binary + ambiguous)
+
+    assert list(files) == ["new name.txt", "logo.png", "ä.bin"]
+
+
+def test_repeated_sections_of_one_path_are_joined() -> None:
+    assert split_patch_per_file(MODIFIED + MODIFIED) == {"src/app.py": MODIFIED * 2}
+    assert split_patch_per_file("") == {}
+    assert split_patch_per_file("no diff header\n") == {}
+
+
+def test_sections_without_a_real_new_path_are_dropped() -> None:
+    both_null = "diff --git a/x b/x\n--- /dev/null\n+++ /dev/null\n@@ -0,0 +0,0 @@\n"
+    renamed_away = "diff --git a/x b/x\nrename from x\nrename to /dev/null\n"
+
+    files = split_patch_per_file(both_null + renamed_away + MODIFIED)
+
+    assert files == {"src/app.py": MODIFIED}

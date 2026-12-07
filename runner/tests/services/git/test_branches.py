@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog.testing
 
 from tests.services.git.conftest import GitWorkspace
-from tests.support.git import commit_file, git, make_repo
+from tests.support.git import commit_file, git, make_repo, unwrap_git_exec_argv
 
 
 @pytest.fixture
@@ -181,3 +182,57 @@ async def test_checkout_remote_branch_failures(ws: GitWorkspace, clone: str) -> 
     await asyncio.to_thread(Path(clone, "README.md").write_text, "# dirty-local\n")
     dirty = await ws.op("checkout_remote_branch", "clone", remote_ref="origin/shared")
     assert dirty["code"] == "dirty_worktree"
+
+
+def _unrelated_target(repo: str) -> None:
+    """A target branch without shared history: merging into it fails outright."""
+    git(repo, "checkout", "-q", "--orphan", "target")
+    git(repo, "rm", "-rfq", ".")
+    commit_file(repo, "other.txt", "other\n", "unrelated root")
+    git(repo, "checkout", "-q", "main")
+
+
+async def test_a_failed_merge_returns_to_the_source_branch(
+    ws: GitWorkspace, repo: str
+) -> None:
+    _unrelated_target(repo)
+
+    result = await ws.op("merge_current_into", target="target")
+
+    assert (result["ok"], result["code"]) == (False, "git_failed")
+    assert git(repo, "branch", "--show-current").strip() == "main"
+
+
+async def test_a_failed_return_is_logged_and_the_merge_failure_reported(
+    ws: GitWorkspace, repo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unrelated_target(repo)
+    run = ws.runtime.exec_command_wait
+    merged = False
+
+    async def drop_after_merge(
+        instance_id: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str]:
+        nonlocal merged
+        argv = unwrap_git_exec_argv(command) or command
+        if merged and argv[:3] == ["git", "checkout", "main"]:
+            raise ConnectionError("ssh dropped")
+        merged = merged or argv[:2] == ["git", "merge"]
+        return await run(instance_id, command, workdir, env, max_output=max_output)
+
+    monkeypatch.setattr(ws.runtime, "exec_command_wait", drop_after_merge)
+    with structlog.testing.capture_logs() as logs:
+        result = await ws.op("merge_current_into", target="target")
+
+    assert (result["ok"], result["code"]) == (False, "git_failed")
+    assert {
+        "event": "git_return_to_source_failed",
+        "log_level": "warning",
+        "exc_info": True,
+    } in logs
+    assert git(repo, "branch", "--show-current").strip() == "target"
