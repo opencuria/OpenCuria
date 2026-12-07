@@ -2,7 +2,11 @@
  * Complete harness REST values for tests;
  * each test overrides what it checks.
  */
-import type { HarnessScheduledMessage, HarnessSession } from "./harness";
+import type {
+  HarnessConversation,
+  HarnessScheduledMessage,
+  HarnessSession,
+} from "./harness";
 
 const AT = "2026-01-01T00:00:00Z";
 
@@ -48,6 +52,31 @@ export function buildScheduledMessage(
     error: "",
     skill_ids: [],
     created_at: AT,
+    ...overrides,
+  };
+}
+
+/** @internal Test fixture: a sidebar conversation row. */
+export function buildHarnessConversation(
+  overrides: Partial<HarnessConversation> = {},
+): HarnessConversation {
+  return {
+    session_id: "session-1",
+    workspace_id: "workspace-1",
+    workspace_name: "Workspace",
+    harness_id: "native",
+    title: "Chat",
+    status: "idle",
+    mode: "build",
+    agent_name: "build",
+    model: "",
+    reasoning_effort: "",
+    unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
+    updated_at: AT,
+    last_message_at: AT,
     ...overrides,
   };
 }
