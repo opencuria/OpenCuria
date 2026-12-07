@@ -23,8 +23,8 @@ describe('auth API', () => {
     const tokens = { access_token: 'a', refresh_token: 'r' }
     const fetchMock = stubFetch(tokens)
     await expect(login({ email: 'me@example.com', password: 'pw' })).resolves.toEqual(tokens)
-    await refresh({ refresh: 'r' })
-    await exchangeSsoCode({ code: 'c', state: 's' })
+    await refresh({ refresh_token: 'r' })
+    await exchangeSsoCode({ code: 'c', redirect_uri: 'https://app.test/sso' })
     await getAuthProviders()
     await getMe()
     expect(requests(fetchMock)).toEqual([
@@ -35,7 +35,7 @@ describe('auth API', () => {
       ['/api/v1/auth/me/', 'GET'],
     ])
     expect(requestBody(fetchMock)).toEqual({ email: 'me@example.com', password: 'pw' })
-    expect(requestBody(fetchMock, 2)).toEqual({ code: 'c', state: 's' })
+    expect(requestBody(fetchMock, 2)).toEqual({ code: 'c', redirect_uri: 'https://app.test/sso' })
   })
 
   it('rejects wrong credentials with the server message', async () => {

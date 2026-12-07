@@ -72,13 +72,14 @@ describe('useHarnessPartDetail', () => {
 
   it('skips loaded, running and unrequestable parts', async () => {
     const request = vi.fn<RequestHarnessPartDetail>(() => Promise.resolve(true))
-    for (const start of [
+    const starts: HarnessPart[] = [
       lightPart({ detail_loaded: true }),
       // Parts without the flag carry their details.
       { id: 'p1', session_id: 's1', type: 'tool', state: 'completed', title: '', output: '' },
       lightPart({ state: 'running' }),
       lightPart({ state: 'pending' }),
-    ]) {
+    ]
+    for (const start of starts) {
       await setup(request, start).detail.load()
     }
     expect(request).not.toHaveBeenCalled()
