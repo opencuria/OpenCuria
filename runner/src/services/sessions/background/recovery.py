@@ -42,10 +42,17 @@ class _Candidate:
 
 
 def _json_int(value: object) -> int:
-    """Convert a decoded JSON number or numeric text to an int."""
-    if isinstance(value, (str, int, float)):
+    """Convert a decoded JSON number or numeric text to an int.
+
+    JSON ``true``/``false`` are no numbers, and an infinite number is refused
+    like any other value that names no integer.
+    """
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise TypeError(f"Not a number: {value!r}")
+    try:
         return int(value)
-    raise TypeError(f"Not a number: {value!r}")
+    except OverflowError as exc:
+        raise ValueError(f"Not a finite number: {value!r}") from exc
 
 
 def _candidate(raw: object) -> _Candidate | ProcessStatus:
