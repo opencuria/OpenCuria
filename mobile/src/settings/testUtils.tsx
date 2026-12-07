@@ -1,6 +1,6 @@
 import React from "react";
 import { Alert } from "react-native";
-import { render } from "@testing-library/react-native";
+import { render, renderHook } from "@testing-library/react-native";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
@@ -55,11 +55,12 @@ export interface RenderSettingsOptions {
   environment?: Partial<SettingsEnvironment>;
 }
 
-/** Renders one settings page with a recorded navigation and environment. */
-export function renderSettingsPage(
-  page: React.ReactElement,
-  { client, admin = true, environment = {} }: RenderSettingsOptions,
-) {
+/** A recorded navigation, an environment and a wrapper providing both. */
+function settingsHarness({
+  client,
+  admin = true,
+  environment = {},
+}: RenderSettingsOptions) {
   const organization = {
     ...testOrganization,
     role: admin ? "admin" : "member",
@@ -92,16 +93,44 @@ export function renderSettingsPage(
     signOut: jest.fn(),
     ...environment,
   };
-  const result = render(
-    <ThemeProvider>
-      <SettingsEnvironmentContext.Provider value={value}>
-        <SettingsNavigationContext.Provider value={navigation}>
-          {page}
-        </SettingsNavigationContext.Provider>
-      </SettingsEnvironmentContext.Provider>
-    </ThemeProvider>,
-  );
-  return { ...result, navigation, environment: value };
+  function SettingsWrapper({ children }: { children: React.ReactNode }) {
+    return (
+      <ThemeProvider>
+        <SettingsEnvironmentContext.Provider value={value}>
+          <SettingsNavigationContext.Provider value={navigation}>
+            {children}
+          </SettingsNavigationContext.Provider>
+        </SettingsEnvironmentContext.Provider>
+      </ThemeProvider>
+    );
+  }
+  return { navigation, environment: value, wrapper: SettingsWrapper };
+}
+
+/** Renders one settings page with a recorded navigation and environment. */
+export function renderSettingsPage(
+  page: React.ReactElement,
+  options: RenderSettingsOptions,
+) {
+  const { wrapper, ...harness } = settingsHarness(options);
+  return { ...render(page, { wrapper }), ...harness };
+}
+
+/** Renders a settings hook in the environment `renderSettingsPage` gives pages. */
+export function renderSettingsHook<Result, Props>(
+  hook: (props: Props) => Result,
+  options: RenderSettingsOptions & { initialProps?: Props },
+) {
+  const { wrapper, ...harness } = settingsHarness(options);
+  return {
+    ...renderHook(hook, {
+      wrapper,
+      ...(options.initialProps === undefined
+        ? {}
+        : { initialProps: options.initialProps }),
+    }),
+    ...harness,
+  };
 }
 
 /** The choice page a settings page pushed `index`-th. */
