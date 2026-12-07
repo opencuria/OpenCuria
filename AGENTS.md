@@ -74,6 +74,9 @@ Add or update tests with every behavior change (happy path, auth/permission, one
 failure path). Tests mirror the source layout (`scripts/repo_rules`): TypeScript
 tests lie next to their module as `<Name>[.<aspect>].test.ts(x)` (packages:
 `test/` mirrors `src/`), tests of a whole workspace go to `<workspace>/test/project/`.
+Python tests mirror the sources under `<project>/tests/` as
+`tests/<path>/test_<module>[_<aspect>].py` (backend: `tests/apps/<app>/...`),
+tests of a whole project go to `<project>/tests/project/`.
 Run the checks relevant to your change:
 
 ```bash

@@ -4,9 +4,9 @@ The word ban and the suppression budget skip these files; the file size budget
 accepts an oversized file of this list only through its own exception list.
 Every entry must match at least one tracked file, so the list cannot go stale.
 
-Generated contract modules are listed per output directory instead of the
-``**/generated/**`` glob of ruff.toml, ESLint, Prettier and knip: that glob also
-matches the hand-written drift tests under ``tests/generated/``.
+Generated contract modules are listed per output directory instead of a
+``**/generated/**`` glob: a hand-written folder named ``generated`` stays in
+scope.
 """
 
 from __future__ import annotations
