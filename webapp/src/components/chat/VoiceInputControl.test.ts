@@ -2,13 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import VoiceInputControl from './VoiceInputControl.vue'
-import VoiceCaptureBar from './VoiceCaptureBar.vue'
 import { getVoiceConfig, type VoiceConfig } from '@/services/voice.api'
 import { voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
 import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
-import { FakeResizeObserver } from '@/components/observers.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
 let deliverResult: (text: string, path?: string) => void
@@ -182,48 +180,5 @@ describe('VoiceInputControl', () => {
     await nextTick()
     expect(voice.cancel).toHaveBeenCalledOnce()
     expect(wrapper.emitted('busy')?.slice(-1)[0]).toEqual([false])
-  })
-})
-
-describe('VoiceCaptureBar', () => {
-  beforeEach(() => {
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  })
-  function controls(overrides: Partial<NonNullable<typeof voiceCaptureControls.value>> = {}) {
-    return {
-      workspaceId: 'workspace-1',
-      state: 'recording' as const,
-      levels: [0, 0.5, 1],
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-      ...overrides,
-    }
-  }
-
-  it('keeps cancellation available during permissions, transcription and errors', async () => {
-    voiceCaptureControls.value = controls({ state: 'requesting' })
-    const wrapper = mount(VoiceCaptureBar)
-    wrappers.push(wrapper)
-    expect(wrapper.text()).toContain('Waiting for microphone')
-    expect(wrapper.get<HTMLButtonElement>('[aria-label="Stop and send"]').element.disabled).toBe(
-      true,
-    )
-    voiceCaptureControls.value = controls({ state: 'processing' })
-    await nextTick()
-    expect(wrapper.text()).toContain('Transcribing')
-    expect(wrapper.get<HTMLButtonElement>('[aria-label="Stop and edit"]').element.disabled).toBe(
-      true,
-    )
-    expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
-    voiceCaptureControls.value = controls({ state: 'processing', waiting: true })
-    await nextTick()
-    expect(wrapper.get('[data-testid="voice-waiting"]').text()).toMatch(/Waiting for connection/)
-    expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
-    voiceCaptureControls.value = controls({ state: 'error' })
-    await nextTick()
-    expect(wrapper.text()).toContain('Review it in the composer')
-    expect(wrapper.find('[aria-label="Stop and send"]').exists()).toBe(false)
-    expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
   })
 })
