@@ -18,6 +18,37 @@ import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/workspaceSelection";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import { workspacePickerActions } from "../workspaces/workspacePresentation";
 
+/** What opening a notification's chat reads and changes of the workspace chat. */
+type NotificationChatHost = Pick<
+  WorkspaceChat,
+  | "client"
+  | "loading"
+  | "offline"
+  | "navigationRevision"
+  | "setWorkspaces"
+  | "setSheet"
+  | "setAttachments"
+  | "requestNavigation"
+  | "setError"
+> & {
+  session: Pick<NonNullable<WorkspaceChat["session"]>, "organizationId"> | null;
+};
+
+/** What the sidebar's and scheduled runs' actions use of the workspace chat. */
+type MainActionsHost = Pick<
+  WorkspaceChat,
+  | "client"
+  | "workspaces"
+  | "offline"
+  | "conversations"
+  | "openConversation"
+  | "setAttachments"
+  | "setSheet"
+  | "setError"
+  | "requestNavigation"
+  | "loadOverview"
+>;
+
 /** Terminal shells and Git state outlive the tools sheet, not the client. */
 export function useClientResources(
   client: OpenCuriaClient | null,
@@ -90,7 +121,7 @@ async function notificationWorkspace(
 
 /** Shows the workspace's chat the notification points to. */
 function openNotificationChat(
-  chat: WorkspaceChat,
+  chat: NotificationChatHost,
   owner: Workspace,
   target: NotificationTarget,
 ): void {
@@ -111,7 +142,7 @@ function openNotificationChat(
  * user's retries. The navigation it starts does not cancel it.
  */
 export function useNotificationNavigation(
-  chat: WorkspaceChat,
+  chat: NotificationChatHost,
   retries: number,
 ): void {
   const { state, controller } = useNotifications();
@@ -159,7 +190,7 @@ export function useNotificationNavigation(
 
 /** Opening chats from the sidebar and scheduled runs, and marking all read. */
 export function useMainActions(
-  chat: WorkspaceChat,
+  chat: MainActionsHost,
   setDrawerError: (error: string | null) => void,
 ) {
   const { workspaces, offline } = chat;
@@ -214,7 +245,17 @@ export function useMainActions(
 }
 
 /** The agents, models and recent models scheduled tasks choose from. */
-export function useAgentCatalog(chat: WorkspaceChat): AgentCatalog {
+export function useAgentCatalog(
+  chat: Pick<
+    WorkspaceChat,
+    | "engines"
+    | "models"
+    | "engineModels"
+    | "agentConfigs"
+    | "recentModels"
+    | "catalogError"
+  >,
+): AgentCatalog {
   const { engines, models, engineModels, agentConfigs, recentModels } = chat;
   const error = chat.catalogError;
   return useMemo<AgentCatalog>(
@@ -231,7 +272,12 @@ export function useAgentCatalog(chat: WorkspaceChat): AgentCatalog {
 }
 
 /** Until its first message, a new chat can still change workspace. */
-export function newChatWorkspace(chat: WorkspaceChat) {
+export function newChatWorkspace(
+  chat: Pick<
+    WorkspaceChat,
+    "workspace" | "offline" | "navigation" | "workspaces" | "moveNewChat"
+  > & { chat: Pick<WorkspaceChat["chat"], "activeSessionId"> },
+) {
   const { workspace } = chat;
   if (!workspace || chat.offline) return undefined;
   if (chat.chat.activeSessionId || chat.navigation?.sessionId) return undefined;
@@ -243,7 +289,9 @@ export function newChatWorkspace(chat: WorkspaceChat) {
 }
 
 /** Git, Desktop, Terminal and Files need the workspace's VM and runner. */
-export function toolsAvailable(chat: WorkspaceChat): boolean {
+export function toolsAvailable(
+  chat: Pick<WorkspaceChat, "workspace" | "offline" | "isTransitioning">,
+): boolean {
   const { workspace } = chat;
   return (
     !chat.offline &&
