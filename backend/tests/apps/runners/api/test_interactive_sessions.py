@@ -11,6 +11,8 @@ import pytest
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import MembershipRole
+from apps.runners.api import interactive_sessions as interactive_sessions_api
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import RunnerStatus
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.desktop_tickets import redeem_desktop_ticket
@@ -21,8 +23,10 @@ from tests.apps.runners.factories import (
     create_user,
     create_workspace,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(interactive_sessions_api, workspaces_api)
 DESKTOP = [APIKeyPermission.TERMINAL_ACCESS, APIKeyPermission.HARNESS_RUN]
 ACTIONS = ["clipboard/read", "clipboard/write", "take-control"]
 

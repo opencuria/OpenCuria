@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.runners.api import image_definitions as image_definitions_api
+from apps.runners.api import images as images_api
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -25,8 +27,10 @@ from tests.apps.runners.factories import (
     create_org,
     create_runner,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(image_definitions_api, images_api)
 PERMISSIONS = [
     APIKeyPermission.IMAGE_DEFINITIONS_READ,
     APIKeyPermission.IMAGE_DEFINITIONS_WRITE,

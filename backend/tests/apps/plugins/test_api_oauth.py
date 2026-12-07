@@ -10,7 +10,11 @@ from django.test import Client
 from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import OrgCredentialServiceActivation
+from apps.plugins import api as plugins_api
 from tests.apps.plugins.api_fixtures import api_context, patch_json, post_json
+from tests.support.routes import served_by
+
+served = served_by(plugins_api)
 
 
 @pytest.mark.django_db

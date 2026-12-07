@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 from django.test import Client, override_settings
 
+from apps.accounts import api as accounts_api
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
+
+served = served_by(accounts_api)
 
 
 @pytest.fixture

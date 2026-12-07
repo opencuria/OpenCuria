@@ -5,13 +5,18 @@ from __future__ import annotations
 import pytest
 from django.test import Client
 
+from apps.accounts import api as accounts_api
 from apps.accounts.auth_backends import get_auth_backend
 from apps.accounts.models import APIKey, APIKeyPermission, User
+from apps.organizations.api import organizations as organizations_api
 from apps.organizations.models import Membership, Organization
+from apps.runners.api import workspaces as workspaces_api
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(accounts_api, organizations_api, workspaces_api)
 
 API_KEYS_URL = "/api/v1/auth/api-keys/"
 ORGANIZATION_ID = "00000000-0000-0000-0000-000000000001"

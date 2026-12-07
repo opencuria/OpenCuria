@@ -16,6 +16,9 @@ from apps.credentials.models import Credential, CredentialService
 from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership
 from apps.plugins.models import Plugin, WorkspacePluginActivation
+from apps.runners.api import images as images_api
+from apps.runners.api import interactive_sessions as interactive_sessions_api
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.services.composition import RunnerService
@@ -30,8 +33,10 @@ from tests.apps.runners.factories import (
     create_workspace,
     make_line,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(workspaces_api, images_api, interactive_sessions_api)
 OBSERVED_AT = datetime(2026, 10, 28, 12, tzinfo=UTC)
 READ = [APIKeyPermission.WORKSPACES_READ]
 

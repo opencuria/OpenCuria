@@ -12,6 +12,8 @@ from django.test import Client
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import APIKeyPermission
+from apps.credentials.api import credentials as credentials_api
+from apps.credentials.api import oauth as oauth_api
 from apps.credentials.models import Credential
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -28,6 +30,9 @@ from tests.apps.credentials.oauth_fixtures import (
     use_local_callback,
 )
 from tests.apps.runners.factories import api_client
+from tests.support.routes import served_by
+
+served = served_by(oauth_api, credentials_api)
 
 
 def _connect_url(plugin, server):

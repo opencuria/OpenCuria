@@ -1,4 +1,4 @@
-"""Git, editor and commit-message REST endpoints: scopes, validation, errors."""
+"""Git and editor REST endpoints: scopes, validation, errors."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.runners.api import git as git_api
 from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
@@ -22,10 +23,12 @@ from apps.runners.schemas.git import (
     EditorFileWriteIn,
 )
 from apps.runners.services.composition import RunnerService
-from common.exceptions import ConflictError, NotFoundError
+from common.exceptions import ConflictError
 from tests.apps.runners.factories import api_client, create_member, create_org
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(git_api)
 GIT_READ = APIKeyPermission.WORKSPACES_GIT_READ
 GIT_WRITE = APIKeyPermission.WORKSPACES_GIT_WRITE
 GIT = [GIT_READ, GIT_WRITE]
@@ -347,94 +350,3 @@ def test_editor_hides_workspaces_of_other_organizations(workspace, runner_servic
 
     assert response.status_code == 404
     runner_service.file_transfer.editor_file_operation.assert_not_called()
-
-
-COMMIT_MESSAGE = [GIT_READ, APIKeyPermission.HARNESS_RUN]
-
-
-@pytest.fixture
-def generate(monkeypatch) -> AsyncMock:
-    """The commit suggestion service behind POST /git/commit-message/."""
-    import apps.harness.api.commit_messages as commit_message_api
-
-    generate = AsyncMock(return_value="feat: add login")
-    monkeypatch.setattr(
-        commit_message_api,
-        "CommitMessageService",
-        lambda: SimpleNamespace(generate=generate),
-    )
-    return generate
-
-
-def _suggest(client, workspace, repo_path: str = "/workspace/repo"):
-    return _post(
-        client, _url(workspace, "git/commit-message/"), {"repo_path": repo_path}
-    )
-
-
-def test_commit_message_is_generated_for_the_owner(
-    workspace, owner, organization, generate
-):
-    response = _suggest(api_client(owner, organization, COMMIT_MESSAGE), workspace)
-
-    assert response.status_code == 200
-    assert response.json() == {"message": "feat: add login"}
-    generate.assert_awaited_once_with(
-        workspace_id=workspace.id,
-        repo_path="/workspace/repo",
-        organization_id=organization.id,
-        user_id=owner.id,
-    )
-
-
-@pytest.mark.parametrize(
-    ("permissions", "missing"),
-    [([GIT_READ], "harness:run"), ([APIKeyPermission.HARNESS_RUN], "git_read")],
-)
-def test_commit_message_needs_git_read_and_harness_run(
-    workspace, owner, organization, generate, permissions, missing
-):
-    response = _suggest(api_client(owner, organization, permissions), workspace)
-
-    assert response.status_code == 403
-    assert missing in response.json()["detail"]
-    generate.assert_not_awaited()
-
-
-def test_commit_message_rejects_other_users_and_paths_outside_the_workspace(
-    workspace, owner, colleague, organization, generate
-):
-    as_colleague = api_client(colleague, organization, COMMIT_MESSAGE)
-    other_org = create_org()
-    outsider = api_client(create_member(other_org, owner), other_org, COMMIT_MESSAGE)
-
-    assert _suggest(as_colleague, workspace).status_code == 404
-    assert _suggest(outsider, workspace).status_code == 404
-    as_owner = api_client(owner, organization, COMMIT_MESSAGE)
-    assert _suggest(as_owner, workspace, "/etc").status_code == 422
-    generate.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    ("error", "status", "code"),
-    [
-        (ConflictError("Set a small model", code="small_model_missing"), 409, None),
-        (NotFoundError("Workspace", "id"), 404, "not_found"),
-        (RunnerTimeoutError("working_diff", 75), 504, "runner_timeout"),
-        (ValueError("Invalid repository"), 400, "validation_error"),
-        (RuntimeError("RPC failed"), 502, "runner_call_failed"),
-    ],
-)
-def test_commit_message_keeps_the_git_error_contract(
-    workspace, owner, organization, generate, error, status, code
-):
-    generate.side_effect = error
-
-    response = _suggest(api_client(owner, organization, COMMIT_MESSAGE), workspace)
-
-    assert response.status_code == status
-    assert response.json() == {
-        "detail": str(error),
-        "code": code or "small_model_missing",
-        "gaps": None,
-    }

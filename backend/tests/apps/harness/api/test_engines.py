@@ -9,6 +9,8 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.api import engines as engines_api
+from apps.harness.api import provider_accounts as provider_accounts_api
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.providers.base import (
     ProviderAuthError,
@@ -19,6 +21,9 @@ from apps.organizations.models import Membership, Organization
 from common.exceptions import AuthenticationError
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
+
+served = served_by(engines_api, provider_accounts_api)
 
 
 @pytest.fixture

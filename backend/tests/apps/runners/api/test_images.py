@@ -8,6 +8,9 @@ from collections.abc import Mapping
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.organizations.api import organizations as organizations_api
+from apps.runners.api import images as images_api
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
@@ -24,8 +27,10 @@ from tests.apps.runners.factories import (
     make_line,
     qemu_workspace,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(images_api, workspaces_api, organizations_api)
 CLONE = [APIKeyPermission.IMAGES_CLONE]
 
 

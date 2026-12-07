@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.agents.effort_strategy import resolve_strategy_effort
+from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.tools.base import ToolContext
+from common.exceptions import NotFoundError
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import attach_run_context
 
@@ -201,3 +204,34 @@ async def test_run_subagent_inherit_uses_parent_model(
     )
     assert child3 is not None
     assert child3.model == "override-model"
+
+
+@pytest.mark.django_db
+def test_save_config_upserts_defaults_and_efforts(organization) -> None:
+    """Defaults and reasoning efforts are saved on create and updated on upsert."""
+    service = ProviderConfigService()
+    config = service.save_config(
+        organization_id=organization.id,
+        small_model="model-b",
+        small_effort="low",
+    )
+    assert config.small_model == "model-b"
+    assert config.small_effort == "low"
+
+    updated = service.save_config(
+        organization_id=organization.id,
+        small_model="model-d",
+        small_effort="medium",
+    )
+    assert updated.id == config.id
+    assert updated.small_model == "model-d"
+    assert updated.small_effort == "medium"
+    assert ProviderConfig.objects.filter(organization_id=organization.id).count() == 1
+
+
+@pytest.mark.django_db
+def test_get_missing_config_raises(organization) -> None:
+    """Missing config raises NotFoundError."""
+    service = ProviderConfigService()
+    with pytest.raises(NotFoundError):
+        service.get_config(organization.id)

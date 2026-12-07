@@ -12,13 +12,16 @@ from django.utils.dateparse import parse_datetime
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import APIKey, User
+from apps.organizations.api import member_profile as member_profile_api
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
 
 PROFILE_URL = "/api/v1/auth/me/"
 
 pytestmark = pytest.mark.django_db
+served = served_by(member_profile_api)
 
 
 @pytest.fixture

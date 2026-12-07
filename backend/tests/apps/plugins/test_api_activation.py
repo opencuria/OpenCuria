@@ -8,7 +8,9 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.plugins import api as plugins_api
 from apps.plugins.models import WorkspacePluginActivation
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import NewWorkspace
@@ -24,6 +26,9 @@ from tests.apps.plugins.api_fixtures import (
     workspace_for,
 )
 from tests.apps.runners.factories import create_image
+from tests.support.routes import served_by
+
+served = served_by(plugins_api, workspaces_api)
 
 
 @pytest.mark.django_db

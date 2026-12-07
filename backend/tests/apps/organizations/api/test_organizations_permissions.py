@@ -8,9 +8,13 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.organizations.api import organizations as organizations_api
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
+
+served = served_by(organizations_api)
 
 
 @pytest.fixture

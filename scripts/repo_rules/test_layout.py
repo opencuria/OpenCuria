@@ -28,7 +28,9 @@ module`` too), names it in a string (a ``mock.patch`` target), imports a class
 that inherits from one of the module's classes, or names the module's file
 (a script it runs or a module it reads); directly or one step through a test
 helper it imports or a ``conftest.py`` of its folders. A test of a package
-references the package.
+references the package. A Django management command (``management/commands/
+<name>.py``) is also referenced by its command name (``call_command("<name>")``),
+the only name Django runs it by.
 
 Reverse rule, every module with logic has a test at the expected place: a
 Python module with a function or method whose body is more than a docstring,
@@ -580,6 +582,10 @@ def references(tree: Tree, classes: Classes, path: str) -> set[str]:
     return names
 
 
+# Django runs the module ``<app>/management/commands/<name>.py`` as ``<name>``.
+_COMMANDS = "/management/commands"
+
+
 def _reads_file(tree: Tree, path: str, subject: Subject) -> bool:
     """Return whether a test names its subject's file (a script it runs or reads)."""
     text = tree.texts.get(path) or ""
@@ -604,6 +610,8 @@ def import_problems(texts: Mapping[str, str | None]) -> list[str]:
         target = import_name(project, posixpath.join(subject.folder, subject.name))
         reached = references(tree, classes, path)
         if any(name == target or name.startswith(f"{target}.") for name in reached):
+            continue
+        if subject.folder.endswith(_COMMANDS) and subject.name in reached:
             continue
         if not _reads_file(tree, path, subject):
             problems.append(

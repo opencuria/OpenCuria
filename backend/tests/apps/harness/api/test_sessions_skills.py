@@ -12,6 +12,8 @@ import pytest
 from apps.accounts.models import APIKeyPermission
 from apps.harness.access.base import MissingAccessor
 from apps.harness.api import common as harness_api
+from apps.harness.api import conversations as conversations_api
+from apps.harness.api import sessions as sessions_api
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -21,8 +23,10 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.models import OrgPluginActivation, Plugin, PluginSkill
 from tests.apps.harness.support.fakes import FakeProvider, drop_emit, text_step
 from tests.apps.harness.support.helpers import api_client, attach_run_context
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(sessions_api, conversations_api)
 
 READ = [APIKeyPermission.HARNESS_READ.value]
 RUN = [APIKeyPermission.HARNESS_RUN.value]

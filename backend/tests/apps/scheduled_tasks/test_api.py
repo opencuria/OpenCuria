@@ -9,11 +9,15 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
+from apps.scheduled_tasks import api as scheduled_tasks_api
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
+from tests.support.routes import served_by
+
+served = served_by(scheduled_tasks_api)
 
 
 @pytest.fixture

@@ -21,6 +21,15 @@ def test_health_check_answers_without_authentication(client: Client) -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_health_check_does_not_disclose_the_version(client, settings):
+    settings.OPENCURIA_VERSION = "v1.0.0"
+
+    response = client.get("/api/v1/health/")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 @pytest.mark.django_db
 def test_routes_require_authentication_by_default(client: Client) -> None:
     """Every router inherits the API's authentication."""

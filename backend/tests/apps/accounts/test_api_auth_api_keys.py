@@ -5,9 +5,14 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from django.test import Client
+from django.test import Client, RequestFactory
 from django.utils import timezone
 
+from apps.accounts.api_auth import (
+    API_KEY_ATTRIBUTE,
+    APIKeyBearer,
+    APIKeyInHeader,
+)
 from apps.accounts.models import APIKey, APIKeyPermission, User
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
@@ -92,3 +97,39 @@ def test_rest_rejects_key_of_deactivated_user(user: User, header: str):
 
     User.objects.filter(pk=user.pk).update(is_active=True)
     assert Client().get(PROFILE_URL, headers={header: value}).status_code == 200
+
+
+@pytest.mark.parametrize("scheme", [APIKeyBearer(), APIKeyInHeader()])
+def test_both_schemes_attach_the_key_and_its_user_to_the_request(
+    user: User, scheme: APIKeyBearer | APIKeyInHeader
+):
+    key, token = _issue_key(user)
+    request = RequestFactory().get(PROFILE_URL)
+
+    assert scheme.authenticate(request, token) == user
+
+    assert request.user == user
+    assert getattr(request, API_KEY_ATTRIBUTE) == key
+
+
+def test_the_bearer_scheme_leaves_jwt_tokens_to_jwt_auth(
+    user: User, django_assert_num_queries
+):
+    """A JWT never costs an API key lookup on its way to the JWT scheme."""
+    _issue_key(user)
+    request = RequestFactory().get(PROFILE_URL)
+
+    with django_assert_num_queries(0):
+        assert APIKeyBearer().authenticate(request, "eyJhbGciOi.e30.sig") is None
+
+    assert not hasattr(request, API_KEY_ATTRIBUTE)
+
+
+@pytest.mark.parametrize("key", ["", None], ids=["empty", "missing"])
+def test_the_header_scheme_needs_a_key(key: str | None, django_assert_num_queries):
+    request = RequestFactory().get(PROFILE_URL)
+
+    with django_assert_num_queries(0):
+        assert APIKeyInHeader().authenticate(request, key) is None
+
+    assert not hasattr(request, API_KEY_ATTRIBUTE)

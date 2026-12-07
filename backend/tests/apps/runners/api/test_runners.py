@@ -10,6 +10,7 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
+from apps.runners.api import runners as runners_api
 from apps.runners.enums import RunnerStatus, TaskType
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
@@ -25,8 +26,10 @@ from tests.apps.runners.factories import (
     create_runner,
     create_workspace,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(runners_api)
 RUNNERS = [APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE]
 
 
@@ -75,15 +78,6 @@ def test_create_names_the_control_plane_version(admin, organization, settings):
 
     assert response.status_code == 201
     assert response.json()["control_plane_version"] == "v1.0.0"
-
-
-def test_health_check_does_not_disclose_the_version(client, settings):
-    settings.OPENCURIA_VERSION = "v1.0.0"
-
-    response = client.get("/api/v1/health/")
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize(

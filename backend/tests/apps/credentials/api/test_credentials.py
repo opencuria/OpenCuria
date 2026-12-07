@@ -10,10 +10,14 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.credentials.api import credentials as credentials_api
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
+
+served = served_by(credentials_api)
 
 
 @pytest.fixture

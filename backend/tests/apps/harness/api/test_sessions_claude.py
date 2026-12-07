@@ -14,6 +14,8 @@ from django.test import AsyncClient
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
+from apps.harness.api import conversations as conversations_api
+from apps.harness.api import sessions as sessions_api
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.models.engine_runs import HarnessRunStatus
@@ -31,8 +33,10 @@ from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.runners.factories import create_workspace
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(sessions_api, conversations_api)
 
 
 class _FakeClaudeEngine:

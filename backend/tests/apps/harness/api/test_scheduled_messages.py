@@ -13,6 +13,8 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
+from apps.harness.api import conversations as conversations_api
+from apps.harness.api import scheduled_messages as scheduled_messages_api
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.scheduled_messages.service import (
@@ -25,8 +27,10 @@ from tests.apps.harness.scheduled_messages.schedule_fixtures import (
     scheduling_setup,
 )
 from tests.apps.harness.support.helpers import api_client
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(scheduled_messages_api, conversations_api)
 
 
 RUN = [APIKeyPermission.HARNESS_RUN.value]

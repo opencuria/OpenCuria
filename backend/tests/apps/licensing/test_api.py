@@ -11,6 +11,7 @@ from django.db.models import RestrictedError
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.licensing import api as licensing_api
 from apps.licensing.models import (
     WindowsLicensePolicy,
     WindowsProductKey,
@@ -21,8 +22,10 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.licensing.factories import create, make_user, product_key, settle
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(licensing_api)
 
 READ_WRITE = [APIKeyPermission.ORGANIZATIONS_READ, APIKeyPermission.ORGANIZATIONS_WRITE]
 

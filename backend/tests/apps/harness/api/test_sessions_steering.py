@@ -7,10 +7,14 @@ import json
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.api import conversations as conversations_api
+from apps.harness.api import sessions as sessions_api
 from apps.harness.contracts.steering import SteeringChannel
 from tests.apps.harness.support.helpers import api_client
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(sessions_api, conversations_api)
 
 READ = [APIKeyPermission.HARNESS_READ.value]
 RUN = [APIKeyPermission.HARNESS_RUN.value]

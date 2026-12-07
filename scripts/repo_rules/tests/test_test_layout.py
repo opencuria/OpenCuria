@@ -452,3 +452,30 @@ def test_helpers_and_conftests_reference_one_step_deep():
             "src.services.store, the module it is named after"
         )
     ]
+
+
+def test_a_management_command_is_referenced_by_its_command_name():
+    texts = {
+        "backend/apps/a/__init__.py": "",
+        "backend/apps/a/management/commands/sync_all.py": "def handle():\n    return 1\n",
+        "backend/apps/a/tools.py": "def sync_all():\n    return 1\n",
+        "backend/tests/apps/a/management/commands/test_sync_all.py": (
+            "call_command('sync_all')\n"
+        ),
+        # Only commands go by their bare name; any other module by its import path.
+        "backend/tests/apps/a/test_tools.py": "call_command('tools')\n",
+        "backend/tests/apps/a/management/commands/test_sync_all_more.py": (
+            "call_command('sync')\n"
+        ),
+    }
+
+    assert import_problems(texts) == [
+        (
+            "backend/tests/apps/a/management/commands/test_sync_all_more.py: does not "
+            "import apps.a.management.commands.sync_all, the module it is named after"
+        ),
+        (
+            "backend/tests/apps/a/test_tools.py: does not import apps.a.tools, the "
+            "module it is named after"
+        ),
+    ]

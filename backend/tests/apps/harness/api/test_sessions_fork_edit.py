@@ -10,6 +10,8 @@ from django.db.models.signals import pre_delete
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
+from apps.harness.api import conversations as conversations_api
+from apps.harness.api import sessions as sessions_api
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.interactions import QuestionRequestRepository
@@ -20,8 +22,10 @@ from apps.harness.services import HarnessService
 from apps.organizations.models import Membership
 from tests.apps.harness.support.fakes import drop_emit
 from tests.apps.harness.support.helpers import api_client
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(sessions_api, conversations_api)
 
 RUN = [APIKeyPermission.HARNESS_RUN.value]
 READ = [APIKeyPermission.HARNESS_READ.value]

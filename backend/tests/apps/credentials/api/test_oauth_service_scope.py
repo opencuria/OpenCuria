@@ -10,6 +10,7 @@ import pytest
 from django.test import Client
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.credentials.api import oauth as oauth_api
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import (
     Credential,
@@ -22,6 +23,9 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import AuthenticationError, ConflictError
 from tests.apps.accounts.factories import create_user
 from tests.apps.credentials.oauth_fixtures import fake_provider, use_local_callback
+from tests.support.routes import served_by
+
+served = served_by(oauth_api)
 
 
 @pytest.mark.django_db

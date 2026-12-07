@@ -8,12 +8,15 @@ import uuid
 import pytest
 from django.test import Client
 
+from apps.credentials.api import credentials as credentials_api
 from apps.credentials.models import (
     Credential,
     CredentialService,
 )
 from apps.credentials.services.credentials import CredentialSvc
+from apps.plugins import api as plugins_api
 from apps.plugins.models import Plugin
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.runners import Runner
 from common.utils import hash_token
 from tests.apps.plugins.api_fixtures import (
@@ -24,6 +27,9 @@ from tests.apps.plugins.api_fixtures import (
     workspace_for,
 )
 from tests.apps.runners.factories import create_workspace
+from tests.support.routes import served_by
+
+served = served_by(plugins_api, credentials_api, workspaces_api)
 
 
 @pytest.mark.django_db

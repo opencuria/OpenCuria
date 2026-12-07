@@ -14,14 +14,17 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.api import settings as settings_api
 from apps.harness.contracts.agent_settings import RecentModelUse
 from apps.harness.models.agent_settings import RecentModel
 from apps.harness.repositories.agent_settings import RecentModelRepository
 from apps.organizations.models import Membership, MembershipRole, Organization
 from tests.apps.accounts.factories import create_user
 from tests.apps.harness.support.helpers import api_client
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
+served = served_by(settings_api)
 
 RECENT_URL = "/api/v1/recent-models/"
 READ = [APIKeyPermission.HARNESS_READ.value]

@@ -14,6 +14,7 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import MembershipRole
+from apps.plugins import api as plugins_api
 from apps.plugins.models import Plugin
 from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from tests.apps.accounts.factories import create_user
@@ -23,6 +24,9 @@ from tests.apps.plugins.api_fixtures import (
     patch_json,
     post_json,
 )
+from tests.support.routes import served_by
+
+served = served_by(plugins_api)
 
 
 @pytest.mark.django_db

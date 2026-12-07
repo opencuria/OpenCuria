@@ -6,12 +6,15 @@ import uuid
 import pytest
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.notifications import api as notifications_api
 from apps.notifications.models import MobileDevice
 from apps.organizations.models import Membership
 from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(notifications_api)
 
 
 @pytest.mark.parametrize("organization", [None, "", "not-a-uuid"])

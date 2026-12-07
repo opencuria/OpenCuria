@@ -1,4 +1,4 @@
-"""REST tests for org-wide provider model defaults and ChatGPT OAuth."""
+"""REST tests for the org-wide provider model defaults (/provider-config/)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,16 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
-from apps.harness.agent_settings.service import ProviderConfigService
+from apps.harness.api import engines as engines_api
+from apps.harness.api import settings as settings_api
 from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, MembershipRole, Organization
-from common.exceptions import NotFoundError
 from tests.apps.accounts.factories import create_user
 from tests.apps.harness.support.helpers import api_client
+from tests.support.routes import served_by
+
+served = served_by(settings_api, engines_api)
 
 
 @pytest.fixture
@@ -250,34 +253,3 @@ def test_provider_models_use_the_callers_selected_account(provider_setup, monkey
     assert response.json()[0]["provider"] == "openrouter"
     assert response.json()[0]["reasoning_efforts"] == ["high"]
     assert client.get("/api/v1/provider-config/models/").status_code == 404
-
-
-@pytest.mark.django_db
-def test_save_config_upserts_defaults_and_efforts(organization) -> None:
-    """Defaults and reasoning efforts are saved on create and updated on upsert."""
-    service = ProviderConfigService()
-    config = service.save_config(
-        organization_id=organization.id,
-        small_model="model-b",
-        small_effort="low",
-    )
-    assert config.small_model == "model-b"
-    assert config.small_effort == "low"
-
-    updated = service.save_config(
-        organization_id=organization.id,
-        small_model="model-d",
-        small_effort="medium",
-    )
-    assert updated.id == config.id
-    assert updated.small_model == "model-d"
-    assert updated.small_effort == "medium"
-    assert ProviderConfig.objects.filter(organization_id=organization.id).count() == 1
-
-
-@pytest.mark.django_db
-def test_get_missing_config_raises(organization) -> None:
-    """Missing config raises NotFoundError."""
-    service = ProviderConfigService()
-    with pytest.raises(NotFoundError):
-        service.get_config(organization.id)

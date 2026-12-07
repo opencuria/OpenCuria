@@ -7,9 +7,13 @@ import hashlib
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.mobile_apps import api as mobile_apps_api
 from apps.mobile_apps.models import App, AppBlob, AppVersion
 from tests.apps.mobile_apps.conftest import PNG
 from tests.apps.mobile_apps.publish_fixtures import body, publish, sha
+from tests.support.routes import served_by
+
+served = served_by(mobile_apps_api)
 
 
 def test_list_detail_manifest_and_download(app_world):
