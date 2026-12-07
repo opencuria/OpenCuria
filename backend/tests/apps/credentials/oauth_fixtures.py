@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from django.conf import settings
+import uuid
+from datetime import timedelta
 
-from apps.credentials.models import McpOAuthClientRegistration
+from django.conf import settings
+from django.utils import timezone
+
+from apps.credentials.models import (
+    McpOAuthAuthorizationState,
+    McpOAuthClientRegistration,
+)
+from common.utils import encrypt_value
 
 
 def create_registration(server, **kwargs):
@@ -21,6 +29,30 @@ def create_registration(server, **kwargs):
         defaults=defaults,
     )
     return registration
+
+
+def create_state(context, **values) -> McpOAuthAuthorizationState:
+    """A pending authorization state of the context's user, org and server."""
+    user, org, service, _, server, _ = context
+    registration = create_registration(server)
+    fields = {
+        "state_hash": uuid.uuid4().hex + uuid.uuid4().hex,
+        "browser_binding_hash": uuid.uuid4().hex + uuid.uuid4().hex,
+        "encrypted_code_verifier": encrypt_value("verifier"),
+        "user": user,
+        "organization": org,
+        "service": service,
+        "credential": None,
+        "organization_credential": False,
+        "server_url": server.url,
+        "resource": server.url,
+        "issuer": registration.issuer,
+        "registration": registration,
+        "redirect_uri": settings.MCP_OAUTH_CALLBACK_URL,
+        "expires_at": timezone.now() + timedelta(minutes=5),
+        **values,
+    }
+    return McpOAuthAuthorizationState.objects.create(**fields)
 
 
 def use_local_callback(settings):

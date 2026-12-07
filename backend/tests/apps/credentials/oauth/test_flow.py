@@ -6,14 +6,12 @@ import asyncio
 import hashlib
 import json
 import uuid
-from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 from asgiref.sync import async_to_sync
 from django.conf import settings
-from django.utils import timezone
 
 from apps.credentials.enums import CredentialType
 from apps.credentials.exceptions import McpOAuthUnauthorizedError, OAuthError
@@ -23,56 +21,13 @@ from apps.credentials.models import (
     McpOAuthAuthorizationState,
 )
 from apps.credentials.oauth import discovery, flow, tokens, transport
-from apps.credentials.oauth.discovery import _post_registration, discover
 from apps.credentials.oauth.flow import FlowTarget, start_flow
-from apps.credentials.oauth.repositories import McpOAuthRepository
 from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 from apps.credentials.services.credentials import CredentialSvc
 from common import public_egress
 from common.exceptions import ConflictError
 from common.utils import decrypt_value, encrypt_value
 from tests.apps.credentials.oauth_fixtures import create_registration
-
-
-@pytest.mark.django_db(transaction=True)
-def test_consume_oauth_state_locks_only_state_row_with_nullable_credential(context):
-    """PostgreSQL can consume state when its optional credential is NULL."""
-    from django.db import connection, transaction
-
-    if connection.vendor != "postgresql":
-        pytest.skip("Regression covers PostgreSQL nullable-join row locking")
-
-    user, org, service, _, server, _ = context
-    registration = create_registration(server)
-    state = McpOAuthAuthorizationState.objects.create(
-        state_hash=uuid.uuid4().hex + uuid.uuid4().hex,
-        browser_binding_hash=uuid.uuid4().hex + uuid.uuid4().hex,
-        encrypted_code_verifier=encrypt_value("verifier"),
-        user=user,
-        organization=org,
-        service=service,
-        credential=None,
-        organization_credential=False,
-        server_url=server.url,
-        resource=server.url,
-        issuer=registration.issuer,
-        registration=registration,
-        redirect_uri=settings.MCP_OAUTH_CALLBACK_URL,
-        expires_at=timezone.now() + timedelta(minutes=5),
-    )
-
-    with transaction.atomic():
-        consumed, matched = McpOAuthRepository.consume_state_and_match_binding(
-            state_hash=state.state_hash,
-            binding_hash=state.browser_binding_hash,
-            now=timezone.now(),
-        )
-
-    assert matched is True
-    assert consumed is not None
-    assert consumed.pk == state.pk
-    consumed.refresh_from_db()
-    assert consumed.consumed_at is not None
 
 
 @pytest.mark.django_db
@@ -145,68 +100,6 @@ def test_oauth_service_crud_is_prohibited_and_resolution_filters_tokens(context)
     credential.save(update_fields=["oauth_server_url"])
     with pytest.raises(ConflictError, match="MCP OAuth credential"):
         CredentialSvc().resolve_credentials([credential.id], org_id=org.id, user=user)
-
-
-@pytest.mark.django_db
-def test_dcr_is_json_and_discovery_requires_prm_matching_resource_and_s256(
-    monkeypatch,
-):
-
-    monkeypatch.setattr(
-        transport,
-        "validate_endpoint",
-        lambda url, **kwargs: (url, ("93.184.216.34",)),
-    )
-    seen = {}
-
-    def fake_request(method, url, **kwargs):
-        seen.update(method=method, url=url, **kwargs)
-        return 201, {}, {"client_id": "registered"}
-
-    monkeypatch.setattr(transport, "request", fake_request)
-    assert _post_registration(
-        "https://auth.example/register", {"redirect_uris": ["https://back/cb"]}
-    ) == {"client_id": "registered"}
-    assert seen["method"] == "POST"
-    assert seen["json_body"] == {"redirect_uris": ["https://back/cb"]}
-
-    prm = {
-        "resource": "https://mcp.example",
-        "authorization_servers": ["https://auth.example/tenant"],
-        "scopes_supported": ["mcp:read"],
-    }
-    metadata = {
-        "issuer": "https://auth.example/tenant",
-        "authorization_endpoint": "https://auth.example/tenant/authorize",
-        "token_endpoint": "https://auth.example/tenant/token",
-        "code_challenge_methods_supported": ["S256"],
-    }
-    monkeypatch.setattr(
-        transport,
-        "request",
-        lambda method, url, **kwargs: (
-            401,
-            {
-                "www-authenticate": 'Bearer realm="mcp", scope="mcp:read mcp:write"',
-            },
-            None,
-        ),
-    )
-    monkeypatch.setattr(
-        discovery,
-        "_get_json",
-        lambda url: prm if "protected-resource" in url else metadata,
-    )
-    discovered = discover("https://mcp.example/mcp")
-    assert discovered[2] == "https://mcp.example"
-    assert discovered[0]["_challenge_scope"] == "mcp:read mcp:write"
-    prm["resource"] = "https://evil.example/mcp"
-    with pytest.raises(OAuthError, match="unavailable or mismatched"):
-        discover("https://mcp.example/mcp")
-    prm["resource"] = "https://mcp.example"
-    metadata["code_challenge_methods_supported"] = []
-    with pytest.raises(OAuthError, match="PKCE S256"):
-        discover("https://mcp.example/mcp")
 
 
 @pytest.mark.django_db
