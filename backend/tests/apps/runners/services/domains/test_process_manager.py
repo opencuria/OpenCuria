@@ -1,92 +1,30 @@
-"""Background processes: start/restart/stop RPCs, reconciliation and replies."""
+"""Background processes: start/restart/stop commands and their listing."""
 
 from __future__ import annotations
 
 import asyncio
 import copy
 import uuid
-from datetime import timedelta
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from django.db import IntegrityError
-from django.utils import timezone
 
-from apps.runners.enums import ProcessStatus, TaskType
+from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
-from apps.runners.models.runners import Runner
-from apps.runners.models.workspaces import Task, WorkspaceProcess
-from apps.runners.repositories.processes import NewProcess
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services.domains.process_manager import ProcessLaunch
-from apps.runners.services.domains.process_rpc import ProcessRpc
-from apps.runners.services.infra.rpc_registry import (
-    PendingProcessRequest,
-    RpcRegistryService,
-)
 from common.exceptions import ConflictError, NotFoundError
-from common.generated import realtime_runner as runner_events
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import create_runner, create_workspace
+from tests.apps.runners.services.domains.process_fixtures import (
+    process_definition,
+    runner_answers,
+    running_process,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NOT_FOUND = {"stopped": False, "error": "Background process abc not found"}
-
-
-def _running(service, workspace, pid: int | None = 4242) -> WorkspaceProcess:
-    process = service.processes.create(
-        NewProcess(
-            process_id=uuid.uuid4(),
-            workspace=workspace,
-            command="sleep 60",
-            workdir="/workspace",
-            name=f"sleeper-{uuid.uuid4().hex[:6]}",
-        )
-    )
-    if pid is not None:
-        service.processes.update_status(process.id, status="running", pid=pid)
-        process.refresh_from_db()
-    return process
-
-
-def _definition(workspace, name: str = "configured") -> WorkspaceProcess:
-    """A never-started persistent definition, as restored from an image."""
-    return WorkspaceProcess.objects.create(
-        workspace=workspace,
-        name=name,
-        command="python -m app",
-        workdir="/app",
-        status=ProcessStatus.EXITED,
-        run_count=0,
-    )
-
-
-def _runner_answers(service, workspace, sender=None, **answers):
-    """Answer process RPCs per event name; a list answers successive calls."""
-    sent: list[str] = []
-
-    async def emit(runner, event, payload):
-        name = event.removeprefix("harness:")
-        sent.append(name)
-        answer = answers.get(name)
-        if isinstance(answer, list):
-            answer = answer.pop(0) if len(answer) > 1 else answer[0]
-        if callable(answer):
-            answer = answer(payload)
-        if answer is None:
-            return
-        assert isinstance(answer, dict)
-        service.process_rpc.handle_reply(
-            f"{event}_result",
-            {
-                "request_id": payload["request_id"],
-                "workspace_id": str(workspace.id),
-                **answer,
-            },
-            runner_id=str((sender or runner).id),
-        )
-
-    service.runner_transport.emit_to_runner = AsyncMock(side_effect=emit)
-    return sent
 
 
 @pytest.fixture
@@ -99,7 +37,7 @@ def pushes(service) -> list[tuple[object, ...]]:
 async def test_start_persists_the_runner_pid_and_announces_it(
     service, workspace, user, pushes
 ):
-    _runner_answers(
+    runner_answers(
         service,
         workspace,
         process_start=lambda payload: {
@@ -126,7 +64,7 @@ async def test_start_persists_the_runner_pid_and_announces_it(
 async def test_never_started_definitions_keep_their_row_and_first_log(
     service, workspace, user, pushes, action
 ):
-    definition = _definition(workspace)
+    definition = process_definition(workspace)
     rpc = AsyncMock(return_value={"pid": 2121})
     service.process_rpc.call = rpc
 
@@ -162,7 +100,7 @@ async def test_never_started_definitions_keep_their_row_and_first_log(
 async def test_a_concurrent_create_restarts_the_winner_at_run_one(
     service, workspace, user, pushes
 ):
-    winner = _definition(workspace, name="race-winner")
+    winner = process_definition(workspace, name="race-winner")
     rpc = AsyncMock(return_value={"pid": 3232})
     service.process_rpc.call = rpc
 
@@ -181,7 +119,7 @@ async def test_a_concurrent_create_restarts_the_winner_at_run_one(
 
 
 async def test_only_one_of_two_stale_restarts_wins(service, workspace, user, pushes):
-    definition = _definition(workspace)
+    definition = process_definition(workspace)
     both_resolved = asyncio.Event()
     resolved: list[WorkspaceProcess] = []
 
@@ -212,7 +150,7 @@ async def test_only_one_of_two_stale_restarts_wins(service, workspace, user, pus
 
 
 async def test_runner_start_error_marks_the_row_failed(service, workspace, user):
-    _runner_answers(
+    runner_answers(
         service,
         workspace,
         process_start=lambda payload: {
@@ -232,7 +170,7 @@ async def test_runner_start_error_marks_the_row_failed(service, workspace, user)
 
 async def test_start_ignores_replies_of_a_foreign_runner(service, workspace, user):
     foreign = create_runner(workspace.runner.organization)
-    _runner_answers(
+    runner_answers(
         service,
         workspace,
         sender=foreign,
@@ -275,8 +213,8 @@ async def test_start_requires_a_running_workspace_on_an_online_runner(
 async def test_stop_kills_the_process_and_finished_rows_are_left_alone(
     service, workspace, pushes
 ):
-    process = _running(service, workspace)
-    sent = _runner_answers(
+    process = running_process(service, workspace)
+    sent = runner_answers(
         service,
         workspace,
         process_stop={
@@ -308,9 +246,9 @@ async def test_stop_of_a_process_the_runner_does_not_know_verifies_first(
     service, workspace, pushes, verified, expected, stops
 ):
     """Live processes are stopped again; a failed verify fails open."""
-    process = _running(service, workspace)
+    process = running_process(service, workspace)
     stopped = {"process_id": str(process.id), "stopped": True, "status": "killed"}
-    sent = _runner_answers(
+    sent = runner_answers(
         service,
         workspace,
         process_stop=[NOT_FOUND, stopped],
@@ -333,7 +271,7 @@ async def test_stop_of_a_process_the_runner_does_not_know_verifies_first(
 async def test_stop_hides_processes_of_other_workspaces(
     service, workspace, runner, user
 ):
-    other = _running(
+    other = running_process(
         service,
         create_workspace(
             runner=runner, created_by=user, status=WorkspaceStatus.RUNNING
@@ -346,9 +284,9 @@ async def test_stop_hides_processes_of_other_workspaces(
 
 
 async def test_listing_reads_the_database_unless_asked_to_reconcile(service, workspace):
-    process = _running(service, workspace)
-    definition = _definition(workspace)
-    sent = _runner_answers(
+    process = running_process(service, workspace)
+    definition = process_definition(workspace)
+    sent = runner_answers(
         service,
         workspace,
         process_list={
@@ -368,33 +306,10 @@ async def test_listing_reads_the_database_unless_asked_to_reconcile(service, wor
         }
 
 
-def test_reconcile_applies_exits_and_defers_missing_processes_to_verify(
-    service, workspace, pushes
-):
-    exited, missing = _running(service, workspace), _running(service, workspace)
-    unconfirmed = _running(service, workspace, pid=None)
-    definition = _definition(workspace)
-
-    changed, vanished = service.process_state.reconcile_workspace_processes(
-        str(workspace.id),
-        [{"process_id": str(exited.id), "status": "exited", "exit_code": 3}],
-    )
-
-    assert changed == [exited.id]
-    assert [row.id for row in vanished] == [missing.id]
-    exited.refresh_from_db()
-    assert (exited.status, exited.exit_code) == (ProcessStatus.EXITED, 3)
-    assert [push[0] for push in pushes] == ["process:status_changed"]
-    for row in (missing, unconfirmed, definition):
-        status = row.status
-        row.refresh_from_db()
-        assert row.status == status
-
-
 def test_heartbeat_stashes_vanished_processes_for_an_async_verify(
     service, runner, workspace
 ):
-    process = _running(service, workspace)
+    process = running_process(service, workspace)
 
     with patch.object(
         service.heartbeat_reconciler, "auto_stop_inactive_workspaces", AsyncMock()
@@ -416,43 +331,10 @@ def test_heartbeat_stashes_vanished_processes_for_an_async_verify(
     assert [row.id for row in stash] == [process.id]
 
 
-@pytest.mark.parametrize(
-    ("verified", "status", "pid"),
-    [
-        ({"status": "running", "pid": 9999}, ProcessStatus.RUNNING, 9999),
-        ({"status": "exited", "exit_code": 3}, ProcessStatus.EXITED, 4242),
-        (None, ProcessStatus.RUNNING, 4242),
-    ],
-    ids=["reattached", "exited", "timeout"],
-)
-async def test_reverify_applies_only_runner_confirmed_states(
-    service, workspace, pushes, verified, status, pid
-):
-    process = _running(service, workspace)
-    _runner_answers(
-        service,
-        workspace,
-        process_verify=(
-            None
-            if verified is None
-            else {"processes": [{"process_id": str(process.id), **verified}]}
-        ),
-    )
-
-    with patch.object(service.process_rpc, "LIVE_TIMEOUT_SECONDS", 0.05):
-        changed = await service.process_state.reverify_vanished_processes(
-            workspace.id, [process]
-        )
-
-    assert changed == ([] if verified is None else [process.id])
-    process.refresh_from_db()
-    assert (process.status, process.pid) == (status, pid)
-
-
 async def test_offline_runner_drains_the_verify_stash_without_changes(
     service, runner, workspace
 ):
-    process = _running(service, workspace)
+    process = running_process(service, workspace)
     service.heartbeat_reconciler.pending_process_verify[str(workspace.id)] = [process]
     runner.sid = ""
     runner.save(update_fields=["sid"])
@@ -465,150 +347,7 @@ async def test_offline_runner_drains_the_verify_stash_without_changes(
     assert process.status == ProcessStatus.RUNNING
 
 
-def test_unconfirmed_starts_fail_only_once_stale(service, workspace, pushes):
-    stale, fresh = (
-        _running(service, workspace, None),
-        _running(service, workspace, None),
-    )
-    WorkspaceProcess.objects.filter(id=stale.id).update(
-        started_at=timezone.now() - timedelta(hours=1)
-    )
-
-    assert service.process_state.sweep_unconfirmed_processes(str(workspace.id)) == [
-        stale.id
-    ]
-    stale.refresh_from_db()
-    fresh.refresh_from_db()
-    assert (stale.status, fresh.status) == (ProcessStatus.FAILED, ProcessStatus.RUNNING)
-
-
-@pytest.mark.parametrize(
-    ("task_type", "handler"),
-    [
-        (TaskType.STOP_WORKSPACE, "handle_workspace_stopped"),
-        (TaskType.REMOVE_WORKSPACE, "handle_workspace_removed"),
-    ],
-)
-def test_stopping_or_removing_a_workspace_kills_its_processes(
-    service, runner, workspace, task_type, handler
-):
-    process = _running(service, workspace)
-    task = Task.objects.create(runner=runner, workspace=workspace, type=task_type)
-
-    getattr(service.workspace_results, handler)(
-        str(task.id), str(workspace.id), runner_id=str(runner.id)
-    )
-
-    process.refresh_from_db()
-    assert process.status == ProcessStatus.KILLED
-    assert process.ended_at is not None
-
-
-def _rpc_service(transport=None, ownership=None) -> ProcessRpc:
-    """The process RPC alone, with a real reply registry."""
-    return ProcessRpc(
-        ownership=ownership or Mock(),
-        rpc_registry=RpcRegistryService(),
-        runner_transport=transport or AsyncMock(),
-    )
-
-
 def _sent_payload(rpc: AsyncMock) -> dict[str, object]:
     """The payload of the last process RPC the service sent."""
     assert rpc.await_args is not None
     return rpc.await_args.kwargs["payload"]
-
-
-@pytest.mark.parametrize("failure", ["timeout", "transport", "cancel"])
-async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
-    transport = AsyncMock()
-    service = _rpc_service(transport)
-    pending = []
-
-    async def deliver(*_args):
-        pending.append(service.rpc_registry.process_pending["request"].future)
-        if failure == "transport":
-            raise RuntimeError("connection lost")
-        if failure == "cancel":
-            raise asyncio.CancelledError()
-
-    transport.emit_to_runner.side_effect = deliver
-    expected = {
-        "timeout": ConflictError,
-        "transport": RuntimeError,
-        "cancel": asyncio.CancelledError,
-    }[failure]
-
-    with pytest.raises(expected):
-        await service.call(
-            request_id="request",
-            event=runner_events.HARNESS_PROCESS_LIST,
-            payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
-            runner=Runner(id=uuid.uuid4()),
-            budget_seconds=0.001,
-        )
-
-    assert service.rpc_registry.process_pending == {}
-    assert pending[0].cancelled()
-
-
-@pytest.mark.parametrize(
-    "mismatch", ["workspace", "operation", "runner", "no_workspace", "bad_workspace"]
-)
-async def test_replies_must_match_the_request_context(mismatch):
-    """Another reply on the same runner cannot settle the wrong operation."""
-    ownership = Mock()
-    service = _rpc_service(ownership=ownership)
-    runner_id, workspace_id = str(uuid.uuid4()), str(uuid.uuid4())
-    future = asyncio.get_running_loop().create_future()
-    service.rpc_registry.process_pending["request"] = PendingProcessRequest(
-        future, workspace_id, "harness:process_start_result", runner_id
-    )
-    ownership.validate_harness_workspace_runner.return_value = True
-    event, sender = "harness:process_start_result", runner_id
-    payload: dict[str, object] = {
-        "request_id": "request",
-        "workspace_id": workspace_id,
-        "pid": 123,
-    }
-    if mismatch == "workspace":
-        payload["workspace_id"] = str(uuid.uuid4())
-    elif mismatch == "operation":
-        event = "harness:process_stop_result"
-    elif mismatch == "runner":
-        sender = str(uuid.uuid4())
-    else:
-        payload["workspace_id"] = None if mismatch == "no_workspace" else "not-a-uuid"
-
-    assert not service.handle_reply(event, dict(payload), runner_id=sender)
-    assert not future.done()
-    ownership.validate_harness_workspace_runner.assert_not_called()
-
-    payload["workspace_id"] = workspace_id
-    assert service.handle_reply(
-        "harness:process_start_result", payload, runner_id=runner_id
-    )
-    assert future.result()["pid"] == 123
-
-
-async def test_replies_need_the_workspace_owner_and_a_live_waiter():
-    ownership = Mock()
-    service = _rpc_service(ownership=ownership)
-    future = asyncio.get_running_loop().create_future()
-    workspace_id, runner_id = str(uuid.uuid4()), str(uuid.uuid4())
-    service.rpc_registry.process_pending["request"] = PendingProcessRequest(
-        future, workspace_id, "harness:process_start_result", runner_id
-    )
-    payload = {"request_id": "request", "workspace_id": workspace_id}
-    ownership.validate_harness_workspace_runner.return_value = False
-
-    assert not service.handle_reply(
-        "harness:process_start_result", payload, runner_id=runner_id
-    )
-    assert not future.done()
-    ownership.validate_harness_workspace_runner.return_value = True
-    assert service.handle_reply(
-        "harness:process_start_result", payload, runner_id=runner_id
-    )
-    assert future.result() is payload
-    assert not service.handle_reply("harness:process_start_result", payload)

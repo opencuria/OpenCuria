@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from apps.runners.models.runners import Runner
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.domains.process_rpc import process_log_paths
+from apps.runners.services.domains.process_rpc import ProcessRpc, process_log_paths
+from apps.runners.services.infra.rpc_registry import (
+    PendingProcessRequest,
+    RpcRegistryService,
+)
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as protocol
+from common.generated import realtime_runner as runner_events
 from tests.apps.runners.factories import create_runner
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -159,3 +167,107 @@ async def test_replies_without_a_runner_identity_skip_the_ownership_check(
         runner=runner,
         budget_seconds=5,
     ) == _payload(workspace)
+
+
+def _rpc_service(transport=None, ownership=None) -> ProcessRpc:
+    """The process RPC alone, with a real reply registry."""
+    return ProcessRpc(
+        ownership=ownership or Mock(),
+        rpc_registry=RpcRegistryService(),
+        runner_transport=transport or AsyncMock(),
+    )
+
+
+@pytest.mark.parametrize("failure", ["timeout", "transport", "cancel"])
+async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
+    transport = AsyncMock()
+    service = _rpc_service(transport)
+    pending = []
+
+    async def deliver(*_args):
+        pending.append(service.rpc_registry.process_pending["request"].future)
+        if failure == "transport":
+            raise RuntimeError("connection lost")
+        if failure == "cancel":
+            raise asyncio.CancelledError()
+
+    transport.emit_to_runner.side_effect = deliver
+    expected = {
+        "timeout": ConflictError,
+        "transport": RuntimeError,
+        "cancel": asyncio.CancelledError,
+    }[failure]
+
+    with pytest.raises(expected):
+        await service.call(
+            request_id="request",
+            event=runner_events.HARNESS_PROCESS_LIST,
+            payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
+            runner=Runner(id=uuid.uuid4()),
+            budget_seconds=0.001,
+        )
+
+    assert service.rpc_registry.process_pending == {}
+    assert pending[0].cancelled()
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["workspace", "operation", "runner", "no_workspace", "bad_workspace"]
+)
+async def test_replies_must_match_the_request_context(mismatch):
+    """Another reply on the same runner cannot settle the wrong operation."""
+    ownership = Mock()
+    service = _rpc_service(ownership=ownership)
+    runner_id, workspace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    future = asyncio.get_running_loop().create_future()
+    service.rpc_registry.process_pending["request"] = PendingProcessRequest(
+        future, workspace_id, "harness:process_start_result", runner_id
+    )
+    ownership.validate_harness_workspace_runner.return_value = True
+    event, sender = "harness:process_start_result", runner_id
+    payload: dict[str, object] = {
+        "request_id": "request",
+        "workspace_id": workspace_id,
+        "pid": 123,
+    }
+    if mismatch == "workspace":
+        payload["workspace_id"] = str(uuid.uuid4())
+    elif mismatch == "operation":
+        event = "harness:process_stop_result"
+    elif mismatch == "runner":
+        sender = str(uuid.uuid4())
+    else:
+        payload["workspace_id"] = None if mismatch == "no_workspace" else "not-a-uuid"
+
+    assert not service.handle_reply(event, dict(payload), runner_id=sender)
+    assert not future.done()
+    ownership.validate_harness_workspace_runner.assert_not_called()
+
+    payload["workspace_id"] = workspace_id
+    assert service.handle_reply(
+        "harness:process_start_result", payload, runner_id=runner_id
+    )
+    assert future.result()["pid"] == 123
+
+
+async def test_replies_need_the_workspace_owner_and_a_live_waiter():
+    ownership = Mock()
+    service = _rpc_service(ownership=ownership)
+    future = asyncio.get_running_loop().create_future()
+    workspace_id, runner_id = str(uuid.uuid4()), str(uuid.uuid4())
+    service.rpc_registry.process_pending["request"] = PendingProcessRequest(
+        future, workspace_id, "harness:process_start_result", runner_id
+    )
+    payload = {"request_id": "request", "workspace_id": workspace_id}
+    ownership.validate_harness_workspace_runner.return_value = False
+
+    assert not service.handle_reply(
+        "harness:process_start_result", payload, runner_id=runner_id
+    )
+    assert not future.done()
+    ownership.validate_harness_workspace_runner.return_value = True
+    assert service.handle_reply(
+        "harness:process_start_result", payload, runner_id=runner_id
+    )
+    assert future.result() is payload
+    assert not service.handle_reply("harness:process_start_result", payload)
