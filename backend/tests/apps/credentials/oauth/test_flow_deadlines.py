@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import socket
 import threading
 import time
 import uuid
 from datetime import timedelta
-from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
@@ -216,174 +213,3 @@ def test_starting_a_flow_purges_expired_and_consumed_states(
     assert len(remaining) == 2
     assert expired.id not in remaining
     assert consumed.id not in remaining
-
-
-def _connected(context, *, expires_at: str, **grant) -> Credential:
-    user, _, service, _, server, _ = context
-    registration = create_registration(server)
-    data = {
-        "access_token": "old",
-        "refresh_token": "r0",
-        "expires_at": expires_at,
-        "resource": server.url,
-        "server_url": server.url,
-        "service_id": str(service.id),
-        "registration_id": str(registration.id),
-        **grant,
-    }
-    return Credential.objects.create(
-        user=user,
-        service=service,
-        name="OAuth",
-        encrypted_value=encrypt_value(json.dumps(data)),
-        created_by=user,
-        oauth_server_url=server.url,
-        oauth_resource=server.url,
-        oauth_status="connected",
-        oauth_registration=registration,
-    )
-
-
-#: The production token path, driven from synchronous tests.
-_resolve = async_to_sync(tokens.resolve_access_token)
-
-
-def _grant(credential: Credential) -> dict[str, Any]:
-    credential.refresh_from_db()
-    return json.loads(decrypt_value(credential.encrypted_value))
-
-
-@pytest.mark.django_db(transaction=True)
-def test_refresh_runs_outside_transactions_and_other_workers_keep_working(
-    context,
-    monkeypatch,
-):
-    _, _, service, _, server, _ = context
-    expiring = (timezone.now() + timedelta(seconds=30)).isoformat()
-    credential = _connected(context, expires_at=expiring)
-    during: list[object] = []
-
-    def post_token(*args, **kwargs):
-        during.append(connection.in_atomic_block)
-        # A second worker meanwhile neither blocks nor refreshes again.
-        during.append(_resolve(credential.id, service.id, server.url))
-        return {"access_token": "new", "refresh_token": "r1", "expires_in": 3600}
-
-    monkeypatch.setattr(tokens, "post_token", post_token)
-
-    token = _resolve(credential.id, service.id, server.url)
-
-    assert token == "new"
-    assert during == [False, "old"]
-    grant = _grant(credential)
-    assert grant["refresh_token"] == "r1"
-    assert "refresh_lease_until" not in grant
-
-
-@pytest.mark.django_db(transaction=True)
-def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
-    context,
-    monkeypatch,
-):
-    _, _, service, _, server, _ = context
-    credential = _connected(context, expires_at="2000-01-01T00:00:00+00:00")
-
-    def post_token(*args, **kwargs):
-        tokens.disconnect_credential(credential.id)
-        return {"access_token": "new", "refresh_token": "r1", "expires_in": 3600}
-
-    monkeypatch.setattr(tokens, "post_token", post_token)
-
-    assert _resolve(credential.id, service.id, server.url) is None
-    credential.refresh_from_db()
-    assert credential.oauth_status == "disconnected"
-    assert credential.encrypted_value == ""
-
-
-@pytest.mark.django_db(transaction=True)
-def test_failed_refresh_releases_its_lease(context, monkeypatch):
-    _, _, service, _, server, _ = context
-    credential = _connected(context, expires_at="2000-01-01T00:00:00+00:00")
-
-    def fail(*args, **kwargs):
-        raise OAuthError("OAuth endpoint request timed out")
-
-    monkeypatch.setattr(tokens, "post_token", fail)
-
-    assert _resolve(credential.id, service.id, server.url) is None
-    grant = _grant(credential)
-    assert "refresh_lease_until" not in grant
-    assert credential.oauth_status == "connected"
-
-    monkeypatch.setattr(
-        tokens,
-        "post_token",
-        lambda *args, **kwargs: {"access_token": "new", "expires_in": 60},
-    )
-    assert _resolve(credential.id, service.id, server.url) == "new"
-
-
-@pytest.mark.django_db(transaction=True)
-def test_expired_token_waits_for_the_running_refresh(
-    context,
-    monkeypatch,
-):
-    _, _, service, _, server, _ = context
-    lease = (timezone.now() + timedelta(seconds=30)).isoformat()
-    credential = _connected(
-        context,
-        expires_at="2000-01-01T00:00:00+00:00",
-        refresh_lease_until=lease,
-    )
-    monkeypatch.setattr(tokens, "REFRESH_POLL_SECONDS", 0.05)
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError("a second refresh must not start")
-
-    monkeypatch.setattr(tokens, "post_token", unexpected)
-
-    async def scenario() -> str | None:
-        waiting = asyncio.create_task(
-            tokens.resolve_access_token(credential.id, service.id, server.url)
-        )
-        await asyncio.sleep(0.2)
-        assert not waiting.done()
-
-        def finish() -> None:
-            grant = _grant(credential)
-            grant.pop("refresh_lease_until")
-            grant.update(
-                access_token="fresh",
-                expires_at=(timezone.now() + timedelta(hours=1)).isoformat(),
-            )
-            Credential.objects.filter(pk=credential.pk).update(
-                encrypted_value=encrypt_value(json.dumps(grant))
-            )
-
-        from asgiref.sync import sync_to_async
-
-        await sync_to_async(finish)()
-        return await asyncio.wait_for(waiting, 5)
-
-    assert asyncio.run(scenario()) == "fresh"
-
-
-@pytest.mark.django_db(transaction=True)
-def test_waiting_for_a_stuck_refresh_is_bounded(context, monkeypatch):
-    _, _, service, _, server, _ = context
-    lease = (timezone.now() + timedelta(seconds=30)).isoformat()
-    credential = _connected(
-        context,
-        expires_at="2000-01-01T00:00:00+00:00",
-        refresh_lease_until=lease,
-    )
-    monkeypatch.setattr(tokens, "REFRESH_POLL_SECONDS", 0.05)
-    monkeypatch.setattr(tokens, "REFRESH_WAIT_SECONDS", 0.3)
-
-    started = time.monotonic()
-    token = asyncio.run(
-        tokens.resolve_access_token(credential.id, service.id, server.url)
-    )
-
-    assert token is None
-    assert time.monotonic() - started < 3

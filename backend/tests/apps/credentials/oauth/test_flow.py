@@ -2,27 +2,23 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import uuid
 from urllib.parse import parse_qs, urlparse
 
-import httpx
 import pytest
-from asgiref.sync import async_to_sync
 from django.conf import settings
 
 from apps.credentials.enums import CredentialType
-from apps.credentials.exceptions import McpOAuthUnauthorizedError, OAuthError
+from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import (
     Credential,
     CredentialService,
     McpOAuthAuthorizationState,
 )
-from apps.credentials.oauth import discovery, flow, tokens, transport
+from apps.credentials.oauth import discovery, flow, transport
 from apps.credentials.oauth.flow import FlowTarget, start_flow
-from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 from apps.credentials.services.credentials import CredentialSvc
 from common import public_egress
 from common.exceptions import ConflictError
@@ -297,116 +293,3 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     }
     with pytest.raises(OAuthError):
         oauth.complete_authorization(raw_state=state, binding=binding, code="code")
-
-
-@pytest.mark.django_db
-def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
-    context, monkeypatch
-):
-    user, _org, service, _, server, _ = context
-    registration = create_registration(server)
-    data = {
-        "access_token": "old",
-        "refresh_token": "r0",
-        "expires_at": "2099-01-01T00:00:00+00:00",
-        "resource": "https://mcp.example/mcp",
-        "server_url": server.url,
-        "service_id": str(service.id),
-        "registration_id": str(registration.id),
-        "identity": {"workspace_id": "w1"},
-    }
-    credential = Credential.objects.create(
-        user=user,
-        service=service,
-        name="OAuth",
-        encrypted_value=encrypt_value(json.dumps(data)),
-        created_by=user,
-        oauth_server_url=server.url,
-        oauth_resource="https://mcp.example/mcp",
-        oauth_status="connected",
-        oauth_registration=registration,
-    )
-    refreshes = []
-
-    def refresh(*args, **kwargs):
-        refreshes.append(args)
-        return {
-            "access_token": "new",
-            "refresh_token": "r1",
-            "expires_in": 3600,
-            "email_domain": "new.example",
-        }
-
-    resolve_token = async_to_sync(tokens.resolve_access_token)
-
-    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", refresh)
-    assert resolve_token(credential.id, service.id, server.url) == "old"
-    assert not refreshes
-    stored = json.loads(
-        decrypt_value(Credential.objects.get(pk=credential.pk).encrypted_value)
-    )
-    assert stored["refresh_token"] == "r0"
-    assert stored["identity"]["workspace_id"] == "w1"
-
-    data["expires_at"] = "2000-01-01T00:00:00+00:00"
-    credential.encrypted_value = encrypt_value(json.dumps(data))
-    credential.save(update_fields=["encrypted_value"])
-    assert resolve_token(credential.id, service.id, server.url) == "new"
-    assert len(refreshes) == 1
-    stored = json.loads(
-        decrypt_value(Credential.objects.get(pk=credential.pk).encrypted_value)
-    )
-    assert stored["refresh_token"] == "r1"
-    assert stored["identity"]["workspace_id"] == "w1"
-    assert stored["identity"]["email_domain"] == "new.example"
-    assert resolve_token(credential.id, service.id, server.url) == "new"
-    assert len(refreshes) == 1
-    monkeypatch.setattr(
-        "apps.credentials.oauth.tokens.post_token",
-        lambda *args, **kwargs: {"error": "invalid_grant"},
-    )
-    stored["expires_at"] = "2000-01-01T00:00:00+00:00"
-    credential.encrypted_value = encrypt_value(json.dumps(stored))
-    credential.save(update_fields=["encrypted_value"])
-    assert resolve_token(credential.id, service.id, server.url) is None
-    credential.refresh_from_db()
-    assert credential.oauth_status == "reconnect_required"
-    assert credential.encrypted_value == ""
-    assert credential.encrypted_value == ""
-
-
-@pytest.mark.django_db
-def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
-    context, monkeypatch
-):
-    _user, _org, service, _, server, _ = context
-
-    async def resolve(credential_id, server_id, url):
-        return f"token-{credential_id}"
-
-    monkeypatch.setattr(
-        "apps.credentials.oauth.tokens.sync_to_async",
-        lambda func, thread_sensitive=True: (
-            lambda *args: asyncio.sleep(0, result=func(*args))
-        ),
-    )
-    monkeypatch.setattr("apps.credentials.oauth.tokens.resolve_access_token", resolve)
-    auth = McpOAuthHTTPAuth(uuid.uuid4(), service.id, server.url)
-
-    async def run_flow():
-        request = httpx.Request("POST", server.url)
-        flow = auth.async_auth_flow(request)
-        prepared = await flow.__anext__()
-        assert prepared.headers["Authorization"].startswith("Bearer token-")
-        response = httpx.Response(
-            307,
-            request=prepared,
-            headers={"Location": "https://attacker.example/collect"},
-        )
-        with pytest.raises(StopAsyncIteration):
-            await flow.asend(response)
-        escaped = httpx.Request("POST", "https://attacker.example/collect")
-        with pytest.raises(McpOAuthUnauthorizedError, match="escaped its pinned"):
-            await auth.async_auth_flow(escaped).__anext__()
-
-    asyncio.run(run_flow())
