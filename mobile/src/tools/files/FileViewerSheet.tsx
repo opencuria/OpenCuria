@@ -26,6 +26,7 @@ import type {
 } from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
+import { errorMessage } from "../../state/errors";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";
@@ -190,10 +191,7 @@ async function shareFile(
         dialogTitle: name,
       });
   } catch (error) {
-    Alert.alert(
-      "Can't share file",
-      error instanceof Error ? error.message : "Please try again.",
-    );
+    Alert.alert("Can't share file", errorMessage(error, "Please try again."));
   }
 }
 

@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { isRecord } from "@opencuria/chat-core/records";
+import { Alert } from "react-native";
 import { State } from "react-native-gesture-handler";
 import {
   fireGestureHandler,
@@ -300,6 +301,18 @@ it("shows workspace PDFs in the native document view and shares the same file", 
     });
   });
   expect(media.openFile).toHaveBeenCalledTimes(1);
+});
+
+it("asks to try again when sharing fails without a reason", async () => {
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+  setup("/workspace/docs/report.pdf");
+  await screen.findByLabelText("report.pdf file:///download");
+  jest.mocked(Sharing.shareAsync).mockRejectedValueOnce(new Error(""));
+  fireEvent.press(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() => {
+    expect(alert).toHaveBeenCalledWith("Can't share file", "Please try again.");
+  });
+  alert.mockRestore();
 });
 
 it("reports PDF download failures with a retry", async () => {

@@ -20,6 +20,7 @@ import type {
   VisualSurface,
   VisualSurfaceSpec,
 } from "@opencuria/chat-core/visualRecorder";
+import { errorMessage } from "../state/errors";
 import { useLatest } from "../ui/useLatest";
 import { useRecordingSurface } from "../voice/useRecordingSurface";
 import type { MarkdownMedia } from "./markdownMedia";
@@ -400,9 +401,6 @@ export async function shareMedia(
       );
     }
   } catch (error) {
-    Alert.alert(
-      "Can't share image",
-      error instanceof Error ? error.message : "Please try again.",
-    );
+    Alert.alert("Can't share image", errorMessage(error, "Please try again."));
   }
 }
