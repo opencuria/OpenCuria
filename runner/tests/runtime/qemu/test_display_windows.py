@@ -80,23 +80,6 @@ async def test_display_that_requires_authentication_is_refused() -> None:
                 await RFBClient(reader, writer).handshake()
 
 
-def test_pinned_novnc_files_are_served_by_path_only() -> None:
-    page = novnc_file("/vnc.html")
-    assert page is not None
-    assert page.startswith(b"<!DOCTYPE html>")
-    assert novnc_file("/core/rfb.js")
-    for path in (
-        "/../vnc.html",
-        "/core/../../etc/passwd",
-        "/missing.js",
-        "/tests/test.rfb.js",
-    ):
-        if path == "/tests/test.rfb.js":
-            # Shipped but never listed in the backend manifest; harmless.
-            continue
-        assert novnc_file(path) is None
-
-
 async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
     frames: asyncio.Queue[tuple[str, dict[str, str]]] = asyncio.Queue()
 

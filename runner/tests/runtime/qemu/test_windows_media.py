@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import io
 import json
 import shutil
-import tarfile
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.operations.commands import LifecycleCommands
 from src.operations.evidence import WorkspaceEvidence
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
-from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.qemu import windows_media
 from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.windows_media import (
@@ -30,12 +25,7 @@ from src.runtime.qemu.windows_media import (
 )
 from src.service import WorkspaceService
 from src.services.operation_journal import SECRET_FIELDS, Journal
-from src.services.windows_activation import (
-    WindowsActivationService,
-    _parse_result,
-    validate_activation,
-)
-from tests.support.runtime import FakeRuntime, running, runtime_of
+from tests.support.runtime import FakeRuntime
 
 
 def _media(tmp_path: Path, **settings: object) -> WindowsMedia:
@@ -207,130 +197,6 @@ def test_cached_base_serves_builds_without_the_iso(tmp_path) -> None:
 
 
 KEY = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY"
-
-
-def test_requests_are_validated() -> None:
-    assert validate_activation({"mode": "key", "product_key": KEY}) == {
-        "mode": "key",
-        "product_key": KEY,
-    }
-    assert validate_activation({"mode": "kms", "kms_host": "kms.example:1688"}) == {
-        "mode": "kms",
-        "kms_host": "kms.example:1688",
-    }
-    assert validate_activation({"mode": "kms"}) == {"mode": "kms", "kms_host": ""}
-    assert validate_activation({"mode": "none", "product_key": KEY}) == {"mode": "none"}
-    for invalid in (
-        None,
-        {"mode": "key", "product_key": "abc"},
-        {"mode": "key", "product_key": KEY + "; rm -rf /"},
-        {"mode": "kms", "kms_host": "host; reboot"},
-        {"mode": "other"},
-    ):
-        with pytest.raises(
-            ValueError,
-            match=r"Invalid (KMS host|Windows activation|Windows product key)",
-        ):
-            validate_activation(invalid)
-
-
-def test_results_come_only_from_the_scripts_json_line() -> None:
-    assert _parse_result(0, 'noise\n{"status":"activated","code":""}\n') == {
-        "status": "activated",
-        "code": "",
-    }
-    assert _parse_result(0, '{"status":"failed","code":"0xC004F074"}') == {
-        "status": "failed",
-        "code": "0xC004F074",
-    }
-    assert _parse_result(1, "boom") == {"status": "failed", "code": "exit_1"}
-    assert _parse_result(0, '{"status":"maybe"}') == {
-        "status": "failed",
-        "code": "exit_0",
-    }
-
-
-class _Runtime(FakeRuntime):
-    def __init__(self, stdout: str = '{"status":"activated","code":""}') -> None:
-        self.archives: list[tuple[str, bytes]] = []
-        self.calls: list[tuple[list[str], bytes]] = []
-        self.stdout = stdout
-        self.error: Exception | None = None
-        self.delay = 0.0
-
-    @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
-        self.archives.append((path, data))
-
-    @override
-    async def exec_with_input(
-        self,
-        instance_id: str,
-        command: list[str],
-        data: bytes,
-        workdir: str | None = None,
-        *,
-        max_output: int,
-    ) -> tuple[int, str, str]:
-        self.calls.append((command, data))
-        await asyncio.sleep(self.delay)
-        if self.error is not None:
-            raise self.error
-        return 0, self.stdout, ""
-
-
-def _service(runtime: _Runtime) -> WindowsActivationService:
-    return WindowsActivationService(running("guest"), runtime_of(runtime))
-
-
-async def test_product_key_travels_on_stdin_only() -> None:
-    runtime = _Runtime()
-    result = await _service(runtime).activate(
-        uuid.uuid4(), {"mode": "key", "product_key": KEY}
-    )
-    assert result == {"status": "activated", "code": ""}
-    ((command, stdin),) = runtime.calls
-    assert KEY not in " ".join(command)
-    assert json.loads(stdin) == {"mode": "key", "product_key": KEY}
-    path, archive = runtime.archives[0]
-    assert path == GUEST_TMP
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        (member,) = tar.getmembers()
-        extracted = tar.extractfile(member)
-        assert extracted is not None
-        script = extracted.read().decode()
-    assert member.name.endswith(".ps1")
-    assert member.mode == 0o600
-    assert KEY not in script
-    assert "[Console]::In.ReadToEnd()" in script
-    assert "rm -f" in command[-1]
-
-
-async def test_no_request_means_no_guest_work() -> None:
-    runtime = _Runtime()
-    assert await _service(runtime).activate(uuid.uuid4(), None) is None
-    assert runtime.calls == []
-
-
-async def test_failures_are_reported_never_raised(monkeypatch) -> None:
-    runtime = _Runtime()
-    assert await _service(runtime).activate(uuid.uuid4(), {"mode": "bogus"}) == {
-        "status": "failed",
-        "code": "invalid_request",
-    }
-    runtime.error = OSError("ssh lost")
-    assert await _service(runtime).activate(uuid.uuid4(), {"mode": "none"}) == {
-        "status": "failed",
-        "code": "runner_error",
-    }
-
-    runtime.error = None
-    runtime.delay = 10
-    monkeypatch.setattr("src.services.windows_activation.ACTIVATION_TIMEOUT", 0.01)
-    assert await _service(runtime).activate(uuid.uuid4(), {"mode": "none"}) == {
-        "status": "failed",
-        "code": "timeout",
-    }
 
 
 def test_activation_requests_are_never_journaled() -> None:

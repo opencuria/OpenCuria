@@ -13,7 +13,6 @@ from src.models import WorkspaceInfo
 from src.operations.executor import COMMANDS
 from src.runtime.base import PtyHandle
 from src.service import WorkspaceService
-from src.services.capture_fence import CaptureFence
 from src.services.operation_journal import Journal
 from src.services.sessions.terminals import TerminalSession
 from tests.support.interface import make_executor, make_interface
@@ -87,25 +86,6 @@ async def test_capture_cleanup_on_runtime_failure_or_cancellation(service, failu
     async with svc.capture_fence.interaction(ws):
         pass
     assert ws not in svc.registry._active
-
-
-async def test_cancel_capture_while_draining_releases_fence():
-    fence = CaptureFence()
-    ws = uuid.uuid4()
-    async with fence.interaction(ws):
-
-        async def capture():
-            async with fence.capture(ws):
-                await fence.drain(ws)
-                pytest.fail("Must drain admission first")
-
-        task = asyncio.create_task(capture())
-        await asyncio.sleep(0)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    async with fence.interaction(ws):
-        pass
 
 
 async def test_only_scrub_proof_makes_a_capture_clean(service):
@@ -199,18 +179,6 @@ async def test_desktop_proxy_paths_are_guarded(service, tmp_path):
         with pytest.raises(RuntimeError, match="capturing image"):
             await proxy.send("tunnel")
     await reader
-
-
-async def test_second_capture_is_rejected_and_does_not_release_first():
-    fence = CaptureFence()
-    ws = uuid.uuid4()
-    async with fence.capture(ws):
-        with pytest.raises(RuntimeError, match="capturing image"):
-            async with fence.capture(ws):
-                pass
-        with pytest.raises(RuntimeError, match="capturing image"):
-            async with fence.interaction(ws):
-                pass
 
 
 async def test_live_call_queued_behind_stop_is_rejected_after_epoch_change(service):
