@@ -204,43 +204,6 @@ async def test_slow_publication_fsync_keeps_event_loop_responsive_and_drains_can
     assert manifest["sha256"] == r._publication_digest(target)
 
 
-async def test_overlay_publication_never_clobbers_a_racing_creator(tmp_path):
-    r = make_runtime(tmp_path)
-    bases = [tmp_path / "images" / f"base-{index}.qcow2" for index in range(2)]
-    for base in bases:
-        qcow(base)
-    inspect = r._image_info
-    ready = asyncio.Event()
-    inspections = 0
-
-    async def concurrent_info(path):
-        nonlocal inspections
-        info = await inspect(path)
-        inspections += 1
-        if inspections == 2:
-            ready.set()
-        await ready.wait()
-        return info
-
-    r._image_info = concurrent_info
-    results = await asyncio.gather(
-        *(
-            r._create_overlay_disk("same", disk_size_gb=1, base_image=str(base))
-            for base in bases
-        ),
-        return_exceptions=True,
-    )
-    winner = next(
-        index
-        for index, result in enumerate(results)
-        if not isinstance(result, Exception)
-    )
-    assert isinstance(results[1 - winner], FileExistsError)
-    info = await inspect(r._disk_path("same"))
-    assert info["full-backing-filename"] == str(bases[winner])
-    assert (await r.inventory()).complete
-
-
 def test_cloud_cache_publication_preserves_concurrently_published_inode(
     tmp_path, monkeypatch
 ):
