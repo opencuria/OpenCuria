@@ -54,6 +54,12 @@ export function lucideIconViews(): object {
   return new Proxy({}, { get: () => icon });
 }
 
+/** react-native-svg: the drawing and its circles and paths as Views. */
+export function svgShapes() {
+  const shape = (props: ViewProps) => React.createElement(View, props);
+  return { __esModule: true, default: shape, Circle: shape, Path: shape };
+}
+
 /** lucide-react-native: every icon renders nothing. */
 export function lucideIconsHidden(): object {
   return new Proxy({}, { get: () => () => null });

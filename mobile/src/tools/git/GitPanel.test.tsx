@@ -20,14 +20,13 @@ jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
-jest.mock("react-native-svg", () => {
-  const React = jest.requireActual<typeof import("react")>("react");
-  const { View } =
-    jest.requireActual<typeof import("react-native")>("react-native");
-  const Shape = (props: Record<string, unknown>) =>
-    React.createElement(View, props);
-  return { __esModule: true, default: Shape, Circle: Shape, Path: Shape };
-});
+jest.mock("react-native-svg", () =>
+  jest
+    .requireActual<
+      typeof import("../../ui/testing.fixtures")
+    >("../../ui/testing.fixtures")
+    .svgShapes(),
+);
 jest.mock("../../components/WorkspaceFileIcon", () => ({
   WorkspaceFileIcon: () => null,
 }));
