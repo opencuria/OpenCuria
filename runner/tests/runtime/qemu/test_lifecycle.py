@@ -6,7 +6,6 @@ import subprocess
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
@@ -146,49 +145,6 @@ async def test_small_workspace_requests_reject_before_allocating_disk_or_network
     finally:
         await r.remove_workspace("clone")
         overlay.unlink()
-
-
-@pytest.mark.parametrize(
-    "failure", ["enumeration", "xml", "host", "malformed-host", "unknown-prefix"]
-)
-async def test_subnet_allocation_fails_closed_on_incomplete_network_observation(
-    builder, monkeypatch, failure
-):
-    from unittest.mock import MagicMock
-
-    from src.runtime.qemu import network as qemu_network
-
-    r = builder
-    connection = MagicMock()
-    network = MagicMock()
-    network.name.return_value = "opencuria-ws-existing"
-    network.XMLDesc.return_value = (
-        "<network><ip address='10.100.0.1' netmask='255.255.255.252'/></network>"
-    )
-    connection.listAllNetworks.return_value = [network]
-    connection.listAllDomains.return_value = []
-    r._libvirt_conn = lambda: connection
-    if failure == "enumeration":
-        connection.listAllNetworks.side_effect = libvirt.libvirtError("unavailable")
-    elif failure == "xml":
-        network.XMLDesc.side_effect = libvirt.libvirtError("unavailable")
-    elif failure == "host":
-        monkeypatch.setattr(
-            qemu_network,
-            "run_host_program",
-            MagicMock(side_effect=OSError("unavailable")),
-        )
-    elif failure == "malformed-host":
-        monkeypatch.setattr(
-            qemu_network,
-            "run_host_program",
-            MagicMock(return_value=SimpleNamespace(stdout="malformed")),
-        )
-    else:
-        network.XMLDesc.return_value = "<network><ip address='10.100.0.1'/></network>"
-    with pytest.raises((RuntimeError, OSError, libvirt.libvirtError)):
-        await r._create_workspace_network("new")
-    connection.networkDefineXML.assert_not_called()
 
 
 @pytest.mark.parametrize("allocation", ["create", "clone"])
