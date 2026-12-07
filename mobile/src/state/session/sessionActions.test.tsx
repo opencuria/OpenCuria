@@ -7,16 +7,24 @@ import {
 import type { AuthUser } from "@opencuria/client/types/account";
 import * as SecureStore from "expo-secure-store";
 import { mockClient } from "../../settings/testUtils";
-import { sessionHandles, signedIn } from "./session.fixtures";
+import {
+  orgA,
+  orgB,
+  profile,
+  sessionHandles,
+  signedIn,
+} from "./session.fixtures";
 import { useSessionActions } from "./sessionActions";
 import { SessionAuth } from "./sessionAuth";
 
-jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
-jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(() => Promise.resolve(null)),
-  setItemAsync: jest.fn(() => Promise.resolve()),
-  deleteItemAsync: jest.fn(() => Promise.resolve()),
-}));
+type Fixtures = typeof import("./session.fixtures");
+
+jest.mock("@opencuria/client/client", () =>
+  jest.requireActual<Fixtures>("./session.fixtures").clientModule(),
+);
+jest.mock("expo-secure-store", () =>
+  jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
+);
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
 const mockSaved = {
   loadProfile: jest.fn(() => Promise.resolve(null as unknown)),
@@ -30,21 +38,6 @@ jest.mock("../../offline/offlineStore", () => ({
 }));
 
 const SESSION_KEY = "opencuria.auth-session.v1";
-const orgA = {
-  id: "org-a",
-  name: "A",
-  slug: "a",
-  role: "owner",
-  created_at: "",
-};
-const orgB = { ...orgA, id: "org-b", name: "B", slug: "b" };
-const profile: AuthUser = {
-  id: 7,
-  email: "ada@example.com",
-  first_name: "Ada",
-  last_name: "",
-  organizations: [orgA, orgB],
-};
 const unreachable = () => new TypeError("Network request failed");
 const answered = (message: string, status: number) =>
   Object.assign(new Error(message), { status });

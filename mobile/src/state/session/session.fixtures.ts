@@ -87,3 +87,42 @@ export function signedIn(
     ...overrides,
   };
 }
+
+export const orgA: Organization = {
+  id: "org-a",
+  name: "A",
+  slug: "a",
+  role: "owner",
+  created_at: "",
+};
+export const orgB: Organization = {
+  ...orgA,
+  id: "org-b",
+  name: "B",
+  slug: "b",
+};
+
+/** The profile of the signed-in account, a member of both organizations. */
+export const profile: AuthUser = {
+  id: 7,
+  email: "ada@example.com",
+  first_name: "Ada",
+  last_name: "",
+  organizations: [orgA, orgB],
+};
+
+/**
+ * Module stand-ins for `jest.mock(name, () => jest.requireActual<Fixtures>(path).x())`:
+ * an empty secure store and a client module whose `createClient` the test sets.
+ */
+export function secureStoreModule() {
+  return {
+    getItemAsync: jest.fn(() => Promise.resolve(null)),
+    setItemAsync: jest.fn(() => Promise.resolve()),
+    deleteItemAsync: jest.fn(() => Promise.resolve()),
+  };
+}
+
+export function clientModule() {
+  return { createClient: jest.fn() };
+}

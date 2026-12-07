@@ -8,15 +8,23 @@ import * as SecureStore from "expo-secure-store";
 import type { NativeAuthSession } from "../../platform/storage";
 import { clearVoiceClips } from "../../voice/voiceClipStore";
 import { mockClient } from "../../settings/testUtils";
-import { sessionHandles, signedIn } from "./session.fixtures";
+import {
+  orgA,
+  orgB,
+  profile,
+  sessionHandles,
+  signedIn,
+} from "./session.fixtures";
 import { isUnauthorized, SessionAuth } from "./sessionAuth";
 
-jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
-jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(() => Promise.resolve(null)),
-  setItemAsync: jest.fn(() => Promise.resolve()),
-  deleteItemAsync: jest.fn(() => Promise.resolve()),
-}));
+type Fixtures = typeof import("./session.fixtures");
+
+jest.mock("@opencuria/client/client", () =>
+  jest.requireActual<Fixtures>("./session.fixtures").clientModule(),
+);
+jest.mock("expo-secure-store", () =>
+  jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
+);
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
 const mockSaved = {
   loadProfile: jest.fn(),
@@ -30,21 +38,6 @@ jest.mock("../../offline/offlineStore", () => ({
   offlineStore: () => mockStore,
 }));
 
-const orgA = {
-  id: "org-a",
-  name: "A",
-  slug: "a",
-  role: "owner",
-  created_at: "",
-};
-const orgB = { ...orgA, id: "org-b", name: "B", slug: "b" };
-const profile: AuthUser = {
-  id: 7,
-  email: "ada@example.com",
-  first_name: "Ada",
-  last_name: "",
-  organizations: [orgA, orgB],
-};
 const SCOPE = "https://curia.example/api/v1|org-a|7";
 const unauthorized = () =>
   Object.assign(new Error("Unauthorized"), { status: 401 });
