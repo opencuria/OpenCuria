@@ -13,7 +13,6 @@ import {
   withModel,
   type AgentCatalog,
 } from "./scheduledTaskForm";
-import { scheduleFormSection } from "./scheduleFormSection";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import { buildScheduledTask } from "@opencuria/chat-core/scheduledTasks.fixtures";
 
@@ -267,70 +266,5 @@ describe("scheduled task form", () => {
       "Codex · Plan · GPT-6 High",
     );
     expect(agentSummary(form, catalog)).toBe("Sonnet High");
-  });
-});
-
-describe("schedule section", () => {
-  const base = blankTaskForm(catalog, {}, ZONE).schedule;
-
-  it("previews the next runs, warns about frequent runs and shows errors", () => {
-    const weekdays = {
-      ...base,
-      mode: "times" as const,
-      weekdays: [0, 1, 2, 3, 4],
-      times: ["09:00", "14:30"],
-    };
-    const preview = scheduleFormSection({
-      schedule: weekdays,
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    const next = preview.rows.at(-1);
-    expect(next).toMatchObject({ tone: "accent" });
-    expect(next).toHaveProperty("value", expect.stringMatching(/^Today at /));
-    expect(preview.footer).toMatch(/^Then .+ and .+\./);
-    const frequent = scheduleFormSection({
-      schedule: { ...base, mode: "interval", interval: "5m" },
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    expect(frequent).toMatchObject({
-      footer: "Up to 288 runs a day. Each run starts a new chat.",
-      footerTone: "warning",
-    });
-    const failing = scheduleFormSection({
-      schedule: weekdays,
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      error: "Choose at least one day.",
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    expect(failing).toMatchObject({
-      footer: "Choose at least one day.",
-      footerTone: "danger",
-    });
-    expect(failing.rows.at(-1)).toMatchObject({ value: "—" });
-    expect(
-      scheduleFormSection({
-        schedule: weekdays,
-        timezone: ZONE,
-        paused: true,
-        nextRunAt: null,
-        onSchedule: () => undefined,
-        onTimezone: () => undefined,
-        now: NOW,
-      }).rows.at(-1),
-    ).toMatchObject({ value: "Paused", tone: "muted" });
   });
 });

@@ -6,26 +6,23 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
-import type {
-  ScheduledTask,
-  ScheduledTaskRun,
-} from "@opencuria/chat-core/scheduledTasks";
-import type { SelectableSkill } from "@opencuria/chat-core/plugins";
-import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
-import type { AgentCatalog } from "./scheduledTaskForm";
 import { clockParts, formatRunClock } from "./scheduledTaskPresentation";
 import { useScheduledTasks } from "./useScheduledTasks";
-import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
-import {
-  buildScheduledTask,
-  buildScheduledTaskRun,
-} from "@opencuria/chat-core/scheduledTasks.fixtures";
-import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import { present } from "../platform/expectations.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
+import {
+  NOW,
+  billing,
+  api,
+  deps,
+  flaky,
+  skills,
+  catalog,
+  mockClient,
+  asClient,
+} from "./scheduledTasks.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -35,146 +32,6 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
-/** Tuesday, 3 November 2026, 11:00 on the test machine's clock. */
-const NOW = new Date(2026, 10, 3, 11, 0);
-const at = (day: number, hour: number, minute = 0) =>
-  new Date(2026, 10, day, hour, minute).toISOString();
-
-function workspace(
-  id: string,
-  name: string,
-  status: Workspace["status"] = "running",
-): Workspace {
-  return buildWorkspace({
-    id,
-    name,
-    status,
-    runner_id: "runner",
-    created_at: at(1, 9),
-    updated_at: at(1, 9),
-  });
-}
-
-const billing = workspace("ws-billing", "billing-service");
-const api = workspace("ws-api", "api-gateway", "stopped");
-
-function task(overrides: Partial<ScheduledTask>): ScheduledTask {
-  return buildScheduledTask({
-    id: "task",
-    workspace_id: billing.id,
-    prompt: "Do it",
-    model: "sonnet",
-    reasoning_effort: "high",
-    recurrence: "weekly",
-    weekdays: [0, 1, 2, 3, 4],
-    local_time: "14:30",
-    next_run_at: at(3, 14, 30),
-    created_at: at(1, 9),
-    updated_at: at(1, 9),
-    ...overrides,
-  });
-}
-
-const deps = task({ id: "task-deps", name: "Dependency review" });
-const nightly = task({
-  id: "task-nightly",
-  name: "Nightly test sweep",
-  recurrence: "daily",
-  weekdays: [],
-  local_time: "02:00",
-  is_running: true,
-  next_run_at: at(4, 2),
-});
-const flaky = task({
-  id: "task-flaky",
-  name: "Flaky test triage",
-  workspace_id: api.id,
-  enabled: false,
-});
-
-function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
-  return buildScheduledTaskRun({
-    id: "run",
-    scheduled_for: at(2, 14, 30),
-    session_id: "session",
-    started_at: at(2, 14, 30),
-    finished_at: at(2, 14, 36),
-    ...overrides,
-  });
-}
-
-const skills: SelectableSkill[] = [
-  {
-    id: "skill-review",
-    name: "Code review checklist",
-    description: "Reviews a pull request.",
-    plugin_id: "plugin-review",
-    plugin_name: "Reviews",
-    scope: "personal",
-  },
-];
-
-const catalog: AgentCatalog = {
-  engines: [
-    {
-      id: "native",
-      name: "OpenCuria",
-      modes: ["build", "plan"],
-      connected: true,
-      default_model: null,
-      default_effort: null,
-    },
-  ],
-  models: [
-    buildProviderModel({
-      id: "sonnet",
-      name: "Sonnet",
-      reasoning_efforts: ["low", "high"],
-      default_effort: "low",
-      supports_tools: true,
-    }),
-  ],
-  engineModels: {},
-  agentConfigs: [{ agent: "build", model: "sonnet", effort: "high" }],
-  recentModelIds: [],
-  error: null,
-};
-
-function mockClient(tasks = [deps, nightly, flaky]) {
-  return {
-    scheduledTasks: {
-      list: jest.fn().mockResolvedValue(tasks),
-      create: jest.fn((input: Record<string, unknown>) =>
-        Promise.resolve(
-          task({ ...input, id: "task-new", next_run_at: at(4, 8, 15) }),
-        ),
-      ),
-      update: jest.fn((id: string, patch: Record<string, unknown>) =>
-        Promise.resolve({
-          ...present(tasks.find((item) => item.id === id)),
-          ...patch,
-        }),
-      ),
-      delete: jest.fn().mockResolvedValue(undefined),
-      run: jest.fn().mockResolvedValue(run({ status: "running" })),
-      runs: jest.fn().mockResolvedValue([
-        run({
-          id: "run-failed",
-          status: "error",
-          error: "Workspace did not start.",
-          session_id: "session-failed",
-          configuration_snapshot: { workspace_id: "ws-before" },
-        }),
-        run({ id: "run-ok", scheduled_for: at(1, 14, 30) }),
-      ]),
-    },
-    realtime: {
-      on: jest.fn(() => () => undefined),
-      onReconnect: jest.fn(() => () => undefined),
-    },
-  };
-}
-
 function Harness({
   client,
   onOpenChat,
@@ -182,15 +39,12 @@ function Harness({
   client: ReturnType<typeof mockClient>;
   onOpenChat: (workspaceId: string, sessionId: string) => void;
 }): React.JSX.Element {
-  const schedules = useScheduledTasks(
-    client as unknown as OpenCuriaClient,
-    "server:org",
-  );
+  const schedules = useScheduledTasks(asClient(client), "server:org");
   return (
     <ScheduledTasksSheet
       visible
       onClose={jest.fn()}
-      client={client as unknown as OpenCuriaClient}
+      client={asClient(client)}
       schedules={schedules}
       workspaces={[billing, api]}
       skills={skills}
