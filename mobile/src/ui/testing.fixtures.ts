@@ -110,6 +110,12 @@ export interface LegendListControl {
   scrollToEnd: () => Promise<void>;
   nearEnd: { current: boolean };
   nearEndListeners: Set<(nearEnd: boolean) => void>;
+  /** The exact end: at it, or how far away (unknown when absent). */
+  atEnd?: {
+    current: boolean;
+    distance: number;
+    listeners: Set<(atEnd: boolean) => void>;
+  };
 }
 
 interface ListRow {
@@ -170,15 +176,25 @@ export function keyboardLegendList(control: () => LegendListControl) {
       });
     }, [data, onViewableItemsChanged]);
     React.useImperativeHandle(ref, () => {
-      const { scrollToEnd, nearEnd, nearEndListeners } = control();
+      const { scrollToEnd, nearEnd, nearEndListeners, atEnd } = control();
+      const listeners = {
+        isNearEnd: nearEndListeners,
+        isAtEnd: atEnd?.listeners,
+      };
       return {
         scrollToEnd,
         getState: () => ({
           isNearEnd: nearEnd.current,
+          isAtEnd: atEnd?.current,
+          distanceFromEnd: atEnd?.distance,
           listen: (type: string, callback: (value: boolean) => void) => {
-            if (type !== "isNearEnd") return () => undefined;
-            nearEndListeners.add(callback);
-            return () => nearEndListeners.delete(callback);
+            const set =
+              type === "isNearEnd" || type === "isAtEnd"
+                ? listeners[type]
+                : undefined;
+            if (!set) return () => undefined;
+            set.add(callback);
+            return () => set.delete(callback);
           },
         }),
       };

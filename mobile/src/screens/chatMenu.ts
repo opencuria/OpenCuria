@@ -3,6 +3,28 @@ import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 
+/** What the chat menu reads of the workspace chat and asks it to do. */
+type ChatMenuHost = Pick<
+  WorkspaceChat,
+  | "offline"
+  | "subagent"
+  | "isTransitioning"
+  | "workspace"
+  | "draft"
+  | "activeConversation"
+  | "actionBusy"
+  | "openSheet"
+  | "openRelatedChat"
+  | "rename"
+  | "confirmDelete"
+> & { chat: Pick<WorkspaceChat["chat"], "activeSession"> };
+
+/** What a chat list row's actions ask the workspace chat to do. */
+type ConversationRowHost = Pick<
+  WorkspaceChat,
+  "rename" | "markConversation" | "confirmDelete"
+>;
+
 const SWITCH_WORKSPACE: NativeMenuAction = {
   id: "workspace",
   title: "Switch workspace",
@@ -36,7 +58,7 @@ function subagentMenu(
 }
 
 /** A main chat: switch workspace, rename, schedule and delete where possible. */
-function mainChatMenu(chat: WorkspaceChat): NativeMenuAction[] {
+function mainChatMenu(chat: ChatMenuHost): NativeMenuAction[] {
   const busy = chat.isTransitioning;
   const actions: NativeMenuAction[] = [SWITCH_WORKSPACE];
   if (chat.chat.activeSession)
@@ -65,7 +87,7 @@ function mainChatMenu(chat: WorkspaceChat): NativeMenuAction[] {
 
 /** The menu of the open chat; offline there is nothing to change. */
 export function chatMenuActions(
-  chat: WorkspaceChat,
+  chat: ChatMenuHost,
   toolsAvailable: boolean,
 ): NativeMenuAction[] {
   if (chat.offline) return [];
@@ -76,7 +98,7 @@ export function chatMenuActions(
 }
 
 /** Runs a chat menu action. */
-export function runChatMenuAction(chat: WorkspaceChat, id: string): void {
+export function runChatMenuAction(chat: ChatMenuHost, id: string): void {
   const { subagent } = chat;
   const session = chat.chat.activeSession;
   const conversation = chat.activeConversation;
@@ -104,7 +126,7 @@ export function runChatMenuAction(chat: WorkspaceChat, id: string): void {
 }
 
 /** Runs an action of a chat list row: rename, mark read, or delete. */
-export function conversationRowAction(chat: WorkspaceChat) {
+export function conversationRowAction(chat: ConversationRowHost) {
   return (row: HarnessConversation, action: string): void => {
     if (action === "rename") chat.rename(row);
     else if (action === "read") void chat.markConversation(row);
