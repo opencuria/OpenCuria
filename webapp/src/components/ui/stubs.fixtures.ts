@@ -38,3 +38,22 @@ export const tooltipStubs = {
   TooltipTrigger: slot,
   TooltipContent: slot,
 }
+
+/** Selects as plain markup: the value and options are readable, `update:modelValue` is emitted by hand. */
+export const selectStubs = {
+  Select: {
+    name: 'Select',
+    props: ['modelValue', 'disabled'],
+    emits: ['update:modelValue'],
+    template:
+      '<div class="select" :data-value="modelValue" :data-disabled="disabled"><slot /></div>',
+  },
+  SelectTrigger: slot,
+  SelectValue: { template: '<span />' },
+  SelectContent: slot,
+  SelectSeparator: { template: '<hr />' },
+  SelectItem: {
+    props: ['value'],
+    template: '<div class="option" :data-value="value"><slot /></div>',
+  },
+}
