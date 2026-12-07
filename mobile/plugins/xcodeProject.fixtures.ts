@@ -4,9 +4,12 @@ import { isRecord } from "@opencuria/chat-core/records";
 
 const load = createRequire(import.meta.url);
 
-/** A config plugin module (CommonJS), for the test to check its exports. */
-export function pluginModule(name: string): unknown {
-  const plugin: unknown = load(`./${name}.js`);
+/**
+ * A config plugin module (CommonJS) by its path from this folder, for the test
+ * to check its exports.
+ */
+export function pluginModule(path: string): unknown {
+  const plugin: unknown = load(path);
   return plugin;
 }
 

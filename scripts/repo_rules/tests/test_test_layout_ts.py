@@ -204,6 +204,7 @@ def test_python_driver_tests_mirror_the_package_folder():
 
 def test_helpers_have_the_allowed_names():
     assert is_helper("webapp/src/components/chat/HarnessChatInput.fixtures.ts")
+    assert is_helper("mobile/src/ui/rows.fixtures.tsx")
     assert is_helper("mobile/src/settings/testUtils.tsx")
     assert is_helper("mobile/src/platform/test-mocks/expo-crypto.ts")
     assert is_helper("webapp/test/setup.ts")
@@ -359,10 +360,50 @@ def test_an_elsewhere_entry_needs_a_reason_its_test_and_its_module():
     ]
 
 
-def test_a_test_may_load_its_module_by_name():
+def test_a_test_may_load_its_module_by_path():
     texts = {
         "mobile/plugins/withVersions.js": LOGIC,
-        "mobile/plugins/withVersions.test.ts": 'const p = pluginModule("withVersions");\n',
+        "mobile/plugins/withVersions.test.ts": (
+            'const p = pluginModule("./withVersions.js");\n'
+        ),
     }
 
     assert forward_problems(texts) == []
+
+
+def test_a_bare_module_name_is_no_reference():
+    texts = {
+        "mobile/plugins/withVersions.js": LOGIC,
+        "mobile/plugins/withVersions.test.ts": 'describe("withVersions", run);\n',
+    }
+
+    assert forward_problems(texts) == [
+        (
+            "mobile/plugins/withVersions.test.ts: does not import "
+            "mobile/plugins/withVersions, the module it is named after"
+        )
+    ]
+
+
+def test_a_kotlin_aspect_test_covers_its_class():
+    main = "mobile/modules/push/android/src/main/java/expo/modules/push"
+    test = main.replace("main", "test")
+    texts = {
+        f"{main}/Decryptor.kt": "package expo.modules.push\n",
+        f"{test}/DecryptorPaddingTest.kt": "package expo.modules.push\n",
+    }
+
+    assert missing_tests(texts, ()) == []
+
+
+def test_a_python_script_with_top_level_logic_has_logic():
+    script = "import json\nfor name in json.loads('[]'):\n    print(name)\n"
+    constants = '"""Doc."""\nVERSION = "1"\n'
+    texts = {
+        "packages/cua/pack.py": script,
+        "packages/cua/version.py": constants,
+    }
+
+    assert [missing.path for missing in missing_tests(texts, ())] == [
+        "packages/cua/pack.py"
+    ]

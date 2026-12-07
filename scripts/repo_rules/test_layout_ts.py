@@ -57,6 +57,7 @@ _JVM_TEST = re.compile(r"(.+)/src/test/(java|kotlin)/(.+)/([^/]+)\.(kt|java)$")
 _PYTHON_TEST = re.compile(r"(packages/[^/]+)/test/(?:(.+)/)?test_([^/]+)\.py$")
 _PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
 _LITERAL = re.compile(r"""(['"`])([^'"`\n$]+)\1""")
+_FILE_NAME = re.compile(r"[\w.-]+\.(?:ts|tsx|mts|cts|vue|js|jsx|mjs|cjs)")
 _CODE = re.compile(
     r"\.(?:ts|tsx|mts|cts|vue|js|jsx|mjs|cjs|py|kt|java|swift|m|mm|c|cpp|h|sh)$"
 )
@@ -84,7 +85,9 @@ class Entry:
 
 
 HELPERS: tuple[Entry, ...] = (
-    Entry("**/*.fixtures.ts", "Builders, fakes and mounts shared by tests."),
+    Entry(
+        "**/*.fixtures.ts*", "Builders, fakes and mounts shared by tests (.ts, .tsx)."
+    ),
     Entry("**/testUtils.*", "Render and client helpers shared by a folder's tests."),
     Entry("**/test-mocks/**", "Stand-ins for native modules, aliased by Vitest."),
     Entry("*/test/setup.*", "Global setup the test runner loads before every file."),
@@ -105,6 +108,13 @@ UNTESTED: tuple[Entry, ...] = (
         "packages/computer-use/build.mjs",
         "esbuild configuration of the runtime bundle (its vite.config); "
         "server.runtime.test.mjs checks the shipped artifact against the build.",
+        "config",
+    ),
+    Entry(
+        "packages/computer-use/pack.py",
+        "Packs the built dist/ into the runner asset (the build step after build.mjs); "
+        "server.runtime.test.mjs checks the shipped manifest against the build and "
+        "the runner's test_computer_use_artifact.py the asset's hash and layout.",
         "config",
     ),
     Entry(
@@ -272,8 +282,10 @@ class Tree:
             resolved = _resolve(literal, folder)
             if resolved is not None:
                 found.add(_normalized(resolved))
-            elif re.fullmatch(r"[\w.-]+", literal):
-                # A file or module name the test loads from its own folder.
+            elif _FILE_NAME.fullmatch(literal):
+                # A file the test reads from its own folder (``path.join(__dirname,
+                # "icons.tsx")``); a bare module name such as a describe title is
+                # no reference.
                 found.add(_normalized(posixpath.join(folder, literal)))
         return found
 
@@ -476,13 +488,29 @@ class MissingTest:
         return f"{self.path}: logic without a test; expected {self.expected}"
 
 
+_SCRIPT_STATEMENTS = (
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.With,
+    ast.AsyncWith,
+    ast.Try,
+)
+
+
 def python_has_logic(source: str) -> bool:
-    """Return whether a Python module has a function with a real body."""
+    """Return whether a Python module has a function with a real body.
+
+    A script whose top level loops, opens resources or handles errors has
+    logic too (``pack.py``), like the build scripts of the TypeScript side.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return True
     return any(
+        isinstance(statement, _SCRIPT_STATEMENTS) for statement in tree.body
+    ) or any(
         _python_body_is_logic(node.body)
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -562,7 +590,16 @@ class Coverage:
         elif match := _JVM_TEST.match(path):
             root, language, package, name, _ = match.groups()
             folder = f"{root}/src/main/{language}/{package}"
-            self.subjects.add((folder, name.removesuffix("Test")))
+            classes = {
+                key[1]
+                for source in self.tree.paths
+                if source.endswith((".kt", ".java"))
+                for key in module_keys(source)
+                if key[0] == folder
+            }
+            # <Class><Aspect>Test covers <Class>, as the forward rule maps it.
+            subject = _longest_class(name.removesuffix("Test"), classes)
+            self.subjects.add((folder, subject or name.removesuffix("Test")))
         elif match := _PYTHON_TEST.match(path):
             package, folder, name = match.groups()
             self.subjects.add((posixpath.join(package, folder or ""), name))

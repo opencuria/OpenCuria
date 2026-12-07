@@ -26,7 +26,7 @@ function isExtensionVersions(value: unknown): value is ExtensionVersions {
   );
 }
 
-const plugin = pluginModule("withExtensionVersions");
+const plugin = pluginModule("./withExtensionVersions.js");
 if (!isExtensionVersions(plugin))
   throw new Error("withExtensionVersions.js lacks its exports");
 const { addExtensionVersionPhases, PHASE_NAME } = plugin;
