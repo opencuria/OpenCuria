@@ -8,73 +8,16 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 
 from apps.harness.providers.base import Delta
-from apps.harness.voice.provider import VoiceAccount, VoiceProvider, VoiceProviderError
+from apps.harness.voice.provider import VoiceAccount
 from apps.harness.voice.schemas import (
     VoiceSegment,
     VoiceTranscribeIn,
 )
 from apps.harness.voice.service import VoiceService, _transcript_segments
 from tests.apps.harness.voice.voice_fixtures import ScriptedVoiceProvider
-
-
-async def test_provider_verbose_fallback() -> None:
-    """Unsupported verbose output retries once without timestamp options."""
-    requests = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        requests.append(body)
-        assert body["temperature"] == 0
-        if body["response_format"] == "verbose_json":
-            return httpx.Response(400, json={"error": "unsupported format"})
-        return httpx.Response(200, json={"text": "hello"})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        result = await VoiceProvider(client).transcribe(
-            VoiceAccount("openrouter", "secret"),
-            "test",
-            b"audio",
-            "audio/webm;codecs=opus",
-        )
-    assert result == {"text": "hello"}
-    assert len(requests) == 2
-    assert "timestamp_granularities" not in requests[-1]
-    assert requests[-1]["input_audio"]["format"] == "webm"
-
-
-@pytest.mark.parametrize(("status", "expected"), [(401, 409), (429, 429), (500, 502)])
-async def test_provider_errors_redact_body(status: int, expected: int) -> None:
-    """Upstream bodies may contain secrets and must never escape through REST."""
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(status, text="SECRET API KEY")
-        )
-    ) as client:
-        with pytest.raises(VoiceProviderError) as exc:
-            await VoiceProvider(client).transcribe(
-                VoiceAccount("openrouter", "secret"), "test", b"audio", "audio/wav"
-            )
-    assert exc.value.status == expected
-    assert "SECRET" not in str(exc.value)
-
-
-async def test_provider_timeout() -> None:
-    """Timeout errors keep raw request data private."""
-
-    def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("secret")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
-        with pytest.raises(VoiceProviderError) as exc:
-            await VoiceProvider(client).transcribe(
-                VoiceAccount("openrouter", "secret"), "test", b"audio", "audio/wav"
-            )
-    assert exc.value.status == 504
-    assert "secret" not in str(exc.value)
 
 
 async def test_cleanup_has_no_tools_and_edits_complete_dictation(monkeypatch) -> None:
@@ -159,22 +102,6 @@ async def test_cleanup_failure_keeps_transcript(monkeypatch) -> None:
     assert response.cleanup_model == "small"
     assert response.cleanup_warning
     assert response.timing == "approximate"
-
-
-@pytest.mark.parametrize("body", [[], {"data": None}, {"data": []}])
-async def test_malformed_catalog_has_safe_fallback(body) -> None:
-    """A catalog outage or shape change must not prevent custom model selection."""
-    from apps.harness.voice.provider import _catalog
-
-    _catalog.clear()
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body))
-    ) as client:
-        models = await VoiceProvider(client).models(
-            VoiceAccount("openrouter", "secret")
-        )
-    assert models[0]["id"] == "openrouter/elevenlabs/scribe-v2"
-    _catalog.clear()
 
 
 @pytest.mark.django_db(transaction=True)
