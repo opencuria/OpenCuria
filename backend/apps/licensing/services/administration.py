@@ -75,7 +75,9 @@ def normalize_kms_host(value: str | None) -> str:
         return ""
     port = None
     if host.startswith("["):
-        address, _, rest = host[1:].partition("]")
+        address, closing, rest = host[1:].partition("]")
+        if not closing:
+            raise _invalid_kms_host()
         if rest:
             if not rest.startswith(":"):
                 raise _invalid_kms_host()
