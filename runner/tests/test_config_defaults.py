@@ -14,3 +14,11 @@ class RunnerConfigDefaultsTests(unittest.TestCase):
 
         env_example = (runner_root / ".env.example").read_text(encoding="utf-8")
         assert f"RUNNER_QEMU_SSH_USER={default_user}" in env_example
+
+
+def test_intervals_accept_fractional_seconds(monkeypatch) -> None:
+    """PY-runner-2: the heartbeat interval is a float like the lease interval."""
+    monkeypatch.setenv("RUNNER_HEARTBEAT_INTERVAL", "2.5")
+    monkeypatch.setenv("RUNNER_DESKTOP_LEASE_INTERVAL", "0.5")
+    settings = RunnerSettings()
+    assert (settings.heartbeat_interval, settings.desktop_lease_interval) == (2.5, 0.5)

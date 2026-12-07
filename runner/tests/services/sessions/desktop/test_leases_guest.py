@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 
 from src.models import DesktopSession
 from src.runtime.base import RuntimeStatus
@@ -135,9 +136,15 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
     async def test_unconfirmed_stop_keeps_lease_closing_until_xvnc_exits(self):
         manager, guest, _commands = self.guest_manager(stop_kills_xvnc=False)
         await manager.desktop_action(self.ws, "hold", self.viewer(1))
-        result = await manager.desktop_action(self.ws, "release", self.viewer(1))
+        with structlog.testing.capture_logs() as logs:
+            result = await manager.desktop_action(self.ws, "release", self.viewer(1))
         assert not result["ok"]
         assert result["lease_state"] == "closing"
+        # PY-runner-2: the failed stop is logged, not swallowed.
+        [unverified] = [
+            e for e in logs if e["event"] == "desktop_release_stop_unverified"
+        ]
+        assert (unverified["log_level"], unverified["exc_info"]) == ("warning", True)
         with pytest.raises(ValueError, match="cannot advance revision"):
             await manager.desktop_action(self.ws, "hold", self.viewer(2))
         guest["kills"] = True

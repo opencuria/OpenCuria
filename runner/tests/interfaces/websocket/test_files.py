@@ -395,10 +395,18 @@ async def test_failed_editor_calls_answer_a_coded_failure() -> None:
     service, _, handlers = _rig()
     service.read_editor.side_effect = OSError("unreadable")
     save = service.save_editor
-    assert await handlers["files:editor_read"](
-        {"workspace_id": str(WORKSPACE), "path": "/workspace/a"}
-    ) == {"ok": False, "code": "file_read_failed", "message": "unreadable"}
-    assert await handlers["files:editor_write"]({"workspace_id": "nope"}) == {
+    with structlog.testing.capture_logs() as logs:
+        read = await handlers["files:editor_read"](
+            {"workspace_id": str(WORKSPACE), "path": "/workspace/a"}
+        )
+        written = await handlers["files:editor_write"]({"workspace_id": "nope"})
+    # PY-runner-1: editor RPC failures are logged, not only answered.
+    assert [(e["event"], e["log_level"]) for e in logs] == [
+        ("files_editor_read_failed", "error"),
+        ("files_editor_write_failed", "error"),
+    ]
+    assert read == {"ok": False, "code": "file_read_failed", "message": "unreadable"}
+    assert written == {
         "ok": False,
         "code": "file_write_failed",
         "message": "badly formed hexadecimal UUID string",

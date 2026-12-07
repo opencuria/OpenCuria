@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 from typing_extensions import override
 
 from src.config import RunnerSettings
@@ -258,10 +259,19 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_clipboard_failures_are_reported_without_details(self):
         self.runtime.clipboard_fails = True
-        with pytest.raises(RuntimeError, match=r"^Failed to write desktop clipboard$"):
-            await self.desktop.write_desktop_clipboard(self.workspace_id, "x")
-        with pytest.raises(RuntimeError, match=r"^Failed to read desktop clipboard$"):
-            await self.desktop.read_desktop_clipboard(self.workspace_id)
+        with structlog.testing.capture_logs() as logs:
+            with pytest.raises(
+                RuntimeError, match=r"^Failed to write desktop clipboard$"
+            ):
+                await self.desktop.write_desktop_clipboard(self.workspace_id, "x")
+            with pytest.raises(
+                RuntimeError, match=r"^Failed to read desktop clipboard$"
+            ):
+                await self.desktop.read_desktop_clipboard(self.workspace_id)
+        # PY-runner-2: the guest's details stay in the runner log only.
+        assert [(e["event"], e["log_level"], e["exc_info"]) for e in logs] == [
+            ("desktop_clipboard_failed", "warning", True)
+        ] * 2
 
     async def test_recording_is_refused(self):
         with pytest.raises(ValueError, match="Desktop recording is not available"):

@@ -414,6 +414,38 @@ async def test_unrecognized_command_and_missing_identity_have_no_effect(tmp_path
         journal.close()
 
 
+async def test_a_failing_handler_is_logged_and_finishes_with_an_unknown_outcome(
+    tmp_path,
+):
+    """PY-runner-2: the failure is logged (warning, exc_info) before it commits."""
+    journal = Journal(str(tmp_path))
+    commands = StaticCommands(CommandResult("workspace:bogus", {}))
+    executor = OperationExecutor(journal, commands, AsyncMock())
+    committed: list[list[str]] = []
+    finish = journal.finish
+
+    def finish_after_log(*args, **kwargs):
+        committed.append([entry["event"] for entry in logs])
+        return finish(*args, **kwargs)
+
+    journal.finish = finish_after_log
+    try:
+        with structlog.testing.capture_logs() as logs:
+            await executor.execute("task:create_workspace", port_command())
+        [failure] = [e for e in logs if e["event"] == "operation_handler_failed"]
+        assert (failure["log_level"], failure["exc_info"]) == ("warning", True)
+        assert committed == [["operation_handler_failed"]]
+        [(event, result)] = journal.pending()
+        assert event == "workspace:error"
+        assert (result["diagnostic_code"], result["outcome_known"]) == (
+            "handler_failed",
+            False,
+        )
+    finally:
+        await executor.drain()
+        journal.close()
+
+
 async def test_command_progress_failure_does_not_abort_image_effect(tmp_path):
     async def build_image(
         build: ImageBuild, progress: ProgressCallback | None
