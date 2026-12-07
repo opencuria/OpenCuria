@@ -32,6 +32,11 @@ interface Operations {
   generation: number;
   sending: boolean;
   stopping: boolean;
+  /**
+   * The stop in flight. Stopping does not depend on the draft, so a host
+   * reset keeps it; a new stop, another chat or unmounting disowns it.
+   */
+  stopRun: number;
   picking: boolean;
   mounted: boolean;
   contextKey: ChatComposerProps["contextKey"];
@@ -60,6 +65,7 @@ export function useComposerOperations(
     generation: 0,
     sending: false,
     stopping: false,
+    stopRun: 0,
     picking: false,
     mounted: true,
     contextKey,
@@ -109,6 +115,7 @@ export function useContextReset(
     resetForContext();
     disown();
     opsRef.current.stopping = false;
+    opsRef.current.stopRun += 1;
     setStopping(false);
     setError(null);
     setTimePicker(null);
@@ -205,18 +212,23 @@ export function useStopRun(
   const { opsRef, setError, setStopping } = operations;
   return useCallback(async () => {
     if (!onStop || opsRef.current.stopping) return;
-    const generation = opsRef.current.generation;
+    opsRef.current.stopRun += 1;
+    const run = opsRef.current.stopRun;
+    const owned = () =>
+      opsRef.current.mounted && opsRef.current.stopRun === run;
     opsRef.current.stopping = true;
     setStopping(true);
     setError(null);
     try {
       await onStop();
     } catch {
-      if (owns(opsRef.current, generation))
+      if (owned())
         setError("Could not stop the current run. Please try again.");
     } finally {
-      opsRef.current.stopping = false;
-      if (owns(opsRef.current, generation)) setStopping(false);
+      if (owned()) {
+        opsRef.current.stopping = false;
+        setStopping(false);
+      }
     }
   }, [onStop, opsRef, setError, setStopping]);
 }
