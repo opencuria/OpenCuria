@@ -16,15 +16,20 @@ function formDescription(form: GitBranchForm): string {
   return `New branch at ${form.baseLabel}${stash}.`;
 }
 
+/** The name a form starts with: a renamed branch's own name. */
+function initialName(form: GitBranchForm | null): string {
+  return form?.mode === "rename" ? form.branch : "";
+}
+
 /** The name field and the checkout choice, reset whenever a form opens. */
 function useBranchFields(form: GitBranchForm | null) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => initialName(form));
   const [checkout, setCheckout] = useState(true);
   const [openedForm, setOpenedForm] = useState(form);
   if (form !== openedForm) {
     setOpenedForm(form);
     if (form) {
-      setName(form.mode === "rename" ? form.branch : "");
+      setName(initialName(form));
       setCheckout(true);
     }
   }
