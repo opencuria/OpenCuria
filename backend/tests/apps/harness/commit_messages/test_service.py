@@ -13,41 +13,13 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.agents.definitions import get_agent
-from apps.harness.commit_messages.prompt import (
-    MAX_DIFF_CHARS,
-    build_commit_message_prompt,
-    normalize_commit_subject,
-)
 from apps.harness.commit_messages.service import CommitMessageService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from common.exceptions import ConflictError
 from common.utils import hash_token
+from tests.apps.harness.commit_messages.diff_fixtures import STAGED, UNSTAGED
 
 REPO = "/workspace/repo"
-
-
-def _file(path: str, *lines: tuple[str, str], status: str = "M") -> dict[str, Any]:
-    patch = "\n".join(
-        {"context": " ", "add": "+", "del": "-"}[kind] + text for kind, text in lines
-    )
-    return {
-        "old_path": path,
-        "new_path": path,
-        "status": status,
-        "additions": sum(1 for kind, _ in lines if kind == "add"),
-        "deletions": sum(1 for kind, _ in lines if kind == "del"),
-        "binary": False,
-        "patch": "@@ -1,2 +1,2 @@\n" + patch if lines else "",
-    }
-
-
-STAGED = _file(
-    "src/auth.py",
-    ("context", "def login():"),
-    ("del", "  return 1"),
-    ("add", "  return 2"),
-)
-UNSTAGED = _file("README.md", ("add", "Docs"))
 
 
 class CommitProvider(ProviderAdapter):
@@ -108,65 +80,6 @@ def test_commit_message_agent_is_text_only_on_the_small_model() -> None:
     assert agent.permissions == {"*": "deny", "question": "deny"}
     assert agent.model_override == "small"
     assert "subject line only" in agent.system_prompt
-
-
-def test_prompt_prefers_staged_changes_and_lists_style_subjects() -> None:
-    """Staged files are described with their patch; style subjects come first."""
-    prompt = build_commit_message_prompt(
-        {"staged": [STAGED], "unstaged": [UNSTAGED]},
-        ["feat(api): add login", "  ", "fix: typo"],
-    )
-
-    assert prompt.startswith(
-        "Recent commit subjects:\n- feat(api): add login\n- fix: typo"
-    )
-    assert "Staged changes (1 files):\nM src/auth.py (+1 -1)" in prompt
-    assert "-  return 1\n+  return 2" in prompt
-    assert "README.md" not in prompt
-
-
-def test_prompt_falls_back_to_unstaged_and_is_empty_without_changes() -> None:
-    """Without staged files all working-tree changes are described."""
-    prompt = build_commit_message_prompt({"staged": [], "unstaged": [UNSTAGED]})
-    assert prompt.startswith("Changes (1 files):\nM README.md (+1 -0)")
-    assert build_commit_message_prompt({"staged": [], "unstaged": []}) == ""
-    assert build_commit_message_prompt(None) == ""
-
-
-def test_prompt_bounds_large_diffs_but_keeps_every_file_header() -> None:
-    """Huge patches are clipped while all file names stay visible."""
-    big = [_file(f"f{i}.txt", *[("add", "x" * 200)] * 200) for i in range(20)]
-    prompt = build_commit_message_prompt({"staged": big})
-
-    assert all(f"M f{i}.txt (+200 -0)" in prompt for i in range(20))
-    assert "[remaining diffs omitted]" in prompt
-    assert "[diff truncated]" in prompt
-    assert len(prompt) < MAX_DIFF_CHARS + 5_000
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("fix(auth): return the right code\n", "fix(auth): return the right code"),
-        ('"Add login retry"', "Add login retry"),
-        ("```\nfeat: add retry\n```", "feat: add retry"),
-        ("Commit message: **Add retry**", "Add retry"),
-        ("`fix: handle null ids`", "fix: handle null ids"),
-        ("fix: handle `null` ids", "fix: handle `null` ids"),
-        ('fix: rename "foo"', 'fix: rename "foo"'),
-        ("\n\n", ""),
-    ],
-)
-def test_normalize_commit_subject(raw: str, expected: str) -> None:
-    """Model output is reduced to one plain subject line."""
-    assert normalize_commit_subject(raw) == expected
-
-
-def test_normalize_commit_subject_clamps_at_a_word_boundary() -> None:
-    """Overlong subjects are cut at a word boundary."""
-    result = normalize_commit_subject("word " * 40)
-    assert len(result) <= 100
-    assert result.endswith("word")
 
 
 @pytest.mark.django_db(transaction=True)
