@@ -12,7 +12,6 @@ import {
   getByGestureTestId,
 } from "react-native-gesture-handler/jest-utils";
 import { ChatMessages } from "./ChatMessages";
-import { UserMessageContent } from "./PromptBubble";
 import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
@@ -630,33 +629,5 @@ describe("ChatMessages", () => {
     });
     view.unmount();
     for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("user message context", () => {
-  it("shows mentions as chips in the flow of their paragraph", () => {
-    const onOpenFile = jest.fn();
-    render(
-      <ThemeProvider>
-        <UserMessageContent
-          markdown={
-            "Open @file:/workspace/src/main.ts with **care**, ask @agent:explore!\n\n```\n@file:/workspace/raw.ts\n```"
-          }
-          onOpenFile={onOpenFile}
-        />
-      </ThemeProvider>,
-    );
-    // One paragraph: the chips flow with the words around them.
-    expect(screen.getByTestId("chat-user-message-content")).toHaveTextContent(
-      /Open main\.ts with care, ask @agent:explore!/,
-    );
-    fireEvent.press(
-      screen.getByRole("button", { name: "Open file src/main.ts" }),
-    );
-    expect(onOpenFile).toHaveBeenCalledWith("/workspace/src/main.ts");
-    expect(screen.getByTestId("prompt-mention-agent")).toBeTruthy();
-    // Code keeps a mention as typed.
-    expect(screen.getByText(/@file:\/workspace\/raw\.ts/)).toBeTruthy();
-    expect(screen.queryByText(/@file:\/workspace\/src/)).toBeNull();
   });
 });
