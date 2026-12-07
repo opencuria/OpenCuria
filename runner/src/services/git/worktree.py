@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 
@@ -96,9 +97,12 @@ class GitWorktreeOps(GitSnapshots):
             editor_command(EDITOR_GIT_SCRIPT, arguments),
             timeout=call.timeout,
         )
-        if code:
-            raise GitError("git_failed", "Editor Git operation failed")
-        result: object = json.loads(output)
+        result: object = None
+        if not code:
+            # Unparsable output is the guest program's failure, never an
+            # invalid argument of the caller.
+            with contextlib.suppress(ValueError):
+                result = json.loads(output)
         if not is_json_object(result):
             raise GitError("git_failed", "Editor Git operation failed")
         if result.get("ok") and operation != "file_content":

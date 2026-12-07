@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.services.git.conftest import GitWorkspace
-from tests.support.git import commit_file, git, make_repo
+from tests.support.git import commit_file, git, make_repo, unwrap_git_exec_argv
 
 
 @pytest.fixture
@@ -154,3 +154,35 @@ async def test_stash_validation_and_conflict(ws: GitWorkspace, repo: str) -> Non
         True,
     )
     assert "stash@{0}" in [s["selector"] for s in result["snapshot"]["stashes"]]
+
+
+@pytest.mark.parametrize(
+    "answer", ["[1]", '"ok"', "null", "not json", '{"ok": true}\nwarning: x']
+)
+async def test_editor_answers_that_are_no_json_object_are_a_git_failure(
+    ws: GitWorkspace, repo: str, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    run = ws.runtime.exec_command_wait
+
+    async def malformed_editor(
+        instance_id: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str]:
+        argv = unwrap_git_exec_argv(command) or command
+        if argv[:2] == ["python3", "-c"]:
+            return 0, answer
+        return await run(instance_id, command, workdir, env, max_output=max_output)
+
+    monkeypatch.setattr(ws.runtime, "exec_command_wait", malformed_editor)
+
+    result = await ws.op("file_content", path="README.md", revision="worktree")
+
+    assert (result["ok"], result["code"], result["message"]) == (
+        False,
+        "git_failed",
+        "Editor Git operation failed",
+    )
