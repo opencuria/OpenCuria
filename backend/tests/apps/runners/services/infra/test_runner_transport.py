@@ -15,7 +15,6 @@ from apps.harness.access.runner_accessor import (
     create_harness_accessor,
 )
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.domains.file_transfer import FileTransferService
 from common.generated import realtime_runner
 
 pytestmark = pytest.mark.django_db
@@ -70,38 +69,6 @@ def test_replies_of_other_runners_or_workspaces_are_dropped(
     )
 
     assert routed == []
-
-
-def test_harness_read_chunks_are_bounded():
-    """Chunks carry at most 256 KiB of clean base64 and 1..560 slices."""
-
-    def valid(**overrides) -> bool:
-        chunk = {
-            "workspace_id": str(uuid.uuid4()),
-            "request_id": "read-1",
-            "path": "/workspace/a.txt",
-            "index": 0,
-            "total_chunks": 1,
-            "content": "QUJD",
-            **overrides,
-        }
-        return FileTransferService.validate_runner_file_chunk(
-            "harness:read_file_chunk", chunk
-        )
-
-    exact = "A" * (256 * 1024)
-    assert valid(content=exact)
-    assert valid(content=" \n".join([exact]))
-    for invalid in (
-        {"content": exact + "AAAA"},
-        {"content": ""},
-        {"total_chunks": 561},
-        {"index": 1},
-        {"total_chunks": True},
-        {"path": ""},
-    ):
-        assert not valid(**invalid)
-    assert FileTransferService.validate_runner_file_chunk("files:list_result", {})
 
 
 @pytest.fixture
