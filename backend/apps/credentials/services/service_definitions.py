@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import replace
-from pathlib import PurePosixPath
 
 from django.db.models import QuerySet
 from django.utils.text import slugify
@@ -198,9 +197,8 @@ class CredentialServiceSvc:
         elif normalized.startswith("/"):
             path_without_home = normalized[1:]
 
-        if any(
-            part in {"", ".", ".."} for part in PurePosixPath(path_without_home).parts
-        ):
+        # Split by hand: PurePosixPath drops empty and "." segments silently.
+        if any(part in {"", ".", ".."} for part in path_without_home.split("/")):
             raise ValueError("target_path must not contain empty, '.' or '..' segments")
 
 
