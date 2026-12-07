@@ -1,0 +1,427 @@
+"""Starting process and TCP relay streams: reservations, spawns and managed admission."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import unittest
+import uuid
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+import structlog
+
+from src.models import WorkspaceInfo
+from src.runtime.base import ProcessHandle, RuntimeBackend
+from src.runtime.managed_process import ProcessLaunch
+from src.services.sessions.streams.manager import StreamManager
+from src.services.sessions.streams.session import STREAM_MAX_PER_WORKSPACE
+from src.services.workspace_targets import WorkspaceTargets
+from tests.services.sessions.streams.stream_fixtures import (
+    FakeStreamRuntime,
+    ManagedStreamRuntime,
+    OwnerLeaseStore,
+    stream_service,
+)
+
+
+class StreamStartTests(unittest.IsolatedAsyncioTestCase):
+    async def test_process_does_not_source_credentials(self) -> None:
+        service, runtime, ws_id = stream_service()
+        await service.streams.stream_start_process(
+            ws_id, "c1", ["my-mcp"], workdir="/workspace", env={"A": "b"}
+        )
+        spawned = runtime.spawned[0]
+        assert spawned.env == {"A": "b"}
+        assert ".opencuria-env.sh" not in " ".join(spawned.command[:4])
+
+    async def test_duplicate_connection_id_rejected(self) -> None:
+        service, _rt, ws_id = stream_service()
+        await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
+            await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
+
+    async def test_concurrent_duplicate_start_single_winner(self) -> None:
+        """Concurrent starts with the same id: exactly one wins, no leak."""
+        service, runtime, ws_id = stream_service()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        orig_spawn = runtime.spawn_process
+
+        async def _gated_spawn(
+            instance_id: str, launch: ProcessLaunch
+        ) -> ProcessHandle:
+            started.set()
+            await release.wait()
+            return await orig_spawn(instance_id, launch)
+
+        runtime.spawn_process = _gated_spawn
+        first = asyncio.ensure_future(
+            service.streams.stream_start_process(ws_id, "race", ["echo", "a"])
+        )
+        await started.wait()
+        # Second start races while the first spawn is in flight: the slot
+        # is already reserved, so it fails fast without spawning.
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
+            await service.streams.stream_start_process(ws_id, "race", ["echo", "b"])
+        release.set()
+        won = await first
+        assert won.connection_id == "race"
+        assert len(runtime.spawned) == 1
+        assert len(runtime.closed) == 0
+        live = service.streams.get_stream("race")
+        assert live.handle is not None
+
+    async def test_failed_spawn_rolls_back_reservation(self) -> None:
+        service, runtime, ws_id = stream_service()
+        runtime.fail_spawn = True
+        with pytest.raises(FileNotFoundError):
+            await service.streams.stream_start_process(ws_id, "gone", ["x"])
+        assert "gone" not in service.streams._streams
+        # A retry after the failure can reuse the id.
+        runtime.fail_spawn = False
+        await service.streams.stream_start_process(ws_id, "gone", ["x"])
+        assert service.streams.get_stream("gone") is not None
+
+    async def test_per_workspace_limit(self) -> None:
+        service, _rt, ws_id = stream_service()
+        for i in range(STREAM_MAX_PER_WORKSPACE):
+            await service.streams.stream_start_process(ws_id, f"c{i}", ["sleep", "1"])
+        with pytest.raises(ValueError, match="too many streams for workspace"):
+            await service.streams.stream_start_process(
+                ws_id, "overflow", ["sleep", "1"]
+            )
+
+    async def test_tcp_tls_flag_and_sni(self) -> None:
+        service, runtime, ws_id = stream_service()
+        await service.streams.stream_start_tcp(
+            ws_id, "t2", "example.com", 443, tls=True, server_hostname="sni.test"
+        )
+        cmd = runtime.spawned[0].command
+        assert cmd[5:] == ["--", "example.com", "443", "1", "sni.test"]
+
+    async def test_tcp_python3_missing_clear_error(self) -> None:
+        service, runtime, ws_id = stream_service()
+        runtime.fail_spawn = True
+        with pytest.raises(RuntimeError) as ctx:
+            await service.streams.stream_start_tcp(ws_id, "t9", "localhost", 80)
+        assert "python3" in str(ctx.value)
+        assert str(ctx.value).startswith(
+            "workspace python3 relay unavailable: python3 missing."
+        )
+        # The failed relay gives its slot back.
+        assert "t9" not in service.streams._streams
+
+
+class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_close_during_spawn_rolls_back_without_closing_none(self) -> None:
+        """A close racing an in-flight spawn never calls process_close(None)."""
+        service, runtime, ws_id = stream_service()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        orig_spawn = runtime.spawn_process
+        seen_handles: list[object] = []
+        orig_close = runtime.process_close
+
+        async def _gated_spawn(
+            instance_id: str, launch: ProcessLaunch
+        ) -> ProcessHandle:
+            started.set()
+            await release.wait()
+            return await orig_spawn(instance_id, launch)
+
+        async def _tracking_close(handle: ProcessHandle) -> bool | None:
+            seen_handles.append(handle)
+            assert handle is not None, "process_close must never see None"
+            return await orig_close(handle)
+
+        runtime.spawn_process = _gated_spawn
+        runtime.process_close = _tracking_close
+        first = asyncio.ensure_future(
+            service.streams.stream_start_process(ws_id, "racing", ["echo", "a"])
+        )
+        await started.wait()
+        # Close while the spawn is still reserved (handle is None): the
+        # reservation is dropped without touching the runtime.
+        closed = await service.streams.stream_close("racing")
+        assert closed["closed"]
+        release.set()
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
+            await first
+        # The late spawn committed to a handle that nobody owns anymore:
+        # it must have been closed exactly once (no leak), and never None.
+        assert len(runtime.spawned) == 1
+        assert len(runtime.closed) == 1
+        assert all(h is not None for h in seen_handles)
+        assert "racing" not in service.streams._streams
+
+
+WORKSPACE = uuid.UUID("00000000-0000-0000-0000-000000000001")
+OWNER = {"lease_id": "lease", "epoch": "epoch"}
+
+
+def _manager(
+    runtime: RuntimeBackend, leases: OwnerLeaseStore, **options: Any
+) -> StreamManager:
+    """A stream manager on *runtime* with durable stores and *leases*."""
+    info = WorkspaceInfo(WORKSPACE, "guest", "running")
+    return StreamManager(
+        WorkspaceTargets(lambda _: info, lambda _: runtime),
+        lease_store=leases,
+        epoch="epoch",
+        **options,
+    )
+
+
+def _managed(
+    tmp_path, kind: str = "mcp", **options: Any
+) -> tuple[StreamManager, ManagedStreamRuntime, OwnerLeaseStore]:
+    """A manager with managed processes and one owner lease of *kind*."""
+    runtime, leases = ManagedStreamRuntime(), OwnerLeaseStore(kind)
+    options.setdefault("state_dir", tmp_path)
+    return _manager(runtime, leases, **options), runtime, leases
+
+
+def _launch_of(runtime: ManagedStreamRuntime) -> ProcessLaunch:
+    [call] = runtime.spawned.await_args_list
+    return call.args[1]
+
+
+async def test_managed_streams_need_durable_stores(tmp_path) -> None:
+    manager, runtime, _ = _managed(tmp_path, state_dir=None)
+    probe = AsyncMock(return_value={"boot_id": "boot", "init_starttime": "1"})
+    runtime.probe_managed_token = probe
+    with pytest.raises(RuntimeError, match="durable lease and intent stores"):
+        await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+    probe.assert_not_awaited()
+    runtime.spawned.assert_not_awaited()
+
+
+async def test_a_refused_intent_leaves_no_reservation(tmp_path) -> None:
+    manager, runtime, _ = _managed(tmp_path)
+    await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+    await manager.stream_close("c1")
+    # The closed intent is a tombstone: the same connection id never reopens.
+    with pytest.raises(sqlite3.IntegrityError):
+        await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+    assert "c1" not in manager._streams
+    assert runtime.spawned.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "lease",
+    [
+        {"epoch": "old"},
+        {"expires_at": 0},
+        {"state": "released"},
+        {"instance_id": "replacement"},
+    ],
+)
+async def test_a_managed_stream_needs_an_admitting_owner_lease(tmp_path, lease) -> None:
+    manager, runtime, leases = _managed(tmp_path)
+    leases.lease.update(lease)
+    owner = {**OWNER, "epoch": "old"} if lease.get("epoch") else OWNER
+    with pytest.raises(ValueError, match="Invalid or ended stream lease"):
+        await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=owner)
+    runtime.spawned.assert_not_awaited()
+    assert manager._streams == {}
+
+
+async def test_a_runtime_without_managed_processes_admits_no_owner(tmp_path) -> None:
+    manager = _manager(FakeStreamRuntime(), OwnerLeaseStore("mcp"), state_dir=tmp_path)
+    with pytest.raises(ValueError, match="Invalid or ended stream lease"):
+        await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+
+
+async def test_a_managed_launch_is_fenced_and_committed_before_the_spawn(
+    tmp_path,
+) -> None:
+    manager, runtime, _ = _managed(tmp_path)
+    intents_at_spawn: list[object] = []
+
+    async def spawn(instance_id: str, launch: ProcessLaunch) -> ProcessHandle:
+        intents_at_spawn.append(await manager._intents().get("c1"))
+        return ProcessHandle(instance_id, object())
+
+    runtime.spawned.side_effect = spawn
+    session = await manager.stream_start_process(
+        WORKSPACE, "c1", ["mcp", "serve"], workdir="app", env={"A": "b"}, owner=OWNER
+    )
+    launch = _launch_of(runtime)
+    assert (launch.command, launch.workdir, launch.env) == (
+        ["mcp", "serve"],
+        "/workspace/app",
+        {"A": "b"},
+    )
+    assert launch.expected_token == {"boot_id": "boot", "init_starttime": "1"}
+    assert launch.control_path is not None
+    assert (launch.process_profile, launch.isolated_home) == (None, None)
+    [row] = intents_at_spawn
+    assert isinstance(row, dict)
+    assert (row["state"], row["control_path"]) == ("starting", launch.control_path)
+    assert session.owner == OWNER
+    await manager.close_all_streams()
+
+
+@pytest.mark.parametrize(
+    ("profile", "env", "expected"),
+    [(None, {"A": "b"}, "agent"), ("helper", {}, "helper")],
+)
+async def test_agent_streams_run_isolated(tmp_path, profile, env, expected) -> None:
+    manager, runtime, _ = _managed(tmp_path, kind="agent")
+    await manager.stream_start_process(
+        WORKSPACE, "c1", ["agent"], env=env, owner=OWNER, process_profile=profile
+    )
+    launch = _launch_of(runtime)
+    assert launch.process_profile == expected
+    assert launch.isolated_home is not None
+    assert "opencuria-agent-home-" in launch.isolated_home
+    await manager.close_all_streams()
+
+
+async def test_a_process_profile_needs_an_agent_lease(tmp_path) -> None:
+    manager, runtime, _ = _managed(tmp_path, kind="mcp")
+    with pytest.raises(ValueError, match="Process profiles require an agent lease"):
+        await manager.stream_start_process(
+            WORKSPACE, "c1", ["agent"], owner=OWNER, process_profile="agent"
+        )
+    runtime.spawned.assert_not_awaited()
+    assert manager._streams == {}
+
+
+async def test_a_lease_ending_during_the_token_probe_refuses_the_stream(
+    tmp_path,
+) -> None:
+    manager, runtime, leases = _managed(tmp_path)
+    probe = runtime.probe_managed_token
+
+    async def probe_then_release(instance_id: str) -> dict[str, str]:
+        leases.lease["state"] = "released"
+        return await probe(instance_id)
+
+    runtime.probe_managed_token = probe_then_release
+    with pytest.raises(ValueError, match="Stream lease ended during guest probe"):
+        await manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+    runtime.spawned.assert_not_awaited()
+
+
+async def test_a_cancelled_plain_start_releases_its_slot() -> None:
+    service, runtime, workspace_id = stream_service()
+    entered = asyncio.Event()
+
+    async def hanging_spawn(instance_id: str, launch: ProcessLaunch) -> ProcessHandle:
+        entered.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    runtime.spawn_process = hanging_spawn
+    start = asyncio.ensure_future(
+        service.streams.stream_start_process(workspace_id, "c1", ["cat"])
+    )
+    await entered.wait()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+    assert "c1" not in service.streams._streams
+
+
+@pytest.mark.parametrize("outcome", ["spawned", "failed"])
+async def test_an_abandoned_managed_spawn_settles_then_closes(
+    tmp_path, outcome
+) -> None:
+    manager, runtime, _ = _managed(tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_spawn(instance_id: str, launch: ProcessLaunch) -> ProcessHandle:
+        entered.set()
+        await release.wait()
+        if outcome == "failed":
+            raise RuntimeError("transport lost")
+        return ProcessHandle(instance_id, object())
+
+    runtime.spawned.side_effect = slow_spawn
+    start = asyncio.ensure_future(
+        manager.stream_start_process(WORKSPACE, "c1", ["mcp"], owner=OWNER)
+    )
+    await entered.wait()
+    reserved = manager._streams["c1"]
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+    # The transport is still in flight: the reservation waits for it.
+    assert manager._streams["c1"] is reserved
+    assert not reserved.spawn_settled.is_set()
+    [settle] = manager._settling
+    with structlog.testing.capture_logs() as logs:
+        release.set()
+        await settle
+    assert reserved.spawn_settled.is_set()
+    assert "c1" not in manager._streams
+    abandoned = [
+        (e["log_level"], e["exc_info"])
+        for e in logs
+        if e["event"] == "managed_stream_spawn_abandoned"
+    ]
+    assert abandoned == ([("warning", True)] if outcome == "failed" else [])
+    row = await manager._intents().get("c1")
+    assert row is not None
+    assert row["state"] == "closed"
+
+
+async def test_a_relay_spawns_without_environment_and_names_the_host() -> None:
+    service, runtime, workspace_id = stream_service()
+    await service.streams.stream_start_tcp(workspace_id, "t1", "db", 5432)
+    await service.streams.stream_start_tcp(
+        workspace_id, "t2", "db", "5433", tls=True, server_hostname="  "
+    )
+    plain, tls = runtime.spawned
+    assert plain.command[-4:] == ["db", "5432", "0", "db"]
+    assert tls.command[-4:] == ["db", "5433", "1", "db"]
+    assert (plain.workdir, plain.env) == ("/workspace", {})
+
+
+@pytest.mark.parametrize("sni", ["x" * 256, "bad\x00name", "bad\nname"])
+async def test_an_invalid_server_name_is_refused_before_a_slot(sni) -> None:
+    service, runtime, workspace_id = stream_service()
+    with pytest.raises(ValueError, match="Invalid server_hostname"):
+        await service.streams.stream_start_tcp(
+            workspace_id, "t1", "db", 443, tls=True, server_hostname=sni
+        )
+    assert runtime.spawned == []
+    assert service.streams._streams == {}
+    await service.streams.stream_start_tcp(
+        workspace_id, "t1", "db", 443, tls=True, server_hostname="x" * 255
+    )
+
+
+async def test_a_losing_relay_is_closed_and_a_failed_close_is_logged() -> None:
+    """PY-runner-2: the close failure of a relay that lost its slot is logged."""
+    service, runtime, workspace_id = stream_service()
+    entered, release = asyncio.Event(), asyncio.Event()
+    spawn = runtime.spawn_process
+
+    async def gated_spawn(instance_id: str, launch: ProcessLaunch) -> ProcessHandle:
+        entered.set()
+        await release.wait()
+        return await spawn(instance_id, launch)
+
+    async def failing_close(handle: ProcessHandle) -> bool | None:
+        runtime.closed.append(handle)
+        raise OSError("channel already gone")
+
+    runtime.spawn_process = gated_spawn
+    runtime.process_close = failing_close
+    start = asyncio.ensure_future(
+        service.streams.stream_start_tcp(workspace_id, "t1", "db", 5432)
+    )
+    await entered.wait()
+    assert (await service.streams.stream_close("t1"))["closed"]
+    with structlog.testing.capture_logs() as logs:
+        release.set()
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
+            await start
+    assert len(runtime.closed) == 1
+    [failure] = [e for e in logs if e["event"] == "stream_relay_close_failed"]
+    assert (failure["log_level"], failure["connection_id"]) == ("warning", "t1")
+    assert failure["exc_info"] is True
