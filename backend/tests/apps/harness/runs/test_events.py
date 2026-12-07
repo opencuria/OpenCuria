@@ -53,7 +53,7 @@ async def test_lifecycle_events_reach_every_consumer(received, event, monkeypatc
     )
     await publish_session_activity(event, {"session_id": "s1"})
     assert received == [{"event": event, "data": {"session_id": "s1"}}]
-    failures = [kw for name, kw in logged if "broken" in kw["receiver"]]
+    failures = [kw for _, kw in logged if "broken" in kw["receiver"]]
     assert failures == [{"session_id": "s1", "receiver": failures[0]["receiver"]}]
     assert {name for name, _ in logged} == {"session_activity_receiver_failed"}
     assert not [kw for _, kw in logged if kw["receiver"].endswith(".ok")]
