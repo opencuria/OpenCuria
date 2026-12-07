@@ -291,6 +291,24 @@ describe('harness store realtime reliability', () => {
   })
 })
 
+describe('session summaries', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('keeps the summary of a settled run only, never over a newer running one', () => {
+    const store = useHarnessStore()
+    store.sessions = [
+      buildHarnessSession({ id: 'idle', status: 'idle', summary: '' }),
+      buildHarnessSession({ id: 'busy', status: 'busy', summary: 'old' }),
+    ]
+    store.handleSessionSummary('idle', 'Fixed the tests')
+    store.handleSessionSummary('busy', 'Stale summary')
+    store.handleSessionSummary('missing', 'Nobody')
+    expect(store.sessions.map((session) => session.summary)).toEqual(['Fixed the tests', 'old'])
+  })
+})
+
 describe('idle snapshot reconciliation', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

@@ -58,6 +58,7 @@ describe('harness store read tracking', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    markReadMock.mockResolvedValue(undefined)
   })
 
   it('marks an idle session read when it becomes the viewing session', async () => {
@@ -72,6 +73,19 @@ describe('harness store read tracking', () => {
     })
     expect(store.sessions[0]?.unread).toBe(false)
     expect(conversations.conversations[0]?.unread).toBe(false)
+  })
+
+  it('rolls a failed read back once, even when forced twice at the same time', async () => {
+    const store = useHarnessStore()
+    const conversations = useHarnessConversationStore()
+    store.sessions = [makeSession({ status: 'idle', unread: true })]
+    conversations.conversations = [unreadConversation()]
+    markReadMock.mockRejectedValue(new Error('offline'))
+    await Promise.all([
+      store.markSessionRead('session-1', true),
+      store.markSessionRead('session-1', true),
+    ])
+    expect(store.sessions[0]?.unread).toBe(true)
   })
 
   it('coalesces duplicate read requests for the same viewing session', async () => {

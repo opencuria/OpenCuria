@@ -253,7 +253,7 @@ describe('harness store fork/edit', () => {
 it('blocks message editing and forks while a workspace is capturing', async () => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
-  const { useWorkspaceStore } = await import('./workspaces')
+  const { useWorkspaceStore } = await import('@/stores/workspaces')
   const workspaces = useWorkspaceStore()
   const harness = useHarnessStore()
   harness.sessions = [{ id: 's', workspace_id: 'w' }] as HarnessSession[]
