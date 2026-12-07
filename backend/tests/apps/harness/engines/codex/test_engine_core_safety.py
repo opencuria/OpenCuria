@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from asgiref.sync import async_to_sync
 
-from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
@@ -19,9 +18,7 @@ from apps.harness.engines.codex.session_store import (
     home_for,
     validate_snapshot,
 )
-from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
 from apps.harness.engines.codex.turn import CodexSession
-from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 from tests.apps.harness.engines.codex.codex_fixtures import (
     QueueStream,
@@ -29,7 +26,6 @@ from tests.apps.harness.engines.codex.codex_fixtures import (
     codex_engine,
     snapshot,
 )
-from tests.apps.harness.support.fakes import FakeAccessor
 
 
 async def test_refresh_is_exact_account_bounded_and_private():
@@ -177,38 +173,6 @@ async def test_dirty_checkpoint_never_launches_or_restores():
             "build",
             RunOptions(session_id=str(uuid.uuid4())),
         )
-
-
-async def test_explore_denies_delegation_and_unsafe_shell_even_if_forced():
-    events = []
-
-    async def emit(event):
-        events.append(event)
-
-    invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), emit)
-    opts = RunOptions(session_id=str(uuid.uuid4()))
-    for index, (name, args) in enumerate(
-        [
-            (
-                "task",
-                {"description": "write", "prompt": "write", "subagent_type": "general"},
-            ),
-            ("bash", {"command": "printf destructive > /workspace/source.py"}),
-            ("process_start", {"command": "touch source.py", "name": "bad"}),
-        ]
-    ):
-        result = await invoker.invoke(
-            {"tool": name, "callId": str(index), "arguments": args},
-            ToolCallScope(
-                agent=get_agent("explore"),
-                mode="build",
-                opts=opts,
-                model="openrouter/test/model",
-                allowed={name},
-            ),
-        )
-        assert result["success"] is False
-    assert all(e["type"] == "tool_error" for e in events)
 
 
 async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completion():

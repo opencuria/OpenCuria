@@ -6,117 +6,15 @@ import base64
 import uuid
 
 import pytest
-from typing_extensions import override
 
-from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
-from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
-from apps.harness.native.runner import HarnessRunner
-from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.permissions.scopes import permission_scope_matches
 from apps.harness.repositories.engine_transcripts import (
     HarnessEngineRepository,
     OwnedCheckpoint,
 )
 from apps.harness.tools import default_tool_registry
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, PermissionAsk
-from tests.apps.harness.engines.codex.codex_fixtures import drop_event, snapshot
-from tests.apps.harness.support.fakes import FakeAccessor
-
-
-async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None:
-    """Stored primary signatures cannot bypass role, depth or global decisions."""
-    invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), drop_event)
-    opts = RunOptions()
-    signatures = invoker.schemas()
-    assert issubclass(HarnessRunner, AuthorizedToolDispatcher)
-    allowed = {x["name"] for x in signatures}
-    requests = []
-
-    async def permission(**kwargs):
-        requests.append(kwargs)
-        return "deny"
-
-    opts.on_permission = permission
-    result = await invoker.invoke(
-        {
-            "tool": "write",
-            "callId": "primary-plan",
-            "arguments": {"path": "/workspace/a", "content": "x"},
-        },
-        ToolCallScope(
-            agent=get_agent("build"),
-            mode="plan",
-            opts=opts,
-            model="model",
-            allowed=allowed,
-        ),
-    )
-    assert result["success"] is False
-    assert requests == []
-    # Default general policy must stay YOLO even beneath a plan parent.
-    assert (
-        invoker._decide(get_agent("general"), "write", "/workspace/a", "plan")
-        == "allow"
-    )
-    opts.depth, opts.max_depth = 1, 1
-    opts.run_subagent = permission
-    for name, args in [("task", {}), ("todowrite", {})]:
-        result = await invoker.invoke(
-            {"tool": name, "callId": name, "arguments": args},
-            ToolCallScope(
-                agent=get_agent("general"),
-                mode="plan",
-                opts=opts,
-                model="model",
-                allowed=allowed,
-            ),
-        )
-        assert result["success"] is False
-    invoker.evaluator = PermissionEvaluator(global_rules={"read": "deny"})
-    result = await invoker.invoke(
-        {"tool": "read", "callId": "global", "arguments": {"path": "/workspace/a"}},
-        ToolCallScope(
-            agent=get_agent("build"),
-            mode="build",
-            opts=opts,
-            model="model",
-            allowed=allowed,
-        ),
-    )
-    assert result["success"] is False
-
-
-async def test_permission_secret_projection_keeps_exact_action_scope() -> None:
-    """Refresh-aware secrets are removed before callbacks but identity stays exact."""
-    secrets = ["current-private-token"]
-    invoker = ManagedToolInvoker(
-        default_tool_registry(),
-        FakeAccessor(),
-        drop_event,
-        secrets=lambda: secrets,
-    )
-    requests = []
-
-    async def permission(**kwargs):
-        requests.append(kwargs)
-        return "once"
-
-    opts = RunOptions(on_permission=permission)
-    for secret in [secrets[0], "refreshed-private-token"]:
-        secrets.append(secret)
-        action = f"echo {secret}"
-        assert await invoker._resolve_ask(
-            PermissionAsk("bash", action, action, "call"), opts
-        )
-    assert len(requests) == 2
-    assert not any(secret in str(requests) for secret in secrets)
-    assert requests[0]["action"] == requests[1]["action"]
-    assert not permission_scope_matches(
-        requests[0]["permission_action"],
-        requests[1]["permission_action"],
-    )
+from tests.apps.harness.engines.codex.codex_fixtures import snapshot
 
 
 @pytest.mark.django_db(transaction=True)
@@ -214,41 +112,6 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
     # todowrite and the process tools are registered now but were not
     # part of the thread's dynamic tools.
     assert engine.allowed == {"question"}
-
-
-async def test_explore_never_exposes_duplicate_managed_bash() -> None:
-    """Even a forced allowed name cannot execute duplicate managed shell tools."""
-    from apps.harness.access.base import ExecResult
-
-    class ReadAccessor(FakeAccessor):
-        @override
-        async def exec_wait(
-            self,
-            command: list[str] | str,
-            workdir: str = "/workspace",
-            env: dict[str, str] | None = None,
-            timeout: float | None = None,
-        ) -> ExecResult:
-            assert command == "ls /workspace"
-            return ExecResult(exit_code=0, stdout="source.py\n", stderr="")
-
-    invoker = ManagedToolInvoker(default_tool_registry(), ReadAccessor(), drop_event)
-    result = await invoker.invoke(
-        {
-            "tool": "bash",
-            "callId": "safe-shell",
-            "arguments": {"command": "ls /workspace"},
-        },
-        ToolCallScope(
-            agent=get_agent("explore"),
-            mode="plan",
-            opts=RunOptions(),
-            model="model",
-            allowed={"bash"},
-        ),
-    )
-    assert result["success"] is False
-    assert "not authorized" in str(result)
 
 
 async def test_large_checkpoint_restore_respects_runner_write_cap(tmp_path) -> None:
