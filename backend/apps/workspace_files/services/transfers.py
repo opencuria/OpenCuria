@@ -243,15 +243,16 @@ def map_access_errors(exc: BaseException) -> FileAccessError:
     """Translate workspace lookups and runner state into HTTP refusals."""
     if isinstance(exc, FileAccessError):
         return exc
+    # Before ConflictError: an offline runner is one of its subclasses.
+    if isinstance(exc, RunnerOfflineError):
+        return FileAccessError(
+            503, "runner_offline", "The workspace's runner is offline.", retry_after=5
+        )
     if isinstance(exc, ConflictError):
         # Lifecycle fences (stopping, capturing an image) refuse interactions.
         return FileAccessError(409, exc.code or "conflict", exc.message, retry_after=5)
     if isinstance(exc, WorkspaceNotFoundError):
         return FileAccessError(404, "workspace_not_found", "Workspace not found.")
-    if isinstance(exc, RunnerOfflineError):
-        return FileAccessError(
-            503, "runner_offline", "The workspace's runner is offline.", retry_after=5
-        )
     return FileAccessError(
         503,
         "workspace_unavailable",
