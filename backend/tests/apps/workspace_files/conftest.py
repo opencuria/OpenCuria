@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import subprocess
 import uuid
@@ -22,6 +23,7 @@ import pytest
 from asgiref.sync import async_to_sync
 from asgiref.typing import ASGIReceiveEvent, ASGISendEvent, HTTPScope
 from django.test import Client
+from PIL import Image
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
@@ -280,3 +282,15 @@ async def asgi_call(
 def call(*args: Any, **kwargs: Any) -> tuple[int, dict[str, str], bytes]:
     """Synchronous wrapper for tests that also use Django's test client."""
     return async_to_sync(asgi_call)(*args, **kwargs)
+
+
+def png_bytes(width: int = 300, height: int = 200) -> bytes:
+    """Return a solid red PNG image of the given size."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (200, 30, 30)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def api_path(url: str) -> str:
+    """Return the REST path of a link the file API hands out (relative to /api/v1)."""
+    return f"/api/v1{url}"

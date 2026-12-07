@@ -10,25 +10,19 @@ import time
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
 from apps.workspace_files.realtime.file_links import parse_range
 from apps.workspace_files.services import tokens, transfers
-from tests.apps.workspace_files.conftest import call, run_in_guest
+from tests.apps.workspace_files.conftest import (
+    api_path,
+    call,
+    png_bytes,
+    run_in_guest,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def _png(width: int = 300, height: int = 200) -> bytes:
-    buffer = io.BytesIO()
-    Image.new("RGB", (width, height), (200, 30, 30)).save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def _api(url: str) -> str:
-    return f"/api/v1{url}"
 
 
 @pytest.mark.parametrize(
@@ -48,7 +42,7 @@ def test_range_parsing(header, expected):
 
 
 def test_links_describe_files_folders_and_errors(file_world):
-    (file_world.root / "photo.png").write_bytes(_png())
+    (file_world.root / "photo.png").write_bytes(png_bytes())
     (file_world.root / "docs").mkdir()
     (file_world.root / "outside").symlink_to("/etc/hostname")
     links = file_world.links(
@@ -61,7 +55,7 @@ def test_links_describe_files_folders_and_errors(file_world):
     photo = links["/workspace/photo.png"]
     assert photo["type"] == "file"
     assert photo["kind"] == "image"
-    assert photo["size"] == len(_png())
+    assert photo["size"] == len(png_bytes())
     assert photo["content_url"].startswith("/workspace-files/content/")
     assert photo["content_url"].endswith(
         f"/photo.png?v={photo['size']}-{photo['modified_at']}"
@@ -96,7 +90,7 @@ def test_content_streams_whole_files_ranges_and_revalidation(file_world):
     data = bytes(range(256)) * 1000
     (file_world.root / "data.bin").write_bytes(data)
     link = file_world.links("/workspace/data.bin")["/workspace/data.bin"]
-    url = _api(link["content_url"])
+    url = api_path(link["content_url"])
 
     status, headers, body = call("GET", url)
     assert status == 200
@@ -142,13 +136,15 @@ def test_inline_types_and_forced_downloads(file_world):
     (file_world.root / "page.html").write_text("<script>alert(1)</script>")
     (file_world.root / "doc.pdf").write_bytes(b"%PDF-1.4")
     links = file_world.links("/workspace/page.html", "/workspace/doc.pdf")
-    status, headers, _ = call("GET", _api(links["/workspace/page.html"]["content_url"]))
+    status, headers, _ = call(
+        "GET", api_path(links["/workspace/page.html"]["content_url"])
+    )
     assert status == 200
     assert headers["content-type"] == "text/plain; charset=utf-8"
     assert headers["content-disposition"].startswith("inline;")
-    _, headers, _ = call("GET", _api(links["/workspace/page.html"]["download_url"]))
+    _, headers, _ = call("GET", api_path(links["/workspace/page.html"]["download_url"]))
     assert headers["content-disposition"].startswith("attachment;")
-    _, headers, _ = call("GET", _api(links["/workspace/doc.pdf"]["content_url"]))
+    _, headers, _ = call("GET", api_path(links["/workspace/doc.pdf"]["content_url"]))
     assert headers["content-type"] == "application/pdf"
     assert "content-security-policy" not in headers
 
@@ -158,7 +154,7 @@ def test_folders_download_as_tar_gz(file_world):
     (folder / "src").mkdir(parents=True)
     (folder / "src" / "main.py").write_text("print('hi')")
     link = file_world.links("/workspace/project")["/workspace/project"]
-    status, headers, body = call("GET", _api(link["download_url"]))
+    status, headers, body = call("GET", api_path(link["download_url"]))
     assert status == 200
     assert headers["content-type"] == "application/gzip"
     assert 'filename="project.tar.gz"' in headers["content-disposition"]
@@ -169,7 +165,9 @@ def test_folders_download_as_tar_gz(file_world):
 
 def test_links_stop_working_when_access_ends(file_world):
     (file_world.root / "a.txt").write_text("secret")
-    url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])
+    url = api_path(
+        file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"]
+    )
     assert call("GET", url)[0] == 200
     Membership.objects.filter(user=file_world.owner).delete()
     status, _, body = call("GET", url)
@@ -216,7 +214,9 @@ def test_former_members_cannot_create_links_to_their_workspaces(file_world):
 
 def test_symlink_swapped_after_signing_is_refused(file_world):
     (file_world.root / "a.txt").write_text("fine")
-    url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])
+    url = api_path(
+        file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"]
+    )
     (file_world.root / "a.txt").unlink()
     (file_world.root / "a.txt").symlink_to("/etc/hostname")
     assert call("GET", url)[0] == 404
@@ -225,7 +225,7 @@ def test_symlink_swapped_after_signing_is_refused(file_world):
 def test_oversized_files_are_refused(file_world, monkeypatch):
     monkeypatch.setattr(transfers, "FILE_TRANSFER_MAX_BYTES", 10)
     (file_world.root / "big.bin").write_bytes(b"x" * 11)
-    url = _api(
+    url = api_path(
         file_world.links("/workspace/big.bin")["/workspace/big.bin"]["content_url"]
     )
     status, _, body = call("GET", url)
@@ -235,7 +235,7 @@ def test_oversized_files_are_refused(file_world, monkeypatch):
 
 def test_client_disconnect_stops_the_guest_stream(file_world):
     (file_world.root / "big.bin").write_bytes(b"x" * (4 * 1024 * 1024))
-    url = _api(
+    url = api_path(
         file_world.links("/workspace/big.bin")["/workspace/big.bin"]["content_url"]
     )
     status, _, body = call("GET", url, disconnect_after=64 * 1024)
@@ -248,7 +248,9 @@ def test_busy_workspaces_answer_retry_later(file_world, monkeypatch):
     monkeypatch.setattr(transfers, "STREAMS_PER_WORKSPACE", 0)
     monkeypatch.setattr(transfers, "STREAM_WAIT_SECONDS", 0.01)
     (file_world.root / "a.txt").write_text("x")
-    url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])
+    url = api_path(
+        file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"]
+    )
     status, headers, _ = call("GET", url)
     assert status == 503
     assert headers["retry-after"] == "2"
@@ -275,7 +277,7 @@ def git_world(file_world):
     repo = file_world.root / "repo"
     repo.mkdir()
     _git(file_world.root, "init", "-q")
-    committed, staged = _png(30, 20), _png(60, 20)
+    committed, staged = png_bytes(30, 20), png_bytes(60, 20)
     (repo / "assets").mkdir()
     (repo / "assets" / "logo.png").write_bytes(committed)
     _git(file_world.root, "add", ".")
@@ -315,7 +317,7 @@ def test_git_links_stream_index_head_and_commit_blobs(git_world):
         assert link["object_id"] == object_id
         assert link["thumbnail_url"] == ""
         assert link["content_url"].endswith(f"/logo.png?v={link['object_id']}")
-        status, headers, body = call("GET", _api(link["content_url"]))
+        status, headers, body = call("GET", api_path(link["content_url"]))
         assert status == 200
         assert body == data
         assert headers["content-type"] == "image/png"
@@ -324,7 +326,7 @@ def test_git_links_stream_index_head_and_commit_blobs(git_world):
         assert "last-modified" not in headers
     staged = git_world.blobs["index"][0]
     link = _git_link(git_world, "index").json()["files"][0]
-    url = _api(link["content_url"])
+    url = api_path(link["content_url"])
     status, headers, body = call("GET", url, headers={"Range": "bytes=10-19"})
     assert status == 206
     assert body == staged[10:20]
@@ -344,7 +346,7 @@ def test_git_links_keep_streaming_the_signed_blob(git_world):
     repo = git_world.root / "repo"
     (repo / "assets" / "logo.png").write_bytes(b"newer")
     _git(git_world.root, "add", ".")
-    status, _, body = call("GET", _api(link["content_url"]))
+    status, _, body = call("GET", api_path(link["content_url"]))
     assert status == 200
     assert body == git_world.blobs["index"][0]
     assert _git_link(git_world, "index").json()["files"][0]["size"] == 5
@@ -365,7 +367,7 @@ def test_git_links_report_missing_sides_and_worktree_files(git_world):
     on_disk = _git_link(git_world, "worktree").json()["files"][0]
     assert on_disk["object_id"] == ""
     assert on_disk["size"] == 4
-    assert call("GET", _api(on_disk["content_url"]))[2] == b"disk"
+    assert call("GET", api_path(on_disk["content_url"]))[2] == b"disk"
 
 
 def test_git_links_validate_input_permission_and_ownership(git_world):
@@ -391,7 +393,7 @@ def test_git_links_validate_input_permission_and_ownership(git_world):
 def test_oversized_git_blobs_are_refused(git_world, monkeypatch):
     link = _git_link(git_world, "index").json()["files"][0]
     monkeypatch.setattr(transfers, "FILE_TRANSFER_MAX_BYTES", 10)
-    status, _, body = call("GET", _api(link["content_url"]))
+    status, _, body = call("GET", api_path(link["content_url"]))
     assert status == 413
     assert json.loads(body)["code"] == "file_too_large"
 
@@ -419,7 +421,7 @@ def test_uploads_create_files_and_rename_on_conflict(file_world):
         link = _upload_url(file_world, size=len(body)).json()
         status, _, answer = call(
             "PUT",
-            _api(link["upload_url"]),
+            api_path(link["upload_url"]),
             headers={"Content-Length": str(len(body))},
             body=body,
         )
@@ -427,16 +429,16 @@ def test_uploads_create_files_and_rename_on_conflict(file_world):
         assert json.loads(answer)["path"].endswith(f"/in/{expected}")
         assert (file_world.root / "in" / expected).read_bytes() == body
     link = _upload_url(file_world, size=3, conflict="replace").json()
-    assert call("PUT", _api(link["upload_url"]), body=b"new")[0] == 201
+    assert call("PUT", api_path(link["upload_url"]), body=b"new")[0] == 201
     assert (file_world.root / "in" / "a.txt").read_bytes() == b"new"
 
 
 def test_uploads_are_all_or_nothing(file_world):
     link = _upload_url(file_world, size=10).json()
-    status, _, answer = call("PUT", _api(link["upload_url"]), body=b"short")
+    status, _, answer = call("PUT", api_path(link["upload_url"]), body=b"short")
     assert status == 400
     assert json.loads(answer)["code"] == "upload_incomplete"
-    status, _, answer = call("PUT", _api(link["upload_url"]), body=b"x" * 11)
+    status, _, answer = call("PUT", api_path(link["upload_url"]), body=b"x" * 11)
     assert status == 400
     assert json.loads(answer)["code"] == "size_mismatch"
     leftovers = (
