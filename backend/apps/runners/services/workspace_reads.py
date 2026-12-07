@@ -59,25 +59,20 @@ class WorkspaceReadService:
         self.licenses = licenses or WindowsLicenseAdmission()
 
     @staticmethod
-    def _summary_values(
-        related: WorkspaceReadRelations, *, prefer_annotation: bool
-    ) -> dict[str, Any]:
-        """Share presence and image naming while preserving annotation semantics."""
-        runner_online = related.runner_status == RunnerStatus.ONLINE.value
-        if prefer_annotation and related.annotated_runner_online is not None:
-            runner_online = related.annotated_runner_online
+    def _summary_values(related: WorkspaceReadRelations) -> dict[str, Any]:
+        """Live presence of the runner and the image name a workspace shows."""
         base_image_name = related.base_image_definition_name or (
             related.base_image.name if related.base_image is not None else None
         )
         return {
-            "runner_online": runner_online,
+            "runner_online": related.runner_status == RunnerStatus.ONLINE.value,
             "base_image_name": base_image_name or None,
         }
 
     def summary(self, workspace: Workspace) -> dict[str, Any]:
         """Return live presence and image naming for compact discovery views."""
         related = self.repository.load_relations(workspace, include_pending_image=False)
-        return self._summary_values(related, prefer_annotation=False)
+        return self._summary_values(related)
 
     def describe(self, workspace: Workspace) -> dict[str, Any]:
         """Describe an already-authorized workspace without exposing secrets."""
@@ -160,7 +155,7 @@ class WorkspaceReadService:
             "has_active_session": bool(
                 getattr(workspace, "has_active_harness_session", False)
             ),
-            **self._summary_values(related, prefer_annotation=True),
+            **self._summary_values(related),
             "credential_ids": batch.credential_ids[workspace.id],
             "plugin_ids": batch.plugin_ids[workspace.id],
             "credentials_present": bool(

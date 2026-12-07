@@ -24,10 +24,6 @@ if TYPE_CHECKING:
     from apps.credentials.models import Credential
 
 
-#: Marks a read whose query did not annotate the runner's liveness.
-_NOT_ANNOTATED = object()
-
-
 class WorkspaceConfigurationRepository:
     """Keep configuration validation and writes within the same runner lock."""
 
@@ -84,7 +80,6 @@ class WorkspaceConfigurationRepository:
 class WorkspaceReadRelations:
     """Runner facts and image records needed by the workspace read service."""
 
-    annotated_runner_online: bool | None
     runner_status: str | None
     auto_stop_timeout_minutes: int | None
     base_image: ImageInstance | None
@@ -99,7 +94,7 @@ class WorkspaceReadRepository:
     def load_relations_many(
         workspaces: list[Workspace],
     ) -> dict[uuid.UUID, WorkspaceReadRelations]:
-        """Preload read relations while retaining request-local annotations."""
+        """Preload the read relations of *workspaces* in a bounded number of queries."""
         prefetch_related_objects(
             workspaces,
             "runner__organization",
@@ -115,17 +110,12 @@ class WorkspaceReadRepository:
     def load_relations(
         workspace: Workspace, *, include_pending_image: bool = True
     ) -> WorkspaceReadRelations:
-        """Read related facts without replacing request-local workspace annotations."""
+        """Read the runner, organization and image facts of *workspace*."""
         runner = getattr(workspace, "runner", None)
         organization = getattr(runner, "organization", None)
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
-        # Only list queries annotate the runner's liveness.
-        online = getattr(workspace, "runner_is_online", _NOT_ANNOTATED)
         return WorkspaceReadRelations(
-            annotated_runner_online=(
-                None if online is _NOT_ANNOTATED else bool(online)
-            ),
             runner_status=runner.status if runner is not None else None,
             auto_stop_timeout_minutes=(
                 organization.workspace_auto_stop_timeout_minutes
