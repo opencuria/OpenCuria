@@ -37,6 +37,9 @@ class FakeHarnessService:
         self.file_access_calls: list[tuple[str, str, bool]] = []
         self.desktop_action_calls: list[tuple[object, str, object]] = []
         self.wait_result = (0, "out", "err")
+        #: Editor reads and saves: awaited with the parsed arguments.
+        self.read_editor = AsyncMock(return_value={"ok": True})
+        self.save_editor = AsyncMock(return_value={"ok": True})
         # Mirror the manager surfaces used by the real WebSocket handlers.
         self.harness = self._FakeHarness(self)
         self.files = self._FakeFiles(self)
@@ -84,6 +87,12 @@ class FakeHarnessService:
             return await self._outer._find_files_impl(
                 workspace_id, query=query, limit=limit
             )
+
+        async def read_editor_file(self, workspace_id, path):
+            return await self._outer.read_editor(workspace_id, path)
+
+        async def save_editor_file(self, workspace_id, path, content, revision):
+            return await self._outer.save_editor(workspace_id, path, content, revision)
 
     class _FakeDesktop:
         def __init__(self, outer: FakeHarnessService) -> None:
