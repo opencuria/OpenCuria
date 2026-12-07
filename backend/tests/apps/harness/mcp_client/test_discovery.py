@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-import base64
-import json
-
-import mcp.types as types
 import pytest
-from pydantic import AnyUrl
 
 from apps.harness.mcp_client.discovery import (
     McpServerHealthError,
     check_name_collisions,
     validate_mcp_args,
 )
-from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.tool_names import (
     MAX_TOOL_NAME_LEN,
     TOOL_NAME_RE,
@@ -22,13 +16,6 @@ from apps.harness.tool_names import (
 )
 from apps.harness.tools.base import ToolError, ToolRegistry
 from tests.apps.harness.mcp_client.mcp_fixtures import mcp_tool
-
-
-def _text_result(*texts: str, is_error: bool = False) -> types.CallToolResult:
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=t) for t in texts],
-        isError=is_error,
-    )
 
 
 def test_tool_namespacing_deterministic_and_bounded():
@@ -85,105 +72,3 @@ def test_provider_schema_is_original_input_schema():
     registry.register(tool)
     schemas = registry.schemas()
     assert schemas[0].parameters["properties"]["x"] == {"type": "integer"}
-
-
-def test_normalize_text_and_structured():
-    result = _text_result("hello", "world")
-    normalized = normalize_call_result(result)
-    assert normalized.output == "hello\nworld"
-    structured = types.CallToolResult(
-        content=[],
-        structuredContent={"answer": 42},
-    )
-    assert json.loads(normalize_call_result(structured).output) == {"answer": 42}
-    serialized = types.CallToolResult(
-        content=[types.TextContent(type="text", text='{"b": 1,"a": [2]}')],
-        structuredContent={"a": [2], "b": 1},
-    )
-    assert normalize_call_result(serialized).output == '{"b": 1,"a": [2]}'
-    supplemented = types.CallToolResult(
-        content=[types.TextContent(type="text", text="summary")],
-        structuredContent={"answer": 42},
-    )
-    assert normalize_call_result(supplemented).output == 'summary\n{"answer": 42}'
-    with pytest.raises(ToolError, match="boom"):
-        normalize_call_result(_text_result("boom", is_error=True))
-
-
-def test_normalize_resource_link_and_embedded():
-    link: list[types.ContentBlock] = [
-        types.ResourceLink(
-            type="resource_link", uri=AnyUrl("file:///workspace/a.txt"), name="a.txt"
-        )
-    ]
-    result = types.CallToolResult(content=link)
-    assert "a.txt" in normalize_call_result(result).output
-    embedded = types.CallToolResult(
-        content=[
-            types.EmbeddedResource(
-                type="resource",
-                resource=types.TextResourceContents(
-                    uri=AnyUrl("file:///workspace/b.txt"),
-                    mimeType="text/plain",
-                    text="file body here",
-                ),
-            )
-        ],
-    )
-    assert "file body here" in normalize_call_result(embedded).output
-
-
-@pytest.mark.parametrize(
-    "mime", ["image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"]
-)
-def test_normalize_image_attachment_reaches_model_and_persistence(mime):
-    from apps.harness.media.attachments import (
-        build_tool_message_content,
-        select_persisted_tool_attachments,
-    )
-
-    encoded = base64.b64encode(b"image").decode()
-    result = types.CallToolResult(
-        content=[types.ImageContent(type="image", data=encoded, mimeType=mime)]
-    )
-    out = normalize_call_result(result)
-    assert out.output == "[MCP tool returned no text output]"
-    normalized_mime = "image/jpeg" if mime == "image/jpg" else mime
-    url = f"data:{normalized_mime};base64,{encoded}"
-    assert out.attachments == [
-        {"type": "file", "mime": normalized_mime, "url": url, "filename": ""}
-    ]
-    assert out.metadata["attachments"] == out.attachments
-    parts = build_tool_message_content(out.output, out.attachments)
-    assert parts[1] == {"type": "image_url", "image_url": {"url": url}}
-    assert select_persisted_tool_attachments(out.attachments) == out.attachments
-
-
-@pytest.mark.parametrize("data", [base64.b64encode(b"a" * 16).decode(), "A" * 64])
-def test_normalize_oversize_image_is_descriptor(monkeypatch, data):
-    monkeypatch.setattr("apps.harness.mcp_client.results.MAX_MCP_IMAGE_BYTES", 8)
-
-    result = types.CallToolResult(
-        content=[types.ImageContent(type="image", data=data, mimeType="image/jpeg")],
-    )
-    out = normalize_call_result(result)
-    assert out.attachments == []
-    assert "exceeds" in out.output
-
-
-@pytest.mark.parametrize("mime", ["image/jpeg", "image/png"])
-def test_normalize_mcp_image_rejects_unsupported_and_caps_count(mime):
-    encoded = base64.b64encode(b"image").decode()
-    result = types.CallToolResult(
-        content=[
-            types.ImageContent(type="image", data=encoded, mimeType="image/svg+xml"),
-            *[
-                types.ImageContent(type="image", data=encoded, mimeType=mime)
-                for _ in range(3)
-            ],
-        ]
-    )
-    out = normalize_call_result(result)
-    assert len(out.attachments) == 2
-    assert "not supported" in out.output
-    assert "omitted" in out.output

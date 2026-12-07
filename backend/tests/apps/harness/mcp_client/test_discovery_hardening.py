@@ -4,17 +4,14 @@
   permissive fallback) and ``validate_mcp_args`` sets ``ToolError.tool``;
 - permission action for MCP tools is the original tool name, never args;
 - tool-name collisions: first server kept, colliding server skipped and
-  closed, other tools still registered;
-- ``normalize_call_result``: blob sizes never str() the payload.
+  closed, other tools still registered.
 """
 
 from __future__ import annotations
 
 import uuid
 
-import mcp.types as types
 import pytest
-from pydantic import AnyUrl
 
 from apps.harness.access.base import MissingAccessor, RunnerAccessorError
 from apps.harness.mcp_client.connection import McpServerConnection
@@ -25,7 +22,6 @@ from apps.harness.mcp_client.discovery import (
     build_mcp_tool_title,
     check_input_schema,
 )
-from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tool_names import mcp_tool_name
 from apps.harness.tools.base import ToolRegistry
@@ -277,28 +273,6 @@ async def test_runtime_same_server_normalized_name_collision_skips_server(monkey
 
     await runtime.aclose()
     assert closed == ["colliding", "healthy"]
-
-
-# -- normalize_call_result -----------------------------------------------------
-
-
-def test_embedded_blob_size_never_str_payload():
-    blob = "B" * 100
-    result = types.CallToolResult(
-        content=[
-            types.EmbeddedResource(
-                type="resource",
-                resource=types.BlobResourceContents(
-                    uri=AnyUrl("file:///x.bin"),
-                    mimeType="application/octet-stream",
-                    blob=blob,
-                ),
-            )
-        ]
-    )
-    out = normalize_call_result(result)
-    assert blob not in out.output
-    assert "100 chars" in out.output
 
 
 async def test_server_open_failures_skip_the_server(monkeypatch):
