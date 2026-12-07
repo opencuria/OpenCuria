@@ -56,7 +56,7 @@ def read_worktree(path):
 EDITOR_FILE_SCRIPT = (
     _COMMON
     + r"""
-args = json.loads(sys.argv[1])
+args = json.loads("".join(sys.argv[1:]))
 path = checked_path(args["path"])
 if args["operation"] == "read":
     result = text_result(read_worktree(path))
@@ -222,7 +222,10 @@ print(json.dumps(result))
 
 
 def editor_command(script: str, args: Mapping[str, object]) -> list[str]:
-    """Build argv while keeping every argument below the OS string limit."""
+    """Build argv while keeping every argument below the OS string limit.
+
+    Both programs join the arguments after the script back into one payload.
+    """
     payload = json.dumps(args, ensure_ascii=True)
     return [
         "python3",
