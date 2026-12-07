@@ -15,7 +15,7 @@ from apps.harness.tools.process import (
     ProcessStartTool,
     ProcessStopTool,
 )
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 def _ctx(accessor: FakeAccessor) -> ToolContext:

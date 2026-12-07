@@ -35,7 +35,7 @@ from apps.harness.providers.base import (
     Usage,
 )
 from apps.harness.tools import default_tool_registry
-from tests.apps.harness.fakes import FakeAccessor, FakeProvider, tool_exchange
+from tests.apps.harness.support.fakes import FakeAccessor, FakeProvider, tool_exchange
 
 
 def test_max_output_tokens_caps_and_defaults() -> None:

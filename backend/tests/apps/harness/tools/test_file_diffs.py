@@ -11,7 +11,7 @@ import pytest
 from apps.harness.tools import file_diffs, files
 from apps.harness.tools.base import ToolContext
 from apps.harness.tools.file_locks import get_lock
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 def _arguments(tool_name: str) -> dict[str, Any]:

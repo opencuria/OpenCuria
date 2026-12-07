@@ -9,7 +9,7 @@ import pytest
 from apps.harness.voice.schemas import (
     MAX_DURATION_MS,
 )
-from tests.apps.harness.voice.voice_support import Recording
+from tests.apps.harness.voice.voice_fixtures import Recording
 
 
 @pytest.fixture

@@ -119,7 +119,7 @@ def test_native_identity_is_explicit_and_file_paths_are_canonicalized() -> None:
 )
 def test_native_and_mcp_identity_routes_remain_explicit(wire_name: str) -> None:
     from apps.harness.tools.base import ToolRegistry
-    from tests.apps.harness.engines.claude.bridge_support import PersistNoteTool
+    from tests.apps.harness.engines.claude.bridge_fixtures import PersistNoteTool
 
     tool = PersistNoteTool()
     registry = ToolRegistry()

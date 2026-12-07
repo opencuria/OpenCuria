@@ -23,8 +23,8 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
-from tests.apps.harness.fakes import FakeProvider, drop_emit, text_step
-from tests.apps.harness.helpers import api_client
+from tests.apps.harness.support.fakes import FakeProvider, drop_emit, text_step
+from tests.apps.harness.support.helpers import api_client
 
 pytestmark = pytest.mark.django_db
 

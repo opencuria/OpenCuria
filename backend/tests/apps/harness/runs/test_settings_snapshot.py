@@ -14,7 +14,7 @@ from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.settings import RunSettingsService
 from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
 from common.exceptions import ConflictError
-from tests.apps.harness.execution.commands_support import service_double
+from tests.apps.harness.execution.commands_fixtures import service_double
 
 
 def session() -> HarnessSession:
@@ -99,8 +99,12 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
 
     from apps.harness.repositories.sessions import HarnessSessionRepository
     from apps.harness.services import HarnessService
-    from tests.apps.harness.fakes import FakeProvider
-    from tests.apps.harness.helpers import create_session, finish_run, stored_session
+    from tests.apps.harness.support.fakes import FakeProvider
+    from tests.apps.harness.support.helpers import (
+        create_session,
+        finish_run,
+        stored_session,
+    )
 
     current = await sync_to_async(create_session)(harness_workspace)
     service = HarnessService(

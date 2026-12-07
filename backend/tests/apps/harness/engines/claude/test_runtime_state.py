@@ -21,8 +21,8 @@ from apps.harness.engines.claude.runtime_state import (
     ClaudeRuntimeState,
     validate_claude_skills,
 )
-from tests.apps.harness.engines.claude.support import LocalProcessStream
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.engines.claude.claude_fixtures import LocalProcessStream
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class _LocalAccessor(FakeAccessor):

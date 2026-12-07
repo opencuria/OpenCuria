@@ -16,12 +16,12 @@ from apps.harness.providers.models_catalog import (
     normalize_openrouter_catalog,
 )
 from apps.harness.services import HarnessService
-from tests.apps.harness.engines.codex.service_support import (
+from tests.apps.harness.engines.codex.codex_fixtures import PINNED, McpWriteTool
+from tests.apps.harness.engines.codex.service_fixtures import (
     NoPluginRuntime,
     Responses,
     ServiceAccessor,
 )
-from tests.apps.harness.engines.codex.support import PINNED, McpWriteTool
 
 
 @pytest.fixture

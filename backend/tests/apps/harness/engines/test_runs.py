@@ -31,7 +31,7 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from common.exceptions import ConflictError
 from tests.apps.accounts.factories import create_user
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

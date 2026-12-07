@@ -23,7 +23,7 @@ from apps.harness.providers.bedrock_converse import (
     convert_messages,
     resolve_bedrock_model_id,
 )
-from tests.apps.harness.fakes import tool_exchange
+from tests.apps.harness.support.fakes import tool_exchange
 
 
 class _MockStream:

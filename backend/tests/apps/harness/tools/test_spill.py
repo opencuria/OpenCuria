@@ -7,7 +7,7 @@ import pytest
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.tools.base import ToolContext
 from apps.harness.tools.spill import SPILL_DIR, spill_full_output
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 def _ctx(accessor: FakeAccessor) -> ToolContext:

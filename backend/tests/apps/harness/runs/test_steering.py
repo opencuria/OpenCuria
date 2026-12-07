@@ -36,8 +36,8 @@ from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from apps.harness.tools import default_tool_registry
 from common.exceptions import ConflictError, NotFoundError
-from tests.apps.harness.fakes import FakeAccessor
-from tests.apps.harness.helpers import finish_run, parts_for_session
+from tests.apps.harness.support.fakes import FakeAccessor
+from tests.apps.harness.support.helpers import finish_run, parts_for_session
 
 # -- channel ----------------------------------------------------------------
 

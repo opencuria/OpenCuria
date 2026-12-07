@@ -112,7 +112,7 @@ def test_subagent_question_denied_but_build_allowed() -> None:
 def test_global_read_env_is_allowed_for_every_agent() -> None:
     """All agents can read .env and absolute external paths without approval."""
     from apps.harness.tools import default_tool_registry
-    from tests.apps.harness.fakes import FakeAccessor
+    from tests.apps.harness.support.fakes import FakeAccessor
 
     runner = AuthorizedToolDispatcher(
         tools=default_tool_registry(),
@@ -138,7 +138,7 @@ def test_explicit_global_rules_still_apply() -> None:
     """Custom organization/global rules retain precedence over agent grants."""
     from apps.harness.permissions.evaluator import PermissionEvaluator
     from apps.harness.tools import default_tool_registry
-    from tests.apps.harness.fakes import FakeAccessor
+    from tests.apps.harness.support.fakes import FakeAccessor
 
     runner = AuthorizedToolDispatcher(
         tools=default_tool_registry(),

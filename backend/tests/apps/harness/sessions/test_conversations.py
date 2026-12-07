@@ -20,7 +20,7 @@ from apps.harness.sessions.events import (
 )
 from common import realtime
 from common.exceptions import NotFoundError
-from tests.apps.harness.helpers import stored_session
+from tests.apps.harness.support.helpers import stored_session
 
 pytestmark = pytest.mark.django_db
 

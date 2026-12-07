@@ -22,8 +22,8 @@ from apps.harness.mcp_client.workspace_http import (
     WorkspaceNetworkStream,
     build_workspace_http_client,
 )
-from tests.apps.harness.fakes import FakeAccessor
-from tests.apps.harness.mcp_client.support import FakeByteStream
+from tests.apps.harness.mcp_client.mcp_fixtures import FakeByteStream
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class HttpAccessor(FakeAccessor):

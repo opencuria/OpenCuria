@@ -28,7 +28,7 @@ from common.exceptions import ConflictError
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
-from tests.apps.harness.helpers import api_client
+from tests.apps.harness.support.helpers import api_client
 from tests.apps.runners.factories import create_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True)

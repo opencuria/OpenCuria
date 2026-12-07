@@ -10,8 +10,8 @@ from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tools import default_tool_registry
-from tests.apps.harness.engines.claude.bridge_support import permission_decision
-from tests.apps.harness.engines.claude.events_support import stream_event
+from tests.apps.harness.engines.claude.bridge_fixtures import permission_decision
+from tests.apps.harness.engines.claude.events_fixtures import stream_event
 
 
 def _policy_engine(

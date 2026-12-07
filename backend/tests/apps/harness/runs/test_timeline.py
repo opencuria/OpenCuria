@@ -18,7 +18,7 @@ from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.runs.tool_call_parts import ToolCallParts
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

@@ -18,14 +18,14 @@ from apps.harness.json_types import JsonObject
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.services import HarnessService
-from tests.apps.harness.execution.commands_support import (
+from tests.apps.harness.execution.commands_fixtures import (
     HeldProvider,
     claim,
     failure_code,
     service_double,
     worker_for,
 )
-from tests.apps.harness.helpers import create_session, poll_until
+from tests.apps.harness.support.helpers import create_session, poll_until
 
 
 @pytest.mark.django_db(transaction=True)

@@ -16,8 +16,11 @@ from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.bundled.computer_use import TOOL_POLICY
-from tests.apps.harness.engines.codex.support import extension_registry, fixture_run
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.engines.codex.codex_fixtures import (
+    extension_registry,
+    fixture_run,
+)
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class _Connection:
@@ -158,7 +161,7 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     from apps.harness.engines.codex.turn import CodexSession
     from apps.harness.tools.base import ToolResult
     from apps.harness.tools.desktop import DesktopTool
-    from tests.apps.harness.engines.codex.support import auth, codex_engine
+    from tests.apps.harness.engines.codex.codex_fixtures import auth, codex_engine
 
     seen = []
 

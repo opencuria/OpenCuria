@@ -18,7 +18,7 @@ from apps.harness.tools.webfetch import (
     WEBFETCH_MAX_REDIRECTS,
     WebfetchTool,
 )
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 pytestmark = pytest.mark.usefixtures("fake_dns")
 

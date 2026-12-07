@@ -23,12 +23,12 @@ from apps.harness.repositories.commands import (
 )
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from common.exceptions import ServiceUnavailableError
-from tests.apps.harness.execution.commands_support import (
+from tests.apps.harness.execution.commands_fixtures import (
     claim,
     service_double,
     worker_for,
 )
-from tests.apps.harness.helpers import poll_until
+from tests.apps.harness.support.helpers import poll_until
 
 
 def _expire(owner_id: uuid.UUID) -> None:

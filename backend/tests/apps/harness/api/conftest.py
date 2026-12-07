@@ -20,7 +20,7 @@ from apps.runners.models.runners import Runner
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
-from tests.apps.harness.fakes import FakeProvider, drop_emit, text_step
+from tests.apps.harness.support.fakes import FakeProvider, drop_emit, text_step
 from tests.apps.runners.factories import create_workspace
 
 

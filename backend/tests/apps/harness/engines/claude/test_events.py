@@ -12,7 +12,7 @@ from apps.harness.engines.claude.events import ClaudeEventNormalizer
 from apps.harness.providers.base import Usage
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
-from tests.apps.harness.engines.claude.events_support import stream_event
+from tests.apps.harness.engines.claude.events_fixtures import stream_event
 
 
 def _assistant_message(

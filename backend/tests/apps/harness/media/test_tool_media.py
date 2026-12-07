@@ -19,7 +19,7 @@ from apps.harness.media.tool_media import (
     tool_media_path,
 )
 from apps.runners.exceptions import RunnerOfflineError
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
 PDF = b"%PDF-1.7 fake"

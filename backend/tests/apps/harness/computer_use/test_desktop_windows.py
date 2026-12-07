@@ -17,8 +17,8 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
-from tests.apps.harness.computer_use.desktop_support import PLUGIN_ID, SERVER_ID
-from tests.apps.harness.computer_use.lease_support import DesktopWorld, LedgerAccessor
+from tests.apps.harness.computer_use.desktop_fixtures import PLUGIN_ID, SERVER_ID
+from tests.apps.harness.computer_use.lease_fixtures import DesktopWorld, LedgerAccessor
 
 
 def _windows_accessor(world: DesktopWorld) -> LedgerAccessor:

@@ -25,7 +25,7 @@ from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import Delta, ProviderAdapter, ProviderTimeoutError
 from common.generated.realtime_runner import FILE_CHUNK_B64_SIZE
-from tests.apps.harness.fakes import RecordingRunnerService
+from tests.apps.harness.support.fakes import RecordingRunnerService
 
 
 class FakeTransport:

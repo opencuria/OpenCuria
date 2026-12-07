@@ -16,7 +16,7 @@ from apps.harness.prompts.composer import (
 )
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 def _tools() -> list[ToolSchema]:

@@ -13,7 +13,7 @@ from apps.harness.access.guest import (
     WINDOWS_GUEST,
 )
 from apps.harness.access.runner_accessor import create_harness_accessor
-from tests.apps.harness.fakes import RecordingRunnerService
+from tests.apps.harness.support.fakes import RecordingRunnerService
 from tests.apps.runners.factories import capture_version_fields
 
 

@@ -135,7 +135,7 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
 
 def _scripted_computer_use(world, *, tool_policy=None):
     """Serve Computer Use through real SDK stdio sessions on scripted processes."""
-    from tests.apps.harness.mcp_client.support import ScriptedProcess
+    from tests.apps.harness.mcp_client.mcp_fixtures import ScriptedProcess
 
     opened, closed = [], []
 

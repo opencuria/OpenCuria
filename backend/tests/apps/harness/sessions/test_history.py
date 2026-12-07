@@ -20,7 +20,7 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.history import (
     ProviderHistoryService,
 )
-from tests.apps.harness.helpers import create_session
+from tests.apps.harness.support.helpers import create_session
 
 pytestmark = pytest.mark.django_db
 

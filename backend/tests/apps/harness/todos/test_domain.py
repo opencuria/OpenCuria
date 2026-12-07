@@ -12,7 +12,7 @@ from apps.harness.todos.repositories import TodoRepository
 from apps.harness.todos.service import TodoService
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.todos import TodoWriteTool
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

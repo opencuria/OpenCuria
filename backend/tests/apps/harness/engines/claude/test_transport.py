@@ -12,7 +12,7 @@ from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.claude.transport import ClaudeWorkspaceTransport
-from tests.apps.harness.fakes import FakeAccessor as WorkspaceFake
+from tests.apps.harness.support.fakes import FakeAccessor as WorkspaceFake
 
 
 class FakeStream(WorkspaceByteStream):

@@ -19,7 +19,7 @@ from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class _LocalStream(WorkspaceByteStream):

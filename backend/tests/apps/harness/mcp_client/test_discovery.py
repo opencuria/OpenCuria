@@ -21,7 +21,7 @@ from apps.harness.tool_names import (
     mcp_tool_name,
 )
 from apps.harness.tools.base import ToolError, ToolRegistry
-from tests.apps.harness.mcp_client.support import mcp_tool
+from tests.apps.harness.mcp_client.mcp_fixtures import mcp_tool
 
 
 def _text_result(*texts: str, is_error: bool = False) -> types.CallToolResult:

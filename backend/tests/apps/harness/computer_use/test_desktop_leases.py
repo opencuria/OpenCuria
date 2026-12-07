@@ -11,8 +11,8 @@ from typing_extensions import override
 
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client.connection import McpServerConnection
-from tests.apps.harness.computer_use.desktop_support import PLUGIN_ID, SERVER_ID
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.computer_use.desktop_fixtures import PLUGIN_ID, SERVER_ID
+from tests.apps.harness.support.fakes import FakeAccessor
 
 Reply = dict[str, Any]
 Handler = Callable[[str, dict[str, Any]], Awaitable[Reply]]

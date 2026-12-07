@@ -13,7 +13,7 @@ from apps.harness.tools.base import (
     ToolRegistry,
     ToolResult,
 )
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class _Args(BaseModel):

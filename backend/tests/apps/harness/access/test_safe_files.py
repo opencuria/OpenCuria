@@ -20,7 +20,7 @@ from apps.harness.access.safe_files import (
     SafeFileReadError,
     read_file_no_follow,
 )
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 
 class SubprocessByteStream(WorkspaceByteStream):

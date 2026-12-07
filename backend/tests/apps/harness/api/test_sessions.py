@@ -17,8 +17,8 @@ from apps.harness.providers.base import Delta, Usage
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.services import HarnessService
 from common.exceptions import ServiceUnavailableError
-from tests.apps.harness.fakes import FakeProvider, drop_emit
-from tests.apps.harness.helpers import api_client
+from tests.apps.harness.support.fakes import FakeProvider, drop_emit
+from tests.apps.harness.support.helpers import api_client
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

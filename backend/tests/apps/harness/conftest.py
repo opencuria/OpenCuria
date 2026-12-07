@@ -14,7 +14,7 @@ from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole, Organization
 from tests.apps.accounts.factories import create_user
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.runners.factories import create_workspace
 
 # Allow sync ORM calls from async test functions (Django safety check).

@@ -25,19 +25,19 @@ from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
-from tests.apps.harness.engines.claude.bridge_support import bridge_case
-from tests.apps.harness.engines.claude.cli_support import (
+from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
+from tests.apps.harness.engines.claude.claude_fixtures import (
+    BUNDLED_CLAUDE,
+    FixtureSessionStore,
+    require_pinned_cli,
+)
+from tests.apps.harness.engines.claude.cli_fixtures import (
     api_final_message,
     api_message_start,
     run_local_cli_fixture,
     sse,
 )
-from tests.apps.harness.engines.claude.support import (
-    BUNDLED_CLAUDE,
-    FixtureSessionStore,
-    require_pinned_cli,
-)
-from tests.apps.harness.fakes import FakeAccessor
+from tests.apps.harness.support.fakes import FakeAccessor
 
 _RUNNER_MANIFEST = (
     Path(__file__).resolve().parents[6] / "runner/src/runtime/artifact_manifest.json"
@@ -670,7 +670,7 @@ async def test_native_edit_snapshots_map_windows_paths() -> None:
     from apps.harness.engines.claude.message_projection import (
         NativeFileChangeTracker,
     )
-    from tests.apps.harness.fakes import FakeAccessor
+    from tests.apps.harness.support.fakes import FakeAccessor
 
     accessor = FakeAccessor(files={"/workspace/src/a.py": b"old"})
     accessor.guest = WINDOWS_GUEST

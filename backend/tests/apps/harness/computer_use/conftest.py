@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from tests.apps.harness.computer_use.lease_support import DesktopWorld
+from tests.apps.harness.computer_use.lease_fixtures import DesktopWorld
 
 
 @pytest.fixture

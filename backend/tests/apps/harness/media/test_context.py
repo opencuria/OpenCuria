@@ -21,8 +21,13 @@ from apps.harness.media.image_preview import (
     MAX_IMAGE_SOURCE_BYTES,
 )
 from apps.harness.providers.base import LLMMessage
-from tests.apps.harness.fakes import TINY_PNG, FakeProvider, MediaAccessor, text_step
-from tests.apps.harness.helpers import make_runner
+from tests.apps.harness.support.fakes import (
+    TINY_PNG,
+    FakeProvider,
+    MediaAccessor,
+    text_step,
+)
+from tests.apps.harness.support.helpers import make_runner
 
 
 async def _input(

@@ -29,8 +29,8 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
-from tests.apps.harness.computer_use.desktop_support import connection
-from tests.apps.harness.computer_use.lease_support import DesktopWorld
+from tests.apps.harness.computer_use.desktop_fixtures import connection
+from tests.apps.harness.computer_use.lease_fixtures import DesktopWorld
 
 
 async def test_status_distinguishes_other_claim_and_start_always_acquires_own(

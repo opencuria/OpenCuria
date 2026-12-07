@@ -10,7 +10,7 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import StepState
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tools.base import ToolRegistry
-from tests.apps.harness.engines.claude.events_support import FakeAccessor
+from tests.apps.harness.engines.claude.events_fixtures import FakeAccessor
 
 
 @pytest.fixture
