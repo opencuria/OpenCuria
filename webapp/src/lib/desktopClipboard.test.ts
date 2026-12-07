@@ -131,6 +131,36 @@ describe('bindDesktopClipboard', () => {
     expect(doc.querySelector('[aria-label="Desktop clipboard input"]')).toBeNull()
   })
 
+  it('replays a copy on the focused SVG element of the frame, else on its body', () => {
+    const { frame, doc, win, canvas } = createFrame()
+    const cleanup = bindDesktopClipboard(frame, {
+      enabled: () => true,
+      copy: vi.fn(),
+      paste: vi.fn(() => Promise.resolve(true)),
+    })
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('tabindex', '0')
+    doc.body.appendChild(svg)
+    svg.focus()
+    expect(doc.activeElement).toBe(svg)
+    const replayed = (target: EventTarget) => {
+      const keys: string[] = []
+      target.addEventListener('keydown', (event) => {
+        if (event.target === target && event instanceof win.KeyboardEvent) keys.push(event.key)
+      })
+      return keys
+    }
+    const onSvg = replayed(svg)
+    keyboard(win, svg, 'keydown', { key: 'c', ctrlKey: true })
+    expect(onSvg).toEqual(['Control', 'c'])
+    svg.blur()
+    canvas.blur()
+    const onBody = replayed(doc.body)
+    keyboard(win, doc.body, 'keydown', { key: 'c', ctrlKey: true })
+    expect(onBody).toEqual(['Control', 'c'])
+    cleanup()
+  })
+
   it('blocks Ctrl/Cmd clipboard traffic while disabled, including native paste', () => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()

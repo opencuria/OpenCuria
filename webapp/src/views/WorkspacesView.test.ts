@@ -5,7 +5,11 @@ import WorkspacesView from './WorkspacesView.vue'
 import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
 import type { Workspace } from '@opencuria/client/types/workspaces'
-import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
+import {
+  type Runner,
+  type RunnerSystemMetrics,
+  type VmSystemMetrics,
+} from '@opencuria/client/types/runners'
 import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import { present } from '@/components/queries.fixtures'
@@ -142,6 +146,27 @@ describe('WorkspacesView workspace storage', () => {
     )
     expect(stopped.get('span').classes()).toContain('text-amber-600')
     expect(stopped.attributes('title')).toBe('19.0 GiB of 20.0 GiB used (95%) · measured 3h ago')
+  })
+
+  it('warns about high VM CPU or memory, never about counters the runner could not read', async () => {
+    const warns = async (vm: VmSystemMetrics) => {
+      latest.mockResolvedValue({ ...metrics(), vm_metrics: { running: vm } })
+      const wrapper = mountView()
+      await flushPromises()
+      const card = present(wrapper.findAllComponents(WorkspaceCard)[0])
+      return card.find('[title="High usage"]').exists()
+    }
+    expect(
+      await warns({ cpu_usage_percent: 85, ram_used_bytes: GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(true)
+    expect(
+      await warns({ cpu_usage_percent: 10, ram_used_bytes: 3.5 * GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(true)
+    expect(
+      await warns({ cpu_usage_percent: 10, ram_used_bytes: GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(false)
+    expect(await warns({ disk_used_bytes: 127 * GIB, disk_total_bytes: 128 * GIB })).toBe(false)
+    expect(await warns({ ram_used_bytes: 4 * GIB })).toBe(false)
   })
 
   it('keeps a blocked operation visible without opening its actions menu', async () => {

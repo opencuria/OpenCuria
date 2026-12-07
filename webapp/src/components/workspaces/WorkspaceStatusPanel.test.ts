@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceStatusPanel from './WorkspaceStatusPanel.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
 import type { Workspace } from '@opencuria/client/types/workspaces'
-import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
+import { type RunnerSystemMetrics, type VmSystemMetrics } from '@opencuria/client/types/runners'
 import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
@@ -115,6 +115,25 @@ describe('WorkspaceStatusPanel', () => {
     const failed = mountPanel(makeWorkspace())
     await flushPromises()
     expect(failed.find('[data-testid="workspace-status-memory"]').exists()).toBe(false)
+  })
+
+  it('shows only the VM counters the runner could read', async () => {
+    const counters = async (vm: VmSystemMetrics) => {
+      latest.mockResolvedValue({ ...liveMetrics(), vm_metrics: { 'ws-1': vm } })
+      const wrapper = mountPanel(makeWorkspace())
+      await flushPromises()
+      return {
+        memory: wrapper.find('[data-testid="workspace-status-memory"]').exists(),
+        cpu: wrapper.find('[data-testid="workspace-status-cpu"]').exists(),
+      }
+    }
+    expect(await counters({ cpu_usage_percent: 30 })).toEqual({ memory: false, cpu: true })
+    expect(await counters({ ram_used_bytes: GIB, ram_total_bytes: 4 * GIB })).toEqual({
+      memory: true,
+      cpu: false,
+    })
+    expect(await counters({ ram_used_bytes: GIB })).toEqual({ memory: false, cpu: false })
+    expect(await counters({ ram_total_bytes: 4 * GIB })).toEqual({ memory: false, cpu: false })
   })
 
   it('shows the license state of Windows workspaces only', async () => {

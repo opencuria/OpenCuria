@@ -82,6 +82,30 @@ describe('workspace credential updates', () => {
     )
     expect(toast.error).not.toHaveBeenCalled()
   })
+
+  it('trims a new name, refuses a blank one and leaves a null name out of the patch', async () => {
+    const store = useWorkspaceStore()
+    store.workspaces = [makeWorkspace({ plugin_ids: [] })]
+    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+      buildWorkspaceUpdateResult({ plugin_ids: ['plugin-1'] }),
+    )
+    await expect(store.updateWorkspace('workspace-1', { name: '  Renamed ' })).resolves.toBe(true)
+    expect(workspacesApi.updateWorkspace).toHaveBeenLastCalledWith('workspace-1', {
+      name: 'Renamed',
+    })
+    await expect(store.updateWorkspace('workspace-1', { name: '   ' })).resolves.toBe(false)
+    expect(toast.error).toHaveBeenCalledWith(
+      'Update failed',
+      expect.objectContaining({ description: 'Workspace name must not be empty.' }),
+    )
+    await expect(
+      store.updateWorkspace('workspace-1', { name: null, plugin_ids: ['plugin-1'] }),
+    ).resolves.toBe(true)
+    expect(workspacesApi.updateWorkspace).toHaveBeenLastCalledWith('workspace-1', {
+      plugin_ids: ['plugin-1'],
+    })
+    expect(workspacesApi.updateWorkspace).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('recreateWorkspace', () => {

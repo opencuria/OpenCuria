@@ -126,6 +126,13 @@ it('shows valid normalized VM telemetry only on physical QEMU workspace nodes', 
   expect(wrapper.text()).not.toContain('VM CPU')
   await wrapper.setProps({ vmMetrics: { ws: { ...sample, ram_used_bytes: -1 } } })
   expect(wrapper.text()).not.toContain('VM CPU')
+  // The runner reports each counter only when it could read it.
+  await wrapper.setProps({ vmMetrics: { ws: { ram_used_bytes: 1024, ram_total_bytes: 4096 } } })
+  expect(wrapper.text()).not.toContain('VM CPU')
+  await wrapper.setProps({ vmMetrics: { ws: { cpu_usage_percent: 25, ram_total_bytes: 4096 } } })
+  expect(wrapper.text()).not.toContain('VM CPU')
+  await wrapper.setProps({ vmMetrics: { ws: sample } })
+  expect(wrapper.text()).toContain('VM CPU 25%')
   wrapper.unmount()
 })
 
