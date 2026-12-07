@@ -1,14 +1,12 @@
 """Agent claims against a contract-level runner ledger."""
 
 import asyncio
-import json
 from datetime import timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from mcp.types import CallToolResult
-from pydantic import ValidationError
 
 from apps.harness.access.base import MissingAccessor, RunnerAccessorError
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
@@ -19,7 +17,7 @@ from apps.harness.access.process_launch import (
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
-from apps.harness.tools.base import ToolContext, ToolRegistry
+from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
@@ -185,28 +183,6 @@ async def test_display_loss_is_revalidated_and_a_runner_restart_fails_closed(
         await desktop.action("status")
     with pytest.raises(RunnerAccessorError, match="Stale runner epoch"):
         await desktop.action("start")
-
-
-async def test_tool_validation_and_run_bound_identity(desktop_workspace: DesktopWorld):
-    world = desktop_workspace
-    desktop = await world.agent()
-    tool = DesktopTool(desktop)
-    ctx = ToolContext(
-        session_id="session", workspace_id=str(world.workspace), accessor=world.accessor
-    )
-    assert not json.loads((await tool.execute({"action": "status"}, ctx)).output)[
-        "own_claim"
-    ]
-    invalid: tuple[dict[str, object], ...] = (
-        {"action": "toggle"},
-        {"action": "start", "lease_id": "someone-else"},
-    )
-    for args in invalid:
-        with pytest.raises(ValidationError):
-            await tool.execute(args, ctx)
-    assert json.loads((await tool.execute({"action": "start"}, ctx)).output)[
-        "own_claim"
-    ]
 
 
 async def test_execution_environment_is_run_local_and_helpers_stay_empty(

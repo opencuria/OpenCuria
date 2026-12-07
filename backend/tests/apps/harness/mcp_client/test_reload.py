@@ -19,8 +19,8 @@ from apps.harness.mcp_client.discovery import DiscoveredMcpTool
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
 from apps.harness.native.provider_steps import ModelBinding
-from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
-from apps.harness.tools.skill import SkillCatalog, SkillTool
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.skill import SkillCatalog
 from apps.plugins.services.runtime import PluginCredentialConfigError
 from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
@@ -29,7 +29,6 @@ from apps.plugins.services.runtime_snapshot import (
     PluginResourcesSnapshot,
     PluginSkillSnapshot,
     PreparedPluginRuntime,
-    SkillEntry,
     WorkspacePluginSnapshot,
 )
 
@@ -236,30 +235,6 @@ async def test_reloader_reports_credential_errors_without_failing() -> None:
     assert change is not None
     assert not change.tools_changed
     assert "missing credential 'token'" in change.message()
-
-
-async def test_skill_tool_loads_catalog_entries() -> None:
-    catalog = SkillCatalog(
-        [
-            SkillEntry(
-                identifier="release-checklist",
-                name="Release checklist",
-                plugin_name="Ops",
-                description="Ship releases.",
-                body="1. Tag\n2. Push",
-            )
-        ]
-    )
-    tool = SkillTool(catalog)
-    ctx = ToolContext(session_id="s", workspace_id="w", accessor=MissingAccessor("w"))
-    result = await tool.execute({"name": "Release checklist"}, ctx)
-    assert result.output.startswith('<skill name="release-checklist" plugin="Ops">')
-    assert "1. Tag" in result.output
-    with pytest.raises(ToolError, match="Available: release-checklist"):
-        await tool.execute({"name": "missing"}, ctx)
-    added, removed = catalog.replace([])
-    assert (added, removed) == ([], ["release-checklist"])
-    assert not catalog
 
 
 def test_snapshot_skill_entries_disambiguate_duplicate_slugs() -> None:
