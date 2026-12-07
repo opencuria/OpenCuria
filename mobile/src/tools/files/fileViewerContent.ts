@@ -1,5 +1,6 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { MediaCache } from "../../platform/media";
+import { errorMessage } from "../../state/errors";
 import {
   BinaryFileError,
   delimiterFor,
@@ -74,10 +75,7 @@ function failure(
   error: unknown,
   fallback: string,
 ): Extract<Content, { phase: "error" }> {
-  return {
-    phase: "error",
-    message: error instanceof Error ? error.message : fallback,
-  };
+  return { phase: "error", message: errorMessage(error, fallback) };
 }
 
 /**
