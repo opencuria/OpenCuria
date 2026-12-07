@@ -3,11 +3,11 @@ import {
   KeyboardController,
   useKeyboardState,
 } from "react-native-keyboard-controller";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
 import { TerminalPanel } from "./TerminalPanel";
 import { releaseTerminalSessions } from "./terminalSession";
 import { actAsync } from "../../ui/testing.fixtures";
+import { base64, fakeClient, started, type Fake } from "./terminal.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -22,46 +22,6 @@ jest.mock("expo-clipboard", () => ({
   getStringAsync: jest.fn(() => Promise.resolve("pasted\n")),
 }));
 
-/** A realtime listener; any payload the test emits reaches it as it is. */
-interface Listener {
-  deliver(payload: unknown): void;
-}
-
-type Terminal = OpenCuriaClient["terminal"];
-
-function fakeClient() {
-  const listeners = new Map<string, Set<Listener>>();
-  const terminal = {
-    start: jest.fn<
-      ReturnType<Terminal["start"]>,
-      Parameters<Terminal["start"]>
-    >(() => Promise.resolve({ task_id: "task" })),
-    input: jest.fn<boolean, Parameters<Terminal["input"]>>(() => true),
-    resize: jest.fn<boolean, Parameters<Terminal["resize"]>>(() => true),
-    close: jest.fn<boolean, Parameters<Terminal["close"]>>(() => true),
-  };
-  const client = {
-    terminal,
-    realtime: {
-      subscribeWorkspace: () => () => undefined,
-      on: (event: string, handler: (payload: never) => void) => {
-        const set = listeners.get(event) ?? new Set<Listener>();
-        const listener: Listener = { deliver: handler };
-        set.add(listener);
-        listeners.set(event, set);
-        return () => set.delete(listener);
-      },
-      onReconnect: () => () => undefined,
-    },
-  };
-  const emit = (event: string, payload: unknown) => {
-    for (const listener of listeners.get(event) ?? [])
-      listener.deliver(payload);
-  };
-  return { client, terminal, emit };
-}
-
-type Fake = ReturnType<typeof fakeClient>;
 const clients: Fake["client"][] = [];
 
 async function renderPanel(fake: Fake, active = true) {
@@ -83,19 +43,6 @@ async function renderPanel(fake: Fake, active = true) {
   await actAsync(() => undefined);
   return { onInsertIntoChat };
 }
-
-/** The shell started: the server reported this connection's terminal. */
-function started(fake: Fake) {
-  act(() => {
-    fake.emit("terminal:started", {
-      workspace_id: "ws",
-      terminal_id: "term",
-      task_id: "task",
-    });
-  });
-}
-
-const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 
 function openMenu(action: string) {
   fireEvent.press(screen.getByTestId("terminal-menu"));
