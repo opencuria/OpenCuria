@@ -238,6 +238,46 @@ describe("GitController mutations", () => {
   });
 });
 
+describe("GitController commit messages", () => {
+  it("suggests the trimmed subject for the selected repository, none when empty", async () => {
+    const { controller, git } = setup();
+    await controller.refresh();
+    await expect(controller.generateCommitMessage()).resolves.toBe("Subject");
+    expect(git.commitMessage).toHaveBeenCalledWith("ws", "/workspace/app");
+    expect(controller.getSnapshot().generatingCommitMessage).toBe(false);
+    git.commitMessage.mockResolvedValueOnce({ message: "  " });
+    await expect(controller.generateCommitMessage()).resolves.toBeNull();
+  });
+
+  it("drops a subject when the selection changed while it was generated", async () => {
+    const { controller, git } = setup();
+    git.repos.mockResolvedValue(summaries("app", "api"));
+    await controller.refresh();
+    let resolve!: (value: { message: string }) => void;
+    git.commitMessage.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const pending = controller.generateCommitMessage();
+    expect(controller.getSnapshot().generatingCommitMessage).toBe(true);
+    await expect(controller.generateCommitMessage()).resolves.toBeNull();
+    controller.selectRepo("/workspace/api");
+    resolve({ message: "For app" });
+    await expect(pending).resolves.toBeNull();
+    expect(git.commitMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed generation and gives no subject", async () => {
+    const { controller, git, notify } = setup();
+    await controller.refresh();
+    git.commitMessage.mockRejectedValueOnce(new Error("model offline"));
+    await expect(controller.generateCommitMessage()).resolves.toBeNull();
+    expect(notify).toHaveBeenCalledWith({
+      tone: "error",
+      title: "Failed to generate commit message",
+      message: "model offline",
+    });
+    expect(controller.getSnapshot().generatingCommitMessage).toBe(false);
+  });
+});
+
 describe("GitController history and polling", () => {
   it("polls only while visible, skipping detail reloads while busy", async () => {
     vi.useFakeTimers();

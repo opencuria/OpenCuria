@@ -202,3 +202,81 @@ describe("desktop viewer coordinator", () => {
     expect(start).not.toHaveBeenCalled();
   });
 });
+
+describe("desktop viewer close", () => {
+  /** A coordinator holding a ready intent whose stop request waits. */
+  async function closing() {
+    const { port } = transport((revision) => heldStatus(revision));
+    const coordinator = createDesktopViewerCoordinator({ transport: port });
+    coordinator.retain("ws", {});
+    await coordinator.acquire("ws");
+    await settle();
+    let answer!: { resolve: () => void; reject: (error: Error) => void };
+    port.stop.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        answer = {
+          resolve: () => {
+            resolve({ task_id: "stop" });
+          },
+          reject,
+        };
+      }),
+    );
+    return { port, coordinator, closed: coordinator.close("ws"), answer };
+  }
+
+  it("leaves an intent started while the tombstone was on its way alone", async () => {
+    const { port, coordinator, closed, answer } = await closing();
+    await coordinator.acquire("ws");
+    await settle();
+    const observed = port.status.mock.calls.length;
+    answer.resolve();
+    await expect(closed).resolves.toBe(true);
+    expect(port.status.mock.calls.length).toBe(observed);
+    expect(coordinator.snapshot("ws")).toMatchObject({
+      wanted: true,
+      ready: true,
+      revision: 2,
+    });
+  });
+
+  it("retries a failed tombstone, but never once a newer intent exists", async () => {
+    const failed = await closing();
+    failed.answer.reject(new Error("offline"));
+    await expect(failed.closed).resolves.toBe(false);
+    expect(failed.coordinator.snapshot("ws").error).toBe("offline");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(failed.port.stop).toHaveBeenCalledTimes(2);
+    expect(failed.port.stop).toHaveBeenLastCalledWith("ws", {
+      viewer_client_id: failed.coordinator.viewerClientId,
+      intent_revision: 1,
+    });
+
+    const superseded = await closing();
+    await superseded.coordinator.acquire("ws");
+    superseded.answer.reject(new Error("offline"));
+    await expect(superseded.closed).resolves.toBe(false);
+    expect(superseded.coordinator.snapshot("ws")).toMatchObject({
+      wanted: true,
+      error: null,
+    });
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(superseded.port.stop).toHaveBeenCalledTimes(1);
+
+    const reacquired = await closing();
+    reacquired.answer.reject(new Error("offline"));
+    await expect(reacquired.closed).resolves.toBe(false);
+    await reacquired.coordinator.acquire("ws");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(reacquired.port.stop).toHaveBeenCalledTimes(1);
+
+    // Another surface of this viewer reported a newer intent meanwhile.
+    const reported = await closing();
+    reported.answer.reject(new Error("offline"));
+    await expect(reported.closed).resolves.toBe(false);
+    reported.port.status.mockReturnValueOnce(Promise.resolve(heldStatus(5)));
+    await reported.coordinator.refresh("ws");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(reported.port.stop).toHaveBeenCalledTimes(1);
+  });
+});
