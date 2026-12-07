@@ -84,6 +84,20 @@ export function enrichedMarkdownText() {
   };
 }
 
+/**
+ * components/ChatMarkdown: the markdown as text; each render's props go to
+ * the list `records` returns (a getter: the factory runs before the test
+ * module's own constants exist).
+ */
+export function chatMarkdownRecorder(records: () => { markdown: string }[]) {
+  return {
+    ChatMarkdown: (props: { markdown: string }) => {
+      records().push(props);
+      return React.createElement(Text, { testID: "markdown" }, props.markdown);
+    },
+  };
+}
+
 /** expo-image: React Native's Image. */
 export function expoImage() {
   return {

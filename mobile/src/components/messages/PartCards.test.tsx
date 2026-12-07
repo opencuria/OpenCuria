@@ -13,21 +13,17 @@ import {
 } from "./PartCards";
 import { PublishedAppContext } from "./transcriptShared";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconsHidden(),
 );
 const mockMarkdown: { markdown: string }[] = [];
-jest.mock("../ChatMarkdown", () => {
-  const { Text: MockText } =
-    jest.requireActual<typeof import("react-native")>("react-native");
-  return {
-    ChatMarkdown: (props: { markdown: string }) => {
-      mockMarkdown.push(props);
-      return <MockText testID="markdown">{props.markdown}</MockText>;
-    },
-  };
-});
+jest.mock("../ChatMarkdown", () =>
+  jest
+    .requireActual<Fixtures>("../../ui/testing.fixtures")
+    .chatMarkdownRecorder(() => mockMarkdown),
+);
 
 const light = getTheme("light");
 
