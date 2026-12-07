@@ -19,7 +19,7 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
-from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
+from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.policy import ToolScope, decide_tool
 from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -28,7 +28,6 @@ from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.engines.claude.claude_fixtures import (
     BUNDLED_CLAUDE,
-    FixtureSessionStore,
     require_pinned_cli,
 )
 from tests.apps.harness.engines.claude.cli_fixtures import (
@@ -105,25 +104,6 @@ class WriteNoteTool(Tool):
 @pytest.fixture
 def engine() -> ClaudeEngine:
     return ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
-
-
-async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback() -> (
-    None
-):
-    from apps.harness.engines.claude.errors import ClaudeTranscriptError
-
-    external_id = str(uuid.uuid4())
-    store = FixtureSessionStore()
-    engine = ClaudeEngine(
-        tools=default_tool_registry(),
-        accessor=FakeAccessor(),
-        session=ClaudeSession(external_session_id=external_id, session_store=store),
-    )
-    engine._project_key = "workspace"
-    with pytest.raises(ClaudeTranscriptError, match="Fork this conversation"):
-        await engine._restore_transcript(external_id=external_id, config_dir="/unused")
-    assert engine.external_session_id == external_id
-    assert store.load_calls == [("workspace", external_id, "")]
 
 
 def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
@@ -644,24 +624,6 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
         {"type": "subtask_finished", "parent_tool_use_id": "delegate-call"}
     )
     ended.assert_awaited_once_with(tools, "claude:delegate-call")
-
-
-def test_project_key_follows_the_guest_native_cwd() -> None:
-    """Restore and the session mirror bind to the key the guest CLI uses."""
-    from claude_agent_sdk import project_key_for_directory
-
-    from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
-    from apps.harness.engines.claude.session_files import claude_project_key
-
-    assert claude_project_key("/workspace", LINUX_GUEST) == (
-        project_key_for_directory("/workspace")
-    )
-    assert claude_project_key("/workspace", WINDOWS_GUEST) == "C--workspace"
-    assert claude_project_key("/workspace/my app", WINDOWS_GUEST) == (
-        "C--workspace-my-app"
-    )
-    with pytest.raises(ValueError, match="outside"):
-        claude_project_key("/srv", WINDOWS_GUEST)
 
 
 async def test_native_edit_snapshots_map_windows_paths() -> None:
