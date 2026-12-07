@@ -1,0 +1,174 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react-native";
+import type { NoticeSheetState } from "@opencuria/chat-core/composerSheets";
+import type { HarnessScheduledMessage } from "@opencuria/chat-core/harness";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
+import { formatSendTime } from "@opencuria/chat-core/sendLater";
+import { ThemeProvider } from "../../ui/theme";
+import type { ComposerQueue } from "./ComposerSheets.types";
+import { NoticeSheet, QueueSheet } from "./QueueSheet";
+
+jest.mock(
+  "lucide-react-native",
+  () => new Proxy({}, { get: () => () => null }),
+);
+
+const SEND_AT = "2099-01-05T09:00:00.000Z";
+const WHEN = formatSendTime(SEND_AT);
+
+function queueOf(overrides: Partial<ComposerQueue> = {}): ComposerQueue {
+  return {
+    steers: [],
+    scheduled: [],
+    onWithdrawSteer: jest.fn(() => Promise.resolve()),
+    onSendNow: jest.fn(() => Promise.resolve()),
+    onReschedule: jest.fn(() => Promise.resolve()),
+    onEdit: jest.fn(() => Promise.resolve()),
+    onDelete: jest.fn(() => Promise.resolve()),
+    ...overrides,
+  };
+}
+
+function renderQueue(
+  scheduled: HarnessScheduledMessage[],
+  options: {
+    queue?: ComposerQueue;
+    onChangeTime?: (message: HarnessScheduledMessage) => void;
+  } = {},
+) {
+  const queue = options.queue ?? queueOf();
+  render(
+    <ThemeProvider>
+      <QueueSheet
+        steers={[]}
+        scheduled={scheduled}
+        queue={queue}
+        onChangeTime={options.onChangeTime}
+      />
+    </ThemeProvider>,
+  );
+  return queue;
+}
+
+const later = buildScheduledMessage({
+  id: "later-1",
+  content: "Check\n  the   deploy ",
+  send_at: SEND_AT,
+});
+
+describe("QueueSheet", () => {
+  it("previews a message on one line and names its time in the menu", () => {
+    renderQueue([later]);
+    // Exact texts: the queries' default normalizer collapses whitespace too.
+    const exact = { normalizer: (text: string) => text };
+    expect(screen.getByText("Check the deploy", exact)).toBeTruthy();
+    expect(screen.getByText(WHEN)).toBeTruthy();
+    expect(screen.getByTestId("composer-scheduled-menu-later-1")).toHaveProp(
+      "accessibilityLabel",
+      `${WHEN}: Check the deploy`,
+    );
+  });
+
+  it("offers Change time only when the host can change it", () => {
+    const onChangeTime = jest.fn();
+    renderQueue([later], { onChangeTime });
+    fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
+    expect(screen.getByRole("button", { name: "Send now" })).toBeEnabled();
+    fireEvent.press(screen.getByRole("button", { name: "Change time" }));
+    expect(onChangeTime).toHaveBeenCalledWith(later);
+  });
+
+  it("has no Change time without a host for it", () => {
+    renderQueue([later]);
+    fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+  });
+
+  it("sends a pending message now", async () => {
+    const queue = renderQueue([later]);
+    fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
+    fireEvent.press(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => {
+      expect(queue.onSendNow).toHaveBeenCalledWith("later-1");
+    });
+    expect(queue.onDelete).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed message's time when the error is empty", () => {
+    renderQueue([
+      buildScheduledMessage({
+        id: "failed-1",
+        content: "Run",
+        send_at: SEND_AT,
+        status: "failed",
+        error: "",
+      }),
+    ]);
+    expect(screen.getByText(`Not sent · ${WHEN}`)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `Not sent · ${WHEN}: Run` }),
+    ).toBeTruthy();
+  });
+
+  it("keeps a failed action quiet for the host to report", async () => {
+    const queue = queueOf({
+      onDelete: jest.fn(() => Promise.reject(new Error("Offline"))),
+    });
+    renderQueue([later], { queue });
+    fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
+    fireEvent.press(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(queue.onDelete).toHaveBeenCalledWith("later-1");
+    });
+    expect(screen.getByText("Check the deploy")).toBeTruthy();
+  });
+});
+
+describe("NoticeSheet", () => {
+  function renderNotice(
+    notice: NoticeSheetState,
+    onDismiss?: (messageId: string) => Promise<void>,
+  ) {
+    render(
+      <ThemeProvider>
+        <NoticeSheet notice={notice} onDismiss={onDismiss} />
+      </ThemeProvider>,
+    );
+  }
+
+  it("shows a stopped run as information without a failure caption", () => {
+    renderNotice({ messageId: "m1", text: "Stopped by you", tone: "info" });
+    expect(screen.getByTestId("composer-notice-sheet")).toHaveProp(
+      "accessibilityRole",
+      "alert",
+    );
+    expect(screen.getByText("Stopped by you")).toBeTruthy();
+    expect(screen.queryByText("Run failed")).toBeNull();
+  });
+
+  it("keeps a long error selectable for copying", () => {
+    renderNotice({ messageId: "m1", text: "Rate limited", tone: "error" });
+    expect(screen.getByText("Run failed")).toBeTruthy();
+    expect(screen.getByTestId("composer-notice-text")).toHaveProp(
+      "selectable",
+      true,
+    );
+  });
+
+  it("can be dismissed only when the host handles it", async () => {
+    renderNotice({ messageId: "m1", text: "Rate limited", tone: "error" });
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    const onDismiss = jest.fn(() => Promise.resolve());
+    renderNotice({ messageId: "m2", text: "Gone", tone: "error" }, onDismiss);
+    fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => {
+      expect(onDismiss).toHaveBeenCalledWith("m2");
+    });
+  });
+});
