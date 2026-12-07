@@ -1,0 +1,164 @@
+import { AppState } from "react-native";
+import { act, renderHook } from "@testing-library/react-native";
+import { createClient } from "@opencuria/client/client";
+import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import { useChatSource } from "./useChatSource";
+
+interface MockController {
+  client: unknown;
+  isVisible: () => boolean;
+  snapshot: object;
+  listeners: Set<() => void>;
+  disposed: number;
+}
+const mockControllers: MockController[] = [];
+jest.mock("../state/chat/chatController", () => ({
+  ChatController: class {
+    readonly state: MockController;
+    constructor(client: unknown, options: { isVisible: () => boolean }) {
+      this.state = {
+        client,
+        isVisible: options.isVisible,
+        snapshot: { live: true },
+        listeners: new Set(),
+        disposed: 0,
+      };
+      mockControllers.push(this.state);
+    }
+    subscribe = (listener: () => void) => {
+      this.state.listeners.add(listener);
+      return () => this.state.listeners.delete(listener);
+    };
+    getSnapshot = () => this.state.snapshot;
+    dispose() {
+      this.state.disposed += 1;
+    }
+  },
+}));
+const mockAccounts: string[] = [];
+jest.mock("../offline/offlineStore", () => ({
+  offlineStore: () => ({
+    account: (scope: string) => {
+      mockAccounts.push(scope);
+      return { scope, loadChat: jest.fn(), markOpened: jest.fn() };
+    },
+  }),
+}));
+
+const makeClient = (server: string) =>
+  createClient({
+    apiBaseUrl: `${server}/api/v1`,
+    wsBaseUrl: server,
+    getAccessToken: () => "access",
+    getRefreshToken: () => "refresh",
+    setTokens: jest.fn(),
+    getOrganizationId: () => "org",
+    onAuthenticationExpired: jest.fn(),
+    fetch: () => Promise.reject(new Error("No requests in this test.")),
+  });
+const first = makeClient("https://a.test");
+const second = makeClient("https://b.test");
+
+interface Props {
+  client: typeof first | null;
+  userId: number | undefined;
+  offline: boolean;
+}
+
+function source(initialProps: Partial<Props> = {}) {
+  const disposers = new Set<() => void>();
+  const hook = renderHook(
+    (props: Props) =>
+      useChatSource({
+        ...props,
+        organizationId: "org",
+        registerResource: (dispose) => {
+          disposers.add(dispose);
+          return () => disposers.delete(dispose);
+        },
+      }),
+    {
+      initialProps: {
+        client: first,
+        userId: 7,
+        offline: false,
+        ...initialProps,
+      },
+    },
+  );
+  return { hook, disposers };
+}
+
+beforeEach(() => {
+  mockControllers.length = 0;
+  mockAccounts.length = 0;
+});
+
+describe("useChatSource", () => {
+  it("shows the live chat of a controller per client", () => {
+    const { hook } = source();
+    const [controller] = mockControllers;
+    expect(controller?.client).toBe(first);
+    expect(hook.result.current.chat).toBe(controller?.snapshot);
+    act(() => {
+      if (!controller) return;
+      controller.snapshot = { live: "updated" };
+      for (const listener of controller.listeners) listener();
+    });
+    expect(hook.result.current.chat).toEqual({ live: "updated" });
+  });
+
+  it("counts the chat as visible only while the app is active", () => {
+    source();
+    const [controller] = mockControllers;
+    // React Native's Jest mock has no app state of its own.
+    const original = Object.getOwnPropertyDescriptor(AppState, "currentState");
+    const setState = (value: string) => {
+      Object.defineProperty(AppState, "currentState", {
+        value,
+        configurable: true,
+      });
+    };
+    setState("background");
+    expect(controller?.isVisible()).toBe(false);
+    setState("active");
+    expect(controller?.isVisible()).toBe(true);
+    if (original) Object.defineProperty(AppState, "currentState", original);
+  });
+
+  it("shows the copy saved on this device for the account while offline", () => {
+    const { hook } = source({ offline: true });
+    const { savedView } = hook.result.current;
+    expect(hook.result.current.chat).toBe(savedView.getSnapshot());
+    expect(hook.result.current.chat).not.toBe(mockControllers[0]?.snapshot);
+    expect(hook.result.current.accountScope).toBe(
+      "https://a.test/api/v1|org|7",
+    );
+    expect(mockAccounts).toEqual(["https://a.test/api/v1|org|7"]);
+    expect(hook.result.current.hasUser).toBe(true);
+  });
+
+  it("saves nothing without a signed-in user", () => {
+    const { hook } = source({ userId: undefined });
+    expect(hook.result.current.saved).toBeNull();
+    expect(hook.result.current.hasUser).toBe(false);
+    expect(mockAccounts).toEqual([]);
+  });
+
+  it("has no controller and an empty chat without a client", () => {
+    const { hook } = source({ client: null });
+    expect(hook.result.current.controller).toBeNull();
+    expect(hook.result.current.chat).toBe(EMPTY_CHAT);
+  });
+
+  it("disposes the controller with its client, the session or an unmount", () => {
+    const { hook, disposers } = source();
+    hook.rerender({ client: second, userId: 7, offline: false });
+    expect(mockControllers[0]?.disposed).toBe(1);
+    expect(mockControllers[1]?.client).toBe(second);
+    for (const dispose of disposers) dispose();
+    expect(mockControllers[1]?.disposed).toBe(1);
+    hook.unmount();
+    expect(disposers.size).toBe(0);
+  });
+});

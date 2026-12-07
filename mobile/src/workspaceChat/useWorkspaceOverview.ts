@@ -11,12 +11,21 @@ import { workspaceScopeKey } from "./workspaceSelection";
 /** Realtime events reload the lists after this quiet time. */
 const RELOAD_DELAY_MS = 180;
 
+/** The realtime events the lists follow. */
+type OverviewRealtime = Pick<
+  RealtimeClient,
+  "subscribeWorkspace" | "on" | "onReconnect"
+>;
+
 interface OverviewInput {
   /** The account's lists (a store per client). */
-  store: WorkspaceOverviewStore;
+  store: Pick<
+    WorkspaceOverviewStore,
+    "subscribe" | "getSnapshot" | "start" | "stop" | "load" | "update"
+  >;
   /** The client's realtime connection; none while signed out. */
-  realtime: RealtimeClient | null;
-  navigator: ChatNavigator;
+  realtime: OverviewRealtime | null;
+  navigator: Pick<ChatNavigator, "workspaceId">;
   /** The app companion's workspace: the lists follow only its events. */
   lockedWorkspaceId: string | null;
   /** The latest offline state, saved account and lock. */
@@ -30,7 +39,7 @@ interface UpdatesInput extends Pick<
   OverviewInput,
   "navigator" | "setError" | "loadCatalogs"
 > {
-  realtime: RealtimeClient;
+  realtime: OverviewRealtime;
   scopeKey: string;
   reload: () => void;
 }

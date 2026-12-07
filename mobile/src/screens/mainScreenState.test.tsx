@@ -191,9 +191,8 @@ describe("useNotificationNavigation", () => {
     expect(chat.setSheet).toHaveBeenCalledWith(null);
     expect(chat.setAttachments).toHaveBeenCalledWith([]);
     // The owner joins the list unless it is listed already.
-    const [[update]] = jest.mocked(chat.setWorkspaces).mock.calls as [
-      [(rows: (typeof workspace)[]) => (typeof workspace)[]],
-    ];
+    const update = jest.mocked(chat.setWorkspaces).mock.calls[0]?.[0];
+    if (typeof update !== "function") throw new Error("No list update.");
     expect(update([])).toEqual([workspace]);
     const listed = [workspace];
     expect(update(listed)).toBe(listed);

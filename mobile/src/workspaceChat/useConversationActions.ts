@@ -11,7 +11,7 @@ import type { ChatController } from "../state/chat/chatController";
 
 interface ActionInput {
   client: OpenCuriaClient | null;
-  controller: ChatController | null;
+  controller: Pick<ChatController, "rename" | "refresh"> | null;
   workspaceId: string | null;
   loadOverview: (background?: boolean) => Promise<void>;
   setError: (error: string | null) => void;
