@@ -1,8 +1,8 @@
 import ast
 
+from repo_rules.repository import python_body_has_logic
 from repo_rules.test_layout import (
     Entry,
-    body_has_logic,
     entry_problems,
     expected_test,
     forward_problems,
@@ -52,6 +52,58 @@ def test_a_test_may_be_named_after_a_package_or_a_shipped_script():
     }
 
     assert forward_problems(texts) == []
+
+
+def test_a_top_level_package_is_no_subject_outside_tests_project():
+    texts = {
+        "backend/apps/accounts/api.py": LOGIC,
+        "backend/common/utils.py": LOGIC,
+        "backend/config/settings/base.py": LOGIC,
+        "backend/tests/test_apps_accounts.py": "x = 1\n",
+        "backend/tests/test_common_utils.py": "x = 1\n",
+        "backend/tests/apps/test_accounts_api.py": "x = 1\n",
+        "backend/tests/config/test_settings.py": "x = 1\n",
+        "runner/src/services/git/branches.py": LOGIC,
+        "runner/tests/test_services_git.py": "x = 1\n",
+        "runner/tests/services/test_git_reads.py": "x = 1\n",
+    }
+
+    assert forward_problems(texts) == [
+        (
+            "backend/tests/test_apps_accounts.py: no module 'apps_accounts' in "
+            "backend/; name a test test_<module>[_<aspect>].py after the module it "
+            "tests, tests of the whole project live in backend/tests/project/"
+        ),
+        (
+            "backend/tests/test_common_utils.py: no module 'common_utils' in "
+            "backend/; name a test test_<module>[_<aspect>].py after the module it "
+            "tests, tests of the whole project live in backend/tests/project/"
+        ),
+        (
+            "runner/tests/test_services_git.py: no module 'services_git' in "
+            "runner/src/; name a test test_<module>[_<aspect>].py after the module it "
+            "tests, tests of the whole project live in runner/tests/project/"
+        ),
+    ]
+
+
+def test_tests_are_named_after_python_modules_and_shell_scripts_only():
+    texts = {
+        "runner/src/runtime/qemu/windows/setup.ps1": "Write-Host hi\n",
+        "runner/src/runtime/qemu/windows/autounattend.xml": "<x/>\n",
+        "runner/src/runtime/artifact_manifest.json": "{}\n",
+        "runner/src/runtime/qemu/windows/configure.sh": "echo hi\n",
+        "runner/tests/runtime/qemu/windows/test_setup.py": "x = 1\n",
+        "runner/tests/runtime/qemu/windows/test_autounattend.py": "x = 1\n",
+        "runner/tests/runtime/test_artifact_manifest.py": "x = 1\n",
+        "runner/tests/runtime/qemu/windows/test_configure.py": "x = 1\n",
+    }
+
+    assert [problem.split(":")[0] for problem in forward_problems(texts)] == [
+        "runner/tests/runtime/qemu/windows/test_autounattend.py",
+        "runner/tests/runtime/qemu/windows/test_setup.py",
+        "runner/tests/runtime/test_artifact_manifest.py",
+    ]
 
 
 def test_a_test_named_after_no_module_fails():
@@ -153,8 +205,12 @@ def test_tests_inside_the_source_tree_fail():
         "backend/apps/accounts/api.py": LOGIC,
         "backend/apps/accounts/tests/test_api.py": "x = 1\n",
         "backend/apps/accounts/tests/conftest.py": "x = 1\n",
+        "backend/apps/plugins/tests/factories.py": "x = 1\n",
+        "backend/apps/plugins/tests/__init__.py": "",
+        "backend/apps/licensing/tests.py": "x = 1\n",
         "backend/conftest.py": "x = 1\n",
         "runner/src/test_main.py": "x = 1\n",
+        "runner/src/services/testsuite.py": LOGIC,
     }
 
     assert forward_problems(texts) == [
@@ -164,6 +220,18 @@ def test_tests_inside_the_source_tree_fail():
         ),
         (
             "backend/apps/accounts/tests/test_api.py: tests live in backend/tests/, "
+            "mirroring the source tree"
+        ),
+        (
+            "backend/apps/licensing/tests.py: tests live in backend/tests/, mirroring "
+            "the source tree"
+        ),
+        (
+            "backend/apps/plugins/tests/__init__.py: tests live in backend/tests/, "
+            "mirroring the source tree"
+        ),
+        (
+            "backend/apps/plugins/tests/factories.py: tests live in backend/tests/, "
             "mirroring the source tree"
         ),
         "runner/src/test_main.py: tests live in runner/tests/, mirroring the source tree",
@@ -193,7 +261,7 @@ def test_a_single_statement_is_logic_unless_it_declares():
     def body(source: str) -> bool:
         function = ast.parse(source).body[0]
         assert isinstance(function, ast.FunctionDef)
-        return body_has_logic(function.body)
+        return python_body_has_logic(function.body)
 
     assert not body("def f():\n    return None\n")
     assert not body("def f():\n    return\n")
@@ -211,6 +279,8 @@ def test_modules_with_logic_and_no_test_are_missing():
         "backend/tests/apps/accounts/test_api.py": "x = 1\n",
         "backend/apps/accounts/__init__.py": LOGIC,
         "backend/apps/accounts/apps.py": LOGIC,
+        "backend/config/apps.py": LOGIC,
+        "backend/apps/mcp_app/tools/apps.py": LOGIC,
         "backend/apps/accounts/migrations/0002_backfill.py": LOGIC,
         "backend/common/generated/realtime_runner.py": LOGIC,
         "runner/src/runtime/qemu/storage.py": LOGIC,
@@ -226,6 +296,10 @@ def test_modules_with_logic_and_no_test_are_missing():
             "backend/tests/apps/accounts/services/test_keys[_<aspect>].py"
         ),
         (
+            "backend/apps/mcp_app/tools/apps.py: logic without a test; expected "
+            "backend/tests/apps/mcp_app/tools/test_apps[_<aspect>].py"
+        ),
+        (
             "push-proxy/push_proxy/vapid.py: logic without a test; expected "
             "push-proxy/tests/test_vapid[_<aspect>].py"
         ),
@@ -238,6 +312,7 @@ def test_modules_with_logic_and_no_test_are_missing():
         (item.project, item.area, item.functions, item.lines) for item in missing
     ] == [
         ("backend", "backend/apps/accounts/services", 2, 4),
+        ("backend", "backend/apps/mcp_app/tools", 1, 2),
         ("push-proxy", "push-proxy/push_proxy", 1, 2),
         ("runner", "runner/src/runtime", 1, 2),
     ]

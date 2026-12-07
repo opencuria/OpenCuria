@@ -27,8 +27,9 @@ Forward rule, every test file maps to an existing module and names it:
 Reverse rule, every module with logic has a test at the expected place: a
 TypeScript, JavaScript or Vue module with a function, method or component that
 has a non-trivial body (``script_logic``), a Python module with a function of
-more than a docstring, ``pass`` or a constant return, and every Kotlin, Swift,
-native or shell source. Out of scope are generated and vendored files
+more than a declaration (``repository.python_body_has_logic``, shared with the
+Python rule) or a script top level, and every Kotlin, Swift, native or shell
+source. Out of scope are generated and vendored files
 (``scope.py``), ``.d.ts`` declarations, modules without logic and the entries
 of ``UNTESTED`` (config files, Expo routes that only render a screen,
 native-only code), each with a reason. An entry that excuses no file fails.
@@ -45,7 +46,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from repo_rules import scope
-from repo_rules.repository import matches
+from repo_rules.repository import matches, python_body_has_logic
 from repo_rules.script_logic import has_logic
 
 _WORKSPACE = re.compile(r"(webapp|mobile|packages/[^/]+)/")
@@ -511,29 +512,10 @@ def python_has_logic(source: str) -> bool:
     return any(
         isinstance(statement, _SCRIPT_STATEMENTS) for statement in tree.body
     ) or any(
-        _python_body_is_logic(node.body)
+        python_body_has_logic(node.body)
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     )
-
-
-def _python_body_is_logic(body: list[ast.stmt]) -> bool:
-    statements = [
-        statement
-        for statement in body
-        if not (
-            isinstance(statement, ast.Expr)
-            and isinstance(statement.value, ast.Constant)
-        )
-    ]
-    if not statements:
-        return False
-    if len(statements) > 1:
-        return True
-    only = statements[0]
-    if isinstance(only, ast.Pass):
-        return False
-    return not (isinstance(only, ast.Return) and isinstance(only.value, ast.Constant))
 
 
 def module_has_logic(path: str, text: str) -> bool:

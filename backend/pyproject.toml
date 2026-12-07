@@ -44,7 +44,8 @@ layers = [
 
 [[tool.importlinter.contracts]]
 # Production code never imports test code (fixtures, fakes, factories) from
-# tests/: only tests import tests.
+# tests/: only tests import tests. manage.py is no package, so
+# tests/project/test_boundaries.py checks it.
 name = "production never imports tests"
 type = "forbidden"
 source_modules = ["apps", "common", "config"]

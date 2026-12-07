@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import functools
 import re
 import shutil
@@ -84,3 +85,43 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 def matches(path: str, pattern: str) -> bool:
     """Return whether a repository path matches a glob (``**/`` spans directories)."""
     return _glob_regex(pattern).match(path) is not None
+
+
+def _is_constant_return(statement: ast.stmt) -> bool:
+    return isinstance(statement, ast.Return) and (
+        statement.value is None or isinstance(statement.value, ast.Constant)
+    )
+
+
+def _is_abstract_raise(statement: ast.stmt) -> bool:
+    if not isinstance(statement, ast.Raise) or statement.exc is None:
+        return False
+    error = statement.exc
+    if isinstance(error, ast.Call):
+        error = error.func
+    return isinstance(error, ast.Name) and error.id == "NotImplementedError"
+
+
+def python_body_has_logic(body: list[ast.stmt]) -> bool:
+    """Return whether a Python function body is more than a declaration.
+
+    Docstrings, ``...``, ``pass``, ``raise NotImplementedError`` and a single
+    return of a constant declare an interface; anything else is logic. Both
+    test layout rules judge Python modules with it.
+    """
+    statements = [
+        statement
+        for statement in body
+        if not (
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Constant)
+        )
+    ]
+    if len(statements) != 1:
+        return len(statements) > 1
+    only = statements[0]
+    return not (
+        isinstance(only, ast.Pass)
+        or _is_constant_return(only)
+        or _is_abstract_raise(only)
+    )

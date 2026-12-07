@@ -6,7 +6,8 @@ and the provider wire adapters are import-linter contracts (``lint-imports``,
 depend on what code does with what it imports: ORM queries outside
 repositories, secret resolution in adapters, model lookups in the app
 registry, credential classification, pinned OAuth egress, authorization in
-adapters and API-key scope checks. Imports are resolved including aliases and
+adapters and API-key scope checks, plus "production never imports tests" for
+the root module ``manage.py``, which import-linter cannot name. Imports are resolved including aliases and
 function-local imports, so a lazy import cannot hide a dependency.
 """
 
@@ -199,6 +200,19 @@ def test_only_repositories_query_the_orm(sources, forbidden, groups, trees) -> N
         if isinstance(node, ast.Attribute) and node.attr in forbidden
     }
     assert not violations, "\n".join(sorted(violations))
+
+
+def test_the_root_modules_never_import_tests() -> None:
+    """``manage.py`` is no package, so the import-linter contract cannot list it."""
+    roots = [path for path in BACKEND_ROOT.glob("*.py") if path.name != "conftest.py"]
+    assert [path.name for path in roots] == ["manage.py"]
+    violations = sorted(
+        f"{path.name} -> {module}"
+        for path in roots
+        for module in _imported_modules(path, ast.parse(path.read_text()))
+        if _within(module, {"tests"})
+    )
+    assert not violations, "\n".join(violations)
 
 
 def test_application_code_never_looks_up_models_in_the_app_registry(trees) -> None:

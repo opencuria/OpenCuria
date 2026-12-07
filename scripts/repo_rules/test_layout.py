@@ -9,23 +9,25 @@ tests in ``<project>/tests/`` and its sources in the roots of ``PROJECTS``
 Forward rule, every test file maps to an existing module or package:
 
 * ``<project>/tests/<path>/test_<module>[_<aspect>].py`` tests the module
-  ``<module>`` (a Python module, a script or data file it ships, or a package)
-  of the source folder ``<path>`` mirrors: ``backend/<path>``,
-  ``runner/src/<path>``, ``push-proxy/push_proxy/<path>`` (a script
-  ``install-x.sh`` is the module ``install_x``); the longest module name that
-  ``<module>[_<aspect>]`` equals or starts with (then ``_``) wins;
+  ``<module>`` (a Python module, a shell script it ships, or a package below
+  a top-level package) of the source folder ``<path>`` mirrors:
+  ``backend/<path>``, ``runner/src/<path>``, ``push-proxy/push_proxy/<path>``
+  (a script ``install-x.sh`` is the module ``install_x``); the longest module
+  name that ``<module>[_<aspect>]`` equals or starts with (then ``_``) wins;
 * tests of a property of a whole project (architecture, contracts, guest
   Python compatibility, generated-code drift) live in
   ``<project>/tests/project/`` and nowhere else;
 * shared test code uses the names of ``HELPERS`` (``conftest.py``,
   ``__init__.py``, ``factories.py``, ``*_fixtures.py``, ``support/``
-  folders); nothing else lives in ``tests/`` and no test lives outside it.
+  folders); nothing else lives in ``tests/``, and no test, conftest,
+  ``tests.py`` or other ``tests`` folder lives outside it.
 
 Reverse rule, every module with logic has a test at the expected place: a
 Python module with a function or method whose body is more than a docstring,
 ``pass``, ``...``, ``raise NotImplementedError`` or a single return of a
 constant needs a test file named after it. Out of scope are ``__init__.py``,
-the backend's ``apps.py`` (AppConfig wiring), migrations and generated code
+the backend's AppConfig modules (``apps/<app>/apps.py``, ``config/apps.py``:
+Django wiring), migrations and generated code
 (``scope.py``), modules without logic (schemas, enums, constants, TypedDicts,
 Protocols, models without methods) and the entry points of ``ENTRY_POINTS``,
 each with a reason. An entry that excuses no file fails.
@@ -42,12 +44,12 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from repo_rules import scope
-from repo_rules.repository import count_lines, matches
+from repo_rules.repository import count_lines, matches, python_body_has_logic
 
 _TEST_FILE = re.compile(r"test_(\w+)\.py")
-# Files a test may be named after: Python modules and the scripts and data
-# files a project ships next to them.
-_MODULE_FILE = re.compile(r"\.(?:py|sh|ps1|cmd|json|xml)$")
+# Files a test may be named after: Python modules and the shell scripts a
+# project ships next to them.
+_MODULE_FILE = re.compile(r"\.(?:py|sh)$")
 
 TESTS = "tests/"
 PROJECT_TESTS = "tests/project/"
@@ -70,6 +72,11 @@ class Project:
         base = posixpath.join(self.name, self.mirrored).rstrip("/")
         relative = posixpath.relpath(source_folder, base)
         return "" if relative == "." else relative
+
+    @property
+    def base(self) -> str:
+        """Return the source folder ``tests/`` mirrors."""
+        return self.source_folder("")
 
     def is_source(self, path: str) -> bool:
         """Return whether a path lies in one of the project's source roots."""
@@ -180,15 +187,23 @@ class Tree:
 
     @cached_property
     def modules(self) -> Mapping[str, frozenset[str]]:
-        """Return source folder -> the names of its modules and packages."""
+        """Return source folder -> the names of its modules and packages.
+
+        A package is a subject in its parent folder, except the top-level
+        packages of a project (``backend/apps``, ``runner/src/services``): a
+        test of one of those tests the whole project and lives in
+        ``tests/project/``.
+        """
         found: defaultdict[str, set[str]] = defaultdict(set)
         for path in self.sources:
             folder, name = posixpath.split(path)
             found[folder].add(module_name(name))
-            if path.endswith(".py"):
-                while (parent := posixpath.dirname(folder)) and parent != folder:
-                    found[parent].add(posixpath.basename(folder))
-                    folder = parent
+            project = project_of(path)
+            if project is None or not path.endswith(".py"):
+                continue
+            while (parent := posixpath.dirname(folder)).startswith(f"{project.base}/"):
+                found[parent].add(posixpath.basename(folder))
+                folder = parent
         return {folder: frozenset(names) for folder, names in found.items()}
 
     def subject(self, path: str) -> Subject | None:
@@ -241,10 +256,7 @@ def forward_problems(texts: Mapping[str, str | None]) -> list[str]:
             problem = _test_problem(tree, path, project)
             if problem is not None:
                 problems.append(problem)
-        elif _TEST_FILE.fullmatch(posixpath.basename(path)) or (
-            posixpath.basename(path) == "conftest.py"
-            and posixpath.dirname(path) != project.name
-        ):
+        elif _is_stray_test_code(path, project):
             problems.append(
                 f"{path}: tests live in {project.name}/{TESTS}, mirroring the "
                 "source tree"
@@ -252,46 +264,22 @@ def forward_problems(texts: Mapping[str, str | None]) -> list[str]:
     return problems
 
 
-# --- Reverse rule ---------------------------------------------------------
+def _is_stray_test_code(path: str, project: Project) -> bool:
+    """Return whether a file outside ``tests/`` is test code.
 
-
-def _is_constant_return(statement: ast.stmt) -> bool:
-    return isinstance(statement, ast.Return) and (
-        statement.value is None or isinstance(statement.value, ast.Constant)
-    )
-
-
-def _is_abstract_raise(statement: ast.stmt) -> bool:
-    if not isinstance(statement, ast.Raise) or statement.exc is None:
-        return False
-    error = statement.exc
-    if isinstance(error, ast.Call):
-        error = error.func
-    return isinstance(error, ast.Name) and error.id == "NotImplementedError"
-
-
-def body_has_logic(body: list[ast.stmt]) -> bool:
-    """Return whether a function body is more than a declaration.
-
-    Docstrings, ``...``, ``pass``, ``raise NotImplementedError`` and a single
-    return of a constant declare an interface; anything else is logic.
+    Test files, a conftest below the project root, Django's ``tests.py`` and
+    anything in another ``tests`` folder (also helper-only folders).
     """
-    statements = [
-        statement
-        for statement in body
-        if not (
-            isinstance(statement, ast.Expr)
-            and isinstance(statement.value, ast.Constant)
-        )
-    ]
-    if len(statements) != 1:
-        return len(statements) > 1
-    only = statements[0]
-    return not (
-        isinstance(only, ast.Pass)
-        or _is_constant_return(only)
-        or _is_abstract_raise(only)
+    folder, name = posixpath.split(path)
+    return bool(
+        _TEST_FILE.fullmatch(name)
+        or name == "tests.py"
+        or (name == "conftest.py" and folder != project.name)
+        or "tests" in folder.split("/")[1:]
     )
+
+
+# --- Reverse rule ---------------------------------------------------------
 
 
 def logic_functions(source: str) -> int:
@@ -307,7 +295,7 @@ def logic_functions(source: str) -> int:
         1
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and body_has_logic(node.body)
+        and python_body_has_logic(node.body)
     )
 
 
@@ -347,7 +335,8 @@ def _out_of_scope(path: str) -> bool:
     name = posixpath.basename(path)
     return (
         name == "__init__.py"
-        or matches(path, "backend/**/apps.py")
+        or matches(path, "backend/apps/*/apps.py")
+        or path == "backend/config/apps.py"
         or matches(path, "backend/**/migrations/**")
         or not scope.in_scope(path)
     )
