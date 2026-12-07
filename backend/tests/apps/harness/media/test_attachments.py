@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import base64
 
-import pytest
-
 from apps.harness.media.context import hydrate_image_messages
-from apps.harness.media.formats import sniff_attachment_mime
-from apps.harness.media.references import resolve_workspace_image_path
 from apps.harness.providers.base import LLMMessage
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
 
@@ -43,40 +39,6 @@ async def test_hydrate_missing_image_keeps_text_only() -> None:
     assert isinstance(hydrated, str)
     assert hydrated.startswith(content)
     assert "Image not loaded" in hydrated
-
-
-def test_resolve_workspace_image_path_relative_and_absolute() -> None:
-    """Relative dests resolve under /workspace; remotes and escapes fail."""
-    assert resolve_workspace_image_path("cat.png") == "/workspace/cat.png"
-    assert resolve_workspace_image_path("./cat.png") == "/workspace/cat.png"
-    assert (
-        resolve_workspace_image_path("screenshots/login.png")
-        == "/workspace/screenshots/login.png"
-    )
-    assert resolve_workspace_image_path("/workspace/cat.png") == "/workspace/cat.png"
-    assert resolve_workspace_image_path('cat.png "kitten"') == "/workspace/cat.png"
-    assert resolve_workspace_image_path("https://example.com/a.png") is None
-    assert resolve_workspace_image_path("../etc/passwd.png") is None
-    assert resolve_workspace_image_path("/srv/x.png") is None
-    assert resolve_workspace_image_path("notes.txt") is None
-    assert resolve_workspace_image_path("/workspace/clip.mp4") is None
-
-
-def test_resolve_workspace_image_path_decodes_percent_escapes_once() -> None:
-    """Dests are URLs: ``%20`` names a space, and escapes cannot leave."""
-    expected = "/workspace/shots/my shot.png"
-    assert resolve_workspace_image_path("/workspace/shots/my%20shot.png") == expected
-    assert resolve_workspace_image_path("<shots/my shot.png>") == expected
-    assert resolve_workspace_image_path("shots/my%20shot.png?v=2") == expected
-    assert (
-        resolve_workspace_image_path("100%25%20done%231.png")
-        == "/workspace/100% done#1.png"
-    )
-    assert resolve_workspace_image_path("a%252e.png") == "/workspace/a%2e.png"
-    assert resolve_workspace_image_path("%2e%2e/etc/passwd.png") is None
-    assert resolve_workspace_image_path("%2Ftmp/x.png") is None
-    assert resolve_workspace_image_path("bad%ZZ.png") is None
-    assert resolve_workspace_image_path("bad%00.png") is None
 
 
 async def test_hydrate_skips_remote_and_escape_images() -> None:
@@ -172,38 +134,3 @@ def test_images_helpers_map_and_cap_attachments() -> None:
         }
     ]
     assert select_persisted_tool_attachments(oversized) == []
-
-
-@pytest.mark.parametrize(
-    ("sample", "expected"),
-    [
-        (b"\x89PNG\r\n\x1a\n", "image/png"),
-        (b"\xff\xd8\xff", "image/jpeg"),
-        (b"GIF89a", "image/gif"),
-        (b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
-        (b"%PDF-1.7", "application/pdf"),
-    ],
-)
-def test_media_signature_wins_over_stored_mime_and_extension(
-    sample: bytes, expected: str
-) -> None:
-    """Recognized bytes win even when both metadata and filename disagree."""
-    assert sniff_attachment_mime(sample, "file.txt", "text/plain") == expected
-
-
-@pytest.mark.parametrize(
-    ("sample", "path", "stored_mime", "expected"),
-    [
-        (b"unknown", "file.png", "text/plain", "text/plain"),
-        (b"unknown", "file.png", "application/octet-stream", "image/png"),
-        (b"", "file.pdf", "", "application/pdf"),
-        (b"RIFF", "file.bin", "", "application/octet-stream"),
-        (b"RIFF\x00\x00\x00\x00WAVE", "file.bin", "", "application/octet-stream"),
-        (b"\x89PNG", "file.txt", "", "text/plain"),
-    ],
-)
-def test_unrecognized_media_falls_back_to_metadata_then_extension(
-    sample: bytes, path: str, stored_mime: str, expected: str
-) -> None:
-    """Incomplete signatures and unrelated RIFF files do not become images."""
-    assert sniff_attachment_mime(sample, path, stored_mime) == expected

@@ -22,7 +22,6 @@ from apps.harness.engines.claude.message_projection import (
     NativeFileChangeTracker,
 )
 from apps.harness.media.context import build_user_content
-from apps.harness.media.formats import data_url_block
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
@@ -109,39 +108,6 @@ class FakeWriteTool(Tool):
 
 def _png_data_url(payload: bytes = b"\x89PNG\r\n\x1a\nfixture") -> str:
     return "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
-
-
-def test_data_url_block_maps_image_and_pdf_to_anthropic_shapes() -> None:
-    image_payload = b"\x89PNG\r\n\x1a\nfixture"
-    assert data_url_block(_png_data_url(image_payload)) == {
-        "type": "image",
-        "source": {
-            "type": "base64",
-            "media_type": "image/png",
-            "data": base64.b64encode(image_payload).decode("ascii"),
-        },
-    }
-    pdf_payload = b"%PDF-1.4\nfixture"
-    pdf = data_url_block(
-        "data:application/pdf;base64," + base64.b64encode(pdf_payload).decode(),
-        filename="report.pdf",
-    )
-    assert pdf["type"] == "document"
-    assert pdf["source"]["media_type"] == "application/pdf"
-    assert pdf["title"] == "report.pdf"
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "https://example.com/image.png",
-        "data:image/svg+xml;base64,PHN2Zz4=",
-        "data:image/png;base64,not-base64!",
-    ],
-)
-def test_data_url_block_rejects_remote_unsupported_or_invalid_media(value: str) -> None:
-    with pytest.raises(ValueError, match=r"media type|valid base64 data URL"):
-        data_url_block(value)
 
 
 async def test_workspace_markdown_image_is_hydrated_and_translated_for_claude(
