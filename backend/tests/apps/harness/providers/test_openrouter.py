@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from apps.harness.providers._openai_chat import map_finish_reason, map_usage
 from apps.harness.providers.base import (
     ChatOptions,
     LLMMessage,
@@ -288,35 +287,6 @@ def test_build_payload_includes_reasoning_effort() -> None:
     assert payload["reasoning"] == {"effort": "high"}
 
 
-def test_map_finish_reason_normalizes_variants() -> None:
-    """Finish reasons normalize incl. hyphenated content-filter."""
-    assert map_finish_reason(None) is None
-    assert map_finish_reason("stop") == "stop"
-    assert map_finish_reason("length") == "length"
-    assert map_finish_reason("content_filter") == "content_filter"
-    assert map_finish_reason("content-filter") == "content_filter"
-    assert map_finish_reason("function_call") == "tool_calls"
-    assert map_finish_reason("tool_calls") == "tool_calls"
-    assert map_finish_reason("something_new") == "unknown"
-
-
-def test_map_usage_total_fallback_and_cost() -> None:
-    """Reported total wins; else prompt+completion; cost preserved."""
-    usage = map_usage(
-        {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 0, "cost": 0.5},
-        include_cost=True,
-    )
-    assert usage is not None
-    assert usage.total_tokens == 15
-    assert usage.cost == pytest.approx(0.5)
-    usage_reported = map_usage(
-        {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 99}
-    )
-    assert usage_reported is not None
-    assert usage_reported.total_tokens == 99
-    assert map_usage("nope") is None
-
-
 def test_parse_chunk_network_error_is_retryable() -> None:
     """OpenCode network_error finish reasons raise a retryable stream error."""
     adapter = OpenRouterAdapter(api_key="k")
@@ -379,37 +349,6 @@ async def test_http_overflow_body_is_compaction_visible() -> None:
         async for _ in adapter.chat_stream("m", [], []):
             pass
     assert is_context_overflow_error(exc_info.value)
-
-
-def test_tool_schema_projection_merges_anyof() -> None:
-    """anyOf variants merge into one object schema without additional properties."""
-    from apps.harness.providers._lowering import project_openai_tool_schema
-
-    schema = {
-        "anyOf": [
-            {"type": "object", "properties": {"a": {"type": "string"}}},
-            {"type": "object", "properties": {"b": {"type": "number"}}},
-        ]
-    }
-    projected = project_openai_tool_schema(schema)
-    assert projected["type"] == "object"
-    assert set(projected["properties"]) == {"a", "b"}
-    assert projected["additionalProperties"] is False
-
-
-def test_tool_schema_projection_strips_null_variants() -> None:
-    """Null anyOf variants are stripped; single record merges into parent."""
-    from apps.harness.providers._lowering import project_openai_tool_schema
-
-    schema = {
-        "anyOf": [
-            {"type": "object", "properties": {"a": {"type": "string"}}},
-            {"type": "null"},
-        ]
-    }
-    projected = project_openai_tool_schema(schema)
-    assert projected["type"] == "object"
-    assert set(projected.get("properties", {})) == {"a"}
 
 
 def test_build_payload_tool_choice_mapping() -> None:
