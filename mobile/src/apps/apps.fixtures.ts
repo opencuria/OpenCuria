@@ -2,6 +2,8 @@
 import type { PublishedApp } from "@opencuria/client/types/apps";
 import { appScope } from "../state/session/accountScope";
 import type { InstalledApp } from "./appInstaller";
+import { appRows } from "./appPresentation";
+import type { AppsState } from "./useApps";
 
 export const SCOPE = appScope("https://curia.test", "org", 7);
 export const OTHER_SCOPE = appScope("https://other.example/api/v1", "org", 3);
@@ -61,5 +63,37 @@ export function appRuntimeStandIn() {
     isAppRuntimeAvailable: () => true,
     openInstalledApp: (request: unknown) => appRuntimeCalls.open(request),
     clearAppRuntimeData: (appId: string) => appRuntimeCalls.clear(appId),
+  };
+}
+
+/** The apps state a sheet or card shows: Todo installed, Tip outdated, Game to install. */
+export function appsState(
+  overrides: Partial<AppsState> = {},
+  rows = appRows(
+    [
+      published("todo", "Todo"),
+      published("tip", "Tip", 2),
+      published("game", "Game"),
+    ],
+    [installed("todo", "Todo"), installed("tip", "Tip", 1)],
+    { scope: SCOPE, platform: "android", hostSdk: 57 },
+  ),
+): AppsState {
+  return {
+    rows,
+    loaded: true,
+    loading: false,
+    error: null,
+    progress: {},
+    supported: true,
+    offline: false,
+    platform: "android",
+    refresh: jest.fn(() => Promise.resolve()),
+    install: jest.fn(() => Promise.resolve(true)),
+    open: jest.fn(() => Promise.resolve()),
+    uninstall: jest.fn(() => Promise.resolve()),
+    remove: jest.fn(() => Promise.resolve()),
+    icons: {},
+    ...overrides,
   };
 }

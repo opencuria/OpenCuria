@@ -5,7 +5,13 @@ import { appRows } from "./appPresentation";
 import { AppsSheet } from "./AppsSheet";
 import type { AppsState } from "./useApps";
 import { present } from "../platform/expectations.fixtures";
-import { OTHER_SCOPE, SCOPE, installed, published } from "./apps.fixtures";
+import {
+  OTHER_SCOPE,
+  SCOPE,
+  appsState,
+  installed,
+  published,
+} from "./apps.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 
 type AppsFixtures = typeof import("./apps.fixtures");
@@ -26,37 +32,6 @@ function confirmDestructive(
   buttons?.find((button) => button.style === "destructive")?.onPress?.();
 }
 
-function state(
-  overrides: Partial<AppsState> = {},
-  rows = appRows(
-    [
-      published("todo", "Todo"),
-      published("tip", "Tip", 2),
-      published("game", "Game"),
-    ],
-    [installed("todo", "Todo"), installed("tip", "Tip", 1)],
-    { scope: SCOPE, platform: "android", hostSdk: 57 },
-  ),
-): AppsState {
-  return {
-    rows,
-    loaded: true,
-    loading: false,
-    error: null,
-    progress: {},
-    supported: true,
-    offline: false,
-    platform: "android",
-    refresh: jest.fn(() => Promise.resolve()),
-    install: jest.fn(() => Promise.resolve(true)),
-    open: jest.fn(() => Promise.resolve()),
-    uninstall: jest.fn(() => Promise.resolve()),
-    remove: jest.fn(() => Promise.resolve()),
-    icons: {},
-    ...overrides,
-  };
-}
-
 function renderSheet(apps: AppsState) {
   return render(
     <ThemeProvider initialMode="light">
@@ -69,7 +44,7 @@ afterEach(() => jest.restoreAllMocks());
 
 describe("AppsSheet", () => {
   it("groups installed apps and apps to install with their next step", async () => {
-    const apps = state();
+    const apps = appsState();
     renderSheet(apps);
     expect(apps.refresh).toHaveBeenCalled();
     expect(screen.getByText("Installed")).toBeTruthy();
@@ -96,7 +71,7 @@ describe("AppsSheet", () => {
   });
 
   it("updates an outdated app before opening it", async () => {
-    const apps = state();
+    const apps = appsState();
     renderSheet(apps);
     await actAsync(() => {
       fireEvent.press(
@@ -109,7 +84,7 @@ describe("AppsSheet", () => {
 
   it("offers no action for apps this device cannot run", () => {
     renderSheet(
-      state(
+      appsState(
         {},
         appRows(
           [
@@ -138,7 +113,7 @@ describe("AppsSheet", () => {
     const alert = jest
       .spyOn(Alert, "alert")
       .mockImplementation(confirmDestructive);
-    const apps = state();
+    const apps = appsState();
     renderSheet(apps);
     fireEvent.press(screen.getByRole("button", { name: "Actions for Todo" }));
     fireEvent.press(screen.getByText("Remove from device"));
@@ -154,7 +129,7 @@ describe("AppsSheet", () => {
     const alert = jest
       .spyOn(Alert, "alert")
       .mockImplementation(confirmDestructive);
-    const apps = state(
+    const apps = appsState(
       {},
       appRows(
         [published("todo", "Todo")],
@@ -190,7 +165,7 @@ describe("AppsSheet", () => {
   });
 
   it("lists installed apps without waiting for the server while offline", () => {
-    const apps = state(
+    const apps = appsState(
       { offline: true, loaded: false },
       appRows([], [installed("todo", "Todo")], {
         scope: SCOPE,
@@ -208,7 +183,10 @@ describe("AppsSheet", () => {
   });
 
   it("offers a retry when apps could not load and none are installed", async () => {
-    const apps = state({ loaded: false, error: "Network request failed" }, []);
+    const apps = appsState(
+      { loaded: false, error: "Network request failed" },
+      [],
+    );
     renderSheet(apps);
     expect(screen.getByText("Couldn’t load apps")).toBeTruthy();
     expect(screen.getByText("Network request failed")).toBeTruthy();
