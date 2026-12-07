@@ -151,14 +151,23 @@ export async function callMethod(target, method, args) {
 }
 
 /**
- * A source module, bundled with its imports, as the tests import it.
- * @template T The module's exports, e.g. `typeof import("../src/tree.js")`.
- * @param {URL} source e.g. `new URL("../src/tree.ts", import.meta.url)`
+ * Source modules bundled together with their imports, as the tests import
+ * them: classes shared by several modules keep one identity.
+ * @template T The modules' exports, e.g. `typeof import("../src/tree.js")`.
+ * @param {...URL} sources e.g. `new URL("../src/tree.ts", import.meta.url)`
  * @returns {Promise<T>}
  */
-export async function loadSource(source) {
+export async function loadSource(...sources) {
   const bundled = await build({
-    entryPoints: [fileURLToPath(source)],
+    stdin: {
+      contents: sources
+        .map(
+          (source) => `export * from ${JSON.stringify(fileURLToPath(source))};`,
+        )
+        .join("\n"),
+      resolveDir: fileURLToPath(new URL(".", import.meta.url)),
+      loader: "ts",
+    },
     bundle: true,
     write: false,
     format: "esm",
