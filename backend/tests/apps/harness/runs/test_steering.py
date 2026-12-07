@@ -11,11 +11,7 @@ from typing import Any
 import pytest
 
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.contracts.steering import (
-    MAX_PENDING_STEERS,
-    NO_ACTIVE_RUN_CODE,
-    SteeringChannel,
-)
+from apps.harness.contracts.steering import NO_ACTIVE_RUN_CODE
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -36,67 +32,9 @@ from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from apps.harness.tools import default_tool_registry
 from common.exceptions import ConflictError, NotFoundError
+from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import finish_run, parts_for_session
-
-# -- channel ----------------------------------------------------------------
-
-
-def _channel() -> tuple[SteeringChannel, list[list[str]]]:
-    batches: list[list[str]] = []
-
-    async def deliver(entries: list[Any]) -> None:
-        batches.append([entry.content for entry in entries])
-
-    return SteeringChannel(deliver=deliver), batches
-
-
-def test_submit_trims_validates_and_orders() -> None:
-    channel, _ = _channel()
-    first = channel.submit("  first  ", user_id=7)
-    channel.submit("second")
-    assert first.content == "first"
-    assert first.user_id == 7
-    assert [entry.content for entry in channel.pending()] == ["first", "second"]
-    with pytest.raises(ValueError, match="empty"):
-        channel.submit("   ")
-    with pytest.raises(ValueError, match="exceeds"):
-        channel.submit("x" * 120_000)
-
-
-def test_submit_rejects_when_closed_or_full() -> None:
-    channel, _ = _channel()
-    for index in range(MAX_PENDING_STEERS):
-        channel.submit(f"m{index}")
-    with pytest.raises(ConflictError) as full:
-        channel.submit("one too many")
-    assert full.value.code == "steer_queue_full"
-    assert len(channel.close()) == MAX_PENDING_STEERS
-    with pytest.raises(ConflictError) as closed:
-        channel.submit("late")
-    assert closed.value.code == NO_ACTIVE_RUN_CODE
-    assert channel.closed
-
-
-def test_withdraw_only_removes_pending_entries() -> None:
-    channel, _ = _channel()
-    entry = channel.submit("oops")
-    assert channel.withdraw("unknown") is None
-    assert channel.withdraw(entry.id) == entry
-    assert channel.withdraw(entry.id) is None
-    assert channel.pending() == []
-
-
-async def test_take_requeues_entries_when_delivery_fails() -> None:
-    async def broken(_entries: list[Any]) -> None:
-        raise RuntimeError("db down")
-
-    channel = SteeringChannel(deliver=broken)
-    channel.submit("keep me")
-    with pytest.raises(RuntimeError):
-        await channel.take()
-    assert [entry.content for entry in channel.pending()] == ["keep me"]
-
 
 # -- native runner ----------------------------------------------------------
 
@@ -161,7 +99,7 @@ def _runner(provider: ScriptedProvider) -> HarnessRunner:
 
 
 async def test_steer_joins_the_conversation_after_the_tool_results() -> None:
-    channel, batches = _channel()
+    channel, batches = recording_channel()
 
     async def steer_during_first_step(index: int) -> None:
         if index == 0:
@@ -185,7 +123,7 @@ async def test_steer_joins_the_conversation_after_the_tool_results() -> None:
 
 
 async def test_steer_during_the_final_answer_keeps_the_turn_going() -> None:
-    channel, _ = _channel()
+    channel, _ = recording_channel()
 
     async def steer_during_answer(index: int) -> None:
         if index == 0:
@@ -482,7 +420,7 @@ async def test_unconfirmed_cleanup_discards_the_queue_and_tells_clients(
     service, events = _service(ScriptedProvider([_answer_step("unused")]))
     session = _new_session(harness_workspace)
     key = str(session.id)
-    channel, _ = _channel()
+    channel, _ = recording_channel()
     channel.submit("will never be delivered")
     service.run_registry.attach_context(
         key,
