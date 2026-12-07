@@ -47,10 +47,7 @@ const props = withDefaults(
   { grouped: false },
 )
 
-const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(
-  () => props.part,
-  true,
-)
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part)
 watch(
   () => props.part.state,
   (state) => {
