@@ -31,6 +31,10 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
+from apps.runners.services.windows_activation import (
+    LicensedWorkspaceView,
+    windows_activation_payload,
+)
 from common.generated import realtime_runner as runner_events
 from common.guest_os import LINUX, WINDOWS
 from common.utils import encrypt_value, generate_api_token, hash_token
@@ -128,6 +132,37 @@ def _persisted(task_id) -> dict[str, object]:
 def test_activation_is_a_shared_secret_payload_key():
     assert WINDOWS_ACTIVATION_KEY in SECRET_PAYLOAD_KEYS
     assert {"env_vars", "files", "ssh_keys"} < set(SECRET_PAYLOAD_KEYS)
+
+
+def test_payload_carries_activation_for_windows_guests_only(member, runner, key):
+    seated = _workspace(runner, member, key=key)
+    unlicensed = _workspace(runner, member)
+    linux = create_workspace(
+        runner=runner,
+        created_by=member,
+        name="Linux",
+        base_image_instance=_image(runner, member, LINUX),
+    )
+
+    assert windows_activation_payload(seated) == {
+        WINDOWS_ACTIVATION_KEY: KEY_ACTIVATION
+    }
+    assert windows_activation_payload(unlicensed) == {
+        WINDOWS_ACTIVATION_KEY: {"mode": "none"}
+    }
+    assert windows_activation_payload(linux) == {}
+
+
+def test_licensing_reads_the_workspace_through_its_view(member, runner):
+    workspace = _workspace(runner, member, status=WorkspaceStatus.RUNNING)
+
+    view = LicensedWorkspaceView(workspace)
+
+    assert view.id == workspace.id
+    assert view.runner == runner
+    assert view.created_by_id == member.id
+    assert view.status == WorkspaceStatus.RUNNING
+    assert view.guest_os == WINDOWS
 
 
 @pytest.mark.parametrize(("guest_os", "seats"), [(WINDOWS, 1), (LINUX, 0)])

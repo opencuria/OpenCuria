@@ -9,6 +9,8 @@ import socketio
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.workspaces import Task
 from apps.runners.realtime import sio_server
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.desktop_events import DesktopEventsService
 from tests.apps.runners.factories import create_runner, create_workspace
 from tests.apps.runners.services.domains.desktop_fixtures import (
     desktop_service,
@@ -26,6 +28,12 @@ def state():
 @pytest.fixture
 def service(runner, monkeypatch):
     return desktop_service(runner, monkeypatch)
+
+
+@pytest.fixture
+def events(service: RunnerService) -> DesktopEventsService:
+    """The domain the runner's desktop events reach through Socket.IO."""
+    return service.desktop_events
 
 
 @pytest.fixture
@@ -61,7 +69,7 @@ def send(service, runner, workspace, state, monkeypatch):
 
 @pytest.mark.parametrize("event", ["started", "process"])
 async def test_active_events_publish_complete_state(
-    service, runner, workspace, state, send, emit, event
+    service, events, runner, workspace, state, send, emit, event
 ):
     task = Task.objects.create(
         runner=runner,
@@ -71,7 +79,7 @@ async def test_active_events_publish_complete_state(
     )
     for _ in range(2):
         await send(event, task_id=str(task.id))
-        assert service.session_store.get_desktop_info(str(workspace.id)) == state
+        assert events.session_store.get_desktop_info(str(workspace.id)) == state
         summary = emit.await_args.args[1]
         assert summary["proxy_url"] == f"/ws/desktop/{workspace.id}/"
         assert summary["computer_use_active"] is True
@@ -88,7 +96,7 @@ async def test_active_events_publish_complete_state(
 
 
 async def test_viewer_release_keeps_remaining_holders(
-    service, runner, workspace, send, emit
+    service, events, runner, workspace, send, emit
 ):
     await send("process")
     task = Task.objects.create(
@@ -98,9 +106,7 @@ async def test_viewer_release_keeps_remaining_holders(
         status=TaskStatus.IN_PROGRESS,
     )
     await send("viewer_released", task_id=str(task.id), holder_count=2)
-    assert (
-        service.session_store.get_desktop_info(str(workspace.id))["holder_count"] == 2
-    )
+    assert events.session_store.get_desktop_info(str(workspace.id))["holder_count"] == 2
     assert emit.await_args.args[1]["viewer_held"] is True
     await send(
         "viewer_released",
@@ -110,7 +116,7 @@ async def test_viewer_release_keeps_remaining_holders(
         mcp=True,
         holder_count=1,
     )
-    assert service.session_store.get_desktop_info(str(workspace.id))["viewer"] is False
+    assert events.session_store.get_desktop_info(str(workspace.id))["viewer"] is False
     assert emit.await_args.args[1]["computer_use_active"] is False
     assert emit.await_args.args[1]["mcp_active"] is True
     task.refresh_from_db()
@@ -119,7 +125,7 @@ async def test_viewer_release_keeps_remaining_holders(
 
 @pytest.mark.parametrize("with_task", [False, True])
 async def test_stop_clears_route_and_fences_late_active_events(
-    service, runner, workspace, state, send, emit, with_task
+    service, events, runner, workspace, state, send, emit, with_task
 ):
     await send("process")
     task = (
@@ -133,8 +139,8 @@ async def test_stop_clears_route_and_fences_late_active_events(
         else None
     )
     await send("stopped", task_id=str(task.id) if task else None)
-    assert service.session_store.get_desktop_info(str(workspace.id)) is None
-    assert service.session_store.state.desktop_versions[str(workspace.id)] == (
+    assert events.session_store.get_desktop_info(str(workspace.id)) is None
+    assert events.session_store.state.desktop_versions[str(workspace.id)] == (
         str(runner.id),
         state["epoch"],
         5,
@@ -146,10 +152,10 @@ async def test_stop_clears_route_and_fences_late_active_events(
         assert task.status == TaskStatus.COMPLETED
     emit.reset_mock()
     await send("process")
-    assert service.session_store.get_desktop_info(str(workspace.id)) is None
+    assert events.session_store.get_desktop_info(str(workspace.id)) is None
     emit.assert_not_awaited()
     await send("process", generation=6)
-    assert service.session_store.get_desktop_info(str(workspace.id))["generation"] == 6
+    assert events.session_store.get_desktop_info(str(workspace.id))["generation"] == 6
 
 
 @pytest.mark.parametrize("event", ["started", "stopped"])
@@ -157,32 +163,31 @@ async def test_stop_clears_route_and_fences_late_active_events(
     "metadata", [{"generation": 4}, {"epoch": "old-epoch"}, {"generation": None}]
 )
 async def test_stale_or_unversioned_events_cannot_change_state(
-    service, workspace, state, send, emit, event, metadata
+    service, events, workspace, state, send, emit, event, metadata
 ):
     await send("process")
     emit.reset_mock()
     await send(event, guest_ip="wrong-ip", **metadata)
-    assert service.session_store.get_desktop_info(str(workspace.id)) == state
+    assert events.session_store.get_desktop_info(str(workspace.id)) == state
     emit.assert_not_awaited()
 
 
 async def test_registered_epoch_replaces_previous_runner_process(
-    service, workspace, send
+    service, events, workspace, send
 ):
     await send("process")
-    runner_id = service.session_store.state.desktop_runners[str(workspace.id)]
-    service.session_store.set_runner_desktop_epoch(runner_id, "new-epoch")
+    runner_id = events.session_store.state.desktop_runners[str(workspace.id)]
+    events.session_store.set_runner_desktop_epoch(runner_id, "new-epoch")
     await send("process", epoch="new-epoch", generation=1)
     await send("stopped")
     assert (
-        service.session_store.get_desktop_info(str(workspace.id))["epoch"]
-        == "new-epoch"
+        events.session_store.get_desktop_info(str(workspace.id))["epoch"] == "new-epoch"
     )
 
 
 @pytest.mark.parametrize("event", ["stopped", "viewer_released"])
 async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
-    service, runner, workspace, state, send, emit, monkeypatch, event
+    service, events, runner, workspace, state, send, emit, monkeypatch, event
 ):
     await send("process")
     task = Task.objects.create(
@@ -194,14 +199,14 @@ async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
     newer = {**state, "generation": 6}
 
     def complete(_task):
-        service.session_store.record_active_desktop(
+        events.session_store.record_active_desktop(
             str(workspace.id), newer, runner_id=str(runner.id)
         )
 
     monkeypatch.setattr(service.tasks, "complete", complete)
     emit.reset_mock()
     await send(event, task_id=str(task.id), viewer=False)
-    assert service.session_store.get_desktop_info(str(workspace.id)) == newer
+    assert events.session_store.get_desktop_info(str(workspace.id)) == newer
     emit.assert_not_awaited()
 
 
@@ -209,44 +214,44 @@ async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("missing_workspace", [False, True])
 async def test_events_require_real_workspace_ownership(
-    service, workspace, state, send, emit, event, cached, missing_workspace
+    service, events, workspace, state, send, emit, event, cached, missing_workspace
 ):
     if cached:
         await send("process")
         # Force ownership validation against the database with an empty owner cache.
-        service.session_store.state.desktop_runners.pop(str(workspace.id))
+        events.session_store.state.desktop_runners.pop(str(workspace.id))
     emit.reset_mock()
     foreign_runner = str(uuid.uuid4())
-    service.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
+    events.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
     await send(
         event,
         sender=foreign_runner,
         workspace_id=str(uuid.uuid4()) if missing_workspace else str(workspace.id),
     )
-    assert service.session_store.get_desktop_info(str(workspace.id)) == (
+    assert events.session_store.get_desktop_info(str(workspace.id)) == (
         state if cached else None
     )
     emit.assert_not_awaited()
 
 
 async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
-    service, runner, workspace, state, send, emit
+    service, events, runner, workspace, state, send, emit
 ):
     """A self-registered runner of another tenant cannot claim this desktop."""
     foreign_runner = str(uuid.uuid4())
-    service.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
+    events.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
     await send("started", sender=foreign_runner)
 
-    assert service.session_store.get_desktop_info(str(workspace.id)) is None
-    assert str(workspace.id) not in service.session_store.state.desktop_runners
+    assert events.session_store.get_desktop_info(str(workspace.id)) is None
+    assert str(workspace.id) not in events.session_store.state.desktop_runners
     emit.assert_not_awaited()
     await send("process")
-    assert service.session_store.get_desktop_info(str(workspace.id)) == state
+    assert events.session_store.get_desktop_info(str(workspace.id)) == state
 
 
 @pytest.mark.parametrize("task_of", ["unknown", "other-workspace", "other-runner"])
 async def test_desktop_started_requires_the_runners_task_for_the_workspace(
-    service, runner, workspace, organization, send, emit, task_of
+    service, events, runner, workspace, organization, send, emit, task_of
 ):
     task_id = str(uuid.uuid4())
     if task_of != "unknown":
@@ -268,34 +273,34 @@ async def test_desktop_started_requires_the_runners_task_for_the_workspace(
 
     await send("started", task_id=task_id)
 
-    assert service.session_store.get_desktop_info(str(workspace.id)) is None
+    assert events.session_store.get_desktop_info(str(workspace.id)) is None
     emit.assert_not_awaited()
 
 
 async def test_a_started_announcement_without_task_records_but_stays_quiet(
-    service, workspace, state, send, emit
+    service, events, workspace, state, send, emit
 ):
     await send("started", task_id="")  # a reconnect announcement names no task
-    assert service.session_store.get_desktop_info(str(workspace.id)) == state
+    assert events.session_store.get_desktop_info(str(workspace.id)) == state
     emit.assert_not_awaited()
 
 
 async def test_a_stop_with_a_malformed_task_id_changes_nothing(
-    service, workspace, state, send, emit
+    service, events, workspace, state, send, emit
 ):
     await send("process")
     emit.reset_mock()
     await send("stopped", task_id="not-a-task")
-    assert service.session_store.get_desktop_info(str(workspace.id)) == state
+    assert events.session_store.get_desktop_info(str(workspace.id)) == state
     emit.assert_not_awaited()
 
 
 async def test_a_release_of_an_unknown_task_still_updates_the_holders(
-    service, workspace, send, emit
+    service, events, workspace, send, emit
 ):
     await send("process")
     await send("viewer_released", viewer=False, holder_count=1)
-    info = service.session_store.get_desktop_info(str(workspace.id))
+    info = events.session_store.get_desktop_info(str(workspace.id))
     assert info is not None
     assert (info["viewer"], info["holder_count"]) == (False, 1)
     assert emit.await_args.args[0] == "desktop:viewer_released"
@@ -303,7 +308,7 @@ async def test_a_release_of_an_unknown_task_still_updates_the_holders(
 
 
 async def test_a_release_by_another_runners_task_is_refused(
-    service, runner, organization, workspace, send, emit
+    service, events, runner, organization, workspace, send, emit
 ):
     await send("process")
     task = Task.objects.create(
@@ -316,5 +321,5 @@ async def test_a_release_by_another_runners_task_is_refused(
     await send("viewer_released", task_id=str(task.id), viewer=False)
     task.refresh_from_db()
     assert task.status == TaskStatus.IN_PROGRESS
-    assert service.session_store.get_desktop_info(str(workspace.id))["viewer"] is True
+    assert events.session_store.get_desktop_info(str(workspace.id))["viewer"] is True
     emit.assert_not_awaited()

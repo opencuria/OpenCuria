@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from apps.runners.realtime.desktop_proxy import inject_kasm_idle_guard
+from apps.runners.realtime.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
 from tests.apps.runners.support.workflows import run_program
 
 
@@ -20,6 +21,7 @@ def test_voice_frame_bridge_accepts_only_embedding_parent_and_its_origin():
     script = html.split("<script data-opencuria-kasm-idle-guard>", 1)[1].split(
         "</script>", 1
     )[0]
+    assert script.endswith(VOICE_VIEWER_BRIDGE.decode())
     check = r"""
 const vm = require('node:vm');
 const assert = require('node:assert/strict');

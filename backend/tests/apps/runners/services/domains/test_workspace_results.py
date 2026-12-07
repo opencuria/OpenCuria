@@ -9,10 +9,18 @@ from django.utils import timezone
 
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.workspaces import Task, Workspace
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.workspace_results import WorkspaceResultService
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 from tests.apps.runners.factories import create_runner
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture
+def workspace_results(service: RunnerService) -> WorkspaceResultService:
+    """The workspace results domain of the RunnerService under test."""
+    return service.workspace_results
 
 
 def _task(workspace, task_type, status=WorkspaceStatus.CREATING, **fields) -> Task:
@@ -29,14 +37,14 @@ def _task(workspace, task_type, status=WorkspaceStatus.CREATING, **fields) -> Ta
     ("ack", "present"), [(None, True), (True, True), (False, False)]
 )
 def test_created_result_settles_the_workspace_and_its_disk_state(
-    service, workspace, ack, present
+    service, workspace_results, workspace, ack, present
 ):
     """Without an acknowledgement the stored credential presence is kept."""
     Workspace.objects.filter(pk=workspace.pk).update(credentials_present=ack is None)
     task = _task(workspace, TaskType.CREATE_WORKSPACE)
     extra = {} if ack is None else {"credentials_present": ack}
 
-    service.workspace_results.handle_workspace_created(
+    workspace_results.handle_workspace_created(
         task_id=str(task.id), workspace_id=str(workspace.id), **extra
     )
 
@@ -66,16 +74,14 @@ def test_created_result_settles_the_workspace_and_its_disk_state(
     ],
 )
 def test_error_result_fails_the_task_and_the_workspace(
-    service, workspace, task_type, status, expected
+    service, workspace_results, workspace, task_type, status, expected
 ):
     now = timezone.now()
     task = _task(
         workspace, task_type, status, delete_requested_at=now, delete_started_at=now
     )
 
-    service.workspace_results.handle_workspace_error(
-        task_id=str(task.id), error="failed"
-    )
+    workspace_results.handle_workspace_error(task_id=str(task.id), error="failed")
 
     workspace.refresh_from_db()
     task.refresh_from_db()
@@ -86,7 +92,9 @@ def test_error_result_fails_the_task_and_the_workspace(
         assert workspace.delete_last_error == "failed"
 
 
-def test_controlled_stop_records_the_scrubbed_disk(service, workspace):
+def test_controlled_stop_records_the_scrubbed_disk(
+    service, workspace_results, workspace
+):
     task = _task(
         workspace,
         TaskType.STOP_WORKSPACE,
@@ -94,7 +102,7 @@ def test_controlled_stop_records_the_scrubbed_disk(service, workspace):
         credentials_present=True,
     )
 
-    service.workspace_results.handle_workspace_stopped(
+    workspace_results.handle_workspace_stopped(
         str(task.id), str(workspace.id), credentials_present=False
     )
 
@@ -127,7 +135,7 @@ def _events(bus: Mock) -> list[tuple[str, object]]:
     ["other_runner", "wrong_type", "closed", "superseded", "other_workspace"],
 )
 def test_results_that_do_not_settle_the_current_open_task_are_ignored(
-    service, workspace, stopped_workspace, bus, mismatch
+    service, workspace_results, workspace, stopped_workspace, bus, mismatch
 ):
     task = _task(workspace, TaskType.STOP_WORKSPACE, WorkspaceStatus.RUNNING)
     target, sender = str(workspace.id), str(workspace.runner_id)
@@ -142,16 +150,14 @@ def test_results_that_do_not_settle_the_current_open_task_are_ignored(
         Workspace.objects.filter(id=workspace.id).update(current_task=newer)
     else:
         target = str(stopped_workspace.id)
-    service.workspace_results.handle_workspace_stopped(
-        str(task.id), target, runner_id=sender
-    )
+    workspace_results.handle_workspace_stopped(str(task.id), target, runner_id=sender)
     workspace.refresh_from_db()
     assert workspace.status == WorkspaceStatus.RUNNING
     bus.forward_workspace_operation.assert_not_called()
 
 
 def test_a_stop_ends_processes_desktop_and_pending_credential_sync(
-    service, workspace, bus
+    service, workspace_results, workspace, bus
 ):
     task = _task(workspace, TaskType.STOP_WORKSPACE, WorkspaceStatus.RUNNING)
     key = (str(workspace.runner_id), str(workspace.id))
@@ -159,7 +165,7 @@ def test_a_stop_ends_processes_desktop_and_pending_credential_sync(
     service.session_store.state.desktops[str(workspace.id)] = {}
     killed = Mock()
     service.process_state.mark_processes_killed = killed
-    service.workspace_results.handle_workspace_stopped(
+    workspace_results.handle_workspace_stopped(
         str(task.id), str(workspace.id), runner_id=str(workspace.runner_id)
     )
     assert key not in service.credential_sync.pending_inject
@@ -169,14 +175,16 @@ def test_a_stop_ends_processes_desktop_and_pending_credential_sync(
     bus.forward_workspace_operation.assert_called_once_with(str(workspace.id), None)
 
 
-def test_a_resume_runs_the_workspace_and_records_credentials(service, workspace, bus):
+def test_a_resume_runs_the_workspace_and_records_credentials(
+    service, workspace_results, workspace, bus
+):
     task = _task(
         workspace,
         TaskType.RESUME_WORKSPACE,
         WorkspaceStatus.STOPPED,
         active_operation=WorkspaceOperation.STARTING,
     )
-    service.workspace_results.handle_workspace_resumed(
+    workspace_results.handle_workspace_resumed(
         str(task.id), str(workspace.id), credentials_present=True
     )
     workspace.refresh_from_db()
@@ -186,14 +194,16 @@ def test_a_resume_runs_the_workspace_and_records_credentials(service, workspace,
     assert task.status == TaskStatus.COMPLETED
 
 
-def test_an_update_clears_only_the_operation(service, workspace, bus):
+def test_an_update_clears_only_the_operation(
+    service, workspace_results, workspace, bus
+):
     task = _task(
         workspace,
         TaskType.UPDATE_WORKSPACE,
         WorkspaceStatus.RUNNING,
         active_operation=WorkspaceOperation.UPDATING,
     )
-    service.workspace_results.handle_workspace_updated(str(task.id), str(workspace.id))
+    workspace_results.handle_workspace_updated(str(task.id), str(workspace.id))
     workspace.refresh_from_db()
     assert (workspace.status, workspace.active_operation) == ("running", None)
     bus.forward_workspace_status.assert_not_called()
@@ -209,10 +219,10 @@ def test_an_update_clears_only_the_operation(service, workspace, bus):
     ],
 )
 def test_a_failed_stop_applies_only_known_guest_states(
-    service, workspace, bus, observed, present, status, credentials
+    service, workspace_results, workspace, bus, observed, present, status, credentials
 ):
     task = _task(workspace, TaskType.STOP_WORKSPACE, credentials_present=False)
-    service.workspace_results.handle_workspace_error(
+    workspace_results.handle_workspace_error(
         str(task.id),
         "stop failed",
         observed_status=observed,
@@ -224,13 +234,15 @@ def test_a_failed_stop_applies_only_known_guest_states(
     assert bus.forward_workspace_status.called is (observed is not None)
 
 
-def test_rpc_errors_never_fail_lifecycle_tasks(service, runner, workspace, bus):
+def test_rpc_errors_never_fail_lifecycle_tasks(
+    service, workspace_results, runner, workspace, bus
+):
     lifecycle = _task(workspace, TaskType.STOP_WORKSPACE, WorkspaceStatus.RUNNING)
     terminal = Task.objects.create(
         runner=runner, workspace=workspace, type=TaskType.START_TERMINAL
     )
-    service.workspace_results.handle_workspace_rpc_error(str(lifecycle.id), "boom")
-    service.workspace_results.handle_workspace_rpc_error(str(terminal.id), "boom")
+    workspace_results.handle_workspace_rpc_error(str(lifecycle.id), "boom")
+    workspace_results.handle_workspace_rpc_error(str(terminal.id), "boom")
     lifecycle.refresh_from_db()
     terminal.refresh_from_db()
     assert lifecycle.status == TaskStatus.IN_PROGRESS
@@ -246,10 +258,10 @@ def test_rpc_errors_never_fail_lifecycle_tasks(service, runner, workspace, bus):
     ],
 )
 def test_only_a_confirmed_removal_deletes_the_workspace(
-    service, workspace, bus, result, status, event_status
+    service, workspace_results, workspace, bus, result, status, event_status
 ):
     task = _task(workspace, TaskType.REMOVE_WORKSPACE, WorkspaceStatus.DELETING)
-    service.workspace_results.handle_workspace_removed(
+    workspace_results.handle_workspace_removed(
         str(task.id), str(workspace.id), result=result
     )
     workspace.refresh_from_db()

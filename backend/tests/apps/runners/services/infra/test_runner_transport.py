@@ -15,10 +15,17 @@ from apps.harness.access.runner_accessor import (
     create_harness_accessor,
 )
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.infra.runner_transport import RunnerTransportService
 from common.generated import realtime_runner
 
 pytestmark = pytest.mark.django_db
 ARTIFACT_PATH = "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
+
+
+@pytest.fixture
+def runner_transport(service: RunnerService) -> RunnerTransportService:
+    """The runner transport domain of the RunnerService under test."""
+    return service.runner_transport
 
 
 @pytest.fixture
@@ -35,14 +42,16 @@ def routed(monkeypatch) -> list[dict[str, object]]:
     "event", ["harness:read_file_result", "harness:desktop_action_result"]
 )
 @pytest.mark.parametrize("hex_ids", [False, True])
-def test_owner_replies_are_routed(service, runner, workspace, routed, event, hex_ids):
+def test_owner_replies_are_routed(
+    service, runner_transport, runner, workspace, routed, event, hex_ids
+):
     """UUID comparison does not depend on hyphenated or hex formatting."""
     payload = {
         "request_id": "req",
         "workspace_id": workspace.id.hex if hex_ids else str(workspace.id),
     }
 
-    service.runner_transport.handle_harness_reply(
+    runner_transport.handle_harness_reply(
         event, payload, runner_id=runner.id.hex if hex_ids else str(runner.id)
     )
 
@@ -51,7 +60,7 @@ def test_owner_replies_are_routed(service, runner, workspace, routed, event, hex
 
 @pytest.mark.parametrize("sender", ["foreign", "malformed", "unknown_workspace"])
 def test_replies_of_other_runners_or_workspaces_are_dropped(
-    service, runner, offline_runner, workspace, routed, sender
+    service, runner_transport, runner, offline_runner, workspace, routed, sender
 ):
     runner_id = {
         "foreign": str(offline_runner.id),
@@ -62,7 +71,7 @@ def test_replies_of_other_runners_or_workspaces_are_dropped(
         str(uuid.uuid4()) if sender == "unknown_workspace" else str(workspace.id)
     )
 
-    service.runner_transport.handle_harness_reply(
+    runner_transport.handle_harness_reply(
         "harness:read_file_result",
         {"request_id": "req", "workspace_id": workspace_id},
         runner_id=runner_id,
@@ -154,7 +163,7 @@ async def test_artifact_replies_of_a_foreign_runner_never_settle_the_waiter(
         "version": "2.1.321",
         "path": ARTIFACT_PATH,
     }
-    transport = artifact_reply.service.runner_transport
+    transport: RunnerTransportService = artifact_reply.service.runner_transport
 
     transport.handle_harness_reply(
         "workspace:artifact_ensure_result", reply, runner_id=str(uuid.uuid4())

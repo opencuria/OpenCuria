@@ -11,20 +11,21 @@ from apps.harness.access import runner_streams
 from apps.runners.models.runners import Runner
 from apps.runners.realtime import sio_server
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.stream_transport import StreamTransportService
 from common.generated import realtime_runner as runner_events
 
 
 @pytest.mark.django_db(transaction=True)
 async def test_stream_service_validation(runner, workspace, monkeypatch):
     """Only valid chunks from the workspace's runner reach a live stream."""
-    service = RunnerService()
+    transport: StreamTransportService = RunnerService().stream_transport
     good = {
         "connection_id": "connection",
         "workspace_id": str(workspace.id),
         "stream": "stdout",
         "data": "aGk=",
     }
-    assert not service.stream_transport.handle_stream_reply(
+    assert not transport.handle_stream_reply(
         "workspace:stream_output", good, runner_id=str(runner.id)
     )  # No live accessor owns this connection.
 
@@ -36,9 +37,7 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         runner_streams, "route_stream_closed", lambda data: routed.append(data) or True
     )
     for event in ("workspace:stream_output", "workspace:stream_closed"):
-        assert service.stream_transport.handle_stream_reply(
-            event, good, runner_id=str(runner.id)
-        )
+        assert transport.handle_stream_reply(event, good, runner_id=str(runner.id))
     assert routed == [good, good]
     routed.clear()
 
@@ -48,10 +47,10 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         (good, str(uuid.uuid4())),
         ({**good, "workspace_id": str(uuid.uuid4())}, str(runner.id)),
     ):
-        assert not service.stream_transport.handle_stream_reply(
+        assert not transport.handle_stream_reply(
             "workspace:stream_output", data, runner_id=owner
         )
-    assert not service.stream_transport.handle_stream_reply(
+    assert not transport.handle_stream_reply(
         "workspace:stream_bogus", good, runner_id=str(runner.id)
     )
     assert routed == []
@@ -98,13 +97,13 @@ async def test_stream_control_returns_the_runner_ack(
 ) -> None:
     """The runner's ACK is authoritative, including negative close evidence."""
     sio = Mock(call=AsyncMock(return_value=response))
-    service = RunnerService(sio_server=sio)
+    transport: StreamTransportService = RunnerService(sio_server=sio).stream_transport
     payload: runner_events.StreamClose = {
         "workspace_id": "workspace",
         "connection_id": "conn",
     }
 
-    result = await service.stream_transport.call_stream_event(
+    result = await transport.call_stream_event(
         Runner(sid="sid"), runner_events.WORKSPACE_STREAM_CLOSE, payload
     )
 
@@ -117,9 +116,9 @@ async def test_stream_control_returns_the_runner_ack(
 async def test_stream_control_ack_off_contract_counts_as_missing() -> None:
     """An ACK without the contract's fields is no evidence (``{}``, not ok)."""
     sio = Mock(call=AsyncMock(return_value={"ok": True, "closed": True}))
-    service = RunnerService(sio_server=sio)
+    transport: StreamTransportService = RunnerService(sio_server=sio).stream_transport
 
-    result = await service.stream_transport.call_stream_event(
+    result = await transport.call_stream_event(
         Runner(sid="sid"),
         runner_events.WORKSPACE_STREAM_CLOSE,
         {"workspace_id": "workspace", "connection_id": "conn"},
@@ -131,10 +130,10 @@ async def test_stream_control_ack_off_contract_counts_as_missing() -> None:
 async def test_stream_control_ack_timeout() -> None:
     """A missing ACK fails the call instead of waiting for another protocol."""
     sio = Mock(call=AsyncMock(side_effect=SocketIOTimeoutError))
-    service = RunnerService(sio_server=sio)
+    transport: StreamTransportService = RunnerService(sio_server=sio).stream_transport
 
     with pytest.raises(RuntimeError, match=r"timed out.*workspace:stream_close"):
-        await service.stream_transport.call_stream_event(
+        await transport.call_stream_event(
             Runner(sid="sid"),
             runner_events.WORKSPACE_STREAM_CLOSE,
             {"workspace_id": "workspace", "connection_id": "conn"},

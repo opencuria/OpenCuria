@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.runners.enums import TaskType
@@ -190,4 +191,16 @@ def test_waiting_batch_cannot_starve_other_commands(
             task_id__in=[task.id for task in tasks], deliveries=0
         ).count()
         == 100
+    )
+
+
+@pytest.mark.django_db
+def test_idle_delivery_poll_does_not_take_writer_lock(runner):
+    approval = Mock(side_effect=AssertionError("Idle polling must not check approval"))
+    with CaptureQueriesContext(connection) as queries:
+        assert OperationRepository.candidates(delivery_allowed=approval) == []
+    approval.assert_not_called()
+    assert all(
+        query["sql"].lstrip().upper().startswith("SELECT")
+        for query in queries.captured_queries
     )

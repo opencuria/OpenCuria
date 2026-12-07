@@ -9,6 +9,14 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
+from apps.runners.domain.guest_os import (
+    GuestMinimums,
+    distro_guest_os,
+    guest_minimums,
+    guest_os_for_distro,
+    image_minimums,
+    is_supported_base_distro,
+)
 from apps.runners.models.images import CapturedImage, ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Workspace
 from apps.runners.repositories.image_generations import (
@@ -314,3 +322,55 @@ def test_capture_into_a_line_of_the_same_os_is_allowed(runner, user):
 
     version = ImageInstance.objects.get(origin_workspace=workspace)
     assert (version.generation, version.guest_os) == (2, WINDOWS)
+
+
+@pytest.mark.parametrize(
+    ("distro", "guest_os"),
+    [
+        ("ubuntu:24.04", LINUX),
+        (" Ubuntu:22.04 ", LINUX),
+        ("windows:11", WINDOWS),
+        ("WINDOWS:11-Enterprise", WINDOWS),
+        ("windows:11-pro-workstations", WINDOWS),
+    ],
+)
+def test_recipes_build_the_guest_os_of_their_base_distro(distro, guest_os):
+    assert guest_os_for_distro(distro) == guest_os
+    assert distro_guest_os(distro) == guest_os
+    assert is_supported_base_distro(distro)
+
+
+@pytest.mark.parametrize(
+    "distro", [None, "", "ubuntu:24", "ubuntu:24.04.1", "debian:12", "windows:10"]
+)
+def test_unsupported_distros_are_refused_but_stored_ones_count_as_linux(distro):
+    with pytest.raises(ValueError, match="Unsupported base distro"):
+        guest_os_for_distro(distro)
+    assert not is_supported_base_distro(distro)
+    assert distro_guest_os(distro) == LINUX
+
+
+def test_windows_needs_its_system_requirements_and_unknown_means_linux():
+    assert guest_minimums(WINDOWS) == GuestMinimums(
+        vcpus=2, memory_mb=4096, disk_size_gb=64
+    )
+    assert guest_minimums(None) == guest_minimums(LINUX)
+    assert guest_minimums(LINUX).disk_size_gb == 1
+
+
+@pytest.mark.parametrize(
+    ("guest_os", "disk", "floor"),
+    [
+        (WINDOWS, None, 64),
+        (WINDOWS, 40, 64),
+        (WINDOWS, 80, 80),
+        (LINUX, 20, 20),
+        (LINUX, 0, 1),
+    ],
+)
+def test_an_image_floor_raises_only_the_disk_to_its_virtual_size(guest_os, disk, floor):
+    minimums = image_minimums(guest_os, disk)
+
+    assert minimums.disk_size_gb == floor
+    assert minimums.vcpus == guest_minimums(guest_os).vcpus
+    assert minimums.memory_mb == guest_minimums(guest_os).memory_mb

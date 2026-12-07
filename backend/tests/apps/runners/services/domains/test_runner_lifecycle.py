@@ -20,6 +20,7 @@ from apps.runners.models.workspaces import (
     Task,
 )
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
 from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
@@ -106,7 +107,8 @@ def test_workspace_listing_preserves_scope_owner_and_order(
         and (scope != "runner" or row.runner_id == runner.id)
     ]
 
-    result = RunnerService().runner_lifecycle.list_workspaces(**filters)
+    lifecycle: RunnerLifecycleService = RunnerService().runner_lifecycle
+    result = lifecycle.list_workspaces(**filters)
 
     assert [row.id for row in result] == expected
     assert all(hasattr(row, "has_active_harness_session") for row in result)

@@ -1,35 +1,22 @@
-"""File-backed SQLite recovery transactions wait for a competing writer."""
+"""Development settings: file-backed SQLite transactions wait for a competing writer."""
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from threading import Event
-from unittest.mock import Mock
 
 import pytest
 from django.db import connection, connections, transaction
 from django.db.backends.sqlite3.base import DatabaseWrapper
-from django.test.utils import CaptureQueriesContext
 
-from apps.runners.repositories.lifecycle import OperationRepository
-
-
-@pytest.mark.django_db
-def test_idle_delivery_poll_does_not_take_writer_lock(runner):
-    approval = Mock(side_effect=AssertionError("Idle polling must not check approval"))
-    with CaptureQueriesContext(connection) as queries:
-        assert OperationRepository.candidates(delivery_allowed=approval) == []
-    approval.assert_not_called()
-    assert all(
-        query["sql"].lstrip().upper().startswith("SELECT")
-        for query in queries.captured_queries
-    )
+from config.settings import development
 
 
 def test_atomic_read_then_write_waits_for_competing_writer(tmp_path, django_db_blocker):
     if connection.vendor != "sqlite":
         pytest.skip("SQLite-specific transaction behavior")
     config = deepcopy(connection.settings_dict)
+    assert config["OPTIONS"] == development.DATABASES["default"]["OPTIONS"]
     config["NAME"] = str(tmp_path / "contention.sqlite3")
     writer = sqlite3.connect(config["NAME"], isolation_level=None)
     writer.execute("CREATE TABLE counter (value INTEGER NOT NULL)")

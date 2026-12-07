@@ -9,6 +9,8 @@ from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.images import ImageBuildJob, ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.image_lifecycle import ImageLifecycleService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import (
@@ -23,6 +25,12 @@ from tests.apps.runners.support.workflows import required
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture
+def image_lifecycle(service: RunnerService) -> ImageLifecycleService:
+    """The image lifecycle domain of the RunnerService under test."""
+    return service.image_lifecycle
+
+
 def _recipe(runner, user, **fields) -> ImageDefinition:
     return ImageDefinition.objects.create(
         organization=runner.organization,
@@ -33,7 +41,9 @@ def _recipe(runner, user, **fields) -> ImageDefinition:
     )
 
 
-async def test_activating_a_built_job_reuses_its_image(service, sio_mock, runner, user):
+async def test_activating_a_built_job_reuses_its_image(
+    service, image_lifecycle, sio_mock, runner, user
+):
     image = create_built_image(
         runner,
         user,
@@ -44,7 +54,7 @@ async def test_activating_a_built_job_reuses_its_image(service, sio_mock, runner
     ImageBuildJob.objects.filter(pk=build.pk).update(built_at=timezone.now())
     build.refresh_from_db()
 
-    updated = await service.image_lifecycle.activate_build_job(build, created_by=user)
+    updated = await image_lifecycle.activate_build_job(build, created_by=user)
 
     image.refresh_from_db()
     assert updated.status == ImageBuildJob.Status.ACTIVE
@@ -53,7 +63,7 @@ async def test_activating_a_built_job_reuses_its_image(service, sio_mock, runner
 
 
 async def test_activating_a_never_built_job_starts_a_build(
-    service, sio_mock, runner, user
+    service, image_lifecycle, sio_mock, runner, user
 ):
     build = ImageBuildJob.objects.create(
         image_definition=_recipe(runner, user),
@@ -61,7 +71,7 @@ async def test_activating_a_never_built_job_starts_a_build(
         status=ImageBuildJob.Status.DEACTIVATED,
     )
 
-    await service.image_lifecycle.activate_build_job(build, created_by=user)
+    await image_lifecycle.activate_build_job(build, created_by=user)
 
     build.refresh_from_db()
     assert build.status == ImageBuildJob.Status.PENDING
@@ -69,9 +79,9 @@ async def test_activating_a_never_built_job_starts_a_build(
 
 
 async def test_builds_for_offline_runners_stay_pending(
-    service, sio_mock, offline_runner, user
+    service, image_lifecycle, sio_mock, offline_runner, user
 ):
-    build = await service.image_lifecycle.trigger_build_job(
+    build = await image_lifecycle.trigger_build_job(
         image_definition=_recipe(offline_runner, user),
         runner=offline_runner,
         activate=True,
@@ -85,11 +95,11 @@ async def test_builds_for_offline_runners_stay_pending(
 
 
 async def test_deleting_recipes_cannot_be_built_but_failed_deletions_restore(
-    service, runner, user
+    service, image_lifecycle, runner, user
 ):
     deleting = _recipe(runner, user, status=ImageDefinition.Status.DELETING)
     with pytest.raises(ConflictError, match="deleting"):
-        await service.image_lifecycle.trigger_build_job(
+        await image_lifecycle.trigger_build_job(
             image_definition=deleting, runner=runner, activate=True
         )
     failed = _recipe(
@@ -100,7 +110,7 @@ async def test_deleting_recipes_cannot_be_built_but_failed_deletions_restore(
         delete_last_error="still used by 1 workspace(s)",
     )
 
-    await service.image_lifecycle.activate_image_definition(failed.id)
+    await image_lifecycle.activate_image_definition(failed.id)
 
     failed.refresh_from_db()
     assert (failed.status, failed.is_active) == (ImageDefinition.Status.ACTIVE, True)
@@ -108,14 +118,14 @@ async def test_deleting_recipes_cannot_be_built_but_failed_deletions_restore(
 
 
 def test_build_progress_appends_a_capped_log_tail_from_the_bound_runner(
-    service, runner, user
+    service, image_lifecycle, runner, user
 ):
     from apps.runners.repositories.image_generations import ImageGenerationRepository
 
     build, _, task = ImageGenerationRepository.request(
         definition=_recipe(runner, user), runner=runner, rendered_input={}
     )
-    lifecycle = service.image_lifecycle
+    lifecycle = image_lifecycle
     ImageBuildJob.objects.filter(id=build.id).update(build_log="old\n")
 
     lifecycle.handle_image_build_progress(
@@ -147,7 +157,7 @@ def test_retired_recipes_cannot_be_reactivated(runner, user):
 
 
 def test_runner_deletion_results_settle_images_builds_and_recipes(
-    service, runner, user
+    service, image_lifecycle, runner, user
 ):
     task = Task.objects.create(
         runner=runner, type=TaskType.DELETE_IMAGE, status=TaskStatus.IN_PROGRESS
@@ -160,7 +170,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
         status=ImageInstance.Status.DELETING,
         deleting_task_id=str(task.id),
     )
-    service.image_lifecycle.handle_image_instance_deleted(
+    image_lifecycle.handle_image_instance_deleted(
         task_id=str(task.id),
         image_instance_id=str(deleted.id),
         runner_id=str(runner.id),
@@ -184,7 +194,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
     )
     ImageBuildJob.objects.filter(pk=image.build_job_id).update(deleting_task=failing)
 
-    service.image_lifecycle.handle_image_instance_delete_failed(
+    image_lifecycle.handle_image_instance_delete_failed(
         task_id=str(failing.id), error="runner refused", runner_id=str(runner.id)
     )
 
@@ -200,7 +210,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
 
 @pytest.mark.parametrize("credentials_present", [False, True])
 async def test_capture_needs_a_scrubbed_disk(
-    service, sio_mock, runner, user, credentials_present
+    service, image_lifecycle, sio_mock, runner, user, credentials_present
 ):
     workspace = create_workspace(
         runner=runner,
@@ -211,11 +221,11 @@ async def test_capture_needs_a_scrubbed_disk(
 
     if credentials_present:
         with pytest.raises(ConflictError, match="credentials on disk"):
-            await service.image_lifecycle.create_image_instance(
+            await image_lifecycle.create_image_instance(
                 workspace_id=workspace.id, name="capture"
             )
         return
-    captured, task = await service.image_lifecycle.create_image_instance(
+    captured, task = await image_lifecycle.create_image_instance(
         workspace_id=workspace.id, name="capture"
     )
 
@@ -225,12 +235,14 @@ async def test_capture_needs_a_scrubbed_disk(
     sio_mock.emit.assert_not_called()
 
 
-async def test_capture_hides_workspaces_of_other_organizations(service, user):
+async def test_capture_hides_workspaces_of_other_organizations(
+    service, image_lifecycle, user
+):
     foreign = create_workspace(
         runner=create_runner(create_org()), status="running", created_by=user
     )
 
     with pytest.raises(WorkspaceNotFoundError):
-        await service.image_lifecycle.create_image_instance(
+        await image_lifecycle.create_image_instance(
             workspace_id=foreign.id, name="capture", organization_id=create_org().id
         )

@@ -10,13 +10,14 @@ from django.contrib.auth import get_user_model
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.workspace_access import WorkspaceAccessService
 from tests.apps.runners.factories import create_member, create_org, create_user
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def access():
+def access() -> WorkspaceAccessService:
     return RunnerService(sio_server=None).workspace_access
 
 

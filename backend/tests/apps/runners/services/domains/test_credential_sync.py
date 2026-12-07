@@ -28,6 +28,7 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
+from apps.runners.services.domains.credential_sync import CredentialSyncService
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceEdit,
     WorkspaceUpdate,
@@ -38,6 +39,12 @@ from tests.apps.runners.factories import create_env_credential, create_workspace
 from tests.apps.runners.support.workflows import evidence, has_busy_agent
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture
+def credential_sync(service: RunnerService) -> CredentialSyncService:
+    """The credential sync domain of the RunnerService under test."""
+    return service.credential_sync
 
 
 def _credential(workspace, env_var="TOKEN", value="secret"):
@@ -286,7 +293,7 @@ async def test_offline_or_stopped_changes_are_saved_for_later_delivery(
 
 @pytest.mark.parametrize(("attached", "present"), [(True, False), (False, True)])
 def test_heartbeat_requests_a_reconcile_that_writes_the_selection(
-    service, sio_mock, workspace, attached, present
+    service, credential_sync, sio_mock, workspace, attached, present
 ):
     credential = _credential(workspace, "GITHUB_TOKEN", "reconcile-token")
     _attach(workspace, [credential] if attached else [], present)
@@ -299,7 +306,7 @@ def test_heartbeat_requests_a_reconcile_that_writes_the_selection(
     assert workspace.id in sync_ids
     assert not Task.objects.filter(type=TaskType.INJECT_CREDENTIALS).exists()
     sio_mock.emit.assert_not_called()
-    asyncio.run(service.credential_sync.dispatch_credential_reconcile(sync_ids))
+    asyncio.run(credential_sync.dispatch_credential_reconcile(sync_ids))
     assert sio_mock.emit.await_args is not None
     event, payload = sio_mock.emit.await_args.args[:2]
     assert event == "task:inject_credentials"
@@ -308,7 +315,7 @@ def test_heartbeat_requests_a_reconcile_that_writes_the_selection(
 
 
 def test_failed_removal_is_stripped_after_the_next_heartbeat(
-    service, sio_mock, workspace
+    service, credential_sync, sio_mock, workspace
 ):
     _attach(workspace, [_credential(workspace)], True)
     sio_mock.call = AsyncMock(
@@ -321,7 +328,7 @@ def test_failed_removal_is_stripped_after_the_next_heartbeat(
     )
     sio_mock.emit = AsyncMock()
 
-    asyncio.run(service.credential_sync.dispatch_credential_reconcile(sync_ids))
+    asyncio.run(credential_sync.dispatch_credential_reconcile(sync_ids))
 
     assert sio_mock.emit.await_args is not None
 
@@ -331,7 +338,7 @@ def test_failed_removal_is_stripped_after_the_next_heartbeat(
     workspace.refresh_from_db()
     assert workspace.credentials_present is True
     task = Task.objects.filter(type=TaskType.INJECT_CREDENTIALS).latest("created_at")
-    service.credential_sync.handle_credentials_injected(
+    credential_sync.handle_credentials_injected(
         task_id=str(task.id),
         workspace_id=str(workspace.id),
         credentials_present=False,
@@ -363,13 +370,13 @@ def test_only_env_file_and_ssh_credentials_count_as_delivered_material(workspace
 
 
 async def test_lost_ack_keeps_a_durable_fence_until_recovery_redelivers(
-    service, sio_mock, runner, workspace
+    service, credential_sync, sio_mock, runner, workspace
 ):
     workspace.credentials.add(_credential(workspace, "TOKEN", "SECRET_WRITE"))
     sio_mock.call = AsyncMock(side_effect=SocketIOTimeoutError())
 
     with pytest.raises(ConflictError):
-        await service.credential_sync.dispatch_credential_inject(workspace, wait=True)
+        await credential_sync.dispatch_credential_inject(workspace, wait=True)
 
     task = Task.objects.get(type="inject_credentials", workspace=workspace)
     command = LifecycleCommand.objects.get(task=task)
@@ -456,7 +463,8 @@ def test_callbacks_cannot_complete_unowned_or_terminal_injections(
     else:
         present = None
 
-    RunnerService().credential_sync.handle_credentials_injected(
+    credential_sync: CredentialSyncService = RunnerService().credential_sync
+    credential_sync.handle_credentials_injected(
         str(task.id), workspace_id, credentials_present=present, runner_id=runner_id
     )
 
@@ -466,7 +474,7 @@ def test_callbacks_cannot_complete_unowned_or_terminal_injections(
 
 
 async def test_an_old_session_ack_cannot_complete_the_injection(
-    service, sio_mock, runner, workspace
+    service, credential_sync, sio_mock, runner, workspace
 ):
     async def reconnect(*args, **kwargs):
         Runner.objects.filter(pk=runner.id).update(sid="replacement-session")
@@ -474,7 +482,7 @@ async def test_an_old_session_ack_cannot_complete_the_injection(
 
     sio_mock.call = AsyncMock(side_effect=reconnect)
 
-    result = await service.credential_sync.dispatch_credential_inject(
+    result = await credential_sync.dispatch_credential_inject(
         workspace, resolved=ResolvedCredentials(), wait=True
     )
 
@@ -508,7 +516,9 @@ def test_duplicate_interruptions_notify_once(service, runner, workspace):
     service.frontend_bus.forward_workspace_operation.assert_called_once()
 
 
-async def test_failed_injection_is_worded_from_its_code(service, sio_mock, workspace):
+async def test_failed_injection_is_worded_from_its_code(
+    service, credential_sync, sio_mock, workspace
+):
     """Direct replies carry codes only; the backend words them, never runner text."""
     sio_mock.call = AsyncMock(
         return_value={
@@ -526,7 +536,7 @@ async def test_failed_injection_is_worded_from_its_code(service, sio_mock, works
     )
 
     with pytest.raises(ConflictError) as error:
-        await service.credential_sync.dispatch_credential_inject(
+        await credential_sync.dispatch_credential_inject(
             workspace, resolved=ResolvedCredentials(), wait=True
         )
 

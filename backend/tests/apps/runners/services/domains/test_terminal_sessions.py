@@ -10,10 +10,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import socketio
 
+from apps.runners.models.runners import Runner
 from apps.runners.realtime import frontend_socket
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.terminal_sessions import TerminalSessionsService
 from apps.runners.services.ports import RunnerRepositories
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
@@ -75,11 +77,16 @@ def _connect(sid: str, user_id: str, workspace_id: str | None = None) -> None:
         realtime.subscribe_frontend(sid, workspace_id)
 
 
+def _sessions(service: RunnerService) -> TerminalSessionsService:
+    """The terminal domain, reached through the composed runner service."""
+    return service.terminal_sessions
+
+
 async def _open(service, workspace, *, client_id=None, user_id=USER, terminal="t1"):
-    task = await service.terminal_sessions.start_terminal(
+    task = await _sessions(service).start_terminal(
         workspace.id, user_id=user_id, client_id=client_id
     )
-    await service.terminal_sessions.handle_terminal_started(
+    await _sessions(service).handle_terminal_started(
         str(task.id), str(workspace.id), terminal, str(workspace.runner.id)
     )
     return terminal
@@ -105,10 +112,10 @@ async def test_disconnect_of_the_requesting_client_closes_its_terminal(terminals
     assert start[1] == "task:start_terminal"
     assert set(start[2]) == {"task_id", "workspace_id", "cols", "rows"}
 
-    await service.terminal_sessions.release_frontend_terminals("tab-b")
+    await _sessions(service).release_frontend_terminals("tab-b")
     assert _runner_events(service) == []
 
-    await service.terminal_sessions.release_frontend_terminals("tab-a")
+    await _sessions(service).release_frontend_terminals("tab-a")
     assert _runner_events(service) == [
         ("terminal:close", {"workspace_id": workspace_id, "terminal_id": "t1"})
     ]
@@ -122,10 +129,10 @@ async def test_leaving_a_workspace_releases_only_its_terminals(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.terminal_sessions.release_frontend_terminals("tab", str(uuid.uuid4()))
+    await _sessions(service).release_frontend_terminals("tab", str(uuid.uuid4()))
     assert _runner_events(service) == []
 
-    await service.terminal_sessions.release_frontend_terminals("tab", workspace_id)
+    await _sessions(service).release_frontend_terminals("tab", workspace_id)
     assert [event for event, _ in _runner_events(service)] == ["terminal:close"]
 
 
@@ -180,13 +187,11 @@ async def test_heartbeat_renews_only_attached_terminals_of_that_runner(terminals
     await _open(service, workspace, client_id="tab", terminal="kept")
     _connect("closing", USER, workspace_id)
     await _open(service, workspace, client_id="closing", terminal="released")
-    await service.terminal_sessions.release_frontend_terminals("closing")
+    await _sessions(service).release_frontend_terminals("closing")
     service.runner_transport.emit_to_runner.reset_mock()
 
-    await service.terminal_sessions.renew_terminal_leases(workspace.runner)
-    await service.terminal_sessions.renew_terminal_leases(
-        SimpleNamespace(id=uuid.uuid4())
-    )
+    await _sessions(service).renew_terminal_leases(workspace.runner)
+    await _sessions(service).renew_terminal_leases(Runner(id=uuid.uuid4()))
 
     service.runner_transport.emit_to_runner.assert_awaited_once_with(
         workspace.runner,
@@ -202,12 +207,12 @@ async def test_runner_close_drops_route_and_forwards_reason(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.terminal_sessions.handle_terminal_closed(
+    await _sessions(service).handle_terminal_closed(
         workspace_id, "t1", str(uuid.uuid4()), reason="idle"
     )
     assert "t1" in service.session_store.state.terminals
 
-    await service.terminal_sessions.handle_terminal_closed(
+    await _sessions(service).handle_terminal_closed(
         workspace_id, "t1", str(workspace.runner.id), reason="idle"
     )
     assert service.session_store.state.terminals == {}
@@ -226,9 +231,9 @@ async def test_client_close_stops_renewal_immediately(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.terminal_sessions.forward_terminal_close(workspace_id, "t1")
+    await _sessions(service).forward_terminal_close(workspace_id, "t1")
     service.runner_transport.emit_to_runner.reset_mock()
-    await service.terminal_sessions.renew_terminal_leases(workspace.runner)
+    await _sessions(service).renew_terminal_leases(workspace.runner)
 
     service.runner_transport.emit_to_runner.assert_not_awaited()
 
@@ -241,7 +246,7 @@ async def test_offline_runner_does_not_break_release(terminals):
     await _open(service, workspace, client_id="tab")
     service.runner_transport.emit_to_runner.side_effect = RuntimeError("offline")
 
-    await service.terminal_sessions.release_frontend_terminals("tab")
+    await _sessions(service).release_frontend_terminals("tab")
 
     assert service.session_store.state.terminals == {}
 
@@ -277,7 +282,7 @@ async def test_forged_terminal_started_is_ignored(terminals, forgery):
     service, workspace, frontends = terminals
     workspace_id = str(workspace.id)
     _connect("tab", USER, workspace_id)
-    task = await service.terminal_sessions.start_terminal(
+    task = await _sessions(service).start_terminal(
         workspace.id, user_id=USER, client_id="tab"
     )
     task_id, runner_id = str(task.id), str(workspace.runner.id)
@@ -288,7 +293,7 @@ async def test_forged_terminal_started_is_ignored(terminals, forgery):
     else:
         workspace_id = str(uuid.uuid4())
 
-    await service.terminal_sessions.handle_terminal_started(
+    await _sessions(service).handle_terminal_started(
         task_id, workspace_id, "t1", runner_id
     )
 

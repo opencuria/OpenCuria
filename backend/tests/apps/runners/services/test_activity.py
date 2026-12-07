@@ -21,7 +21,9 @@ from apps.runners.models.workspaces import (
     Workspace,
     WorkspaceRecreateRequest,
 )
+from apps.runners.repositories.disposition import OperationRecord
 from apps.runners.schemas.runners import RunnerStorageOut
+from apps.runners.services.activity import ActivityService
 from apps.runners.services.storage import StorageService
 from common.exceptions import AuthenticationError
 from tests.apps.runners.factories import (
@@ -337,3 +339,70 @@ def test_storage_names_workspaces_for_their_owner_only(
     assert {"admin-box", owner} <= targets
     operations = {op["task__workspace__name"] for op in result["operations"]}
     assert operations == {None, "admin-box"}
+
+
+def _operation(phase: str, *, failed: bool = False, current: bool = False):
+    task_id = uuid.uuid4()
+    now = timezone.now()
+    return OperationRecord(
+        task_id=task_id,
+        task_type="stop_workspace",
+        task_status="failed" if failed else "in_progress",
+        task_error="",
+        workspace_id=uuid.uuid4(),
+        workspace_name="box",
+        workspace_current_task_id=task_id if current else uuid.uuid4(),
+        phase=phase,
+        target="workspace",
+        heartbeat_at=None,
+        deadline_at=now,
+        deliveries=1,
+        created_at=now,
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "unresolved"),
+    [
+        (_operation("intervention"), True),
+        (_operation("intervention_required"), True),
+        (_operation("reconfirmation_required"), True),
+        (_operation("attention_required"), True),
+        (_operation("dispatched", failed=True, current=True), True),
+        (_operation("dispatched", failed=True), False),
+        (_operation("dispatched", current=True), False),
+        (_operation("disposed", failed=True, current=True), False),
+    ],
+    ids=[
+        "intervention",
+        "intervention-required",
+        "reconfirmation",
+        "attention",
+        "failed-current-task",
+        "failed-superseded-task",
+        "running-current-task",
+        "disposed",
+    ],
+)
+def test_only_open_recovery_or_a_current_failed_task_stays_unresolved(
+    operation: OperationRecord, unresolved: bool
+):
+    assert ActivityService.unresolved(operation) is unresolved
+
+
+@pytest.mark.parametrize(
+    ("state", "outcome", "phase", "summary"),
+    [
+        ("attention", "blocked", "attention_required", "administrator repair"),
+        ("active", "recovering", "intervention", "checking the interrupted"),
+        ("attention", "blocked", "dispatched", "Stop could not be confirmed."),
+        ("history", "resolved", "disposed", "Existing resources were kept."),
+        ("history", "failed", "disposed", "Stop failed. This operation is no"),
+        ("history", "cancelled", "disposed", "Cancelled. Existing resources"),
+        ("history", "succeeded", "disposed", "Stop completed."),
+        ("active", "running", "waiting_for_runner", "Waiting for the runner"),
+        ("active", "running", "dispatched", "Stop is in progress."),
+    ],
+)
+def test_summaries_explain_the_next_decision(state, outcome, phase, summary):
+    assert summary in ActivityService.summary("Stop", state, outcome, phase)

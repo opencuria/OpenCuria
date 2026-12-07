@@ -16,6 +16,10 @@ from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceProcess
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.heartbeat_reconciler import (
+    HeartbeatReconcilerService,
+)
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation
@@ -25,11 +29,15 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
-def beat(service, runner):
+def heartbeat_reconciler(service: RunnerService) -> HeartbeatReconcilerService:
+    """The heartbeat reconciler domain of the RunnerService under test."""
+    return service.heartbeat_reconciler
+
+
+@pytest.fixture
+def beat(service, heartbeat_reconciler, runner):
     """Send one heartbeat of ``runner``; auto-stop is disabled."""
-    service.heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(
-        return_value=[]
-    )
+    heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(return_value=[])
 
     def beat(workspace=None, observed="running", **report):
         reports = (
@@ -37,7 +45,7 @@ def beat(service, runner):
             if workspace is None
             else [{"workspace_id": str(workspace.id), "status": observed, **report}]
         )
-        return service.heartbeat_reconciler.handle_heartbeat(runner, reports)
+        return heartbeat_reconciler.handle_heartbeat(runner, reports)
 
     return beat
 
@@ -246,11 +254,11 @@ def _idle(workspace, timeout=1, idle=timedelta(hours=1)) -> None:
 
 
 async def test_auto_stop_dispatches_a_stop_for_an_idle_workspace(
-    service, sio_mock, workspace
+    service, heartbeat_reconciler, sio_mock, workspace
 ):
     _idle(workspace)
 
-    tasks = await service.heartbeat_reconciler.auto_stop_inactive_workspaces(
+    tasks = await heartbeat_reconciler.auto_stop_inactive_workspaces(
         runner_id=workspace.runner_id
     )
 
@@ -275,7 +283,14 @@ async def test_auto_stop_dispatches_a_stop_for_an_idle_workspace(
     ],
 )
 async def test_auto_stop_policy(
-    service, runner, workspace, auto_stop_minutes, idle_minutes, fenced, stops
+    service,
+    heartbeat_reconciler,
+    runner,
+    workspace,
+    auto_stop_minutes,
+    idle_minutes,
+    fenced,
+    stops,
 ):
     """No or zero timeout disables auto-stop; an intervention fence blocks it."""
     _idle(workspace, auto_stop_minutes, timedelta(minutes=idle_minutes))
@@ -287,17 +302,15 @@ async def test_auto_stop_policy(
     stopped = object()
     service.workspace_lifecycle.stop_workspace = AsyncMock(return_value=stopped)
 
-    result = await service.heartbeat_reconciler.auto_stop_if_inactive(workspace.id)
+    result = await heartbeat_reconciler.auto_stop_if_inactive(workspace.id)
 
     assert result is (stopped if stops else None)
-    assert (
-        await service.heartbeat_reconciler.auto_stop_if_inactive(uuid.uuid4()) is None
-    )
+    assert await heartbeat_reconciler.auto_stop_if_inactive(uuid.uuid4()) is None
 
 
 @pytest.mark.parametrize("when", ["before_scan", "while_claiming"])
 async def test_auto_stop_never_stops_a_busy_harness_session(
-    service, runner, workspace, when
+    service, heartbeat_reconciler, runner, workspace, when
 ):
     """The busy check is re-read when claiming, not taken from the snapshot."""
     _idle(workspace)
@@ -320,7 +333,7 @@ async def test_auto_stop_never_stops_a_busy_harness_session(
 
         service.workspace_lifecycle.stop_workspace = admit_then_stop
 
-    stopped = await service.heartbeat_reconciler.auto_stop_inactive_workspaces(
+    stopped = await heartbeat_reconciler.auto_stop_inactive_workspaces(
         runner_id=runner.id, workspaces=[stale], now=timezone.now()
     )
 
