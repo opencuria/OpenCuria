@@ -270,3 +270,34 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     workspace.refresh_from_db()
     assert workspace.current_task_id != row.task_id
     assert workspace.current_task_id is not None
+
+
+@pytest.mark.parametrize("identity", ["operation", ["operation_id"], 7, None])
+def test_non_mapping_evidence_identity_is_a_conflict(
+    runner: Runner, workspace: Workspace, user: Any, identity: object
+) -> None:
+    """Regression (BE-4 1a844a495): a malformed identity never mutates, never crashes.
+
+    It used to raise AttributeError; disposition refuses it as a mismatch, the
+    permitted actions offer nothing that needs the identity, and automatic
+    recovery ignores the evidence.
+    """
+    Membership.objects.create(user=user, organization=runner.organization, role="admin")
+    row = _operation(runner, workspace)
+    evidence = _evidence(row)
+    evidence["identity"] = identity
+    state = disposition_state(runner, row.task_id)
+
+    with pytest.raises(ConflictError, match="identity mismatch"):
+        dispose(state, evidence, "retry")
+    assert (
+        DispositionService.permitted_actions(
+            state, evidence, user, runner.organization_id
+        )
+        == []
+    )
+    assert not DispositionService.recover_inspection(
+        AsyncMock(), str(runner.id), runner.sid, evidence
+    )
+    workspace.refresh_from_db()
+    assert workspace.current_task_id == row.task_id

@@ -72,6 +72,31 @@ def test_scan_with_non_text_runtime_errors_is_rejected(runner):
     assert InventoryRepository.record(str(runner.id), runner.sid, scan())
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"managed": "true"},
+        {"managed": 1},
+        {"aliases": ["alias", 7]},
+        {"aliases": "alias"},
+        {"dependencies": [None]},
+        {"metadata": ["not", "an", "object"]},
+        {"metadata": "image"},
+        {"logical_bytes": 1.5},
+        {"logical_bytes": True},
+    ],
+)
+def test_resources_with_mistyped_fields_reject_the_scan(runner, field):
+    """Regression (BE-4 c9677a56c): nothing is coerced or stored half-parsed."""
+    resource = {"resource_id": "r", "kind": "disk", "managed": True, **field}
+
+    assert not InventoryRepository.record(
+        str(runner.id), runner.sid, scan(resources=[resource])
+    )
+    assert InventorySnapshot.objects.count() == 0
+    assert InventoryRepository.record(str(runner.id), runner.sid, scan())
+
+
 def test_workspace_join_uses_actual_metadata(runner, workspace):
     payload = scan(
         resources=[

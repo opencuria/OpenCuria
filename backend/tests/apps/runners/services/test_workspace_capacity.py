@@ -560,3 +560,62 @@ def test_unissued_remove_is_failed_and_retryable(runner, workspace):
         )
     )
     assert retry.id != task.id
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        {"_previous_qemu_resources": {"vcpus": "64", "memory_mb": 1.5e6}},
+        {"_previous_qemu_resources": ["vcpus", 64]},
+        {"qemu_disk_size_gb": "500"},
+        {"qemu_disk_size_gb": 500.0},
+    ],
+)
+def test_non_integer_recorded_sizes_reserve_nothing_extra(runner, workspace, recorded):
+    """Regression (BE-4 1a8bc3499): malformed sizes never inflate a reservation."""
+    TaskRepository.create(
+        NewTask(
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.UPDATE_WORKSPACE,
+            operation_payload=recorded,
+        )
+    )
+    LifecycleCommand.objects.filter(task__workspace=workspace).update(payload=recorded)
+    configured = {
+        "vcpus": workspace.qemu_vcpus,
+        "memory_mb": workspace.qemu_memory_mb,
+        "disk_size_gb": workspace.qemu_disk_size_gb,
+    }
+
+    assert WorkspaceCapacityService.previous_resources(workspace) == configured
+    [reserved] = WorkspaceCapacityRepository.list_reserved_qemu_by_runner(runner.id)
+    assert reserved.command_payload == recorded
+
+
+def test_integer_recorded_sizes_keep_the_larger_reservation(runner, workspace):
+    """The integer counterpart: an unconfirmed update keeps the old floor."""
+    previous = {"vcpus": workspace.qemu_vcpus + 3}
+    TaskRepository.create(
+        NewTask(
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.UPDATE_WORKSPACE,
+            operation_payload={"_previous_qemu_resources": previous},
+        )
+    )
+    LifecycleCommand.objects.filter(task__workspace=workspace).update(
+        payload={"_previous_qemu_resources": previous}
+    )
+
+    assert WorkspaceCapacityService.previous_resources(workspace)["vcpus"] == (
+        workspace.qemu_vcpus + 3
+    )
+
+
+def test_capacity_of_an_unknown_runner_is_not_found():
+    """Regression (BE-4 1a8bc3499): NotFoundError instead of AttributeError."""
+    from common.exceptions import NotFoundError
+
+    with pytest.raises(NotFoundError, match="Runner"):
+        WorkspaceCapacityService.ensure(uuid.uuid4(), (1, 1024, 10))
