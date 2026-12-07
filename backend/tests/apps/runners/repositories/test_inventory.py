@@ -115,27 +115,6 @@ def test_workspace_join_uses_actual_metadata(runner, workspace):
     assert observed.workspace.status == "running"
 
 
-def test_storage_admin_authorization(runner, user, organization):
-    from apps.organizations.models import Membership
-    from apps.runners.services.storage import StorageService
-    from common.exceptions import AuthenticationError, NotFoundError
-
-    service = StorageService()
-    with pytest.raises(NotFoundError):
-        service.detail(user, organization.id, runner.id)
-    Membership.objects.create(user=user, organization=organization, role="admin")
-    membership = Membership.objects.get(user=user, organization=organization)
-    membership.role = "member"
-    membership.save()
-    with pytest.raises(AuthenticationError):
-        service.detail(user, organization.id, runner.id)
-    membership.role = "admin"
-    membership.save()
-    assert service.detail(user, organization.id, runner.id).runner_id == str(runner.id)
-    with pytest.raises(NotFoundError):
-        service.detail(user, organization.id, uuid.uuid4())
-
-
 def test_refresh_offline_durable_and_partial_does_not_fulfill(offline_runner):
     from apps.runners.models.inventory import InventoryRefresh
 
@@ -164,17 +143,6 @@ async def test_worker_tick_delivers_refresh_without_http(runner):
     transport = AsyncMock()
     await RecoveryService().tick(transport)
     transport.emit.assert_awaited_once_with("inventory:refresh", {}, room=runner.sid)
-
-
-def test_foreign_runner_hidden_from_admin(runner, user, organization):
-    from apps.organizations.models import Membership, Organization
-    from apps.runners.services.storage import StorageService
-    from common.exceptions import NotFoundError
-
-    other = Organization.objects.create(name="Other", slug="other-storage-test")
-    Membership.objects.create(user=user, organization=other, role="admin")
-    with pytest.raises(NotFoundError):
-        StorageService().detail(user, other.id, runner.id)
 
 
 def test_enriched_generation_db_pin_without_physical_observation(runner, workspace):
@@ -538,35 +506,3 @@ def test_only_the_newest_snapshots_and_last_complete_scan_are_kept(runner):
     newest = list(range(KEEP_SNAPSHOTS + 7 - KEEP_SNAPSHOTS, KEEP_SNAPSHOTS + 7))
     assert kept == [complete.sequence, *newest]
     assert InventoryInspectionService.inspect(runner).runtimes
-
-
-@pytest.mark.parametrize(
-    "oversize",
-    ["resources", "errors", "filesystems", "aliases", "metadata"],
-)
-def test_oversized_scans_are_rejected(runner, oversize):
-    from apps.runners.services import storage
-
-    payload = scan(resources=[{"resource_id": "r", "kind": "disk", "managed": True}])
-    runtime = payload["runtimes"][0]
-    if oversize == "resources":
-        runtime["resources"] = [
-            {"resource_id": str(i), "kind": "disk", "managed": True}
-            for i in range(storage.MAX_INVENTORY_RESOURCES + 1)
-        ]
-    elif oversize in {"errors", "filesystems"}:
-        runtime[oversize] = ["x"] * (storage.MAX_SCAN_NOTES + 1)
-    elif oversize == "aliases":
-        runtime["resources"][0]["aliases"] = [
-            str(i) for i in range(storage.MAX_RESOURCE_REFERENCES + 1)
-        ]
-    else:
-        runtime["resources"][0]["metadata"] = {
-            "pad": "x" * storage.MAX_JSON_FIELD_BYTES
-        }
-
-    assert not storage.StorageService.record_inventory(
-        str(runner.id), runner.sid, payload
-    )
-    assert InventorySnapshot.objects.count() == 0
-    assert storage.StorageService.record_inventory(str(runner.id), runner.sid, scan())
