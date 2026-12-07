@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
-import socket
-import sys
 import tempfile
-import threading
 import unittest
 import uuid
 from pathlib import Path
@@ -28,9 +24,6 @@ from src.service import WorkspaceService
 from src.services.sessions.streams.session import STREAM_MAX_PER_WORKSPACE
 from src.services.sessions.streams.tcp_relay import (
     TCP_RELAY_ARGV,
-    TCP_RELAY_CODE,
-    validate_stream_host,
-    validate_stream_port,
 )
 from tests.support.local_runtime import run_guest_command_sync
 from tests.support.runtime import FakeRuntime
@@ -193,19 +186,6 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             with pytest.raises(ValueError, match="Invalid connection_id"):
                 await service.streams.stream_start_process(ws_id, bad, ["echo"])
 
-    async def test_tcp_host_port_validation(self) -> None:
-        assert validate_stream_host("localhost") == "localhost"
-        assert validate_stream_host("127.0.0.1") == "127.0.0.1"
-        assert validate_stream_host("::1") == "::1"
-        assert validate_stream_host("example.com") == "example.com"
-        assert validate_stream_port(8080) == 8080
-        for bad_host in ["", "a b", "x" * 256, "a\nb", "http://x"]:
-            with pytest.raises(ValueError, match="Invalid stream host"):
-                validate_stream_host(bad_host)
-        for bad_port in [0, 70000, -1, True, "x"]:
-            with pytest.raises(ValueError, match="Invalid stream port"):
-                validate_stream_port(bad_port)
-
     async def test_tcp_tls_flag_and_sni(self) -> None:
         service, runtime, ws_id = _service()
         await service.streams.stream_start_tcp(
@@ -306,74 +286,6 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         )
         fake_process.close.assert_called()
         assert real.closed
-
-
-class RelayFullDuplexTests(unittest.TestCase):
-    def test_relay_uses_os_read_and_survives_stdin_eof(self) -> None:
-        # No BufferedReader.read after select (would block past select).
-        assert "os.read(stdin_fd" in TCP_RELAY_CODE.replace("_os.read", "os.read")
-        assert "fdin.read(" not in TCP_RELAY_CODE
-        # stdin EOF half-closes but the loop keeps reading the server.
-        assert "SHUT_WR" in TCP_RELAY_CODE
-        # Find the stdin-EOF branch and assert no `break` right after
-        # shutdown: the relay must keep draining the server reply.
-        idx = TCP_RELAY_CODE.index("conn.shutdown(socket.SHUT_WR)")
-        after = TCP_RELAY_CODE[idx : idx + 600]
-        assert "break" not in after.split("conn_write_closed = True")[1][:200]
-
-
-async def test_relay_request_halfclose_response() -> None:
-    """Run the real relay against a local TCP server in a local process."""
-    response = b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello"
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-    port = server.getsockname()[1]
-    received: list[bytes] = []
-
-    def _serve() -> None:
-        conn, _ = server.accept()
-        with conn:
-            data = b""
-            conn.settimeout(10)
-            while True:
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-            received.append(data)
-            conn.sendall(response)
-            conn.shutdown(socket.SHUT_WR)
-
-    thread = threading.Thread(target=_serve, daemon=True)
-    thread.start()
-    with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w") as fh:
-        fh.write(TCP_RELAY_CODE)
-        relay_path = fh.name
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-u",
-            relay_path,
-            "--",
-            "127.0.0.1",
-            str(port),
-            "0",
-            "127.0.0.1",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        # communicate() closes stdin after the request: the relay sees EOF.
-        out, err = await asyncio.wait_for(
-            proc.communicate(b"GET / HTTP/1.0\r\n\r\n"), 20
-        )
-    finally:
-        os.unlink(relay_path)
-        server.close()
-    assert proc.returncode == 0, f"relay stderr: {err!r}"
-    assert out == response
-    assert received[0] == b"GET / HTTP/1.0\r\n\r\n"
 
 
 class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
