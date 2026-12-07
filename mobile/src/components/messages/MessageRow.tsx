@@ -29,6 +29,7 @@ import type {
   RequestPartDetail,
 } from "./ChatMessages.types";
 import type { ChatMediaResolver } from "../useWorkspaceMedia";
+import { copyMessageText } from "./messageCopy";
 import { PromptBubble, UserMessageContent } from "./PromptBubble";
 import { BlockView } from "./ActivityBlocks";
 import { PublishedAppBlock, TodoCard } from "./PartCards";
@@ -75,18 +76,7 @@ function useMessageActions(
     }
   }, [message.id, onFork]);
   const copy = useCallback(async () => {
-    if (!copyText) return;
-    try {
-      const Clipboard = await import("expo-clipboard");
-      await Clipboard.setStringAsync(copyText);
-      try {
-        await onCopy?.(message, copyText);
-      } catch {
-        /* Clipboard succeeded; parent callback is informational. */
-      }
-    } catch {
-      /* Clipboard can be unavailable on a platform. */
-    }
+    if (copyText) await copyMessageText(message, copyText, onCopy);
   }, [copyText, message, onCopy]);
   return { copy, fork };
 }
