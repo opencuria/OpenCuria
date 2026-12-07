@@ -6,6 +6,7 @@ from repo_rules.test_layout import (
     entry_problems,
     expected_test,
     forward_problems,
+    import_problems,
     is_helper,
     logic_functions,
     missing_tests,
@@ -374,4 +375,80 @@ def test_a_helper_entry_that_matches_no_file_is_stale():
 
     assert entry_problems({"backend/tests/apps/a/factories.py": "x"}, helpers, ()) == [
         "*/tests/**/gone/**: stale helper entry, it matches no tracked file"
+    ]
+
+
+# --- Import rule ----------------------------------------------------------
+
+_SOURCE = {
+    "runner/src/services/__init__.py": "",
+    "runner/src/services/store.py": "class Store:\n    pass\n",
+    "runner/src/services/manager.py": (
+        "from .store import Store\n\n\nclass Manager(Store):\n    pass\n"
+    ),
+    "runner/src/services/other.py": "def f():\n    return 1\n",
+    "runner/src/services/store_cache.py": "def h():\n    return 3\n",
+    "runner/src/services/stop.sh": "kill 1\n",
+    "runner/src/services/git/__init__.py": "",
+    "runner/src/services/git/ops.py": "def g():\n    return 2\n",
+}
+
+
+def _import_problems(**tests: str) -> list[str]:
+    texts = {**_SOURCE, **{f"runner/tests/services/{n}": t for n, t in tests.items()}}
+    return import_problems(texts)
+
+
+def test_a_test_importing_its_module_or_a_name_from_it_passes():
+    assert not _import_problems(
+        **{
+            "test_store.py": "from src.services.store import Store\n",
+            "test_other.py": "from src.services import other\n",
+            "test_other_aspect.py": "import src.services.other as module\n",
+            "test_git.py": "from src.services.git.ops import g\n",
+        }
+    )
+
+
+def test_a_test_that_never_references_its_module_fails():
+    assert _import_problems(
+        **{"test_store.py": "from src.services import other, store_cache\n"}
+    ) == [
+        (
+            "runner/tests/services/test_store.py: does not import src.services.store, "
+            "the module it is named after"
+        )
+    ]
+
+
+def test_patch_targets_and_file_names_reference_a_module():
+    assert not _import_problems(
+        **{
+            "test_other.py": "patch('src.services.other.f')\n",
+            "test_stop.py": "Path('stop.sh').read_text()\n",
+        }
+    )
+
+
+def test_a_subclass_of_the_modules_class_references_it():
+    # Manager inherits Store through a relative import in the source tree.
+    assert not _import_problems(
+        **{"test_store.py": "from src.services.manager import Manager\n"}
+    )
+
+
+def test_helpers_and_conftests_reference_one_step_deep():
+    tests = {
+        "store_fixtures.py": "from src.services.store import Store\n",
+        "relay_fixtures.py": "from tests.services.store_fixtures import Store\n",
+        "test_store.py": "from tests.services.store_fixtures import Store\n",
+        "test_store_relay.py": "from tests.services.relay_fixtures import Store\n",
+        "git/conftest.py": "from src.services.git import ops\n",
+        "git/test_ops.py": "def test_ops(ops_fixture):\n    pass\n",
+    }
+    assert _import_problems(**tests) == [
+        (
+            "runner/tests/services/test_store_relay.py: does not import "
+            "src.services.store, the module it is named after"
+        )
     ]
