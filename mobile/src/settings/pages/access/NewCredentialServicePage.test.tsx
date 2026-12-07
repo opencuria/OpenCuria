@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
 import { mockClient, renderSettingsPage, testService } from "../../testUtils";
 import { NewCredentialServicePage } from "./NewCredentialServicePage";
@@ -35,6 +35,7 @@ beforeEach(() => {
 describe("NewCredentialServicePage", () => {
   it("creates an environment variable service with the name in capitals", async () => {
     const { create, navigation, environment } = newServicePage();
+    await act(() => Promise.resolve());
     expect(createButton()).toBeDisabled();
     enter("name", " GitHub Enterprise ");
     enter("env-var", "ghe_token");
@@ -60,8 +61,9 @@ describe("NewCredentialServicePage", () => {
     expect(mockToasts).toEqual([{ title: "Service created", tone: "success" }]);
   });
 
-  it("explains an invalid variable name and a name without letters", () => {
+  it("explains an invalid variable name and a name without letters", async () => {
     newServicePage();
+    await act(() => Promise.resolve());
     enter("name", "!!!");
     enter("env-var", "1TOKEN");
     expect(screen.getByText("Use letters or digits in the name.")).toBeTruthy();
@@ -75,6 +77,7 @@ describe("NewCredentialServicePage", () => {
 
   it("asks a file service for its path and an MCP OAuth service for its endpoint", async () => {
     const { create } = newServicePage();
+    await act(() => Promise.resolve());
     enter("name", "Cloud");
     type("Credential file");
     expect(
@@ -101,6 +104,7 @@ describe("NewCredentialServicePage", () => {
 
   it("needs no target for SSH key pairs", async () => {
     const { create } = newServicePage();
+    await act(() => Promise.resolve());
     enter("name", "Deploy keys");
     type("SSH key pair");
     expect(
@@ -119,6 +123,7 @@ describe("NewCredentialServicePage", () => {
     const { navigation } = newServicePage(
       jest.fn(() => Promise.reject(new Error("Slug taken"))),
     );
+    await act(() => Promise.resolve());
     enter("name", "GitHub");
     enter("env-var", "GITHUB_TOKEN");
     fireEvent.press(createButton());

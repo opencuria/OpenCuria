@@ -69,10 +69,11 @@ describe("PluginRequirementsPage", () => {
     expect(draftForm(resources).requirements).toHaveLength(3);
   });
 
-  it("explains a draft that is gone", () => {
+  it("explains a draft that is gone", async () => {
     renderSettingsPage(<PluginRequirementsPage draftKey="gone" />, {
       client: editorClient(),
     });
+    await settle();
     expect(screen.getByText("Draft unavailable")).toBeTruthy();
   });
 });
@@ -200,7 +201,7 @@ describe("PluginRequirementPage", () => {
     expect(draftForm(resources).requirements).toEqual([]);
   });
 
-  it("says a removed requirement is gone", () => {
+  it("says a removed requirement is gone", async () => {
     const resources = draftStore(
       { ...emptyPluginForm(), requirements: [] },
       null,
@@ -209,6 +210,7 @@ describe("PluginRequirementPage", () => {
       client: editorClient(),
       environment: { resources },
     });
+    await settle();
     expect(screen.getByText("Removed")).toBeTruthy();
   });
 });
