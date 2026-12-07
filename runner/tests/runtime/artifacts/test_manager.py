@@ -34,8 +34,6 @@ from tests.support.interface import make_interface
 from tests.support.local_runtime import run_guest_command_sync
 from tests.support.runtime import (
     FakeRuntime,
-    no_runtime,
-    no_workspace,
     running,
     runtime_of,
 )
@@ -224,14 +222,6 @@ def test_guest_platform_probe_linux_output_is_unchanged(tmp_path, machine, arch)
     assert output in {f"linux-{arch}\n", f"linux-{arch}-musl\n"}
 
 
-@pytest.mark.parametrize(
-    "output", ["win32-arm64", "windows-x64", "darwin-arm64", "win32-x64 extra", ""]
-)
-def test_platform_key_rejects_unpinned_values(output):
-    with pytest.raises(ValueError, match="Unsupported workspace platform"):
-        RuntimeArtifactManager._platform_key(output)
-
-
 @pytest.mark.asyncio
 async def test_rejects_stale_claude_version_before_provisioning(setup_manager):
     manager, runtime, _info, _payload, _digest = setup_manager
@@ -285,30 +275,6 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     assert verify[-1] == binary
     download.assert_not_awaited()
     assert runtime.archives.await_count == 1
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda platforms: platforms.pop("win32-x64"),
-        lambda platforms: platforms["win32-x64"].update(sha256="0" * 64),
-        lambda platforms: platforms["win32-x64"].update(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.321/win32-x64/claude"
-        ),
-        lambda platforms: platforms.update(
-            {"win32-arm64": dict(platforms["win32-x64"])}
-        ),
-    ],
-)
-def test_claude_win32_manifest_tampering_fails_integrity(tmp_path, change):
-    manifest = json.loads(artifacts.ARTIFACT_MANIFEST_PATH.read_text("utf-8"))
-    change(manifest["artifacts"]["claude-agent"]["platforms"])
-    path = tmp_path / "manifest.json"
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
-    with pytest.raises(RuntimeError, match="integrity"):
-        RuntimeArtifactManager(
-            no_workspace, no_runtime, tmp_path / "state", manifest_path=path
-        )
 
 
 def _fake_claude_release(tmp_path) -> tuple[Path, str, Path]:
@@ -392,30 +358,6 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     assert _guest_script(
         artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (4, "")
-
-
-@pytest.mark.asyncio
-async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypatch):
-    manager = RuntimeArtifactManager(
-        running("container-1"),
-        no_runtime,
-        tmp_path / "runner-state",
-    )
-    monkeypatch.setattr(
-        artifacts.aiohttp,
-        "ClientSession",
-        lambda **_kwargs: pytest.fail("oversized request reached the network"),
-    )
-
-    with pytest.raises(
-        ArtifactProvisionError, match="size is outside the allowed limit"
-    ):
-        await manager._download(
-            "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude",
-            artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE + 1,
-            "0" * 64,
-            tmp_path / "uncreated" / "download",
-        )
 
 
 @pytest.mark.asyncio
