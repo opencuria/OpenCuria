@@ -1,5 +1,6 @@
 import { Image, Modal } from "react-native";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -27,7 +28,7 @@ const picture = (name: string): MarkdownMedia => ({
 });
 const items = [picture("one"), picture("two"), picture("three")];
 
-function viewer(
+async function viewer(
   index: number,
   options: {
     items?: readonly MarkdownMedia[];
@@ -48,19 +49,24 @@ function viewer(
       />
     </ThemeProvider>,
   );
+  // The resolver's answers update the viewer: let them arrive inside act.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   return { onClose, resolve };
 }
 
 const bar = () => screen.getByTestId("media-viewer-bar");
 const title = (text: string) => within(bar()).getByText(text);
 const stage = () => screen.getByRole("adjustable");
-const act = (actionName: string) => {
+const action = (actionName: string) => {
   fireEvent(stage(), "accessibilityAction", { nativeEvent: { actionName } });
 };
 
 describe("MediaViewer", () => {
   it("opens on the tapped picture with its position", async () => {
-    viewer(1);
+    await viewer(1);
     expect(title("two")).toBeTruthy();
     expect(stage()).toHaveProp("accessibilityValue", { text: "2 of 3" });
     expect(
@@ -76,34 +82,34 @@ describe("MediaViewer", () => {
     });
   });
 
-  it("opens within the gallery for an index outside it", () => {
-    viewer(9);
+  it("opens within the gallery for an index outside it", async () => {
+    await viewer(9);
     expect(title("three")).toBeTruthy();
   });
 
-  it("pages with VoiceOver and stops at the ends", () => {
-    viewer(0);
-    act("decrement");
+  it("pages with VoiceOver and stops at the ends", async () => {
+    await viewer(0);
+    action("decrement");
     expect(title("one")).toBeTruthy();
-    act("increment");
+    action("increment");
     expect(title("two")).toBeTruthy();
-    act("increment");
-    act("increment");
+    action("increment");
+    action("increment");
     expect(title("three")).toBeTruthy();
-    act("decrement");
+    action("decrement");
     expect(title("two")).toBeTruthy();
   });
 
-  it("hides and shows its bars", () => {
-    viewer(0);
-    act("activate");
+  it("hides and shows its bars", async () => {
+    await viewer(0);
+    action("activate");
     expect(screen.queryByTestId("media-viewer-bar")).toBeNull();
-    act("activate");
+    action("activate");
     expect(bar()).toBeTruthy();
   });
 
   it("tries a failed picture again instead of hiding the bars", async () => {
-    const { resolve } = viewer(0, { items: [picture("one")] });
+    const { resolve } = await viewer(0, { items: [picture("one")] });
     // A single picture: no thumbnails and no position.
     expect(screen.queryByTestId("image-preview-thumbnails")).toBeNull();
     expect(stage()).not.toHaveProp("accessibilityValue");
@@ -113,36 +119,36 @@ describe("MediaViewer", () => {
     fireEvent(await image(), "error");
     expect(await screen.findByText("Image unavailable")).toBeTruthy();
     const calls = jest.mocked(resolve).mock.calls.length;
-    act("activate");
+    action("activate");
     expect(bar()).toBeTruthy();
     await waitFor(() => {
       expect(jest.mocked(resolve).mock.calls.length).toBeGreaterThan(calls);
     });
   });
 
-  it("closes once from Back or the system's back", () => {
-    const { onClose } = viewer(0);
+  it("closes once from Back or the system's back", async () => {
+    const { onClose } = await viewer(0);
     fireEvent(screen.UNSAFE_getByType(Modal), "requestClose");
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.press(within(bar()).getByRole("button", { name: "Back" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shares only a loaded workspace picture", () => {
-    viewer(0, { resolve: () => new Promise(() => undefined) });
+  it("shares only a loaded workspace picture", async () => {
+    await viewer(0, { resolve: () => new Promise(() => undefined) });
     expect(within(bar()).getByRole("button", { name: "Share" })).toBeDisabled();
   });
 
-  it("names an unlabeled picture and shows nothing for an empty gallery", () => {
-    viewer(0, {
+  it("names an unlabeled picture and shows nothing for an empty gallery", async () => {
+    await viewer(0, {
       items: [{ kind: "image", path: "/workspace/x.png", label: "" }],
     });
     expect(title("Image")).toBeTruthy();
     expect(stage()).toHaveProp("accessibilityLabel", "Image");
   });
 
-  it("renders nothing without pictures", () => {
-    viewer(0, { items: [] });
+  it("renders nothing without pictures", async () => {
+    await viewer(0, { items: [] });
     expect(screen.queryByTestId("image-preview")).toBeNull();
   });
 });
