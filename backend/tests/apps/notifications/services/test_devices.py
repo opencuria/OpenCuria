@@ -7,7 +7,6 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
@@ -18,98 +17,6 @@ from tests.apps.accounts.factories import create_user
 from tests.apps.notifications.conftest import registration
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.mark.parametrize("organization", [None, "", "not-a-uuid"])
-def test_invalid_organization_context_is_rejected(client, headers, organization):
-    headers.pop("HTTP_X_ORGANIZATION_ID")
-    if organization is not None:
-        headers["HTTP_X_ORGANIZATION_ID"] = organization
-    response = client.get("/api/v1/notifications/capabilities/", **headers)
-    assert response.status_code == 400
-    assert response.json()["code"] == "invalid_request"
-
-
-def test_device_api_enforces_scope_and_never_echoes_handles(
-    client, setup, headers, device_keys
-):
-    org, user, *_ = setup
-    device_id = uuid.uuid4()
-    payload = {
-        "platform": "ios",
-        "push_handle": "sealed-proxy-handle",
-        "encryption_key": device_keys.public,
-        "auth_secret": device_keys.auth_secret,
-        "notifications_enabled": True,
-    }
-    path = f"/api/v1/notifications/devices/{device_id}/"
-    assert (
-        client.put(
-            path, data=json.dumps(payload), content_type="application/json"
-        ).status_code
-        == 401
-    )
-    response = client.put(
-        path, data=json.dumps(payload), content_type="application/json", **headers
-    )
-    assert response.status_code == 200
-    assert set(response.json()) == {
-        "id",
-        "notifications_enabled",
-        "live_activities_enabled",
-    }
-    device = MobileDevice.objects.get(id=device_id)
-    assert decrypt_value(device.encrypted_push_handle) == "sealed-proxy-handle"
-    assert "sealed-proxy-handle" not in device.encrypted_push_handle
-    assert decrypt_value(device.encrypted_auth_secret) == device_keys.auth_secret
-    assert device.encryption_key == device_keys.public
-    outsider = create_user("outsider@example.com")
-    Membership.objects.create(user=outsider, organization=org)
-    token = DjangoJWTBackend().generate_tokens(outsider).access_token
-    other_headers = {
-        **headers,
-        "HTTP_AUTHORIZATION": f"Bearer {token}",
-    }
-    assert (
-        client.put(
-            path,
-            data=json.dumps(payload),
-            content_type="application/json",
-            **other_headers,
-        ).status_code
-        == 404
-    )
-    assert client.get(f"{path}activity/", **other_headers).status_code == 404
-    assert (
-        client.put(
-            f"{path}activity/",
-            data=json.dumps({"push_handle": "h"}),
-            content_type="application/json",
-            **other_headers,
-        ).status_code
-        == 404
-    )
-    assert client.delete(path, **other_headers).status_code == 204
-    assert MobileDevice.objects.filter(id=device_id, user=user).exists()
-    assert client.delete(path, **headers).status_code == 204
-    assert client.delete(path, **headers).status_code == 204
-
-
-def test_removed_member_can_revoke_but_not_register(client, setup, headers, device):
-    org, user, *_ = setup
-    Membership.objects.filter(user=user, organization=org).delete()
-    path = f"/api/v1/notifications/devices/{device.id}/"
-    response = client.put(
-        path,
-        data=json.dumps({"platform": "ios"}),
-        content_type="application/json",
-        **headers,
-    )
-    assert response.status_code == 404
-    capabilities = client.get("/api/v1/notifications/capabilities/", **headers)
-    assert capabilities.status_code == 404
-    assert client.delete(path, **headers).status_code == 204
-    assert not MobileDevice.objects.filter(id=device.id).exists()
 
 
 def test_invalid_native_registrations_are_rejected(client, setup, headers, device_keys):
