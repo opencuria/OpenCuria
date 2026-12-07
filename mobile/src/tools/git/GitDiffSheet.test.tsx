@@ -101,6 +101,11 @@ it("reports image load failures with a retry", async () => {
   expect(loadImage).toHaveBeenCalledTimes(2);
 });
 
+it("shows the fallback for a diff that fails without a message", async () => {
+  open({ load: jest.fn(() => Promise.reject(new Error(""))) });
+  expect(await screen.findByText("Failed to load diff")).toBeTruthy();
+});
+
 it("previews an SVG and switches to the textual diff as Source", async () => {
   open({
     path: "icon.svg",

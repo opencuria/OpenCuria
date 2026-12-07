@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import type { PinnedWorkspaceMedia } from "../../platform/media";
+import { errorMessage } from "../../state/errors";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme, type OpenCuriaTheme } from "../../ui/theme";
@@ -53,7 +54,7 @@ type State =
 
 const failure = (error: unknown): State => ({
   phase: "error",
-  message: error instanceof Error ? error.message : "Failed to load diff",
+  message: errorMessage(error, "Failed to load diff"),
 });
 
 /** Loads the new side of an image; returns what releases it again. */
