@@ -111,3 +111,22 @@ def test_delete_removes_versions_and_unshared_files(app_world):
     assert AppBlob.objects.filter(sha256=sha(b"bundle-android")).exists()
     assert App.objects.filter(id=other.app_id).exists()
     assert client.delete(f"/api/v1/apps/{version.app_id}/").status_code == 404
+
+
+def test_a_blob_missing_from_storage_is_not_found(app_world):
+    """A row whose stored file vanished answers 404 instead of failing."""
+    version = publish(app_world).version
+    from apps.mobile_apps.models import AppFile
+
+    file_row = AppFile.objects.filter(version=version).select_related("blob").first()
+    assert file_row is not None
+    blob = file_row.blob
+    blob.file.storage.delete(blob.file.name)
+    client = app_world.client()
+
+    response = client.get(
+        f"/api/v1/apps/{version.app_id}/versions/{version.id}/files/{blob.sha256}/"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "App file not found"
