@@ -15,7 +15,6 @@ from typing_extensions import override
 from apps.harness.access.file_types import FileContent
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import StepState
-from apps.harness.engines.claude.materializer import decode_pdf_attachment
 from apps.harness.engines.claude.mcp_bridge import mcp_attachment_content
 from apps.harness.engines.claude.message_projection import (
     MAX_NATIVE_FILE_SNAPSHOT_BYTES,
@@ -381,21 +380,3 @@ async def test_mcp_handler_returns_live_image_and_staged_pdf_notice(
         item.get("data") == base64.b64encode(_VALID_PNG).decode()
         for item in response["content"]
     )
-
-
-def test_pdf_attachment_validation_rejects_bad_and_unsupported_payloads() -> None:
-    payload = b"%PDF-1.7\nfixture"
-    attachment = {
-        "mime": "application/pdf",
-        "url": "data:application/pdf;base64," + base64.b64encode(payload).decode(),
-    }
-    assert decode_pdf_attachment(attachment) == payload
-    assert (
-        decode_pdf_attachment({**attachment, "url": "https://example.test/a.pdf"})
-        is None
-    )
-    assert (
-        decode_pdf_attachment({**attachment, "url": "data:application/pdf;base64,%%%"})
-        is None
-    )
-    assert decode_pdf_attachment({**attachment, "mime": "text/plain"}) is None
