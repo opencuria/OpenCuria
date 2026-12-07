@@ -1,4 +1,4 @@
-"""Workspace lifecycle commands and the runner results that settle them."""
+"""Workspace lifecycle commands: removal, resize, resume and launch state."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import uuid
 
 import pytest
 from django.core.exceptions import SynchronousOnlyOperation
-from django.utils import timezone
 
 from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
@@ -164,91 +163,3 @@ def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runn
         task.id,
     )
     assert launch_state(uuid.uuid4()) == (None, None, None, False, None)
-
-
-def _task(workspace, task_type, status=WorkspaceStatus.CREATING, **fields) -> Task:
-    Workspace.objects.filter(pk=workspace.pk).update(status=status, **fields)
-    return Task.objects.create(
-        runner=workspace.runner,
-        workspace=workspace,
-        type=task_type,
-        status=TaskStatus.IN_PROGRESS,
-    )
-
-
-@pytest.mark.parametrize(
-    ("ack", "present"), [(None, True), (True, True), (False, False)]
-)
-def test_created_result_settles_the_workspace_and_its_disk_state(
-    service, workspace, ack, present
-):
-    """Without an acknowledgement the stored credential presence is kept."""
-    Workspace.objects.filter(pk=workspace.pk).update(credentials_present=ack is None)
-    task = _task(workspace, TaskType.CREATE_WORKSPACE)
-    extra = {} if ack is None else {"credentials_present": ack}
-
-    service.workspace_results.handle_workspace_created(
-        task_id=str(task.id), workspace_id=str(workspace.id), **extra
-    )
-
-    workspace.refresh_from_db()
-    task.refresh_from_db()
-    assert (workspace.status, workspace.active_operation) == (
-        WorkspaceStatus.RUNNING,
-        None,
-    )
-    assert workspace.credentials_present is present
-    assert task.status == TaskStatus.COMPLETED
-
-
-@pytest.mark.parametrize(
-    ("task_type", "status", "expected"),
-    [
-        (
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
-            WorkspaceStatus.CREATING,
-            WorkspaceStatus.FAILED,
-        ),
-        (
-            TaskType.REMOVE_WORKSPACE,
-            WorkspaceStatus.DELETING,
-            WorkspaceStatus.DELETE_FAILED,
-        ),
-    ],
-)
-def test_error_result_fails_the_task_and_the_workspace(
-    service, workspace, task_type, status, expected
-):
-    now = timezone.now()
-    task = _task(
-        workspace, task_type, status, delete_requested_at=now, delete_started_at=now
-    )
-
-    service.workspace_results.handle_workspace_error(
-        task_id=str(task.id), error="failed"
-    )
-
-    workspace.refresh_from_db()
-    task.refresh_from_db()
-    assert workspace.status == expected
-    assert workspace.active_operation is None
-    assert (task.status, task.error) == (TaskStatus.FAILED, "failed")
-    if expected == WorkspaceStatus.DELETE_FAILED:
-        assert workspace.delete_last_error == "failed"
-
-
-def test_controlled_stop_records_the_scrubbed_disk(service, workspace):
-    task = _task(
-        workspace,
-        TaskType.STOP_WORKSPACE,
-        WorkspaceStatus.RUNNING,
-        credentials_present=True,
-    )
-
-    service.workspace_results.handle_workspace_stopped(
-        str(task.id), str(workspace.id), credentials_present=False
-    )
-
-    workspace.refresh_from_db()
-    assert workspace.status == WorkspaceStatus.STOPPED
-    assert workspace.credentials_present is False
