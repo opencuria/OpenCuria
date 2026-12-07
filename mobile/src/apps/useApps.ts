@@ -84,7 +84,10 @@ const EVENT_SETTLE_MS = 600;
  * What a tap on an app does: open it, update and then open it, or install it
  * (installed apps then open from the list).
  */
-export async function runPrimaryAction(apps: AppsState, row: AppRow) {
+export async function runPrimaryAction(
+  apps: Pick<AppsState, "install" | "open">,
+  row: AppRow,
+) {
   if (row.state === "installed") await apps.open(row.appId);
   else if (row.state === "update") {
     if (await apps.install(row.appId)) await apps.open(row.appId);
