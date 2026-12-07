@@ -352,32 +352,3 @@ def test_openrouter_models_are_normalized_scoped_and_metadata_validated(
         service.validate_codex_config(data.org, data.owner.id, "", "")[0]
         == DEFAULT_CODEX_MODEL
     )
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("engine_id", ["native", "claude", "codex"])
-def test_generic_catalog_provider_failures_do_not_leak_secrets(
-    codex_setup, monkeypatch, engine_id
-):
-    from apps.accounts.models import APIKey, APIKeyPermission
-    from apps.harness.providers.base import ProviderAuthError
-    from common.utils import generate_api_token, hash_token
-
-    data = codex_setup
-    token = generate_api_token()
-    APIKey.objects.create(
-        user=data.owner,
-        name="Read models",
-        key_hash=hash_token(token),
-        key_prefix=token[:12],
-        permissions=[APIKeyPermission.HARNESS_READ.value],
-    )
-    client = Client(HTTP_X_ORGANIZATION_ID=str(data.org), HTTP_X_API_KEY=token)
-
-    def fail(*args, **kwargs):
-        raise ProviderAuthError("upstream echoed access-secret", provider="openrouter")
-
-    monkeypatch.setattr(EngineCatalogService, "list_models", fail)
-    response = client.get(f"/api/v1/harness/engines/{engine_id}/models/")
-    assert response.status_code == 502
-    assert "access-secret" not in response.content.decode()

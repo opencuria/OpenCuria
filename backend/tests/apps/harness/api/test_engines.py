@@ -1,4 +1,4 @@
-"""REST contracts for harness engine availability and model catalogs."""
+"""REST API for harness engine availability and model catalogs."""
 
 from __future__ import annotations
 
@@ -9,7 +9,14 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.engines.service import EngineCatalogService
+from apps.harness.providers.base import (
+    ProviderAuthError,
+    ProviderResponseError,
+    ProviderTimeoutError,
+)
 from apps.organizations.models import Membership, Organization
+from common.exceptions import AuthenticationError
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
 
@@ -127,3 +134,66 @@ def test_engine_catalog_permissions_and_organization_scope(
     assert (
         read.get(endpoint, HTTP_X_ORGANIZATION_ID=str(uuid.uuid4())).status_code == 404
     )
+
+
+@pytest.mark.django_db
+def test_unknown_engines_have_no_catalog(engine_api_setup) -> None:
+    read, _ = engine_api_setup
+    response = read.get("/api/v1/harness/engines/invented/models/")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.django_db
+def test_invalid_catalog_scopes_are_bad_requests(engine_api_setup, monkeypatch) -> None:
+    read, _ = engine_api_setup
+
+    def refuse(*args, **kwargs):
+        raise ValueError("Provider account does not match Codex provider")
+
+    monkeypatch.setattr(EngineCatalogService, "list_models", refuse)
+    response = read.get("/api/v1/harness/engines/codex/models/")
+    assert response.status_code == 400
+    assert "does not match" in response.json()["detail"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("engine_id", ["native", "claude", "codex"])
+@pytest.mark.parametrize(
+    "error", [ProviderAuthError, ProviderResponseError, ProviderTimeoutError]
+)
+def test_provider_failures_answer_without_their_details(
+    engine_api_setup, monkeypatch, engine_id, error
+) -> None:
+    """Provider answers can echo credentials; the 502 never repeats them."""
+    read, _ = engine_api_setup
+
+    def fail(*args, **kwargs):
+        raise error("upstream echoed access-secret", provider="openrouter")
+
+    monkeypatch.setattr(EngineCatalogService, "list_models", fail)
+    response = read.get(f"/api/v1/harness/engines/{engine_id}/models/")
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "Engine model catalog is temporarily unavailable",
+        "code": "provider_error",
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("list_engines", ""), ("list_models", "native/models/")],
+)
+def test_service_authentication_failures_answer_401(
+    engine_api_setup, monkeypatch, method, path
+) -> None:
+    read, _ = engine_api_setup
+
+    def refuse(*args, **kwargs):
+        raise AuthenticationError("Account is no longer active")
+
+    monkeypatch.setattr(EngineCatalogService, method, refuse)
+    response = read.get(f"/api/v1/harness/engines/{path}")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Account is no longer active"
