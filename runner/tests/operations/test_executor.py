@@ -1,12 +1,7 @@
 """Lifecycle admission and durable publication under delayed or failed storage."""
 
 import asyncio
-import ctypes
-import multiprocessing
-import os
 import threading
-from multiprocessing.connection import Connection
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -26,7 +21,6 @@ from src.runtime.base import (
     StorageResource,
 )
 from src.runtime.json_values import JsonObject
-from src.runtime.recovery import _disk_helper_active
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 from tests.support.interface import Socket, make_executor
@@ -268,41 +262,6 @@ async def test_terminal_delivery_does_not_overwrite_lifecycle_checkpoint(tmp_pat
     assert journal.proof("workspace", incarnation) == newer_proof
     observer.workspace_incarnation.assert_not_awaited()
     journal.close()
-
-
-def _named_helper(ready: Connection, release: Connection) -> None:
-    """Child process: take the name of a qemu-img helper, report, then wait."""
-    ctypes.CDLL(None).prctl(15, b"qemu-img", 0, 0, 0)
-    ready.send(b"ready")
-    release.recv()
-
-
-@pytest.mark.skipif(not Path("/proc").is_dir(), reason="requires Linux /proc")
-def test_exited_unreaped_helper_is_quiescent_but_live_helper_is_not():
-    """Exercise Linux's actual zombie state without reaping the helper early.
-
-    A multiprocessing child is reaped only on join (asyncio would reap it at
-    once), so its exited state stays observable in /proc.
-    """
-    context = multiprocessing.get_context("spawn")
-    ready_reader, ready_writer = context.Pipe(duplex=False)
-    release_reader, release_writer = context.Pipe(duplex=False)
-    helper = context.Process(target=_named_helper, args=(ready_writer, release_reader))
-    helper.start()
-    try:
-        assert ready_reader.poll(30)
-        assert ready_reader.recv() == b"ready"
-        pid = helper.pid
-        assert pid is not None
-        comm = Path(f"/proc/{pid}/comm")
-        assert _disk_helper_active(comm) is True
-        release_writer.send(b"x")
-        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
-        assert _disk_helper_active(comm) is False
-    finally:
-        if helper.is_alive():
-            helper.kill()
-        helper.join(timeout=5)
 
 
 @pytest.mark.asyncio

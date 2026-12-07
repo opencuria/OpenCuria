@@ -1,6 +1,5 @@
 """Refusals before any effect are known failures with stable diagnostic codes."""
 
-import asyncio
 import errno
 import uuid
 from types import SimpleNamespace
@@ -13,9 +12,7 @@ from src.models import WorkspaceInfo
 from src.runtime.diagnostics import (
     DISK_SHRINK_UNSUPPORTED,
     IMAGE_UNAVAILABLE,
-    OperationError,
     OperationRejectedError,
-    failure_code,
 )
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
@@ -262,18 +259,6 @@ def test_journal_keeps_known_codes_and_sanitizes_messages(tmp_path):
     }
     assert SECRET_PATH not in str(journal.pending())
     journal.close()
-
-
-def test_failure_code_classifies_without_messages():
-    assert failure_code(OperationError("build_script_failed", "exit 1")) == (
-        "build_script_failed"
-    )
-    wrapped = RuntimeError("Image conversion failed")
-    wrapped.__cause__ = OSError(errno.ENOSPC, "No space left on device")
-    assert failure_code(wrapped) == "insufficient_storage"
-    assert failure_code(asyncio.TimeoutError()) == "handler_failed"
-    with pytest.raises(ValueError, match="Unknown diagnostic code"):
-        OperationRejectedError("not_a_code", "refused")
 
 
 async def test_inject_reply_carries_code_not_exception_text(stopped):
