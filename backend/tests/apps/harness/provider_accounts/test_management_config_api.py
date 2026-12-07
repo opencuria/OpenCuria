@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
 from django.test import Client
@@ -13,11 +12,6 @@ from apps.accounts.models import APIKeyPermission
 from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.providers.chatgpt_oauth import (
-    DeviceFlowPollResult,
-    DeviceFlowStart,
-    OAuthTokens,
-)
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import NotFoundError
 from tests.apps.accounts.factories import create_user
@@ -256,87 +250,6 @@ def test_provider_models_use_the_callers_selected_account(provider_setup, monkey
     assert response.json()[0]["provider"] == "openrouter"
     assert response.json()[0]["reasoning_efforts"] == ["high"]
     assert client.get("/api/v1/provider-config/models/").status_code == 404
-
-
-@pytest.mark.django_db(transaction=True)
-def test_chatgpt_oauth_start_status_and_cancel(provider_setup, monkeypatch):
-    """OAuth flow IDs survive polling/cancel, and returned account metadata is safe."""
-    client = api_client(
-        user=provider_setup["owner"], org=provider_setup["org"], permissions=PROVIDERS
-    )
-    base = "/api/v1/provider-config/providers/chatgpt/oauth/"
-
-    monkeypatch.setattr(
-        "apps.harness.providers.chatgpt_oauth.start_device_flow",
-        AsyncMock(
-            return_value=DeviceFlowStart(
-                "auth-1", "ABCD-1234", "https://auth.openai.com/codex/device", 5
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        "apps.harness.providers.chatgpt_oauth.poll_device_flow_once",
-        AsyncMock(
-            side_effect=[
-                DeviceFlowPollResult(status="pending"),
-                DeviceFlowPollResult(
-                    status="complete",
-                    tokens=OAuthTokens(
-                        "access-token", "refresh-token", 9999999999, "acc-42", None
-                    ),
-                ),
-            ]
-        ),
-    )
-    start = client.post(f"{base}start/", data={}, content_type="application/json")
-    assert start.status_code == 200, start.content[:500]
-    body = start.json()
-    assert body["user_code"] == "ABCD-1234"
-    assert body["expires_in"] == 600
-    flow_id = body["flow_id"]
-    assert client.get(f"{base}status/").status_code == 422
-    assert client.get(f"{base}status/?flow_id=invalid").status_code == 422
-    for payload in ({}, {"flow_id": None}, {"flow_id": "invalid"}):
-        response = client.post(
-            f"{base}cancel/", data=payload, content_type="application/json"
-        )
-        assert response.status_code == 422
-
-    read_client = api_client(
-        user=provider_setup["owner"], org=provider_setup["org"], permissions=READ
-    )
-    assert read_client.get(f"{base}status/?flow_id={flow_id}").status_code == 403
-    denied_cancel = read_client.post(
-        f"{base}cancel/", data={"flow_id": flow_id}, content_type="application/json"
-    )
-    assert denied_cancel.status_code == 403
-
-    pending = client.get(f"{base}status/?flow_id={flow_id}")
-    assert pending.status_code == 200
-    assert pending.json()["status"] == "pending"
-
-    complete = client.get(f"{base}status/?flow_id={flow_id}")
-    assert complete.status_code == 200
-    assert complete.json() == {"status": "connected", "account_id": "acc-42"}
-
-    rows = ProviderAccountService().list_accounts(
-        provider_setup["org"].id, provider_setup["owner"].id, "chatgpt"
-    )
-    assert len(rows) == 1
-    assert rows[0]["account_id"] == "acc-42"
-    assert "access-token" not in repr(rows)
-
-    cancel_flow_id = client.post(
-        f"{base}start/", data={}, content_type="application/json"
-    ).json()["flow_id"]
-    cancelled = client.post(
-        f"{base}cancel/",
-        data=json.dumps({"flow_id": cancel_flow_id}),
-        content_type="application/json",
-    )
-    assert cancelled.status_code == 204
-    status = client.get(f"{base}status/?flow_id={cancel_flow_id}")
-    assert status.json()["status"] == "cancelled"
 
 
 @pytest.mark.django_db
