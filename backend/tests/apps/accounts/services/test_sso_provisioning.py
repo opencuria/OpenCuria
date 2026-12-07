@@ -228,3 +228,44 @@ def test_sso_rejects_disabled_account_without_changing_it(
     user.refresh_from_db()
     assert user.first_name == ""
     assert user.is_active is False
+
+
+@pytest.mark.parametrize(
+    ("claim", "value", "error"),
+    [
+        ("sub", 12345, "subject claim"),
+        ("email", ["sso@example.com"], "email claim"),
+    ],
+)
+def test_non_text_identity_claims_read_as_missing(
+    service: KeycloakSsoService,
+    monkeypatch: pytest.MonkeyPatch,
+    claim: str,
+    value: object,
+    error: str,
+) -> None:
+    """Regression (BE-6): a present but non-text claim is a missing claim."""
+    claims = _claims()
+    claims[claim] = value
+
+    with pytest.raises(AuthenticationError, match=error):
+        _login(service, monkeypatch, claims)
+
+    assert not User.objects.filter(email="sso@example.com").exists()
+
+
+def test_non_text_names_never_overwrite_the_profile(
+    service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (BE-6): numbers or lists in name claims are ignored."""
+    user = create_user(email="names@example.com", first_name="Ada", last_name="L")
+    SsoIdentity.objects.create(user=user, issuer=ISSUER, subject="subject-1")
+
+    _login(
+        service,
+        monkeypatch,
+        _claims(user.email, given_name=7, family_name=["Lovelace"]),
+    )
+
+    user.refresh_from_db()
+    assert (user.first_name, user.last_name) == ("Ada", "L")

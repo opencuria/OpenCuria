@@ -689,3 +689,31 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     org_copy = servers[(False, "playwright")]
     assert org_copy.guest_overrides == {}
     assert org_copy.for_guest("windows") is org_copy
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({"activation": "first_tool"}, "first_tool"),
+        ({"activation": "server_start"}, "server_start"),
+        ({"activation": "on_demand"}, "server_start"),
+        ({"activation": None}, "server_start"),
+        ({}, "server_start"),
+        ("first_tool", "server_start"),
+        (["first_tool"], "server_start"),
+    ],
+)
+def test_unknown_desktop_policies_start_with_the_server(stored, expected):
+    """Regression (BE-6): a stored policy other than first_tool is server_start.
+
+    Before, an unvalidated value passed through or a non-object raised
+    AttributeError.
+    """
+    from apps.plugins.models import PluginMcpServer
+    from apps.plugins.services import runtime
+
+    snapshot = runtime._resources(PluginMcpServer(resources={"desktop": stored}))
+
+    assert snapshot.desktop is not None
+    assert snapshot.desktop.activation == expected
+    assert runtime._resources(PluginMcpServer(resources={})).desktop is None

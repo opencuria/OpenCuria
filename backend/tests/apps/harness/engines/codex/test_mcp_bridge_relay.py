@@ -9,16 +9,17 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest.mock import AsyncMock
 
+import pytest
 from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.access.process_launch import ProcessStreamLaunch
-from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
+from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge, relay_socket_path
 from tests.apps.harness.support.fakes import FakeAccessor
 
 
@@ -145,3 +146,32 @@ async def test_relay_runs_as_owned_helper_and_dispatches_only_offered_tools(
                 client.kill()
             await client.communicate()
     assert not socket_path.parent.exists()
+
+
+def _guest(*parts: str) -> str:
+    """Return an absolute guest path built from its segments."""
+    return str(PurePosixPath("/", *parts))
+
+
+def test_the_relay_socket_must_be_its_mkdtemp_rpc_path() -> None:
+    """Regression (BE-1): the reported path is checked structurally.
+
+    Only ``/tmp/opencuria-mcp-<suffix>/rpc`` is accepted; traversal, other
+    folders and prefix look-alikes are rejected.
+    """
+    valid = _guest("tmp", "opencuria-mcp-ab_12", "rpc")
+    assert relay_socket_path(valid) == valid
+    for path in (
+        _guest("tmp", "opencuria-mcp-ab12", "..", "..", "etc", "rpc"),
+        _guest("tmp", "opencuria-mcp-..", "rpc"),
+        _guest("tmp", "opencuria-mcp-ab12", "rpc", "extra"),
+        _guest("tmp", "opencuria-mcp-ab12", "socket"),
+        _guest("var", "tmp", "opencuria-mcp-ab12", "rpc"),
+        _guest("tmp", "opencuria-mcp-AB12", "rpc"),
+        _guest("tmp", "opencuria-mcp-", "rpc"),
+        _guest("tmp", "opencuria-mcp-ab12-x", "rpc"),
+        "tmp/opencuria-mcp-ab12/rpc",
+        None,
+    ):
+        with pytest.raises(ValueError, match="invalid socket path"):
+            relay_socket_path(path)
