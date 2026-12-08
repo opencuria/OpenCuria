@@ -13,6 +13,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.db import connection
 
+from apps.harness.execution.commands import RemoteHarnessService
 from tests.apps.harness.support.helpers import create_session, poll_until
 
 BACKEND_ROOT = Path(__file__).resolve().parents[4]
@@ -78,13 +79,14 @@ async def test_native_execution_survives_request_process_exit(
                 await worker.stop()
         asyncio.run(main())
     """)
-    api_code = textwrap.dedent("""
+    # The request process submits through the durable command facade only.
+    api_code = textwrap.dedent(f"""
         import asyncio, os, uuid
         from pathlib import Path
         import django
         django.setup()
         from apps.harness.services import HarnessService
-        from apps.harness.execution.commands import RemoteHarnessService
+        from {RemoteHarnessService.__module__} import RemoteHarnessService
         from apps.harness.repositories.sessions import HarnessSessionRepository
         session = HarnessSessionRepository.get_by_id(uuid.UUID(os.environ["TEST_SESSION_ID"]))
         async def main():

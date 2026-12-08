@@ -1,4 +1,4 @@
-"""End-to-end provider snapshot/revocation flows against real local HTTP."""
+"""Provider turns of real runs: frozen account snapshots and revocation over HTTP."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.finalization import RunFinalization
+from apps.harness.runs.provider_turns import REVOKED_MESSAGE
 from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, MembershipRole
 from tests.apps.accounts.factories import create_user
@@ -295,7 +296,7 @@ async def test_http_sse_revocation_aborts_blocked_turn_without_account_fallback(
     fresh = await sync_to_async(HarnessMessageRepository.get_by_id)(answer.id)
     assert fresh is not None
     assert fresh.finish == "aborted"
-    assert "removed or is no longer shared" in fresh.error
+    assert fresh.error == REVOKED_MESSAGE
     assert len(local_openrouter.requests) == 1
     assert local_openrouter.requests[0]["authorization"] == "Bearer selected-key"
     turn = await sync_to_async(ProviderTurn.objects.get)(assistant_message_id=answer.id)
@@ -337,7 +338,7 @@ async def test_membership_removal_aborts_personal_account_response(
     fresh = await sync_to_async(HarnessMessageRepository.get_by_id)(assistant.id)
     assert fresh is not None
     assert fresh.finish == "aborted"
-    assert "removed or is no longer shared" in fresh.error
+    assert fresh.error == REVOKED_MESSAGE
     assert len(local_openrouter.requests) == 1
     turn = await sync_to_async(ProviderTurn.objects.get)(
         assistant_message_id=assistant.id
