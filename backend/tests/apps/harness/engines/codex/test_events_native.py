@@ -170,6 +170,13 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
             "status": "failed",
             "error": {"message": "local failure"},
         },
+        {
+            "id": "refused",
+            "type": "mcpToolCall",
+            "server": "docs",
+            "tool": "lookup",
+            "status": "failed",
+        },
         {"id": "abandoned", "type": "webSearch", "query": "pending"},
     ]
     for item in items:
@@ -186,7 +193,8 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
     assert "found" in terminals[1]["output"]
     assert "new_capability" in terminals[2]["output"]
     assert terminals[3]["type"] == terminals[4]["type"] == "tool_error"
-    assert terminals[4]["tool"] == "websearch"
+    assert terminals[5]["type"] == "tool_error"
+    assert terminals[5]["tool"] == "websearch"
 
 
 async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_media():
