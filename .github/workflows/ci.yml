@@ -226,7 +226,11 @@ jobs:
         run: npx expo prebuild --platform android --no-install
       - name: Run the native modules' JVM unit tests
         working-directory: mobile/android
-        run: ./gradlew :opencuria-push:testDebugUnitTest :opencuria-terminal:testDebugUnitTest --console=plain
+        run: >-
+          ./gradlew --console=plain
+          :opencuria-app-runtime:testDebugUnitTest
+          :opencuria-push:testDebugUnitTest
+          :opencuria-terminal:testDebugUnitTest
 
   test-installer:
     name: Test installer

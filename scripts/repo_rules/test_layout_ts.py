@@ -153,7 +153,8 @@ UNTESTED: tuple[Entry, ...] = (
         "mobile/modules/opencuria-app-runtime/android/src/main/**",
         "The published-app runtime: activities, WebView, home-screen widget, "
         "recorder, menus and the sandboxed secure store and networking, all over "
-        "Android framework classes (Context, WebView, AppWidget, MediaProjection).",
+        "Android framework classes (Context, WebView, AppWidget, MediaProjection); "
+        "AppPathPolicy, the file sandbox's path rules, has JVM tests.",
         "native",
     ),
     Entry(
