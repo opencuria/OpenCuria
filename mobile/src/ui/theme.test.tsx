@@ -97,7 +97,6 @@ describe("ThemeProvider", () => {
 
 describe("useTheme", () => {
   it("refuses to work outside the provider", () => {
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
     function Orphan() {
       useTheme();
       return null;
@@ -105,6 +104,5 @@ describe("useTheme", () => {
     expect(() => render(<Orphan />)).toThrow(
       "useTheme must be used inside an OpenCuria ThemeProvider.",
     );
-    jest.restoreAllMocks();
   });
 });

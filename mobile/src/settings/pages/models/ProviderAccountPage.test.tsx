@@ -72,7 +72,7 @@ describe("provider accounts", () => {
     });
   });
 
-  it("requires a token for a new Claude Agent account", () => {
+  it("requires a token for a new Claude Agent account", async () => {
     const create = jest.fn();
     renderSettingsPage(
       <ProviderAccountPage
@@ -88,7 +88,11 @@ describe("provider accounts", () => {
         }),
       },
     );
-    fireEvent.changeText(screen.getByLabelText("Account name"), "Claude");
+    // The page has loaded the existing accounts.
+    fireEvent.changeText(
+      await screen.findByLabelText("Account name"),
+      "Claude",
+    );
     fireEvent.press(screen.getByRole("radio", { name: "Subscription token" }));
     expect(screen.getByLabelText("Anthropic subscription token")).toBeTruthy();
     fireEvent.press(screen.getByTestId("save-provider-account"));

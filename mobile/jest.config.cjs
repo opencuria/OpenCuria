@@ -1,5 +1,19 @@
 const shared = {
   setupFilesAfterEnv: ["<rootDir>/test/setup.cjs"],
+  // Tests run in random order: every test starts with mocks without calls.
+  clearMocks: true,
+  // Vitest tests the logic of the same sources (vitest.config.ts), so each
+  // runner measures the files its tests load: no collectCoverageFrom, which
+  // would count every unloaded file too; helpers and other workspaces' code
+  // are never measured.
+  coveragePathIgnorePatterns: [
+    "/node_modules/",
+    "^(?!<rootDir>/)",
+    "/test/",
+    "/test-mocks/",
+    String.raw`\.fixtures\.tsx?$`,
+    "/testUtils\\.",
+  ],
   // Worklets run their JavaScript implementation instead of the native runtime.
   resolver: "react-native-worklets/jest/resolver",
   transformIgnorePatterns: [
@@ -8,6 +22,14 @@ const shared = {
 };
 
 module.exports = {
+  // Random order of the tests in a file; the summary prints the seed and
+  // `--seed=<seed>` repeats that order.
+  randomize: true,
+  // V8 coverage (`npm run test:coverage`) for the floors of
+  // scripts/repo_rules/coverage/mobile-ui.json.
+  coverageProvider: "v8",
+  coverageReporters: ["text-summary", "json-summary"],
+  coverageDirectory: "<rootDir>/coverage/ui",
   projects: [
     {
       ...shared,

@@ -27,31 +27,26 @@ describe('tool detail components', () => {
   })
 
   it('renders only text when read meta attachments are broken', () => {
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    try {
-      for (const meta of [
-        undefined,
-        {},
-        { attachments: 'nope' },
-        { attachments: [{ type: 'file', mime: '', url: 'https://example.com/a.png' }] },
-        { attachments: [{ type: 'file', mime: 'image/png', url: 'data:image/png;base64,YQ==' }] },
-      ]) {
-        const wrapper = mount(ToolDetailRead, {
-          props: {
-            part: makePart({
-              tool: 'read',
-              output: 'file body',
-              input: { arguments: '{"path":"/workspace/a.ts"}' },
-              ...(meta === undefined ? {} : { meta }),
-            }),
-          },
-        })
-        expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-        expect(wrapper.find('[data-testid="tool-detail-read-pdf"]').exists()).toBe(false)
-        expect(wrapper.text()).toContain('file body')
-      }
-    } finally {
-      consoleSpy.mockRestore()
+    for (const meta of [
+      undefined,
+      {},
+      { attachments: 'nope' },
+      { attachments: [{ type: 'file', mime: '', url: 'https://example.com/a.png' }] },
+      { attachments: [{ type: 'file', mime: 'image/png', url: 'data:image/png;base64,YQ==' }] },
+    ]) {
+      const wrapper = mount(ToolDetailRead, {
+        props: {
+          part: makePart({
+            tool: 'read',
+            output: 'file body',
+            input: { arguments: '{"path":"/workspace/a.ts"}' },
+            ...(meta === undefined ? {} : { meta }),
+          }),
+        },
+      })
+      expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="tool-detail-read-pdf"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('file body')
     }
   })
 })

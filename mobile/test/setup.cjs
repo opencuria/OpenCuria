@@ -15,6 +15,13 @@ for (const platform of ["Android", "IOS"]) {
   }));
 }
 
+// OpenCuria runs as a development or production build, never in Expo Go
+// (it ships its own native modules); jest-expo's stand-ins include Expo Go's
+// module, which makes libraries take their Expo Go paths and warn about them.
+jest.mock("expo/src/environment/ExpoGo", () => ({
+  isRunningInExpoGo: () => false,
+  getExpoGoProjectConfig: () => null,
+}));
 jest.mock("react-native-safe-area-context", () => {
   const mock = require("react-native-safe-area-context/jest/mock");
   return mock.default ?? mock;
@@ -102,4 +109,42 @@ jest.mock("expo-video", () => ({
   };
   // A pull on a `refreshable` view ends with completeRefresh(id).
   modules.ExpoUI.completeRefresh ??= async () => {};
+}
+
+// A test fails when it writes to console.error or console.warn; the failure
+// carries the output. A test that expects such output gives the method its
+// own implementation (`jest.spyOn(console, "warn").mockImplementation(...)`)
+// and asserts the calls. Every test starts guarded again; output after a
+// test's check fails the next test, output after the last one the file.
+// Testing Library's automatic cleanup (registered when it is first required)
+// runs before the check, so the warnings of an unmount count for the test
+// that rendered.
+require("@testing-library/react-native");
+{
+  const { format } = require("node:util");
+  const written = [];
+  const guard = () => {
+    for (const method of ["error", "warn"])
+      jest
+        .spyOn(console, method)
+        .mockClear()
+        .mockImplementation((...data) => {
+          written.push(`console.${method}: ${format(...data)}`);
+        });
+  };
+  const check = (when) => {
+    if (written.length === 0) return;
+    const found = written.splice(0);
+    throw new Error(`Unexpected console output ${when}:\n${found.join("\n")}`);
+  };
+  guard();
+  beforeEach(() => {
+    guard();
+  });
+  afterEach(() => {
+    check("during or before this test");
+  });
+  afterAll(() => {
+    check("after the last test");
+  });
 }

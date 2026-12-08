@@ -20,6 +20,8 @@ coverage.json
 # Node
 node_modules/
 dist/
+# V8 coverage reports of the TypeScript test runs (npm run test:coverage)
+/packages/*/coverage/
 
 # IDE
 .vscode/

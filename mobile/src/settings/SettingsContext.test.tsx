@@ -15,10 +15,8 @@ describe("SettingsContext", () => {
   });
 
   it("refuses to work outside Settings", () => {
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
     const outside = () => renderHook(useSettings);
     expect(outside).toThrow("useSettings must be used inside Settings.");
-    jest.restoreAllMocks();
   });
 
   it("navigates nowhere outside Settings", () => {

@@ -1,0 +1,55 @@
+/**
+ * Test settings every Vitest run of the workspaces shares:
+ *
+ * - random order of files and tests; the run prints its seed and
+ *   `--sequence.seed=<seed>` repeats that order;
+ * - vitest.setup.ts fails a test that writes to console.error/warn;
+ * - V8 coverage (`--coverage`, `npm run test:coverage`) of the measured
+ *   sources into `coverage/coverage-summary.json`, which
+ *   `scripts/repo_rules/coverage_floors_ts.py` holds to its floors.
+ */
+import { fileURLToPath } from "node:url";
+import { coverageConfigDefaults } from "vitest/config";
+
+const FAIL_ON_CONSOLE = fileURLToPath(
+  new URL("./vitest.setup.ts", import.meta.url),
+);
+
+/** Test helpers next to the sources and generated code: never measured. */
+const NOT_MEASURED = [
+  "**/generated/**",
+  "**/*.fixtures.{ts,tsx}",
+  "**/testUtils.*",
+  "**/test-mocks/**",
+  "**/test-vite.config.ts",
+];
+
+interface SharedTestOptions {
+  /** Source globs whose coverage counts (relative to the Vitest root). */
+  measured: string[];
+  /**
+   * Count every measured file (the default) or only the files the tests
+   * load: a workspace whose sources two runners test measures per runner.
+   */
+  allMeasured?: boolean;
+  /** Where the coverage reports go (relative to the Vitest root). */
+  reports?: string;
+  /** The workspace's own setup files, after the console guard. */
+  setupFiles?: string[];
+}
+
+/** The shared `test` settings, completed by each workspace's own. */
+export function sharedTest(options: SharedTestOptions) {
+  return {
+    sequence: { shuffle: true },
+    setupFiles: [FAIL_ON_CONSOLE, ...(options.setupFiles ?? [])],
+    coverage: {
+      provider: "v8" as const,
+      all: options.allMeasured ?? true,
+      include: options.measured,
+      exclude: [...coverageConfigDefaults.exclude, ...NOT_MEASURED],
+      reporter: ["text-summary", "json-summary"],
+      reportsDirectory: options.reports ?? "coverage",
+    },
+  };
+}

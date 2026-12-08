@@ -48,14 +48,8 @@ afterAll(() => {
   setExpoGlobal(originalExpo);
 });
 
-// The resolved native view is cached, so the missing-view case runs first.
-it("renders nothing in app builds without the native view", () => {
-  setExpoGlobal(undefined);
-  expect(hasNativePdfView()).toBe(false);
-  preview();
-  expect(screen.queryByTestId("file-pdf")).toBeNull();
-});
-
+// PdfPreview caches the native view once resolved, so the builds without it
+// have their own module instance: PdfPreview.withoutNativeView.test.tsx.
 describe("with the native view", () => {
   beforeAll(() => {
     setExpoGlobal({ getViewConfig: () => ({}) });
