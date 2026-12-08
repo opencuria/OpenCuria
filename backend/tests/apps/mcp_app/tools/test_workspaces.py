@@ -11,6 +11,7 @@ from asgiref.sync import sync_to_async
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
+from apps.mcp_app.tools import workspaces as workspaces_tools
 from apps.runners.models.images import (
     ImageInstance,
 )
@@ -20,10 +21,12 @@ from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok, tools_of
 from tests.apps.runners.factories import make_line
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+served = tools_of(workspaces_tools)
 
 
 def _token_service(world):

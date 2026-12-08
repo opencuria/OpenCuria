@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, replace
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -14,7 +15,9 @@ from asgiref.sync import sync_to_async
 from mcp.types import CallToolResult, TextContent
 
 from apps.accounts.models import User
+from apps.mcp_app import server
 from apps.mcp_app.context import ToolContext
+from apps.mcp_app.registry import ToolArgs, ToolResult, ToolSpec
 from apps.mcp_app.server import call_tool
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
@@ -110,6 +113,41 @@ def text_of(result: CallToolResult) -> str:
     (content,) = result.content
     assert isinstance(content, TextContent), content
     return content.text
+
+
+def tools_of(*modules: ModuleType) -> Callable[..., Iterator[list[str]]]:
+    """Return an autouse fixture that fails a test calling tools of other modules.
+
+    Bind it in a test module (``served = tools_of(context)``): every tool a
+    call reaches through the dispatcher during one of the module's tests must
+    be declared in one of *modules*, so a file named after a tool module keeps
+    testing that module's tools when tools move. The fixture value lists the
+    modules of the tools the test called, in call order.
+    """
+    allowed = {module.__name__ for module in modules}
+
+    @pytest.fixture(autouse=True)
+    def served_tools(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+        reached: list[str] = []
+        available = server.tools_for
+
+        def recording(spec: ToolSpec) -> ToolSpec:
+            async def handler(ctx: ToolContext, args: ToolArgs) -> ToolResult:
+                reached.append(spec.handler.__module__)
+                return await spec.handler(ctx, args)
+
+            return replace(spec, handler=handler)
+
+        monkeypatch.setattr(
+            server, "tools_for", lambda ctx: [*map(recording, available(ctx))]
+        )
+        yield reached
+        foreign = sorted({module for module in reached if module not in allowed})
+        assert not foreign, (
+            f"called tools of {foreign} beside {sorted(set(reached) - set(foreign))}"
+        )
+
+    return served_tools
 
 
 async def call(ctx: ToolContext, tool: str, /, **arguments: Any) -> CallToolResult:

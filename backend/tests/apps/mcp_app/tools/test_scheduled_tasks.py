@@ -10,11 +10,16 @@ from django.utils import timezone
 
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.services import HarnessService
+from apps.mcp_app.tools import plugins as plugins_tools
+from apps.mcp_app.tools import scheduled_tasks as scheduled_tasks_tools
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok, tools_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+# plugin_create provides the skill a scheduled task selects.
+served = tools_of(scheduled_tasks_tools, plugins_tools)
 
 
 @pytest.fixture(autouse=True)

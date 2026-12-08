@@ -10,12 +10,17 @@ from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
 from apps.credentials.models import CredentialService
+from apps.mcp_app.tools import plugins as plugins_tools
+from apps.mcp_app.tools import workspaces as workspaces_tools
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
 from tests.apps.accounts.factories import create_user
-from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok, tools_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+# The workspace detail shows what plugin_set_active enabled.
+served = tools_of(plugins_tools, workspaces_tools)
 
 
 def _token_service(world):
