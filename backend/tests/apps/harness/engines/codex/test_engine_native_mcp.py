@@ -1,4 +1,4 @@
-"""Exercise direct MCP through the pinned Codex binary, including code-only models."""
+"""The engine keeps native MCP direct through the pinned Codex binary, fenced per thread."""
 
 import base64
 import json

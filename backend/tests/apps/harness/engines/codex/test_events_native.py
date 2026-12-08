@@ -18,6 +18,8 @@ from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.configuration import runtime_settings
+from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.media import image_attachments
 from apps.harness.engines.codex.session_store import (
     capture,
@@ -39,6 +41,11 @@ from tests.apps.harness.engines.codex.codex_fixtures import (
     fixture_run,
 )
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
+
+
+def projector(engine: CodexEngine) -> CodexEventProjector:
+    """The projector the engine feeds native app-server items to."""
+    return engine.projector
 
 
 def test_codex_keeps_native_capabilities_and_small_stable_extension_surface() -> None:
@@ -166,11 +173,11 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
         {"id": "abandoned", "type": "webSearch", "query": "pending"},
     ]
     for item in items:
-        await engine.projector.item(item, completed=False)
+        await projector(engine).item(item, completed=False)
         if item["id"] != "abandoned":
-            await engine.projector.item(item, completed=True)
-            await engine.projector.item(item, completed=True)
-    await engine.projector.finish()
+            await projector(engine).item(item, completed=True)
+            await projector(engine).item(item, completed=True)
+    await projector(engine).finish()
     terminals = [x for x in events if x["type"] in {"tool_completed", "tool_error"}]
     assert len(terminals) == len(items)
     assert terminals[0]["tool"] == "websearch"
@@ -209,14 +216,14 @@ async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_me
         "status": "in_progress",
         "result": "",
     }
-    await engine.projector.item(item, completed=False)
+    await projector(engine).item(item, completed=False)
     item.update(
         status="completed",
         savedPath="/workspace/generated.png",
         revisedPrompt="A green icon",
         result="not-for-json-output",
     )
-    await engine.projector.item(item, completed=True)
+    await projector(engine).item(item, completed=True)
     completed = events[-1]
     assert completed["tool"] == "image_generation"
     assert reads == ["/workspace/generated.png"]
@@ -316,7 +323,7 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     engine.thread_id, engine.turn_id = "root", "turn"
     engine.turn_ready.set()
     engine.allowed = {"question"}
-    engine.projector.children["child"] = {
+    projector(engine).children["child"] = {
         "parent_tool_use_id": "spawn",
         "finished": False,
     }
@@ -334,7 +341,7 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     assert child
     assert all(parent == "spawn" for parent, _ in child)
     assert root == []
-    engine.projector.children["child"]["finished"] = True
+    projector(engine).children["child"]["finished"] = True
     with pytest.raises(RuntimeError, match="Stale"):
         await engine._server_request(
             "item/tool/call", {"threadId": "child", "turnId": "child-turn"}
