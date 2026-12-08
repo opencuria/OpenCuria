@@ -431,6 +431,10 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
 
     def responder(payload, index):
         names = {str(item.get("name") or "") for item in payload.get("tools") or []}
+        if not names:
+            # The CLI also sends tool-less side queries, concurrently with the
+            # agent turn; only agent turns count.
+            return api_final_message(f"side-{index}")
         seen.append(names)
         payloads.append(payload)
         if not enabled:
