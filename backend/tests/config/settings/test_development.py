@@ -1,4 +1,4 @@
-"""Development settings: file-backed SQLite transactions wait for a competing writer."""
+"""Development settings: SQLite transactions wait for a competing writer, static files."""
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -63,3 +63,12 @@ def test_atomic_read_then_write_waits_for_competing_writer(tmp_path, django_db_b
     assert "BEGIN IMMEDIATE" in statements
     with sqlite3.connect(config["NAME"]) as verification:
         assert verification.execute("SELECT value FROM counter").fetchone()[0] == 2
+
+
+def test_static_files_are_served_from_the_apps_without_collectstatic(client, settings):
+    assert not settings.DEBUG
+
+    response = client.get("/static/admin/css/base.css")
+
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content).startswith(b"/*")

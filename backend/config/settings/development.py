@@ -65,6 +65,11 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     },
 }
+# Development never runs collectstatic: WhiteNoise serves the apps' static
+# files through the finders and rescans them per request. Explicit, not
+# derived from DEBUG, so the test runner (DEBUG off) serves them the same way.
+WHITENOISE_USE_FINDERS = True
+WHITENOISE_AUTOREFRESH = True
 
 # Readable key-value lines instead of the production JSON lines.
 LOGGING = logging_settings(LOG_LEVEL, "console")
