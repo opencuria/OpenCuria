@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 import { useHarnessEvents } from './useHarnessEvents'
 
+/** What the double keeps of a listener: it delivers the payloads `emit` types per event. */
+type Listener = (data: ServerEvents[keyof ServerEvents]) => void
+
 const socket = vi.hoisted(() => ({
-  handlers: new Map<string, (data: never) => void>(),
+  handlers: new Map<string, Listener>(),
   reconnect: [] as (() => void)[],
   unsubscribed: 0,
 }))
@@ -18,7 +22,7 @@ vi.mock('@/services/socket', () => ({
     socket.reconnect.push(handler)
     return () => socket.reconnect.splice(socket.reconnect.indexOf(handler), 1)
   },
-  onEvent: (event: string, handler: (data: never) => void) => {
+  onEvent: (event: string, handler: Listener) => {
     socket.handlers.set(event, handler)
     return () => socket.handlers.delete(event)
   },
@@ -48,11 +52,18 @@ const harness = reactive({
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 
 /** Deliver a server event as the socket would. */
-function emit(event: string, data: Record<string, unknown>): void {
+function emit<E extends keyof ServerEvents>(event: E, data: ServerEvents[E]): void {
   const handler = socket.handlers.get(event)
   if (!handler) throw new Error(`no listener for ${event}`)
-  handler({ workspace_id: 'ws-1', session_id: 's1', ...data } as never)
+  handler(data)
 }
+
+/** Routing keys of session s1 in workspace ws-1. */
+const S1 = { workspace_id: 'ws-1', session_id: 's1' }
+const TURN = { ...S1, message_id: 'm' }
+const GATE = { ...S1, root_session_id: 's1' }
+const SUBTASK = { ...TURN, subtask_id: 't', agent: 'explore', description: 'Look', part_id: 'p' }
+const STATUS = { ...S1, model: 'm', reasoning_effort: '' }
 
 function connect() {
   const events = useHarnessEvents(() => 'ws-1')
@@ -71,12 +82,12 @@ beforeEach(() => {
 describe('useHarnessEvents', () => {
   it('forwards this workspace events only', () => {
     connect()
-    emit('harness.todo_updated', { todos: [] })
-    emit('harness.todo_updated', { workspace_id: 'ws-2', todos: [] })
-    emit('harness.steer_queue', { steers: [] })
-    emit('harness.scheduled_messages', { messages: [] })
-    emit('harness.session_summary', { summary: 'Done' })
-    emit('harness.subtask_finished', {})
+    emit('harness.todo_updated', { ...TURN, todos: [] })
+    emit('harness.todo_updated', { ...TURN, workspace_id: 'ws-2', todos: [] })
+    emit('harness.steer_queue', { ...S1, steers: [] })
+    emit('harness.scheduled_messages', { ...S1, messages: [] })
+    emit('harness.session_summary', { ...S1, summary: 'Done' })
+    emit('harness.subtask_finished', { ...TURN, subtask_id: 't', status: 'completed', summary: '' })
     expect(harness.handleTodoUpdated).toHaveBeenCalledTimes(1)
     expect(harness.handleSteerQueue).toHaveBeenCalledWith('s1', [])
     expect(harness.handleScheduledMessages).toHaveBeenCalledWith('s1', [])
@@ -86,13 +97,7 @@ describe('useHarnessEvents', () => {
 
   it('applies part deltas and reloads parts after a compaction', () => {
     connect()
-    emit('harness.part_updated', {
-      delta: {},
-      step: 2,
-      part_id: 'p',
-      part_position: 1,
-      message_id: 'm',
-    })
+    emit('harness.part_updated', { ...TURN, delta: {}, step: 2, part_id: 'p', part_position: 1 })
     expect(harness.handlePartUpdated).toHaveBeenCalledWith(
       's1',
       {},
@@ -104,15 +109,15 @@ describe('useHarnessEvents', () => {
       },
     )
     expect(harness.fetchParts).not.toHaveBeenCalled()
-    emit('harness.part_updated', { delta: { compaction: true } })
+    emit('harness.part_updated', { ...TURN, delta: { compaction: true } })
     expect(harness.fetchParts).toHaveBeenCalledWith('s1')
   })
 
   it('loads a server-opened turn and refreshes parts and todos when a run ends', () => {
     connect()
-    emit('harness.session_status', { status: 'busy', user_message_id: 'u1', model: 'm' })
+    emit('harness.session_status', { ...STATUS, status: 'busy', user_message_id: 'u1' })
     expect(harness.ensureUserTurnLoaded).toHaveBeenCalledWith('s1', 'u1')
-    emit('harness.session_status', { status: 'idle', user_message_id: 'u2' })
+    emit('harness.session_status', { ...STATUS, status: 'idle', user_message_id: 'u2' })
     expect(harness.ensureUserTurnLoaded).toHaveBeenCalledTimes(1)
     expect(harness.refreshPartsAfterIdle).toHaveBeenCalledWith('s1')
     expect(harness.fetchTodos).toHaveBeenCalledWith('s1')
@@ -121,13 +126,26 @@ describe('useHarnessEvents', () => {
 
   it('opens and resolves permission and question gates', () => {
     connect()
-    emit('harness.permission_required', { request_id: 'r1', tool: 'bash', pattern: 'ls' })
-    emit('harness.permission_required', { request_id: 'r1', decision: 'allow' })
-    emit('harness.permission_required', { request_id: '' })
+    const asked = { ...GATE, tool: 'bash', pattern: 'ls', title: '', call_id: '', agent_name: '' }
+    emit('harness.permission_required', { ...asked, request_id: 'r1' })
+    emit('harness.permission_required', {
+      ...GATE,
+      request_id: 'r1',
+      decision: 'allow',
+      remember: '',
+    })
+    emit('harness.permission_required', { ...asked, request_id: '' })
     expect(harness.handlePermissionRequired).toHaveBeenCalledTimes(1)
     expect(harness.handlePermissionResolved).toHaveBeenCalledWith('r1', 'allow')
-    emit('harness.question_required', { request_id: 'q1', status: 'pending', questions: [] })
-    emit('harness.question_required', { request_id: 'q1', status: 'answered' })
+    emit('harness.question_required', {
+      ...GATE,
+      request_id: 'q1',
+      status: 'pending',
+      questions: [],
+      call_id: '',
+      agent_name: '',
+    })
+    emit('harness.question_required', { ...GATE, request_id: 'q1', status: 'answered' })
     expect(harness.handleQuestionRequired).toHaveBeenCalledWith(
       expect.objectContaining({ request_id: 'q1', status: 'pending' }),
     )
@@ -136,9 +154,9 @@ describe('useHarnessEvents', () => {
 
   it('loads a started subtask chat', () => {
     connect()
-    emit('harness.subtask_started', { child_session_id: null })
+    emit('harness.subtask_started', SUBTASK)
     expect(harness.fetchSessions).not.toHaveBeenCalled()
-    emit('harness.subtask_started', { child_session_id: 'child' })
+    emit('harness.subtask_started', { ...SUBTASK, child_session_id: 'child' })
     expect(harness.handleSubtaskStarted).toHaveBeenCalledTimes(2)
     expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1')
     expect(harness.fetchParts).toHaveBeenCalledWith('child')

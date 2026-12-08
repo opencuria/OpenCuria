@@ -35,6 +35,7 @@ describe('auth API', () => {
       ['/api/v1/auth/me/', 'GET'],
     ])
     expect(requestBody(fetchMock)).toEqual({ email: 'me@example.com', password: 'pw' })
+    expect(requestBody(fetchMock, 1)).toEqual({ refresh_token: 'r' })
     expect(requestBody(fetchMock, 2)).toEqual({ code: 'c', redirect_uri: 'https://app.test/sso' })
   })
 
@@ -52,13 +53,16 @@ describe('auth API', () => {
     await listApiKeyPermissions()
     await createApiKey({ name: 'CI', permissions: ['skills:read'] })
     await updateApiKey('k/1', ['skills:read'])
-    stubFetch(null, 204)
-    await deleteApiKey('k/1')
+    const deleteMock = stubFetch(null, 204)
+    await expect(deleteApiKey('k/1')).resolves.toBeUndefined()
     expect(requests(fetchMock)).toEqual([
       ['/api/v1/auth/api-keys/', 'GET'],
       ['/api/v1/auth/api-key-permissions/', 'GET'],
       ['/api/v1/auth/api-keys/', 'POST'],
       ['/api/v1/auth/api-keys/k%2F1/', 'PATCH'],
     ])
+    expect(requestBody(fetchMock, 2)).toEqual({ name: 'CI', permissions: ['skills:read'] })
+    expect(requestBody(fetchMock, 3)).toEqual({ permissions: ['skills:read'] })
+    expect(requests(deleteMock)).toEqual([['/api/v1/auth/api-keys/k%2F1/', 'DELETE']])
   })
 })
