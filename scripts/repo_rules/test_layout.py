@@ -587,12 +587,25 @@ _COMMANDS = "/management/commands"
 
 
 def _reads_file(tree: Tree, path: str, subject: Subject) -> bool:
-    """Return whether a test names its subject's file (a script it runs or reads)."""
-    text = tree.texts.get(path) or ""
+    """Return whether a test names its subject's file (a script it runs or reads).
+
+    Only a string that is the file name or a path ending in it counts; a
+    comment or a longer name containing it does not.
+    """
+    parsed = _parse(tree.texts.get(path))
+    strings = {
+        node.value
+        for node in (ast.walk(parsed) if parsed else ())
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
     return any(
         posixpath.dirname(source) == subject.folder
         and module_name(posixpath.basename(source)) == subject.name
-        and posixpath.basename(source) in text
+        and any(
+            text == posixpath.basename(source)
+            or text.endswith("/" + posixpath.basename(source))
+            for text in strings
+        )
         for source in tree.sources
     )
 

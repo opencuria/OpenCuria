@@ -426,8 +426,22 @@ def test_patch_targets_and_file_names_reference_a_module():
         **{
             "test_other.py": "patch('src.services.other.f')\n",
             "test_stop.py": "Path('stop.sh').read_text()\n",
+            "test_stop_path.py": "run(f'{root}/services/stop.sh')\n",
         }
     )
+
+
+def test_a_file_name_counts_only_as_a_whole_string_or_path_end():
+    assert _import_problems(
+        **{
+            "test_stop.py": "# runs stop.sh\nrun('nonstop.sh', 'stop.sh.bak')\n",
+        }
+    ) == [
+        (
+            "runner/tests/services/test_stop.py: does not import src.services.stop, "
+            "the module it is named after"
+        )
+    ]
 
 
 def test_a_subclass_of_the_modules_class_references_it():
