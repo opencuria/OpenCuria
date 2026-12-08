@@ -168,6 +168,20 @@ export function toolbarPlacements(): unknown[] {
   );
 }
 
+/**
+ * Calls a callback of a built gesture (`Gesture.Pan()...`) as the native
+ * handler does; worklets run as JavaScript in Jest.
+ */
+export function callGesture(
+  gesture: unknown,
+  callback: string,
+  ...args: unknown[]
+): void {
+  const handler = field(field(gesture, "handlers"), callback);
+  if (typeof handler !== "function") throw new Error(`No ${callback}.`);
+  Reflect.apply(handler, undefined, args);
+}
+
 /** lucide-react-native: every icon is a View with the icon's props. */
 export function lucideIconViews(): object {
   const icon = (props: ViewProps) => React.createElement(View, props);
