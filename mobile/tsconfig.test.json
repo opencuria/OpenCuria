@@ -13,6 +13,7 @@
     "src/**/*.fixtures.tsx",
     "src/platform/test-mocks/**/*.ts",
     "src/settings/testUtils.tsx",
+    "src/**/*.d.ts",
     "plugins/**/*.test.ts",
     "plugins/**/*.fixtures.ts",
     "plugins/**/*.d.ts",

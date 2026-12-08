@@ -14,6 +14,7 @@ import {
   type ViewProps,
 } from "react-native";
 import { deepEqual } from "node:assert";
+import { requireNativeModule } from "expo";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 
 /** An element the queries return. */
@@ -159,6 +160,26 @@ export function fireComposeModifierEvent(
   fireEvent(element, "globalEvent", {
     nativeEvent: { payload: [type, params] },
   });
+}
+
+/** Expo UI's native state class as test/setup.cjs stands it in. */
+interface ObservableStates {
+  ObservableState: {
+    prototype: { setValue: (update: { value: unknown }) => void };
+  };
+}
+
+/**
+ * Records what the app writes into Expo UI's native states (`useNativeState`
+ * `set`, e.g. a field's text replaced from outside); the returned reader
+ * lists the written values in order, from this call on.
+ */
+export function recordNativeStateWrites(): () => unknown[] {
+  const { prototype } =
+    requireNativeModule<ObservableStates>("ExpoUI").ObservableState;
+  const setValue = jest.spyOn(prototype, "setValue");
+  setValue.mockClear();
+  return () => setValue.mock.calls.map(([update]) => update.value);
 }
 
 /** The SwiftUI toolbar slots (ToolbarItem placements) rendered, in order. */
