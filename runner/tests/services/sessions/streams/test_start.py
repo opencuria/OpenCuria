@@ -11,12 +11,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 import structlog
+from structlog.typing import EventDict
 
 from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle, RuntimeBackend
 from src.runtime.managed_process import ProcessLaunch
 from src.services.sessions.streams.manager import StreamManager
-from src.services.sessions.streams.session import STREAM_MAX_PER_WORKSPACE
+from src.services.sessions.streams.session import (
+    STREAM_MAX_PER_WORKSPACE,
+    StreamSession,
+)
 from src.services.workspace_targets import WorkspaceTargets
 from tests.services.sessions.streams.stream_fixtures import (
     FakeStreamRuntime,
@@ -326,18 +330,26 @@ async def test_a_cancelled_plain_start_releases_its_slot() -> None:
     assert "c1" not in service.streams._streams
 
 
-@pytest.mark.parametrize("outcome", ["spawned", "failed"])
-async def test_an_abandoned_managed_spawn_settles_then_closes(
-    tmp_path, outcome
-) -> None:
+class _GuestAbort(BaseException):
+    """An ending outside ``Exception`` (a KeyboardInterrupt would escape the loop)."""
+
+
+async def _abandon_managed_spawn(
+    tmp_path, ending: type[BaseException] | None
+) -> tuple[StreamManager, StreamSession, asyncio.Task[None], asyncio.Event]:
+    """Cancel a managed start while its spawn is in flight.
+
+    Once the returned event is set the spawn returns a handle, or raises
+    *ending*. Returns the manager, the reservation and its settle task.
+    """
     manager, runtime, _ = _managed(tmp_path)
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def slow_spawn(instance_id: str, launch: ProcessLaunch) -> ProcessHandle:
         entered.set()
         await release.wait()
-        if outcome == "failed":
-            raise RuntimeError("transport lost")
+        if ending is not None:
+            raise ending()
         return ProcessHandle(instance_id, object())
 
     runtime.spawned.side_effect = slow_spawn
@@ -353,20 +365,58 @@ async def test_an_abandoned_managed_spawn_settles_then_closes(
     assert manager._streams["c1"] is reserved
     assert not reserved.spawn_settled.is_set()
     [settle] = manager._settling
+    return manager, reserved, settle, release
+
+
+def _abandoned_logs(logs: list[EventDict]) -> list[tuple[object, object]]:
+    return [
+        (e["log_level"], e["exc_info"])
+        for e in logs
+        if e["event"] == "managed_stream_spawn_abandoned"
+    ]
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [None, RuntimeError, asyncio.CancelledError],
+    ids=["spawned", "failed", "cancelled"],
+)
+async def test_an_abandoned_managed_spawn_settles_then_closes(tmp_path, ending) -> None:
+    """PY-runner-2: a failed or cancelled spawn settles too (with a warning)."""
+    manager, reserved, settle, release = await _abandon_managed_spawn(tmp_path, ending)
     with structlog.testing.capture_logs() as logs:
         release.set()
         await settle
     assert reserved.spawn_settled.is_set()
     assert "c1" not in manager._streams
-    abandoned = [
-        (e["log_level"], e["exc_info"])
-        for e in logs
-        if e["event"] == "managed_stream_spawn_abandoned"
-    ]
-    assert abandoned == ([("warning", True)] if outcome == "failed" else [])
+    assert _abandoned_logs(logs) == ([] if ending is None else [("warning", True)])
     row = await manager._intents().get("c1")
     assert row is not None
     assert row["state"] == "closed"
+
+
+async def test_an_abandoned_spawn_ending_outside_exception_propagates(
+    tmp_path,
+) -> None:
+    """PY-runner-2: the settle task no longer swallows non-``Exception`` endings."""
+    manager, reserved, settle, release = await _abandon_managed_spawn(
+        tmp_path, _GuestAbort
+    )
+    with structlog.testing.capture_logs() as logs:
+        release.set()
+        with pytest.raises(_GuestAbort):
+            await settle
+    assert _abandoned_logs(logs) == []
+    # Settled but not closed: the reservation and its intent stay, and a
+    # later close never waits out the settle timeout.
+    assert reserved.spawn_settled.is_set()
+    assert manager._streams["c1"] is reserved
+    row = await manager._intents().get("c1")
+    assert row is not None
+    assert row["state"] == "starting"
+    closed = await asyncio.wait_for(manager.stream_close("c1"), 1)
+    assert closed == {"connection_id": "c1", "closed": True}
+    assert "c1" not in manager._streams
 
 
 async def test_a_relay_spawns_without_environment_and_names_the_host() -> None:
