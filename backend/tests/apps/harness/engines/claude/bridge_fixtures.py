@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import anyio
@@ -155,7 +155,7 @@ async def call_sdk_handler(
             _meta=request_meta(tool_use_id, nested=nested_meta),
         )
     )
-    with _idle_server_session() as session:
+    async with _idle_server_session() as session:
         context: RequestContext[ServerSession, Any, Any] = RequestContext(
             request_id=tool_use_id,
             meta=request.params.meta,
@@ -170,15 +170,18 @@ async def call_sdk_handler(
             request_ctx.reset(token)
 
 
-@contextmanager
-def _idle_server_session() -> Generator[ServerSession]:
-    """A real, never-started MCP server session (handlers read only metadata)."""
+@asynccontextmanager
+async def _idle_server_session() -> AsyncGenerator[ServerSession]:
+    """A real MCP server session that receives nothing (handlers read only metadata).
+
+    The session runs for the call, so its exit closes the streams it owns.
+    """
     send_in, receive_in = anyio.create_memory_object_stream[SessionMessage | Exception](
         0
     )
     send_out, receive_out = anyio.create_memory_object_stream[SessionMessage](0)
     try:
-        yield ServerSession(
+        async with ServerSession(
             receive_in,
             send_out,
             InitializationOptions(
@@ -186,7 +189,8 @@ def _idle_server_session() -> Generator[ServerSession]:
                 server_version="1",
                 capabilities=ServerCapabilities(),
             ),
-        )
+        ) as session:
+            yield session
     finally:
         for stream in (send_in, receive_in, send_out, receive_out):
             stream.close()
