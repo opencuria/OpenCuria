@@ -10,6 +10,7 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
+from apps.credentials.signals import activate_global_services
 from apps.organizations.models import Organization
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
@@ -68,3 +69,33 @@ def test_created_organization_activates_all_global_services() -> None:
     assert {global_env.id, global_secret.id} <= activated
     assert activated == global_ids
     assert foreign.id not in activated
+
+
+@pytest.mark.django_db
+def test_the_receiver_activates_only_the_given_organization() -> None:
+    """Organizations created outside the service (ORM) get nothing on their own."""
+    CredentialService.objects.create(
+        name="Seed Env",
+        slug="seed-env",
+        credential_type=CredentialType.ENV,
+        env_var_name="SEED_ENV",
+    )
+    target = Organization.objects.create(name="Target", slug="target-seed")
+    bystander = Organization.objects.create(name="Bystander", slug="bystander-seed")
+    assert not OrgCredentialServiceActivation.objects.exists()
+
+    activate_global_services(organization=target, sender=Organization)
+
+    activated = set(
+        OrgCredentialServiceActivation.objects.filter(organization=target).values_list(
+            "credential_service_id", flat=True
+        )
+    )
+    assert activated == set(
+        CredentialService.objects.filter(organization__isnull=True).values_list(
+            "id", flat=True
+        )
+    )
+    assert not OrgCredentialServiceActivation.objects.filter(
+        organization=bystander
+    ).exists()

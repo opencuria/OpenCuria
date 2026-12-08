@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
+from apps.licensing.repositories import WindowsWorkspaceLicenseRepository
 from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     LifecycleCommand,
@@ -147,3 +148,17 @@ def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses, admi
 
     assert not _held(deleted)
     assert all(_held(workspace) for workspace in kept.values())
+
+
+def test_release_deletes_exactly_the_license_of_one_workspace(runner, member, licenses):
+    WindowsLicensePolicy.objects.create(
+        organization=runner.organization, mode="unlicensed"
+    )
+    released = settle(create(runner, member), WorkspaceStatus.STOPPED)
+    other = settle(create(runner, member), WorkspaceStatus.STOPPED)
+
+    assert WindowsWorkspaceLicenseRepository.release(released.id) == 1
+    assert WindowsWorkspaceLicenseRepository.release(released.id) == 0
+
+    assert not _held(released)
+    assert _held(other)
