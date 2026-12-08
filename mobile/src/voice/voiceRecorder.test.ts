@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VOICE_BITS_PER_SECOND } from "@opencuria/chat-core/voiceInput";
 import { __files } from "../platform/test-mocks/expo-file-system";
 import { requestMicrophone, startVoiceCapture } from "./voiceRecorder";
@@ -134,6 +134,18 @@ beforeEach(() => {
   );
 });
 
+// The screen stays on once expo-keep-awake has loaded (import()), which can
+// take longer than a timer turn on a busy machine: every capture a test
+// started has turned it on before the next test resets the records.
+afterEach(async () => {
+  const started = native.state.recorders.filter(
+    (each) => each.record.mock.calls.length > 0,
+  ).length;
+  await vi.waitFor(() => {
+    expect(keepAwake.activations).toHaveLength(started);
+  });
+});
+
 describe("requestMicrophone", () => {
   it("is granted without asking when it was granted before", async () => {
     native.state.current = { granted: true, canAskAgain: true };
@@ -190,8 +202,9 @@ describe("startVoiceCapture", () => {
     });
     expect(recorder().prepareToRecordAsync).toHaveBeenCalled();
     expect(recorder().record).toHaveBeenCalled();
-    await flush();
-    expect(keepAwake.activations).toEqual(["opencuria-dictation"]);
+    await vi.waitFor(() => {
+      expect(keepAwake.activations).toEqual(["opencuria-dictation"]);
+    });
   });
 
   it("keeps an open app's sounds playing when asked to", async () => {
