@@ -1,4 +1,4 @@
-"""Persistent subagent results remain recoverable through normal workspace tools."""
+"""Subagent results: bounded previews whose full text stays recoverable."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ from apps.harness.access.file_types import FileContent
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import ChatOptions, Delta, LLMMessage, ToolSchema
+from apps.harness.tools.base import ToolContext
 from apps.harness.tools.spill import SPILL_DIR
+from apps.harness.tools.subagents import (
+    TASK_OUTPUT_MAX_CHARS,
+    build_task_result,
+    render_task_output,
+)
 from tests.apps.harness.support.fakes import (
     FakeAccessor,
     FakeProvider,
@@ -151,3 +157,60 @@ async def test_persistent_parent_can_recover_output_subject_to_read_permissions(
         m.role == "tool" and f"Full output: {provider.path}." in message_text(m)
         for m in history
     )
+
+
+def test_child_text_is_wrapped_in_a_resumable_task_envelope() -> None:
+    assert render_task_output("t-1", "done", state="error") == (
+        '<task id="t-1" state="error">\n<task_result>\ndone\n</task_result>\n</task>'
+    )
+
+
+def _context(accessor: FakeAccessor) -> ToolContext:
+    return ToolContext(session_id="s", workspace_id="w", accessor=accessor)
+
+
+async def test_a_short_child_answer_is_kept_whole_without_a_file() -> None:
+    accessor = FakeAccessor()
+    answer = "x" * TASK_OUTPUT_MAX_CHARS
+
+    result = await build_task_result(
+        "t-1", answer, _context(accessor), agent="explore", metadata={"k": 1}
+    )
+
+    assert result.output == render_task_output("t-1", answer)
+    assert result.truncated is False
+    assert result.metadata == {"k": 1}
+    assert accessor.written == {}
+
+
+async def test_a_long_child_answer_is_clipped_and_kept_in_a_workspace_file() -> None:
+    accessor = FakeAccessor()
+    answer = "y" * (TASK_OUTPUT_MAX_CHARS + 1)
+
+    result = await build_task_result(
+        "t-2", answer, _context(accessor), agent="build", metadata={}
+    )
+
+    ((path, written),) = accessor.written.items()
+    assert written == answer.encode()
+    assert path.startswith(f"{SPILL_DIR}/")
+    preview = "y" * TASK_OUTPUT_MAX_CHARS + f"\n…[truncated {len(answer)} chars total]"
+    assert result.output.startswith(render_task_output("t-2", preview))
+    assert f"Full output: {path}." in result.output
+    assert result.truncated is True
+    assert result.metadata == {"truncated": True, "output_path": path}
+
+
+async def test_a_computer_use_answer_keeps_its_recording_when_clipped() -> None:
+    accessor = FakeAccessor()
+    video = "![Computer use](/workspace/.opencuria/computeruse/run-1/session.mp4)"
+    answer = "z" * (TASK_OUTPUT_MAX_CHARS * 2) + "\n\n" + video
+
+    result = await build_task_result(
+        "t-3", answer, _context(accessor), agent="computeruse", metadata={}
+    )
+
+    assert result.truncated is True
+    assert video in result.output
+    assert result.output.index(video) < result.output.index("</task>")
+    assert list(accessor.written.values()) == [answer.encode()]

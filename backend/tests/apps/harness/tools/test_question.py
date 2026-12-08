@@ -1,14 +1,15 @@
-"""Question tool, patch parts, compaction and MCP mark-read."""
+"""The question tool: asks, waits for the answers or times out."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.models.interactions import QuestionRequest
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
@@ -16,10 +17,10 @@ from apps.harness.providers.base import (
     Delta,
     Usage,
 )
-from apps.harness.repositories.interactions import QuestionRequestRepository
-from apps.harness.services import HarnessService
 from apps.harness.tools import default_tool_registry
-from tests.apps.harness.support.fakes import FakeProvider, tool_step
+from apps.harness.tools.base import ToolContext, ToolError
+from apps.harness.tools.question import QuestionArgs, QuestionItem, QuestionTool
+from tests.apps.harness.support.fakes import FakeAccessor, FakeProvider, tool_step
 
 
 async def test_question_tool_pauses_until_resolve() -> None:
@@ -108,40 +109,80 @@ async def test_question_timeout_is_tool_error() -> None:
     assert "timed out" in str(errors[0].get("error", "")).lower()
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_resolve_question_decodes_multi_select_answers(
-    harness_workspace,
+def _context(on_question: Any = None, timeout: float | None = None) -> ToolContext:
+    return ToolContext(
+        session_id="s",
+        workspace_id="w",
+        accessor=FakeAccessor(),
+        call_id="call-7",
+        on_question=on_question,
+        question_timeout=timeout,
+    )
+
+
+QUESTIONS = {
+    "questions": [
+        {"question": "Languages?", "options": [{"label": "Go"}], "multiple": True},
+        {"question": "Name?", "header": "You"},
+    ]
+}
+
+
+async def test_the_answers_return_with_the_questions_asked() -> None:
+    asked: list[dict[str, Any]] = []
+
+    async def on_question(**kwargs: Any) -> list[Any]:
+        asked.append(kwargs)
+        return ["Go, Rust", "Ada"]
+
+    result = await QuestionTool().execute(QUESTIONS, _context(on_question))
+
+    payload = [
+        {
+            "header": "",
+            "question": "Languages?",
+            "options": [{"label": "Go", "description": ""}],
+            "multiple": True,
+        },
+        {"header": "You", "question": "Name?", "options": [], "multiple": False},
+    ]
+    assert asked == [{"questions": payload, "call_id": "call-7"}]
+    assert json.loads(result.output) == {"answers": ["Go, Rust", "Ada"]}
+    assert result.metadata == {"answers": ["Go, Rust", "Ada"], "questions": payload}
+
+
+async def test_without_a_question_handler_the_tool_fails() -> None:
+    with pytest.raises(ToolError, match="Question handler not configured"):
+        await QuestionTool().execute(QUESTIONS, _context())
+
+
+@pytest.mark.parametrize("limit", [None, 0])
+async def test_without_a_positive_timeout_the_tool_waits_for_the_answer(
+    limit: float | None,
 ) -> None:
-    """NUL-joined multi-select answers are stored and resumed as readable text.
+    async def on_question(**_kwargs: Any) -> list[Any]:
+        await asyncio.sleep(0.05)
+        return ["late"]
 
-    PostgreSQL rejects NUL in JSON, so the raw wire value made answering fail.
-    """
-    from asgiref.sync import sync_to_async
+    result = await QuestionTool().execute(QUESTIONS, _context(on_question, limit))
 
-    service = HarnessService()
-    session = await sync_to_async(service.create_session)(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="hi",
-    )
-    request = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=session.organization_id,
-        session_id=session.id,
-        workspace_id=harness_workspace.id,
-        questions=[
-            {"question": "Languages?", "multiple": True},
-            {"question": "Name?"},
-        ],
-    )
-    future: asyncio.Future[list[Any]] = asyncio.get_running_loop().create_future()
-    service.interactions._pending_questions[str(request.id)] = future
+    assert json.loads(result.output) == {"answers": ["late"]}
 
-    await service.interactions.resolve_question(
-        session=session,
-        question_id=request.id,
-        answers=["Python\x00Go\x00my own", "Ada"],
-    )
 
-    assert future.result() == ["Python, Go, my own", "Ada"]
-    stored = await sync_to_async(QuestionRequest.objects.get)(id=request.id)
-    assert stored.answers == ["Python, Go, my own", "Ada"]
+async def test_a_timed_out_question_names_the_timeout() -> None:
+    async def on_question(**_kwargs: Any) -> list[Any]:
+        await asyncio.sleep(1)
+        return []
+
+    with pytest.raises(ToolError, match=r"^Question timed out after 0s$"):
+        await QuestionTool().execute(QUESTIONS, _context(on_question, 0.01))
+
+
+def test_questions_need_at_least_one_item_and_title_the_first() -> None:
+    tool = QuestionTool()
+
+    assert tool.title(QuestionArgs.model_validate(QUESTIONS)) == "Languages?"
+    long = QuestionArgs(questions=[QuestionItem(question="x" * 200)])
+    assert tool.title(long) == "x" * 120
+    with pytest.raises(ValidationError):
+        QuestionArgs.model_validate({"questions": []})

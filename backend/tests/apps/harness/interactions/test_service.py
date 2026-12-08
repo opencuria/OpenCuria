@@ -9,11 +9,13 @@ from typing import Any
 import pytest
 
 from apps.harness.interactions.service import InteractionService
+from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from common.exceptions import NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -236,3 +238,42 @@ async def test_message_edit_cancels_only_removed_interaction_waiters(
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_resolve_question_decodes_multi_select_answers(
+    harness_workspace,
+) -> None:
+    """NUL-joined multi-select answers are stored and resumed as readable text.
+
+    PostgreSQL rejects NUL in JSON, so the raw wire value made answering fail.
+    """
+    from asgiref.sync import sync_to_async
+
+    service = HarnessService()
+    session = await sync_to_async(service.create_session)(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+        prompt="hi",
+    )
+    request = await sync_to_async(QuestionRequestRepository.create)(
+        organization_id=session.organization_id,
+        session_id=session.id,
+        workspace_id=harness_workspace.id,
+        questions=[
+            {"question": "Languages?", "multiple": True},
+            {"question": "Name?"},
+        ],
+    )
+    future: asyncio.Future[list[Any]] = asyncio.get_running_loop().create_future()
+    service.interactions._pending_questions[str(request.id)] = future
+
+    await service.interactions.resolve_question(
+        session=session,
+        question_id=request.id,
+        answers=["Python\x00Go\x00my own", "Ada"],
+    )
+
+    assert future.result() == ["Python, Go, my own", "Ada"]
+    stored = await sync_to_async(QuestionRequest.objects.get)(id=request.id)
+    assert stored.answers == ["Python, Go, my own", "Ada"]

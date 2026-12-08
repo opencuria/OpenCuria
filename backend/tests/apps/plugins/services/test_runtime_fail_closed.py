@@ -1,4 +1,4 @@
-"""MCP runtime snapshots fail closed.
+"""Workspace plugin snapshots fail closed.
 
 A workspace org mismatch raises; foreign attached credentials are ignored
 (missing-required gap, no leak).

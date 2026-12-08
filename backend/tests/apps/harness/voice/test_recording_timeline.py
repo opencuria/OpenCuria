@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,7 @@ from django.test import Client
 from pydantic import ValidationError
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.voice.recording_timeline import render_recording_timeline
 from apps.harness.voice.schemas import (
     MAX_AUDIO_BYTES,
     MAX_DURATION_MS,
@@ -313,3 +315,120 @@ def test_fractional_app_recording_times_are_saved_whole(
     assert [pointer.t_ms for pointer in payload.pointers] == [900, 1000, 2500, 2600]
     assert [event.t_ms for event in payload.events] == [2551, 2700]
     validate_recording(payload)
+
+
+SAVED_AT = datetime(2026, 5, 1, 9, 30, tzinfo=UTC)
+
+
+def _timeline(recording: Recording) -> list[str]:
+    """The timeline entries render_recording_timeline writes for *recording*."""
+    root = f"/workspace/.opencuria/recordings/{recording['recording_id']}"
+    lines = render_recording_timeline(
+        VoiceRecordingIn(**recording), root, SAVED_AT
+    ).splitlines()
+    return lines[lines.index("## Timeline") + 2 :]
+
+
+def _finger(
+    recording: Recording, mode: str, t_ms: int, event: str, x: float, y: float
+) -> dict[str, object]:
+    frame = recording["frames"][0]["path"]
+    return {
+        "t_ms": t_ms,
+        "event": event,
+        "x": x,
+        "y": y,
+        "mode": mode,
+        "target": {"kind": "app", "path": frame, "width": 540, "height": 1200},
+    }
+
+
+@pytest.mark.parametrize(
+    ("mode", "end", "line"),
+    [
+        ("use", (100, 110, 120), "tap  at 100,100 on frames/000001.jpg"),
+        ("use", (700, 110, 120), "long press  at 100,100 on frames/000001.jpg"),
+        ("use", (200, 100, 124), "swipe  at 100,100 on frames/000001.jpg to 100,124"),
+        ("point", (200, 110, 120), "point  at 100,100 on frames/000001.jpg"),
+        (
+            "point",
+            (200, 124, 100),
+            "point and drag  at 100,100 on frames/000001.jpg to 124,100",
+        ),
+    ],
+)
+def test_finger_presses_are_named_by_movement_and_duration(
+    recording: Recording, mode: str, end: tuple[int, float, float], line: str
+) -> None:
+    t_up, x, y = end
+    recording["segments"] = []
+    recording["text"] = ""
+    recording["pointers"] = [
+        _finger(recording, mode, 100, "down", 100, 100),
+        _finger(recording, mode, 100 + t_up, "up", x, y),
+    ]
+
+    assert _timeline(recording)[1:] == [f"- 00:00.1  {line}"]
+
+
+def test_a_hovering_mouse_is_thinned_to_one_line_per_second(
+    recording: Recording,
+) -> None:
+    target = recording["pointers"][0]["target"]
+    recording["segments"] = []
+    recording["text"] = ""
+    recording["duration_ms"] = 3000
+    recording["pointers"] = [
+        {"t_ms": t_ms, "event": event, "x": 10 + t_ms / 100, "y": 20, "target": target}
+        for t_ms, event in [
+            (0, "move"),
+            (300, "move"),
+            (1100, "move"),
+            (1500, "down"),
+            (1600, "up"),
+            (2000, "leave"),
+        ]
+    ]
+
+    assert _timeline(recording) == [
+        "- 00:00.0  desktop frame  frames/000001.jpg",
+        "- 00:00.0  pointer  at 10,20 on frames/000001.jpg",
+        "- 00:01.1  pointer  at 21,20 on frames/000001.jpg",
+        "- 00:01.5  click  at 25,20 on frames/000001.jpg",
+        "- 00:01.6  release  at 26,20 on frames/000001.jpg",
+        "- 00:02.0  pointer left the image/desktop",
+    ]
+
+
+def test_the_header_names_a_pointing_recording_and_its_timing(
+    recording: Recording,
+) -> None:
+    recording["timing"] = "approximate"
+    root = f"/workspace/.opencuria/recordings/{recording['recording_id']}"
+
+    text = render_recording_timeline(VoiceRecordingIn(**recording), root, SAVED_AT)
+
+    assert text.splitlines()[:3] == [
+        "# Pointing recording",
+        "",
+        (
+            "Saved 2026-05-01 09:30 UTC · length 0:01 · approximate speech timing "
+            "(the speech model returned none)."
+        ),
+    ]
+    assert "Desktop coordinates are pixels" in text
+    assert "`transcript.json`, `pointer.json`, `metadata.json` next" in text
+
+
+def test_the_header_of_an_app_recording_lists_its_events_file(
+    app_recording: Recording,
+) -> None:
+    """The app's metadata goes to events.json even without app events."""
+    app_recording["events"] = []
+    root = f"/workspace/.opencuria/recordings/{app_recording['recording_id']}"
+
+    text = render_recording_timeline(VoiceRecordingIn(**app_recording), root, SAVED_AT)
+
+    assert "speech timing from the speech model" in text
+    assert "Screen coordinates are pixels" in text
+    assert "`pointer.json`, `events.json`, `metadata.json` next" in text
