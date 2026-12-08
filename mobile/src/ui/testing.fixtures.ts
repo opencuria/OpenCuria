@@ -96,6 +96,13 @@ export function renderedBy(view: HostElement, component: unknown): boolean {
   return false;
 }
 
+/** The native views a component (e.g. Expo UI's `ProgressView`) renders. */
+export function viewsRenderedBy(component: unknown): HostElement[] {
+  return screen.UNSAFE_root.findAll(
+    (node) => typeof node.type === "string" && renderedBy(node, component),
+  );
+}
+
 /** The object entries of a list (e.g. a prop of unknown shape) as records. */
 export function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)

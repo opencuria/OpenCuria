@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { ProgressView } from "@expo/ui/swift-ui";
 import { listRowBackground } from "@expo/ui/swift-ui/modifiers";
 import type {
   NativeFormHeaderRow,
@@ -11,6 +12,7 @@ import {
   modifierOf,
   nativeViews,
   spokenAs,
+  viewsRenderedBy,
   viewsWithModifier,
 } from "../testing.fixtures";
 import { ThemeProvider, getTheme } from "../theme";
@@ -159,6 +161,7 @@ describe("ItemRow (iOS)", () => {
 
   it("spins while busy and shows a badge", () => {
     item({ busy: true, badge: "Update" });
+    expect(viewsRenderedBy(ProgressView)).toHaveLength(1);
     const badge = first(nativeViews({ text: "Update" }));
     expect(modifierOf(badge, "background")).toMatchObject({
       style: { color: light.controlFill },
@@ -176,6 +179,7 @@ describe("ItemRow (iOS)", () => {
       accessory: { title: "Open", onPress: onOpen, testID: "open" },
     });
     expect(nativeViews({ text: "Update" })).toHaveLength(0);
+    expect(viewsRenderedBy(ProgressView)).toHaveLength(0);
     const open = screen.getByTestId("open");
     expect(modifierOf(open, "disabled")).toMatchObject({ disabled: true });
     const check = first(nativeViews({ systemName: "checkmark" }));

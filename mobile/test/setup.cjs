@@ -100,4 +100,6 @@ jest.mock("expo-video", () => ({
     }
     setOnChange() {}
   };
+  // A pull on a `refreshable` view ends with completeRefresh(id).
+  modules.ExpoUI.completeRefresh ??= async () => {};
 }
