@@ -163,6 +163,21 @@ async def test_activation_revisions_fence_every_hold_and_unhold(
         await desktop.action("start")
 
 
+async def test_an_activated_claim_whose_lease_expired_is_not_owned(
+    desktop_workspace: DesktopWorld,
+):
+    world = desktop_workspace
+    desktop = await world.agent()
+    await desktop.action("start")
+    assert desktop.lease is not None
+    world.runner.leases[desktop.lease.lease_id].expired = True
+
+    status = await desktop.action("status")
+
+    assert not status["own_claim"]
+    assert status["needs_start"]
+
+
 async def test_display_loss_is_revalidated_and_a_runner_restart_fails_closed(
     desktop_workspace: DesktopWorld,
 ):

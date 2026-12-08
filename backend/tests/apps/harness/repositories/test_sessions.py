@@ -450,3 +450,44 @@ def test_delete_removes_the_session(tree) -> None:
     Sessions.delete(session)
 
     assert not HarnessSession.objects.filter(id=session.id).exists()
+
+
+@pytest.mark.django_db
+def test_stop_automation_finds_only_current_busy_desktop_runs(harness_workspace):
+    """Root plugin usage participates in stop automation, without old-turn matches."""
+    from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+    from apps.harness.repositories.sessions import HarnessSessionRepository
+
+    workspace = harness_workspace
+
+    def session(agent="build", status="busy"):
+        return HarnessSession.objects.create(
+            workspace=workspace,
+            organization_id=workspace.runner.organization_id,
+            created_by=workspace.created_by,
+            agent_name=agent,
+            status=status,
+        )
+
+    def message(owner, position, tool):
+        assistant = HarnessMessage.objects.create(
+            session=owner, role="assistant", position=position
+        )
+        HarnessPart.objects.create(
+            message=assistant, type="tool", position=0, input={"tool": tool}
+        )
+
+    stale = session()
+    message(stale, 0, "mcp_computer-use_cua_repl_js")
+    message(stale, 1, "read")
+    current = session()
+    message(current, 0, "mcp_computer-use_cua_repl_js")
+    specialist = session("computeruse")
+    idle = session(status="idle")
+    message(idle, 0, "mcp_computer-use_cua_repl_js")
+    assert {
+        row.id
+        for row in HarnessSessionRepository.list_busy_computeruse_for_workspace(
+            workspace.id
+        )
+    } == {current.id, specialist.id}

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from mcp.types import CallToolResult, TextContent
 
+from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.tools.base import ToolContext, ToolRegistry
@@ -22,6 +23,12 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+
+
+def desktop(runtime: McpRuntime) -> AgentDesktop:
+    """The run's desktop whose claims the root and its child agents share."""
+    assert runtime.desktop is not None
+    return runtime.desktop
 
 
 @pytest.fixture
@@ -112,7 +119,7 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
         for scope in ("codex:child:turn-1", "claude:child-call")
     ]
     await asyncio.gather(*(tool.execute({"action": "start"}, ctx) for ctx in contexts))
-    root = await runtime.desktop.action("status")
+    root = await desktop(runtime).action("status")
     assert root["active"]
     assert not root["own_claim"]
     assert root["other_claim_count"] == 2
@@ -120,7 +127,7 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
         child_tools = await runtime.agent_scopes.tools(ctx.agent_scope)
         # Headed Playwright and the action use this child's one claim.
         await child_tools.get("mcp_playwright_browser_operate").execute({}, ctx)
-    root = await runtime.desktop.action("status")
+    root = await desktop(runtime).action("status")
     assert root["other_claim_count"] == 2
     await close_desktop_agent_scope(registry, contexts[0].agent_scope)
     status = json.loads((await tool.execute({"action": "status"}, contexts[1])).output)
@@ -129,8 +136,8 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
     with pytest.raises(Exception, match="ended"):
         await tool.execute({"action": "start"}, contexts[0])
     await close_desktop_agent_scope(registry, contexts[1].agent_scope)
-    assert not (await runtime.desktop.action("status"))["active"]
-    assert (await runtime.desktop.action("start"))["own_claim"]
+    assert not (await desktop(runtime).action("status"))["active"]
+    assert (await desktop(runtime).action("start"))["own_claim"]
 
 
 def _scripted_computer_use(world, *, tool_policy=None):
@@ -357,4 +364,4 @@ async def test_failed_child_registration_closes_resources_and_preserves_parent(
     assert all(connection._closed for connection in child_connections)
     assert all(not connection._closed for connection in runtime.connections)
     assert registry.get(DesktopTool.name)
-    assert (await runtime.desktop.action("start"))["own_claim"]
+    assert (await desktop(runtime).action("start"))["own_claim"]

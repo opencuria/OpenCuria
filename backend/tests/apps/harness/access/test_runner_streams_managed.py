@@ -11,6 +11,7 @@ import pytest
 from apps.harness.access.base import StreamClosedError
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
+from apps.harness.access.runner_streams import RunnerStreamMux
 from apps.harness.access.stream_state import RunnerByteStream
 
 
@@ -48,15 +49,20 @@ def accessor(transport: ManagedTransport) -> RunnerWorkspaceAccessor:
     )
 
 
+def streams(client: RunnerWorkspaceAccessor) -> RunnerStreamMux:
+    """The stream multiplexer the accessor delegates its byte streams to."""
+    return client._streams
+
+
 async def test_managed_owner_reaches_runner_payload() -> None:
     transport = ManagedTransport()
     client = accessor(transport)
     owner = {"lease_id": "lease", "epoch": "epoch"}
     stream = await client.open_process(ProcessStreamLaunch(["mcp"], owner=owner))
     assert transport.calls[0][1]["owner"] == owner
-    assert client._streams._byte_streams[stream.connection_id].managed
+    assert streams(client)._byte_streams[stream.connection_id].managed
     await stream.aclose()
-    assert stream.connection_id not in client._streams._byte_streams
+    assert stream.connection_id not in streams(client)._byte_streams
 
 
 async def test_helper_profile_reaches_runner_with_same_owner() -> None:
@@ -70,7 +76,7 @@ async def test_helper_profile_reaches_runner_with_same_owner() -> None:
     assert payload["owner"] == owner
     assert payload["process_profile"] == "helper"
     assert payload["env"] == {}
-    assert client._streams._byte_streams[stream.connection_id].managed
+    assert streams(client)._byte_streams[stream.connection_id].managed
     await stream.aclose()
 
 
@@ -113,12 +119,12 @@ async def test_uncertain_managed_close_preserves_retry_identity(
     transport.close_result = result
     with pytest.raises(StreamClosedError, match="not confirmed"):
         await stream.aclose()
-    assert stream.connection_id in client._streams._byte_streams
+    assert stream.connection_id in streams(client)._byte_streams
     assert isinstance(stream, RunnerByteStream)
     assert not stream._closed_locally
     transport.close_result = {"ok": True, "closed": True}
     await stream.aclose()
-    assert stream.connection_id not in client._streams._byte_streams
+    assert stream.connection_id not in streams(client)._byte_streams
 
 
 async def test_cancelled_close_joins_rpc_before_propagating() -> None:
@@ -138,7 +144,7 @@ async def test_cancelled_close_joins_rpc_before_propagating() -> None:
         await closing
     # A cancelled caller may retry; confirmed identity remains available until then.
     await stream.aclose()
-    assert stream.connection_id not in client._streams._byte_streams
+    assert stream.connection_id not in streams(client)._byte_streams
 
 
 async def test_concurrent_close_is_idempotent() -> None:
