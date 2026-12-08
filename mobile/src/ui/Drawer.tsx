@@ -61,8 +61,16 @@ export function Drawer(props: DrawerProps): React.JSX.Element {
 
 type LatestProps = () => DrawerProps;
 
-function leftItems(latest: LatestProps): NativeStackHeaderItem[] {
-  const { detail } = latest();
+/*
+ * The bar items follow the props of the render that builds them; their
+ * handlers read the latest props when pressed. (`latest()` during render
+ * still returns the previous render's props.)
+ */
+function leftItems(
+  props: DrawerProps,
+  latest: LatestProps,
+): NativeStackHeaderItem[] {
+  const { detail } = props;
   return [
     detail
       ? {
@@ -83,13 +91,16 @@ function leftItems(latest: LatestProps): NativeStackHeaderItem[] {
   ];
 }
 
-function chatItems(latest: LatestProps): NativeStackHeaderItem[] {
+function chatItems(
+  props: DrawerProps,
+  latest: LatestProps,
+): NativeStackHeaderItem[] {
   return [
     {
       type: "button",
       label: "New chat",
       icon: { type: "sfSymbol", name: "plus.bubble" },
-      disabled: !latest().canCreate,
+      disabled: !props.canCreate,
       onPress: () => {
         latest().onCreate();
       },
@@ -98,7 +109,7 @@ function chatItems(latest: LatestProps): NativeStackHeaderItem[] {
       type: "button",
       label: "Git, Desktop, Terminal & Files",
       icon: { type: "sfSymbol", name: "arrow.triangle.branch" },
-      disabled: !latest().canOpenTools,
+      disabled: !props.canOpenTools,
       onPress: () => {
         latest().onTools();
       },
@@ -106,8 +117,11 @@ function chatItems(latest: LatestProps): NativeStackHeaderItem[] {
   ];
 }
 
-function overflowMenu(latest: LatestProps): NativeStackHeaderItem {
-  const { title, menuActions } = latest();
+function overflowMenu(
+  props: DrawerProps,
+  latest: LatestProps,
+): NativeStackHeaderItem {
+  const { title, menuActions } = props;
   return {
     type: "menu",
     label: "More",
@@ -136,13 +150,16 @@ function overflowMenu(latest: LatestProps): NativeStackHeaderItem {
   };
 }
 
-function rightItems(latest: LatestProps): NativeStackHeaderItem[] {
-  const { detail, menuActions } = latest();
+function rightItems(
+  props: DrawerProps,
+  latest: LatestProps,
+): NativeStackHeaderItem[] {
+  const { detail, menuActions } = props;
   return [
     // A subagent page keeps only its overflow menu, like a pushed detail view.
-    ...(detail ? [] : chatItems(latest)),
+    ...(detail ? [] : chatItems(props, latest)),
     // An empty menu (offline) is left out.
-    ...(menuActions.length ? [overflowMenu(latest)] : []),
+    ...(menuActions.length ? [overflowMenu(props, latest)] : []),
   ];
 }
 
@@ -184,8 +201,8 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
                     ),
                   }
                 : {}),
-              unstable_headerLeftItems: () => leftItems(latest),
-              unstable_headerRightItems: () => rightItems(latest),
+              unstable_headerLeftItems: () => leftItems(props, latest),
+              unstable_headerRightItems: () => rightItems(props, latest),
             }}
           >
             {() => <HeaderChromeInset>{props.children}</HeaderChromeInset>}

@@ -70,7 +70,7 @@ const config: KnipConfig = {
         "app/**/*.tsx!",
         "src/**/*.{ts,tsx}!",
         "!src/platform/test-mocks/**!",
-        "!src/**/*.fixtures.ts!",
+        "!src/**/*.fixtures.{ts,tsx}!",
         "!src/platform/test-vite.config.ts!",
         "!src/settings/testUtils.tsx!",
         "*.{ts,cjs}",

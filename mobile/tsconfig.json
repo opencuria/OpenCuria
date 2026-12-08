@@ -17,6 +17,7 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/**/*.fixtures.ts",
+    "src/**/*.fixtures.tsx",
     "src/settings/testUtils.tsx",
     "src/platform/test-vite.config.ts"
   ]
