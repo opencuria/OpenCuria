@@ -194,17 +194,18 @@ async function bundle(sources) {
 }
 
 /**
- * Source modules bundled together with their imports, as the tests import
- * them: classes shared by several modules keep one identity.
+ * The exports of source modules, imported as they are (Vitest compiles the
+ * TypeScript and measures its coverage); the modules of one test file share
+ * their imports, so classes shared by several modules keep one identity.
  * @template T The modules' exports, e.g. `typeof import("../src/tree.js")`.
  * @param {...URL} sources e.g. `new URL("../src/tree.ts", import.meta.url)`
  * @returns {Promise<T>}
  */
 export async function loadSource(...sources) {
-  const text = await bundle(sources);
-  return import(
-    `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
+  const modules = await Promise.all(
+    sources.map((source) => import(source.href)),
   );
+  return Object.assign({}, ...modules);
 }
 
 /**
