@@ -13,6 +13,7 @@ import {
   type ScrollViewProps,
   type ViewProps,
 } from "react-native";
+import { deepEqual } from "node:assert";
 import { act, screen } from "@testing-library/react-native";
 
 /** An element the queries return. */
@@ -46,6 +47,32 @@ export function first<T>(items: readonly T[]): T {
 /** An element's prop, to narrow or compare in a test. */
 export function prop(element: HostElement, name: string): unknown {
   return field(element.props, name);
+}
+
+/** Loose deep equality: Expo UI's modifiers are class instances. */
+function sameValue(actual: unknown, expected: unknown): boolean {
+  try {
+    deepEqual(actual, expected);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The native views (host elements) of `@expo/ui` and React Native whose
+ * props include `match`, compared deeply, in render order. Expo UI renders
+ * its SwiftUI views as host elements with their props and modifiers, so a
+ * test can read them and fire their events (`onButtonPress`, ...).
+ */
+export function nativeViews(match: Record<string, unknown>): HostElement[] {
+  return screen.UNSAFE_root.findAll(
+    (node) =>
+      typeof node.type === "string" &&
+      Object.entries(match).every(([key, value]) =>
+        sameValue(field(node.props, key), value),
+      ),
+  );
 }
 
 /** lucide-react-native: every icon is a View with the icon's props. */
