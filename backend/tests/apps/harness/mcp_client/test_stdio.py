@@ -299,6 +299,27 @@ async def test_stdio_cancellation_closes_stream():
     assert stream.closed is True
 
 
+async def test_stdio_teardown_closes_the_session_streams():
+    """The session's ends close too, like the SDK's own stdio_client."""
+    stream = FakeByteStream()
+    accessor = FakeAccessor(stream)
+    message = SessionMessage(
+        types.JSONRPCMessage(types.JSONRPCNotification(jsonrpc="2.0", method="x"))
+    )
+
+    async with workspace_stdio_client(accessor, ProcessStreamLaunch(["idle"])) as (
+        read,
+        write,
+    ):
+        pass
+
+    with pytest.raises(anyio.ClosedResourceError):
+        await read.receive()
+    with pytest.raises(anyio.ClosedResourceError):
+        await write.send(message)
+    assert stream.closed is True
+
+
 async def test_stdio_writer_splits_large_json_rpc_frames():
     class BoundedStream(FakeByteStream):
         async def send(self, data: bytes) -> None:

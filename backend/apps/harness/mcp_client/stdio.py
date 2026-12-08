@@ -178,7 +178,7 @@ class _StdioPumps:
             self.write_tx.close()
 
     async def close(self, supervisor: asyncio.Task[None], accessor: object) -> None:
-        """Stop the pumps, log the stderr tail, close the stream."""
+        """Stop the pumps, log the stderr tail, close the streams."""
         supervisor.cancel()
         with suppress(asyncio.CancelledError):
             try:
@@ -189,6 +189,10 @@ class _StdioPumps:
                 logger.warning(
                     "mcp_stdio_pumps_failed", server=self.desc, exc_info=True
                 )
+        # As in the SDK's stdio_client, every end of both memory streams
+        # closes, also the session's ends and those of a pump that never ran.
+        for end in (self.read_rx, self.write_tx, self._read_tx, self._write_rx):
+            end.close()
         # Exactly one structured line so a failure always carries the
         # sanitized stderr tail — this is the excerpt that answers "why did
         # the server die" (missing binary, bad flag, chrome crash). Secrets
