@@ -1,18 +1,26 @@
-"""Hypervisor observation: listed, direct and inventory states agree; cache roots."""
+"""Hypervisor observation: listed, direct and inventory states agree; cache roots;
+workspace incarnations."""
 
 import asyncio
 import os
 import threading
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 import pytest
 
 from src.config import RunnerSettings
+from src.runtime.json_values import JsonObject
 from src.runtime.qemu.runtime import QemuRuntime
-from tests.support.qemu import make_runtime, qcow, state_runtime
+from tests.support.qemu import (
+    ScratchRuntime,
+    make_runtime,
+    qcow,
+    source_domain,
+    state_runtime,
+)
 
 _OBSERVATION_STATES = [
     ("nostate", libvirt.VIR_DOMAIN_NOSTATE, "unknown"),
@@ -193,3 +201,130 @@ def test_libvirt_errors_raise_without_a_stderr_report(monkeypatch):
     assert uris == ["qemu:///system"]
     assert len(handlers) == 1
     assert handlers[0](None, ("error",)) is None
+
+
+def _incarnation_runtime(
+    tmp_path: Path,
+) -> tuple[ScratchRuntime, MagicMock, str, Path]:
+    """A stopped workspace domain over one real qcow2 disk."""
+    r = make_runtime(tmp_path)
+    workspace_id = str(uuid.uuid4())
+    disk = r._disk_path(workspace_id).absolute()
+    qcow(disk)
+    return r, source_domain(r, workspace_id, disk), workspace_id, disk
+
+
+async def test_incarnation_is_the_exact_domain_with_its_disk_identities(tmp_path):
+    r, domain, workspace_id, disk = _incarnation_runtime(tmp_path)
+    stat = disk.stat()
+    assert await r.workspace_incarnation(workspace_id) == (
+        {
+            "runtime": "qemu",
+            "resource_id": "domain:" + r._domain_name(workspace_id),
+            "dependencies": [str(disk)],
+            "metadata": {
+                "workspace_id": workspace_id,
+                "domain_uuid": domain.UUIDString.return_value,
+                "disks": [
+                    {
+                        "path": str(disk),
+                        "device": stat.st_dev,
+                        "inode": stat.st_ino,
+                        "size": stat.st_size,
+                        "mtime_ns": stat.st_mtime_ns,
+                        "ctime_ns": stat.st_ctime_ns,
+                    }
+                ],
+            },
+        },
+        "exited",
+    )
+    domain.state.return_value = (libvirt.VIR_DOMAIN_RUNNING, 0)
+    observed = await r.workspace_incarnation(workspace_id)
+    assert observed is not None
+    assert observed[1] == "running"
+
+
+@pytest.mark.parametrize(
+    "case", ["no domain", "foreign disk", "paused", "written while inspected"]
+)
+async def test_an_unsettled_or_foreign_domain_has_no_incarnation(tmp_path, case):
+    r, domain, workspace_id, _disk = _incarnation_runtime(tmp_path)
+    if case == "no domain":
+        r.conn.listAllDomains.return_value = []
+    elif case == "foreign disk":
+        other = tmp_path / "other.qcow2"
+        qcow(other)
+        domain.XMLDesc.return_value = (
+            f"<domain><devices><disk><source file='{other}'/></disk></devices></domain>"
+        )
+    elif case == "paused":
+        domain.state.return_value = (libvirt.VIR_DOMAIN_PAUSED, 0)
+    else:
+        inspect = r._image_info
+
+        async def write_then_inspect(path: Path) -> JsonObject:
+            with path.open("ab") as stream:
+                stream.write(b"\0")
+            return await inspect(path)
+
+        r._image_info = write_then_inspect
+    assert await r.workspace_incarnation(workspace_id) is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "libvirt offline",
+        "disk missing",
+        "qemu-img failed",
+        "xml entities",
+        "xml malformed",
+    ],
+)
+async def test_failed_inspection_leaves_the_incarnation_unproven(tmp_path, failure):
+    """libvirt, storage, XML and qemu-img failures: no incarnation, no scrub proof."""
+    r, domain, workspace_id, disk = _incarnation_runtime(tmp_path)
+    if failure == "libvirt offline":
+        r.conn.listAllDomains.side_effect = libvirt.libvirtError("offline")
+    elif failure == "disk missing":
+        missing = r._cloud_init_iso_path(workspace_id)
+        domain.XMLDesc.return_value = (
+            f"<domain><devices><disk><source file='{disk}'/></disk>"
+            f"<disk device='cdrom'><source file='{missing}'/></disk>"
+            "</devices></domain>"
+        )
+    elif failure == "qemu-img failed":
+        with disk.open("r+b") as stream:
+            stream.truncate(80)
+    elif failure == "xml entities":
+        domain.XMLDesc.return_value = (
+            '<!DOCTYPE domain [<!ENTITY disk "x">]>'
+            f"<domain><devices><disk><source file='{disk}'/></disk>"
+            "</devices></domain>"
+        )
+    else:
+        domain.XMLDesc.return_value = "<domain><devices>"
+    assert await r.workspace_incarnation(workspace_id) is None
+
+
+async def test_unparsable_inspector_output_leaves_the_incarnation_unproven(
+    tmp_path,
+):
+    r, _domain, workspace_id, _disk = _incarnation_runtime(tmp_path)
+    r._image_info = AsyncMock(side_effect=ValueError("no JSON object"))
+    assert await r.workspace_incarnation(workspace_id) is None
+
+
+@pytest.mark.parametrize("failure", ["state answer", "connection bug"])
+async def test_unexpected_inspection_errors_propagate(tmp_path, failure):
+    """Only the listed failures mean "unproven"; anything else is a runner bug."""
+    r, domain, workspace_id, _disk = _incarnation_runtime(tmp_path)
+    if failure == "state answer":
+        domain.state.return_value = None
+        expected: type[Exception] = TypeError
+    else:
+        r.conn.listAllDomains.side_effect = AttributeError("no listAllDomains")
+        expected = AttributeError
+    with pytest.raises(expected):
+        await r.workspace_incarnation(workspace_id)
