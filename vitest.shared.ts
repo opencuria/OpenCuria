@@ -9,7 +9,7 @@
  *   `scripts/repo_rules/coverage_floors_ts.py` holds to its floors.
  */
 import { fileURLToPath } from "node:url";
-import { coverageConfigDefaults } from "vitest/config";
+import { coverageConfigDefaults, type ViteUserConfig } from "vitest/config";
 
 const FAIL_ON_CONSOLE = fileURLToPath(
   new URL("./vitest.setup.ts", import.meta.url),
@@ -54,6 +54,32 @@ export function sharedTest(options: SharedTestOptions) {
       exclude: [...coverageConfigDefaults.exclude, ...NOT_MEASURED],
       reporter: ["text-summary", "json-summary"],
       reportsDirectory: options.reports ?? "coverage",
+    },
+  };
+}
+
+interface PackageTestOptions {
+  /** The test files, relative to the package. */
+  include: string[];
+  /** Tests that start processes run one process per file. */
+  pool?: "forks";
+  testTimeout?: number;
+}
+
+/**
+ * The config of a Node package in packages/: sources in `src/`, tests in
+ * `test/`; `configUrl` is the config's `import.meta.url`.
+ */
+export function packageConfig(
+  configUrl: string,
+  options: PackageTestOptions,
+): ViteUserConfig {
+  return {
+    root: fileURLToPath(new URL(".", configUrl)),
+    test: {
+      ...sharedTest({ measured: ["src/**"] }),
+      environment: "node",
+      ...options,
     },
   };
 }
