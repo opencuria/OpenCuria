@@ -1,4 +1,4 @@
-"""Query-growth and binding regressions for provider-account reads."""
+"""Provider-account reads of the service: query growth and secret binding checks."""
 
 from __future__ import annotations
 
