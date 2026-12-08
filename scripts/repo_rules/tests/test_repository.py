@@ -147,6 +147,12 @@ def test_every_python_test_file_tests_the_module_it_is_named_after():
     assert not problems, _report(problems)
 
 
+def test_every_python_test_imports_the_module_it_is_named_after():
+    problems = test_layout.import_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
 def test_the_python_test_layout_lists_are_current():
     problems = test_layout.entry_problems(_texts())
 
