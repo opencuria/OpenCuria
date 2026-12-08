@@ -204,7 +204,7 @@ jobs:
       - run: npm run export -w mobile
 
   test-mobile-android:
-    name: Test mobile push module (Android)
+    name: Test mobile native modules (Android JVM)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -224,9 +224,9 @@ jobs:
           APP_VARIANT: development
           CI: "1"
         run: npx expo prebuild --platform android --no-install
-      - name: Run push decryption and message filter tests
+      - name: Run the native modules' JVM unit tests
         working-directory: mobile/android
-        run: ./gradlew :opencuria-push:testDebugUnitTest --console=plain
+        run: ./gradlew :opencuria-push:testDebugUnitTest :opencuria-terminal:testDebugUnitTest --console=plain
 
   test-installer:
     name: Test installer

@@ -129,15 +129,75 @@ UNTESTED: tuple[Entry, ...] = (
         "(dependency-cruiser: mobile-routes-render-screens).",
         "route",
     ),
+    # Native code of the Expo modules, per module. Plain classes that a JVM
+    # unit test can run get one under android/src/test (the Android CI job
+    # runs them); the rest needs the Android framework, a device or a macOS
+    # runner, which CI does not have.
     Entry(
-        "mobile/modules/*/android/src/main/**",
-        "Kotlin, Java and JNI code of the Expo modules, run only inside the Android "
-        "app; pure classes get JVM unit tests under src/test (opencuria-push).",
+        "mobile/modules/opencuria-app-runtime/android/src/main/**",
+        "The published-app runtime: activities, WebView, home-screen widget, "
+        "recorder, menus and the sandboxed secure store and networking, all over "
+        "Android framework classes (Context, WebView, AppWidget, MediaProjection).",
         "native",
     ),
     Entry(
-        "mobile/modules/*/ios/**",
-        "Swift and Objective-C of the Expo modules, run only inside the iOS app.",
+        "mobile/modules/opencuria-highlights/android/src/main/**",
+        "The JNI bridge of the C highlighter; tools/files/highlights.test covers "
+        "the JavaScript side over the module's records.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-native-ui/android/src/main/**",
+        "The native Android toolbar view; the Android Jest tests of ScreenToolbar and "
+        "ModalFrame check the props it receives.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-pdf/android/src/main/**",
+        "The page view over Android's PdfRenderer; tools/files/PdfPreview.test "
+        "covers its JavaScript side.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-push/android/src/main/**",
+        "The FCM service and the Android Keystore key store (the AndroidKeyStore "
+        "provider exists only on a device); WebPushDecryptor and RelayedMessage "
+        "have JVM tests.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-terminal/android/src/main/**",
+        "The libghostty JNI bridge and the Canvas and input views; "
+        "TerminalOutputBuffer and TerminalFrame have JVM tests.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-app-runtime/ios/**",
+        "The published-app runtime over UIKit, WKWebView and a second React "
+        "Native host; CI has no macOS runner.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-highlights/ios/**",
+        "The Swift module around the C highlighter; tools/files/highlights.test "
+        "covers the JavaScript side.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-pdf/ios/**",
+        "The PDFKit view; CI has no macOS runner.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-push/ios/**",
+        "The push module and the CryptoKit decryption it shares with the "
+        "notification service extension; CI has no macOS runner for XCTest "
+        "(the Android decryptor's JVM test pins the RFC 8291 vectors).",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-terminal/ios/**",
+        "The libghostty Metal view and UIKit input field; CI has no macOS runner.",
         "native",
     ),
     Entry(
