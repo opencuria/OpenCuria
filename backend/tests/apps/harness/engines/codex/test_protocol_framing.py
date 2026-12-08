@@ -120,6 +120,16 @@ async def test_invalid_record_after_valid_prefix_fails_safely(
         await rpc.event()
 
 
+async def test_a_reply_nobody_waits_for_is_dropped(
+    rpc: CodexProtocol, stream: ByteStream
+) -> None:
+    """A late reply (its request timed out or was never sent) changes nothing."""
+    await stream.input.put(b'{"id": 99, "result": {}}\n' + frame("after") + b"\n")
+    assert await asyncio.wait_for(rpc.event(), 1) == json.loads(frame("after"))
+    assert not rpc.pending
+    assert rpc.failure is None
+
+
 async def test_eof_does_not_dispatch_unterminated_record(
     rpc: CodexProtocol, stream: ByteStream
 ) -> None:

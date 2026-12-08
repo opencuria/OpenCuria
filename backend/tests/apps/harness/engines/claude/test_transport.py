@@ -107,6 +107,39 @@ async def test_transport_ignores_diagnostics_and_fails_nonzero_exit() -> None:
     await transport.close()
 
 
+async def test_cancelling_the_reader_propagates_and_leaves_closing_to_the_owner() -> (
+    None
+):
+    waiting = asyncio.Event()
+
+    class SilentStream(FakeStream):
+        @override
+        async def receive(self) -> bytes:
+            if self.chunks:
+                return self.chunks.pop(0)
+            waiting.set()
+            await asyncio.Event().wait()
+            return b""
+
+    stream = SilentStream([b'{"type":"one"}\n'])
+    transport = ClaudeWorkspaceTransport(
+        FakeAccessor(stream), ["/claude"], cwd="/workspace", env={}
+    )
+    await transport.connect()
+    messages = transport.read_messages()
+    assert await anext(messages) == {"type": "one"}
+    reading = asyncio.ensure_future(anext(messages))
+    await asyncio.wait_for(waiting.wait(), 1)
+
+    reading.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    assert stream.closed == 0
+    await transport.close()
+    assert stream.closed == 1
+
+
 def test_transport_rejects_non_object_json() -> None:
     with pytest.raises(TypeError, match="JSON object"):
         ClaudeWorkspaceTransport._parse_line("[]")

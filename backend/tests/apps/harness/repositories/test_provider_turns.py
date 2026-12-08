@@ -115,6 +115,7 @@ def test_a_turn_ends_when_its_last_holder_finishes(new_turn) -> None:
     assert done.active is False
     assert done.completed_at is not None
     assert Repo.add_hold(turn.id, "late") is False
+    assert Repo.finish_once(turn.id, "follow-up") is False
 
 
 def test_revoked_turns_take_no_new_holders(new_turn) -> None:

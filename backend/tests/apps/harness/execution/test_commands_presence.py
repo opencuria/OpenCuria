@@ -94,6 +94,41 @@ async def test_claimed_request_of_crashed_worker_fails_and_stays_for_recovery():
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_claimed_request_of_a_live_worker_keeps_waiting_for_its_reply():
+    owner = uuid.uuid4()
+    owner_checks: list[bool] = []
+
+    class Presence(Heartbeats):
+        @staticmethod
+        @override
+        def is_alive(owner_id: uuid.UUID | None = None) -> bool:
+            alive = Heartbeats.is_alive(owner_id)
+            if owner_id == owner:
+                owner_checks.append(alive)
+            return alive
+
+    await sync_to_async(Heartbeats.beat)(owner)
+    call = asyncio.create_task(
+        _client(heartbeats=Presence).call(
+            "abort_computeruse", {"workspace_id": str(uuid.uuid4())}
+        )
+    )
+    try:
+        row = await _wait_for_command()
+        await sync_to_async(claim)(owner)
+        await poll_until(lambda: len(owner_checks) >= 2)
+        assert not call.done()
+        assert owner_checks[:2] == [True, True]
+        await sync_to_async(Commands.complete)(
+            row.id, owner, {"ok": True, "value": ["aborted"]}
+        )
+        assert await asyncio.wait_for(call, 3) == ["aborted"]
+    finally:
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_reply_published_just_before_owner_stopped_is_returned():
     owner = uuid.uuid4()
     reads = 0

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -25,7 +26,8 @@ from apps.harness.providers.base import (
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.runs.cancellation import RunCancellation
+from apps.harness.runs.cancellation import RunCancellation, RunCancellationPorts
+from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from common.generated.realtime_frontend import ServerEvent
@@ -345,3 +347,50 @@ async def test_abort_busy_computeruse_leaves_parent_running(
         await parent_task
     with pytest.raises(asyncio.CancelledError):
         await explore_task
+
+
+def _cancellation(registry: RunRegistry) -> RunCancellation:
+    return RunCancellation(
+        RunCancellationPorts(
+            close_steering=Mock(),
+            emit_empty_steer_queue=Mock(),
+            ensure_external_attempt_reconciled=Mock(),
+            run_service_for_engine=Mock(),
+            spawn_background=Mock(),
+            conversations=Mock(),
+            interactions=Mock(),
+            run_registry=registry,
+            sessions=HarnessSessionRepository,
+        )
+    )
+
+
+async def _blocked_tool_admission(registry: RunRegistry) -> asyncio.Task[Any]:
+    """A parent tool task waiting in start_run before the run task exists."""
+    admission = asyncio.create_task(asyncio.Event().wait(), name="harness-tool-1")
+    registry.begin_admission("child", admission)
+    await asyncio.sleep(0)
+    return admission
+
+
+async def test_stopping_a_run_without_a_task_cancels_its_waiting_admission() -> None:
+    registry = RunRegistry()
+    admission = await _blocked_tool_admission(registry)
+
+    _cancellation(registry).cancel_owned_task("child")
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(admission, 1)
+
+
+async def test_a_finalizing_run_keeps_its_waiting_admission() -> None:
+    registry = RunRegistry()
+    admission = await _blocked_tool_admission(registry)
+    registry.ensure("child").begin_finalization()
+
+    _cancellation(registry).cancel_owned_task("child")
+    await asyncio.sleep(0)
+
+    assert not admission.done()
+    admission.cancel()
+    await asyncio.gather(admission, return_exceptions=True)
