@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isRecord } from "@opencuria/chat-core/records";
 import type {
   AgentActivityRow,
   AgentActivitySnapshot,
@@ -9,7 +10,6 @@ import {
   findNodes,
   freeNames,
   isNode,
-  isRecord,
   metroLayout,
   widgetRuntime,
   type WidgetNode,

@@ -5,15 +5,12 @@
  */
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+import { isRecord } from "@opencuria/chat-core/records";
 
 /** A view of a compiled layout: its component name and props. */
 export interface WidgetNode {
   type: string;
   props: Record<string, unknown>;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function isNode(value: unknown): value is WidgetNode {
