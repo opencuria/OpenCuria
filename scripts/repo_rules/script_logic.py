@@ -311,6 +311,24 @@ def _body_is_logic(code: str, start: int) -> bool:
     return _TRIVIAL_ARROW_BODY.match(code, start) is None
 
 
+# Code that decides or repeats: control statements, conditional and logical
+# operators (``?`` except an optional member's ``?:``) and array iteration.
+_BRANCH = re.compile(
+    r"\b(?:if|else|switch|case|for|while|do|try|catch)\b|&&|\|\||\?(?!:)"
+    r"|\.(?:map|flatMap|filter|reduce|forEach|some|every|find|findIndex|sort)\("
+)
+
+
+def script_branches(source: str) -> bool:
+    """Return whether a TS/JS module branches or loops anywhere outside types.
+
+    A default parameter value does not count: it fills a value, it decides
+    nothing a test of the module could tell apart from restating it.
+    """
+    code = drop_type_declarations(blank_literals(source))
+    return _BRANCH.search(code) is not None
+
+
 def vue_has_logic(source: str) -> bool:
     """Return whether a single-file component's script or template holds logic."""
     if any(script_has_logic(block) for block in _SCRIPT_BLOCK.findall(source)):

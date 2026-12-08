@@ -32,7 +32,10 @@ Python rule) or a script top level, and every Kotlin, Swift, native or shell
 source. Out of scope are generated and vendored files
 (``scope.py``), ``.d.ts`` declarations, modules without logic and the entries
 of ``UNTESTED`` (config files, Expo routes that only render a screen,
-native-only code), each with a reason. An entry that excuses no file fails.
+native-only code, declarative modules), each with a reason. An entry that
+excuses no file fails, and a declarative entry fails once a module it excuses
+branches or loops (``script_logic.script_branches``): from then on the module
+needs a test.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from functools import cached_property
 
 from repo_rules import scope
 from repo_rules.repository import matches, python_body_has_logic
-from repo_rules.script_logic import has_logic
+from repo_rules.script_logic import has_logic, script_branches
 
 _WORKSPACE = re.compile(r"(webapp|mobile|packages/[^/]+)/")
 _SCRIPT_TEST = re.compile(r"\.test\.(?:ts|tsx|mts|js|jsx|mjs|cjs)$")
@@ -100,7 +103,7 @@ HELPERS: tuple[Entry, ...] = (
     ),
 )
 
-KINDS = frozenset({"config", "route", "native"})
+KINDS = frozenset({"config", "route", "native", "declarative"})
 
 UNTESTED: tuple[Entry, ...] = (
     Entry("*/eslint.config.ts", "ESLint configuration of the workspace.", "config"),
@@ -128,6 +131,19 @@ UNTESTED: tuple[Entry, ...] = (
         "Expo Router routes that only render a screen of src/screens "
         "(dependency-cruiser: mobile-routes-render-screens).",
         "route",
+    ),
+    # Modules that only state values: a test could only restate them.
+    Entry(
+        "mobile/src/ui/outlinedField.android.ts",
+        "The Android text field's design values (theme colors per state, a 12 dp "
+        "rounded shape, selection colors); NativeTextField.android.test checks "
+        "them on the rendered field.",
+        "declarative",
+    ),
+    Entry(
+        "mobile/src/ui/OpenCuriaMark.tsx",
+        "The logo: six fixed facets in the theme's text and brand colors.",
+        "declarative",
     ),
     # Native code of the Expo modules, per module. Plain classes that a JVM
     # unit test can run get one under android/src/test (the Android CI job
@@ -758,5 +774,12 @@ def _untested_problems(tree: Tree, coverage: Coverage, entry: Entry) -> list[str
         problems.append(
             f"{entry.pattern}: stale untested entry, every file it matches has a test "
             "or no logic"
+        )
+    if entry.kind == "declarative":
+        problems.extend(
+            f"{path}: a declarative entry excuses a module that branches or loops; "
+            "it needs a test"
+            for path in excused
+            if script_branches(tree.texts.get(path) or "")
         )
     return problems

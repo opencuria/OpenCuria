@@ -339,8 +339,31 @@ def test_an_untested_entry_needs_a_known_kind_a_reason_and_an_excused_file():
             "webapp/src/lib/format.ts: stale untested entry, every file it matches has a "
             "test or no logic"
         ),
-        "mobile/app.config.ts: unknown kind 'big'; allowed are config, native, route",
+        (
+            "mobile/app.config.ts: unknown kind 'big'; allowed are config, "
+            "declarative, native, route"
+        ),
         "mobile/app.config.ts: an untested entry needs a reason",
+    ]
+
+
+def test_a_declarative_entry_excuses_only_modules_that_do_not_branch():
+    values = (
+        "export function colors(theme: Theme) {\n  return { ink: theme.text };\n}\n"
+    )
+    branching = "export function tone(busy: boolean) {\n  return busy ? 'a' : 'b';\n}\n"
+    texts = {"mobile/src/ui/field.ts": values, "mobile/src/ui/tone.ts": branching}
+    untested = (
+        Entry("mobile/src/ui/field.ts", "Design values.", "declarative"),
+        Entry("mobile/src/ui/tone.ts", "Design values.", "declarative"),
+    )
+
+    assert missing_tests(texts, untested) == []
+    assert entry_problems(texts, (), untested, ()) == [
+        (
+            "mobile/src/ui/tone.ts: a declarative entry excuses a module that branches "
+            "or loops; it needs a test"
+        )
     ]
 
 

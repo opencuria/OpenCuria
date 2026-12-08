@@ -1,6 +1,6 @@
 import pytest
 
-from repo_rules.script_logic import blank_literals, has_logic
+from repo_rules.script_logic import blank_literals, has_logic, script_branches
 
 
 @pytest.mark.parametrize(
@@ -37,6 +37,38 @@ def test_modules_with_functions_hold_logic(source):
 )
 def test_types_constants_and_trivial_functions_hold_no_logic(source):
     assert not has_logic("module.ts", source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "export function f(a: boolean) {\n  if (a) return 1;\n  return 2;\n}\n",
+        "export const tone = (busy: boolean) => (busy ? 'a' : 'b');\n",
+        "export const label = (name?: string) => name ?? 'App';\n",
+        "export const shown = (a: boolean, b: boolean) => a && b;\n",
+        "export const deep = (item?: { name: string }) => item?.name;\n",
+        "export const names = (items: Item[]) => items.map((item) => item.name);\n",
+        "export function last(items: number[]) {\n  for (const x of items) use(x);\n}\n",
+    ],
+)
+def test_conditions_loops_and_iteration_branch(source):
+    assert script_branches(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "export function colors(theme: Theme) {\n  return { ink: theme.text };\n}\n",
+        (
+            "export function Mark({ size = 32 }: { size?: number }) {\n"
+            "  return <Svg width={size} />;\n}\n"
+        ),
+        "export type Pick = A extends B ? C : D;\nexport const x = () => ({ a: 1 });\n",
+        "// if (a) b();\nexport const text = 'a ? b : c && d';\n",
+    ],
+)
+def test_values_defaults_types_and_literals_do_not_branch(source):
+    assert not script_branches(source)
 
 
 def test_blanking_keeps_line_breaks_and_empties_literals():
