@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 from typing_extensions import override
 
 from src.models import DesktopSession
@@ -316,9 +317,16 @@ async def test_liveness_asks_the_guest_for_the_kasm_port() -> None:
 
 
 async def test_a_qemu_display_is_live_when_its_handshake_completes() -> None:
-    assert await _processes(_qemu_display())._is_desktop_session_live(WORKSPACE)
+    with structlog.testing.capture_logs() as logs:
+        assert await _processes(_qemu_display())._is_desktop_session_live(WORKSPACE)
+    assert logs == []
     unreachable = _qemu_display(reachable=False)
-    assert not await _processes(unreachable)._is_desktop_session_live(WORKSPACE)
+    with structlog.testing.capture_logs() as logs:
+        assert not await _processes(unreachable)._is_desktop_session_live(WORKSPACE)
+    # PY-runner-2: the failed handshake is no longer swallowed silently.
+    assert [(e["event"], e["log_level"], e["exc_info"]) for e in logs] == [
+        ("qemu_display_probe_failed", "debug", True)
+    ]
 
 
 async def test_a_guest_desktop_on_a_qemu_runtime_uses_the_guest_probe() -> None:

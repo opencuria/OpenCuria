@@ -57,7 +57,12 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         )
         manager._get_runtime = lambda _: runtime
         manager._desktop_sessions[self.ws] = DesktopSession(self.ws, "guest")
-        await manager.maintain_workspace(self.ws)
+        with structlog.testing.capture_logs() as logs:
+            await manager.maintain_workspace(self.ws)
+        # PY-runner-2: an unknown status is logged, never taken as proof.
+        assert ("desktop_instance_status_unknown", "debug", True) in [
+            (e["event"], e["log_level"], e.get("exc_info")) for e in logs
+        ]
         assert (await self.lease("one"))["state"] == "closing"
         assert (await self.lease("one"))["activated"]
         mocked(manager._stop_desktop_process).assert_not_awaited()
