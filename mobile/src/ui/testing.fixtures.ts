@@ -14,7 +14,6 @@ import {
   type ScrollViewProps,
   type ViewProps,
 } from "react-native";
-import { deepEqual } from "node:assert";
 import { requireNativeModule } from "expo";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 
@@ -77,15 +76,37 @@ function isMatcher(
   );
 }
 
-/** Loose deep equality: Expo UI's modifiers are class instances. */
+/** The keys of an object's own properties that hold a value. */
+function definedKeys(value: object): string[] {
+  return Object.keys(value).filter(
+    (key) => Reflect.get(value, key) !== undefined,
+  );
+}
+
+/**
+ * Deep equality like Jest's `toEqual`: exact for primitives (`true` is not
+ * `1`), properties without a value ignored, object classes not compared
+ * (Expo UI's modifiers are class instances), asymmetric matchers anywhere.
+ */
 function sameValue(actual: unknown, expected: unknown): boolean {
   if (isMatcher(expected)) return expected.asymmetricMatch(actual);
-  try {
-    deepEqual(actual, expected);
-    return true;
-  } catch {
-    return false;
-  }
+  if (Object.is(actual, expected)) return true;
+  if (Array.isArray(expected))
+    return (
+      Array.isArray(actual) &&
+      actual.length === expected.length &&
+      expected.every((item, index) => sameValue(actual[index], item))
+    );
+  if (!isPlainValue(expected) || !isPlainValue(actual)) return false;
+  const keys = new Set([...definedKeys(actual), ...definedKeys(expected)]);
+  return [...keys].every((key) =>
+    sameValue(Reflect.get(actual, key), Reflect.get(expected, key)),
+  );
+}
+
+/** An object that is not an array, compared by its properties. */
+function isPlainValue(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
