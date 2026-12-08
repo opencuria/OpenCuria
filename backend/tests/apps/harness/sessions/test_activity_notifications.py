@@ -1,9 +1,9 @@
-"""Characterize the harness state consumed by native notification delivery."""
+"""The activity reads native notification delivery consumes."""
 
-import asyncio
+from __future__ import annotations
+
 import uuid
 from datetime import timedelta
-from unittest.mock import AsyncMock
 
 import pytest
 from django.utils import timezone
@@ -12,12 +12,32 @@ from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
-from apps.notifications.models import PushDelivery
-from apps.notifications.services.outbox import NotificationOutbox
-from apps.notifications.services.worker import NotificationWorker
+from apps.runners.models.workspaces import Workspace
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def setup(harness_workspace: Workspace):
+    """The owner's workspace with a busy root conversation and its open turn."""
+    owner = harness_workspace.created_by
+    assert owner is not None
+    session = HarnessSession.objects.create(
+        workspace=harness_workspace,
+        organization_id=harness_workspace.runner.organization_id,
+        created_by=owner,
+        title="Build feature",
+        status="busy",
+    )
+    message = HarnessMessage.objects.create(session=session, role="assistant")
+    return (
+        harness_workspace.runner.organization,
+        owner,
+        harness_workspace,
+        session,
+        message,
+    )
 
 
 def test_source_selects_latest_assistant_and_hides_non_root_completions(setup):
@@ -218,21 +238,3 @@ def test_completion_outcomes_preserve_abort_precedence(setup, finish, error, pha
     assert assistant is not None
     assert assistant.phase == phase
     assert assistant.completed_at == completed_at
-
-
-@pytest.mark.django_db(transaction=True)
-def test_worker_repairs_missed_harness_events_through_activity_service(setup, device):
-    org, _, workspace, session, message = setup
-    HarnessMessage.objects.filter(id=message.id).update(completed_at=timezone.now())
-    question = QuestionRequest.objects.create(
-        organization_id=org.id, workspace_id=workspace.id, session_id=session.id
-    )
-    delivery = AsyncMock()
-    delivery.process_one.side_effect = asyncio.CancelledError
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
-    assert set(
-        PushDelivery.objects.filter(device=device, kind="alert").values_list(
-            "event_key", flat=True
-        )
-    ) == {f"finished:{message.id}", f"gate:{question.id}:waiting_for_input"}

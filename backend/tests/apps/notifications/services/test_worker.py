@@ -7,11 +7,16 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from django.utils import timezone
 from structlog.testing import capture_logs
 from typing_extensions import override
 
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage
+from apps.notifications.models import PushDelivery
 from apps.notifications.services import worker as worker_module
 from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.outbox import NotificationOutbox
 from apps.notifications.services.worker import NotificationWorker
 
 #: The real sleep, kept before a test replaces the loop's pauses.
@@ -109,3 +114,21 @@ async def test_start_is_idempotent_and_stop_is_safe_before_start() -> None:
     assert worker._task is task
     await worker.stop()
     assert worker._task is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_repairs_missed_harness_events_through_activity_service(setup, device):
+    org, _, workspace, session, message = setup
+    HarnessMessage.objects.filter(id=message.id).update(completed_at=timezone.now())
+    question = QuestionRequest.objects.create(
+        organization_id=org.id, workspace_id=workspace.id, session_id=session.id
+    )
+    delivery = AsyncMock()
+    delivery.process_one.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
+    assert set(
+        PushDelivery.objects.filter(device=device, kind="alert").values_list(
+            "event_key", flat=True
+        )
+    ) == {f"finished:{message.id}", f"gate:{question.id}:waiting_for_input"}
