@@ -306,11 +306,16 @@ module.exports = {
       name: "mobile-ios-code-stays-on-ios",
       comment:
         "`.ios` modules are imported only by iOS code; shared code imports the " +
-        "default `./X`, which Metro resolves per platform.",
+        "default `./X`, which Metro resolves per platform. An `X.ios.test.tsx` " +
+        "is iOS code too: it tests a module that exists only on iOS.",
       severity: "error",
       from: {
         path: "^mobile/",
-        pathNot: [String.raw`\.ios\.tsx?$`, ...IOS_DEFAULT_FILES],
+        pathNot: [
+          String.raw`\.ios\.tsx?$`,
+          String.raw`\.ios\.test\.tsx?$`,
+          ...IOS_DEFAULT_FILES,
+        ],
       },
       to: { path: String.raw`^mobile/.+\.ios\.tsx?$` },
     },
@@ -318,9 +323,17 @@ module.exports = {
       name: "mobile-android-code-stays-on-android",
       comment:
         "`.android` modules are imported only by other `.android` modules; " +
-        "shared code imports the default `./X`, which Metro resolves per platform.",
+        "shared code imports the default `./X`, which Metro resolves per platform. " +
+        "An `X.android.test.tsx` is Android code too: it tests a module that " +
+        "exists only on Android.",
       severity: "error",
-      from: { path: "^mobile/", pathNot: String.raw`\.android\.tsx?$` },
+      from: {
+        path: "^mobile/",
+        pathNot: [
+          String.raw`\.android\.tsx?$`,
+          String.raw`\.android\.test\.tsx?$`,
+        ],
+      },
       to: { path: String.raw`^mobile/.+\.android\.tsx?$` },
     },
     {
