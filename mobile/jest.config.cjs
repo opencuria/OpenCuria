@@ -26,10 +26,7 @@ module.exports = {
       // which this preset resolves to `X.android.tsx` (Platform.OS "android").
       displayName: "android",
       preset: "jest-expo/android",
-      setupFilesAfterEnv: [
-        "<rootDir>/test/setup.cjs",
-        "<rootDir>/test/setup.android.cjs",
-      ],
+      setupFilesAfterEnv: ["<rootDir>/test/setup.android.cjs"],
       testMatch: ["<rootDir>/src/**/*.android.test.tsx"],
     },
   ],
