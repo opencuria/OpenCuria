@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from apps.harness.access.base import ExecResult
+from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
 from apps.runners.exceptions import RunnerOfflineError
 from apps.workspace_files.services import files as file_services
 from apps.workspace_files.services import tokens, transfers
@@ -414,6 +414,43 @@ async def test_guest_refusals_of_uploads_name_the_reason(file_world):
         file_world.service.upload(claims, body_of(b"abc"), content_length=3)
     )
     assert (error.status, error.code) == (409, "not_directory")
+
+
+class RefusingGuest(WorkspaceByteStream):
+    """A guest that stops reading its stdin at the first chunk, then answers."""
+
+    def __init__(self) -> None:
+        super().__init__("ws", "upload")
+        self.sends = 0
+        self.eof_sent = False
+        self.answer = [b"ERR not_directory\n"]
+
+    async def send(self, data: bytes) -> None:
+        self.sends += 1
+        raise StreamClosedError("guest exited")
+
+    async def send_eof(self) -> None:
+        self.eof_sent = True
+
+    async def receive(self) -> bytes:
+        return self.answer.pop(0) if self.answer else b""
+
+    async def aclose(self) -> None:
+        return None
+
+    async def wait_closed(self) -> int | None:
+        return 1
+
+
+async def test_a_guest_that_stops_reading_gets_no_more_chunks_but_answers():
+    guest = RefusingGuest()
+    size = 3 * WorkspaceByteStream.MAX_CHUNK_SIZE
+
+    answer = await file_services._send_upload(guest, body_of(b"x" * size), size)
+
+    assert answer == b"ERR not_directory\n"
+    assert guest.sends == 1
+    assert not guest.eof_sent
 
 
 async def test_upload_links_stop_working_for_former_owners(file_world):
