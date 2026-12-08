@@ -1,4 +1,4 @@
-"""Catalogue contracts and bounded SQL work for complete plugin definitions."""
+"""The plugin catalogue: complete definitions, org-scoped state, bounded SQL work."""
 
 from __future__ import annotations
 

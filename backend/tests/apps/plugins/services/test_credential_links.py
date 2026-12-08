@@ -12,6 +12,7 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.credentials.enums import CredentialType
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -21,6 +22,7 @@ from apps.credentials.services.service_definitions import CredentialServiceSvc
 from apps.organizations.models import MembershipRole
 from apps.plugins.models import WorkspacePluginActivation
 from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.credential_links import usable_credential
 from apps.plugins.services.validation import normalize_mcp_payload
 from apps.runners.services.workspace_configuration import (
     WorkspaceChanges,
@@ -35,6 +37,92 @@ from tests.apps.plugins.personal_fixtures import (
     make_workspace,
     plugin_body,
 )
+
+# ---------------------------------------------------------------------------
+# The rule: which credential may serve a requirement in a workspace
+# ---------------------------------------------------------------------------
+
+ORG = uuid.UUID("5d0f3f8e-1c2b-4a3d-9e8f-7a6b5c4d3e2f")
+OTHER_ORG = uuid.UUID("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
+OWNER = 7
+
+
+def _credential(
+    *,
+    user_id: int | None = None,
+    organization_id: uuid.UUID | None = ORG,
+    service_org: uuid.UUID | None = None,
+    service_owner: int | None = None,
+    credential_type: str = CredentialType.ENV,
+) -> Credential:
+    """An unsaved credential of an unsaved service with the given scopes."""
+    service = CredentialService(
+        organization_id=service_org,
+        owner_id=service_owner,
+        credential_type=credential_type,
+    )
+    return Credential(service=service, user_id=user_id, organization_id=organization_id)
+
+
+def _usable(credential: Credential | None, *, owner_id: int | None = OWNER) -> bool:
+    service_id = uuid.uuid4() if credential is None else credential.service_id
+    return usable_credential(
+        credential, service_id=service_id, owner_id=owner_id, org_id=ORG
+    )
+
+
+@pytest.mark.parametrize(
+    ("credential", "usable"),
+    [
+        (_credential(), True),
+        (_credential(service_org=ORG), True),
+        (_credential(organization_id=OTHER_ORG), False),
+        (_credential(service_org=OTHER_ORG), False),
+        (_credential(user_id=OWNER, organization_id=None), True),
+        (
+            _credential(user_id=OWNER, organization_id=None, service_owner=OWNER),
+            True,
+        ),
+        (_credential(user_id=OWNER, organization_id=ORG), False),
+        (_credential(user_id=OWNER + 1, organization_id=None), False),
+        (_credential(service_owner=OWNER + 1), False),
+        (_credential(credential_type=CredentialType.PROVIDER_SECRET), False),
+        (_credential(credential_type=CredentialType.MCP_OAUTH), True),
+    ],
+    ids=[
+        "org-credential-of-a-global-service",
+        "org-credential-of-an-org-service",
+        "credential-of-another-org",
+        "service-of-another-org",
+        "personal-credential-of-the-owner",
+        "personal-service-of-the-owner",
+        "personal-credential-bound-to-an-org",
+        "personal-credential-of-another-user",
+        "personal-service-of-another-user",
+        "provider-secret",
+        "oauth-credential",
+    ],
+)
+def test_a_credential_serves_its_service_in_the_owner_or_org_scope(
+    credential: Credential, usable: bool
+) -> None:
+    assert _usable(credential) is usable
+
+
+def test_no_credential_or_another_service_never_serves() -> None:
+    credential = _credential()
+
+    assert not _usable(None)
+    assert not usable_credential(
+        credential, service_id=uuid.uuid4(), owner_id=OWNER, org_id=ORG
+    )
+
+
+def test_a_workspace_without_owner_uses_organization_credentials_only() -> None:
+    assert _usable(_credential(), owner_id=None)
+    assert not _usable(_credential(user_id=OWNER, organization_id=None), owner_id=None)
+    assert not _usable(_credential(service_owner=OWNER), owner_id=None)
+
 
 # ---------------------------------------------------------------------------
 # MCP server secrets, command lines and timeouts
