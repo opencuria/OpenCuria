@@ -3,7 +3,7 @@ const shared = {
   // Worklets run their JavaScript implementation instead of the native runtime.
   resolver: "react-native-worklets/jest/resolver",
   transformIgnorePatterns: [
-    "node_modules/(?!((jest-)?react-native|@react-native(-community)?|@opencuria|@legendapp|expo(nent)?|@expo(nent)?/.*|expo-.*|@react-navigation/.*|react-navigation|react-native-.*|lucide-react-native|marked|remend)/)",
+    "node_modules/(?!((jest-)?react-native|@react-native(-community|-menu)?|@opencuria|@legendapp|expo(nent)?|@expo(nent)?/.*|expo-.*|@react-navigation/.*|react-navigation|react-native-.*|lucide-react-native|marked|remend)/)",
   ],
 };
 
