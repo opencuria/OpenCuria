@@ -217,7 +217,10 @@ class WebSocketInterface(
                 payload = await self._system_metrics.collect(
                     self._service.registry.get_vm_metrics
                 )
-                await self._emit_checked(protocol.RUNNER_SYSTEM_METRICS, payload)
+                if not await self._emit_checked(
+                    protocol.RUNNER_SYSTEM_METRICS, payload
+                ):
+                    continue
                 logger.debug(
                     "system_metrics_sent",
                     cpu=payload["cpu_usage_percent"],
