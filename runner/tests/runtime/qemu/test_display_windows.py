@@ -11,6 +11,7 @@ import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
+import asyncssh
 import pytest
 import structlog.testing
 from typing_extensions import override
@@ -21,7 +22,7 @@ from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import GuestCommand
 from src.runtime.display_stream import DisplayStream, novnc_file
 from src.runtime.qemu.display import RFBClient, RFBError
-from src.runtime.qemu.guest_os import GuestOS, WindowsGuest
+from src.runtime.qemu.guest_os import GuestOS, LinuxGuest, WindowsGuest
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
 from tests.support.interface import ProxyEvents
@@ -329,3 +330,102 @@ async def test_session_task_requests_run_one_at_a_time() -> None:
     assert results == ["", "", "", "", True]
     # Clipboard requests queue behind each other; the display task is separate.
     assert peak == 2
+
+
+class _ConsoleSession:
+    """``exec_with_input`` of a QEMU runtime: records requests, scripted answers."""
+
+    def __init__(self, answer: tuple[int, str] | BaseException) -> None:
+        self.answer = answer
+        self.requests: list[tuple[str, list[str], bytes]] = []
+
+    async def __call__(
+        self,
+        instance_id: str,
+        command: list[str],
+        data: bytes,
+        workdir: str | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str, str]:
+        self.requests.append((instance_id, command, data))
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        code, stdout = self.answer
+        return code, stdout, ""
+
+
+def _display_runtime(session: _ConsoleSession, guest: GuestOS):
+    from src.runtime.qemu.runtime import QemuRuntime
+
+    runtime = QemuRuntime.__new__(QemuRuntime)
+
+    async def resolve_guest(instance_id: str) -> GuestOS:
+        return guest
+
+    runtime.exec_with_input = session
+    runtime._resolve_guest = resolve_guest
+    return runtime
+
+
+@pytest.mark.parametrize(("answer", "applied"), [("0\n", True), ("1\n", False)])
+async def test_display_size_runs_in_the_windows_console_session(answer, applied):
+    session = _ConsoleSession((0, answer))
+    runtime = _display_runtime(session, WindowsGuest())
+    with structlog.testing.capture_logs() as logs:
+        assert await runtime.set_display_size("ws-1", 1280, 720) is applied
+    [(instance_id, command, request)] = session.requests
+    assert instance_id == "ws-1"
+    assert command[:2] == ["sh", "-c"]
+    assert "schtasks.exe /run /tn 'OpenCuria Display'" in command[2]
+    assert request == b'{"width": 1280, "height": 720}'
+    # An unsupported mode keeps the current size: answered, but not applied.
+    assert logs == [
+        {
+            "event": "vm_display_size",
+            "log_level": "info",
+            "instance_id": "ws-1",
+            "width": 1280,
+            "height": 720,
+            "applied": applied,
+        }
+    ]
+
+
+async def test_guest_served_desktops_never_resize_through_the_console():
+    session = _ConsoleSession((0, "0"))
+    runtime = _display_runtime(session, LinuxGuest())
+    assert await runtime.set_display_size("ws-1", 1280, 720) is False
+    assert session.requests == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ((1, "0"), "RuntimeError"),
+        ((0, "  \n"), "RuntimeError"),
+        (ConnectionResetError("guest went away"), "ConnectionResetError"),
+        (asyncssh.ChannelOpenError(2, "open failed"), "ChannelOpenError"),
+        (asyncio.TimeoutError(), "TimeoutError"),
+    ],
+)
+async def test_a_failed_console_session_task_keeps_the_size(answer, error):
+    """No answer, no SSH or a timeout: best effort, logged by type only."""
+    runtime = _display_runtime(_ConsoleSession(answer), WindowsGuest())
+    with structlog.testing.capture_logs() as logs:
+        assert await runtime.set_display_size("ws-1", 1280, 720) is False
+    assert logs == [
+        {
+            "event": "vm_display_size_failed",
+            "log_level": "warning",
+            "instance_id": "ws-1",
+            "error": error,
+        }
+    ]
+
+
+async def test_unexpected_console_session_errors_propagate():
+    runtime = _display_runtime(_ConsoleSession(KeyError("bug")), WindowsGuest())
+    with structlog.testing.capture_logs() as logs, pytest.raises(KeyError):
+        await runtime.set_display_size("ws-1", 1280, 720)
+    assert logs == []
