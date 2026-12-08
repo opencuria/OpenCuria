@@ -39,6 +39,17 @@ export interface AppsClient {
   realtime: Pick<OpenCuriaClient["realtime"], "on" | "onReconnect">;
 }
 
+/** The installer calls the apps make: installed copies, installs, launches. */
+export type AppsInstaller = Pick<
+  AppInstaller,
+  | "installed"
+  | "install"
+  | "uninstall"
+  | "launchRequest"
+  | "markOpened"
+  | "iconUri"
+>;
+
 let sharedInstaller: AppInstaller | null = null;
 let sharedIcons: AppIconCache | null = null;
 
@@ -126,7 +137,7 @@ export async function openApp(
   client: AppsClient | null,
   scope: string,
   appId: string,
-  installer: AppInstaller = appInstaller(),
+  installer: AppsInstaller = appInstaller(),
 ): Promise<boolean> {
   // From the registry, not the last render: right after an update the
   // rows still show the previous version, whose files are already gone.
@@ -159,7 +170,7 @@ export async function openApp(
 /** Rows and helpers the app actions share. */
 interface AppActionContext {
   client: AppsClient | null;
-  installer: AppInstaller;
+  installer: AppsInstaller;
   scope: string;
   latestRows: () => AppRow[];
   reloadInstalled: () => Promise<void>;
@@ -227,7 +238,7 @@ function refreshAfterRuns(
 function useAppIcons(
   rows: AppRow[],
   server: AppsClient | null,
-  installer: AppInstaller,
+  installer: AppsInstaller,
   iconCache: AppIconCache,
 ): Record<string, string> {
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -416,7 +427,7 @@ function failedToast(title: string, cause: unknown): ToastOptions {
 export function useApps(
   client: AppsClient | null,
   scope: string,
-  installer: AppInstaller = appInstaller(),
+  installer: AppsInstaller = appInstaller(),
   {
     offline = false,
     icons: iconCache = appIconCache(),
