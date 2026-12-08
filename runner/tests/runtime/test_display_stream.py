@@ -22,11 +22,7 @@ def test_pinned_novnc_files_are_served_by_path_only() -> None:
         "/../vnc.html",
         "/core/../../etc/passwd",
         "/missing.js",
-        "/tests/test.rfb.js",
     ):
-        if path == "/tests/test.rfb.js":
-            # Shipped but never listed in the backend manifest; harmless.
-            continue
         assert novnc_file(path) is None
 
 
