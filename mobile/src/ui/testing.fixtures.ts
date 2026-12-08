@@ -17,7 +17,7 @@ import { deepEqual } from "node:assert";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 
 /** An element the queries return. */
-export type HostElement = ReturnType<typeof screen.getByText>;
+type HostElement = ReturnType<typeof screen.getByText>;
 
 /**
  * Runs `work` in an async act scope, so the updates of the promises it
@@ -88,6 +88,13 @@ export function nativeViews(match: Record<string, unknown>): HostElement[] {
   );
 }
 
+/** Whether a component of the given type renders the native view. */
+export function renderedBy(view: HostElement, component: unknown): boolean {
+  for (let node = view.parent; node; node = node.parent)
+    if (node.type === component) return true;
+  return false;
+}
+
 /** The modifiers (`{ $type, ... }` records) of an Expo UI view. */
 export function modifiersOf(element: HostElement): Record<string, unknown>[] {
   const modifiers = prop(element, "modifiers");
@@ -122,6 +129,17 @@ export function fireModifierEvent(
   params: unknown,
 ): void {
   fireEvent(element, "globalEvent", { nativeEvent: { [type]: params } });
+}
+
+/** Reports a Compose modifier's event (e.g. `selectable`) as Android does. */
+export function fireComposeModifierEvent(
+  element: HostElement,
+  type: string,
+  params: unknown = {},
+): void {
+  fireEvent(element, "globalEvent", {
+    nativeEvent: { payload: [type, params] },
+  });
 }
 
 /** The SwiftUI toolbar slots (ToolbarItem placements) rendered, in order. */

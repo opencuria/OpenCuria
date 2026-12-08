@@ -3,23 +3,16 @@ import { fireEvent, render } from "@testing-library/react-native";
 import { NativeTextField } from "./NativeTextField";
 import type { NativeTextFieldProps } from "./NativeTextField.types";
 import {
-  type HostElement,
   fireModifierEvent,
   first,
   modifierOf,
   nativeViews,
+  renderedBy,
 } from "./testing.fixtures";
 import { ThemeProvider } from "./theme";
 
 // The app's tests replace the field; this one renders Expo UI's SwiftUI views.
 jest.unmock("./NativeTextField");
-
-/** Whether a component of the given type renders the native view. */
-function renderedBy(view: HostElement, component: unknown): boolean {
-  for (let node = view.parent; node; node = node.parent)
-    if (node.type === component) return true;
-  return false;
-}
 
 function field(props: Partial<NativeTextFieldProps> = {}) {
   const handlers = {
