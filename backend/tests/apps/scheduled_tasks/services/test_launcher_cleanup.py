@@ -1,4 +1,4 @@
-"""Internal scheduled admission rollback works under lifecycle fences."""
+"""Launches roll back their unstarted chat when admission fails under lifecycle fences."""
 
 import uuid
 from unittest.mock import AsyncMock

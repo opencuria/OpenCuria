@@ -1,3 +1,5 @@
+"""Claimed runs snapshot the locked task configuration and their trigger."""
+
 from __future__ import annotations
 
 import uuid
