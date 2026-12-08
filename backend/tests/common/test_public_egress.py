@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
+import ssl
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -164,3 +166,77 @@ def test_sync_backend_rejects_other_hosts_and_local_sockets() -> None:
 def test_pin_requires_checked_addresses() -> None:
     with pytest.raises(ValueError, match="checked addresses"):
         PinnedBackend("pinned.test", ())
+
+
+class _RecordingStream(httpcore.NetworkStream):
+    """A connected stream that records every operation reaching it."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    @override
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        self.calls.append("read")
+        return b""
+
+    @override
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.calls.append("write")
+
+    @override
+    def close(self) -> None:
+        self.calls.append("close")
+
+    @override
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        self.calls.append("start_tls")
+        return self
+
+
+def test_a_passed_deadline_fails_the_connect_before_any_address(monkeypatch) -> None:
+    connects: list[str] = []
+    monkeypatch.setattr(
+        httpcore.SyncBackend,
+        "connect_tcp",
+        lambda _self, host, *_args, **_kwargs: connects.append(host),
+    )
+    backend = PinnedBackend(
+        "pinned.test", ("127.0.0.1", "::1"), deadline=time.monotonic() - 1
+    )
+
+    with pytest.raises(
+        httpcore.ConnectError, match="Pinned connection failed"
+    ) as error:
+        backend.connect_tcp("pinned.test", 443)
+
+    assert isinstance(error.value.__cause__, httpcore.ConnectTimeout)
+    assert str(error.value.__cause__) == "Request deadline exceeded"
+    assert connects == []
+
+
+def test_after_the_deadline_no_stream_operation_reaches_the_socket(monkeypatch) -> None:
+    inner = _RecordingStream()
+    deadline = time.monotonic() + 0.01
+
+    def connect_until_the_deadline(_self, *_args, **_kwargs) -> _RecordingStream:
+        while time.monotonic() <= deadline:  # the connect uses up the whole budget
+            pass
+        return inner
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_until_the_deadline)
+    stream = PinnedBackend(
+        "pinned.test", ("127.0.0.1",), deadline=deadline
+    ).connect_tcp("pinned.test", 443)
+
+    with pytest.raises(httpcore.ReadTimeout, match="deadline exceeded"):
+        stream.read(1)
+    with pytest.raises(httpcore.WriteTimeout, match="deadline exceeded"):
+        stream.write(b"x")
+    with pytest.raises(httpcore.ConnectTimeout, match="deadline exceeded"):
+        stream.start_tls(ssl.create_default_context(), "pinned.test")
+    assert inner.calls == []
