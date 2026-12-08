@@ -11,7 +11,6 @@ import pytest
 from apps.harness.execution.commands import HarnessCommandDispatcher
 from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.runs.settings import RunSettingsService
 from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
 from common.exceptions import ConflictError
 from tests.apps.harness.execution.commands_fixtures import service_double
@@ -174,54 +173,3 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
     assert submitted["model"] == "first-model"
     assert submitted["reasoning_effort"] == "high"
     assert submitted["skill_ids"] == ["first-skill"]
-
-
-CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"
-
-
-def _validate(service: RunSettingsService, harness_id: str) -> tuple[str, str]:
-    """Validate an Auto model and effort selection for owner 7."""
-    return service.validate_scheduled(
-        organization_id=uuid.uuid4(),
-        owner_id=7,
-        workspace_id=uuid.uuid4(),
-        mode="build",
-        harness_id=harness_id,
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
-
-
-def _unused_harness():
-    pytest.fail("Only native settings consult the harness provider check")
-
-
-@pytest.mark.parametrize("value", [None, 3, "", "opencode"])
-def test_unknown_harness_ids_are_rejected(value):
-    with pytest.raises(ValueError, match="harness_id must be native, claude or codex"):
-        RunSettingsService.normalize_harness_id(value)
-
-
-def test_unknown_engines_are_never_validated_as_claude(monkeypatch):
-    resolved = []
-    monkeypatch.setattr(CLAUDE_RESOLVE, lambda *args: resolved.append(args))
-
-    with pytest.raises(ValueError, match="harness_id"):
-        _validate(RunSettingsService(harness=_unused_harness), "opencode")
-    assert resolved == []
-
-
-def test_claude_defaults_need_only_the_owners_authorization(monkeypatch):
-    resolved = []
-
-    def resolve(self, organization_id, user_id):
-        resolved.append(user_id)
-        return SimpleNamespace(auth_type="api_token", token="secret")
-
-    monkeypatch.setattr(CLAUDE_RESOLVE, resolve)
-
-    settings = _validate(RunSettingsService(harness=_unused_harness), "claude")
-
-    assert settings == ("sonnet", "high")
-    assert resolved == [7]

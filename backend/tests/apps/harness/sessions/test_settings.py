@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from asgiref.sync import sync_to_async
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -17,6 +18,10 @@ from apps.plugins.services.plugins import (
 )
 from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
+from tests.apps.harness.support.helpers import (
+    acreate_session,
+    make_service,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -217,3 +222,14 @@ def test_invalid_claude_settings_do_not_mutate_session(
     session.refresh_from_db()
     assert session.model == "original-model"
     assert session.reasoning_effort == "high"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_set_mode_aligns_agent_name(harness_workspace) -> None:
+    """set_mode(plan) also sets agent_name to plan."""
+    service, _, _ = make_service()
+    session = await acreate_session(harness_workspace)
+    assert session.agent_name == "build"
+    updated = await sync_to_async(service.session_settings.set_mode)(session.id, "plan")
+    assert updated.mode == "plan"
+    assert updated.agent_name == "plan"

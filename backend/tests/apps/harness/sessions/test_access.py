@@ -13,6 +13,9 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.access import SessionAccessService
 from common.exceptions import AuthenticationError
+from tests.apps.harness.support.helpers import (
+    make_service,
+)
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
@@ -91,3 +94,23 @@ def test_user_promptability_depends_only_on_parentage() -> None:
         ValueError, match=r"^Cannot send messages to a subagent session$"
     ):
         SessionAccessService.require_user_promptable(uuid.uuid4())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None:
+    """Users cannot prompt subagent child sessions; root sessions stay open."""
+    service, _, _ = make_service()
+    parent = service.create_session(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+        prompt="parent",
+    )
+    child = service.create_session(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+        prompt="child",
+        parent_id=parent.id,
+    )
+    SessionAccessService.require_user_promptable(parent.parent_id)
+    with pytest.raises(ValueError, match="subagent"):
+        SessionAccessService.require_user_promptable(child.parent_id)

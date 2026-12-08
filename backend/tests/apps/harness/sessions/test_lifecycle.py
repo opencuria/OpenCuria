@@ -10,7 +10,10 @@ from structlog.testing import capture_logs
 
 from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.models.sessions import HarnessSession
-from tests.apps.harness.support.helpers import make_service
+from apps.harness.sessions.lifecycle import SessionLifecycle
+from tests.apps.harness.support.helpers import (
+    make_service,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -24,9 +27,14 @@ def _defaults(effort: str, *, inherit_model: bool = False) -> dict[str, Any]:
     }
 
 
-def _create(harness_workspace: Any, **fields: Any) -> HarnessSession:
+def _lifecycle() -> SessionLifecycle:
+    """The session lifecycle HarnessService.create_session delegates to."""
     service, _, _ = make_service()
-    return service.create_session(
+    return service.collaborators.session_lifecycle()
+
+
+def _create(harness_workspace: Any, **fields: Any) -> HarnessSession:
+    return _lifecycle().create(
         workspace_id=harness_workspace.id,
         organization_id=harness_workspace.runner.organization_id,
         prompt="hello",
@@ -104,3 +112,55 @@ def test_other_agent_default_errors_fail_session_creation(
         _create(harness_workspace)
 
     assert HarnessSession.objects.count() == before
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("hidden_agent", ["title", "compaction"])
+def test_create_session_child_rejects_hidden_agent(
+    harness_workspace, hidden_agent: str
+) -> None:
+    """Hidden agents cannot be spawned as subagent child sessions."""
+    lifecycle = _lifecycle()
+    parent = lifecycle.create(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+        prompt="parent",
+    )
+    with pytest.raises(ValueError, match="subagent child"):
+        lifecycle.create(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="child",
+            parent_id=parent.id,
+            agent_name=hidden_agent,
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("agent", "requested_effort", "expected_effort"),
+    [("build", "", "high"), ("plan", "", "low"), ("build", "low", "low")],
+)
+def test_create_session_uses_agent_effort_unless_explicit(
+    harness_workspace, agent, requested_effort, expected_effort
+) -> None:
+    """Agent-specific defaults apply without a ProviderConfig row."""
+    from apps.harness.agent_settings.service import AgentConfigService
+
+    org_id = harness_workspace.runner.organization_id
+    AgentConfigService().save_configs(
+        org_id,
+        [
+            {"agent": "build", "model": "build-model", "effort": "high"},
+            {"agent": "plan", "model": "plan-model", "effort": "low"},
+        ],
+    )
+    lifecycle = _lifecycle()
+    session = lifecycle.create(
+        workspace_id=harness_workspace.id,
+        organization_id=org_id,
+        prompt="think hard",
+        mode=agent,
+        reasoning_effort=requested_effort,
+    )
+    assert session.reasoning_effort == expected_effort
