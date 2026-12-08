@@ -10,10 +10,16 @@ import { ThemeProvider, getTheme } from "./theme";
 
 // The app's tests replace these controls; this one renders Expo UI's views.
 jest.unmock("./SidebarControls");
+const mockIcons = { shipped: true };
 jest.mock("./androidIcons", () => ({
-  androidIcon: (symbol: string) => ({ uri: `icon:${symbol}` }),
+  androidIcon: (symbol: string) =>
+    mockIcons.shipped ? { uri: `icon:${symbol}` } : null,
   bundledIcon: (name: string) => ({ uri: `bundled:${name}` }),
 }));
+
+beforeEach(() => {
+  mockIcons.shipped = true;
+});
 
 const light = getTheme("light");
 
@@ -43,6 +49,21 @@ describe("SidebarControls (Android)", () => {
     });
     fireEvent(button, "buttonPressed");
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no icon when the app ships none for the symbol", () => {
+    // TS-mobile-1 (8da7c890f): a missing icon renders nothing instead of
+    // handing Compose a null source.
+    mockIcons.shipped = false;
+    wrap(
+      <SidebarIconButton
+        symbol="magnifyingglass"
+        label="Search"
+        onPress={jest.fn()}
+      />,
+    );
+    expect(describedAs("Search")).toHaveLength(1);
+    expect(nativeViews({ size: 24 })).toHaveLength(0);
   });
 
   it("shows the initials on a tonal circle that opens Settings", () => {
