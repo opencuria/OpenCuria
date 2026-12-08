@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -9,8 +9,7 @@ import {
   output as text,
 } from "./testUtils.mjs";
 
-/** @param {import("node:test").TestContext} t */
-async function runtime(t) {
+async function runtime() {
   const client = new Client({
     name: "computer-use-contract-test",
     version: "1",
@@ -26,12 +25,12 @@ async function runtime(t) {
     stderr: "pipe",
   });
   await client.connect(transport);
-  t.after(() => client.close());
+  onTestFinished(() => client.close());
   return client;
 }
 
-test("exposes bounded JS/reset and internal lifecycle schemas", async (t) => {
-  const client = await runtime(t);
+test("exposes bounded JS/reset and internal lifecycle schemas", async () => {
+  const client = await runtime();
   const result = await client.listTools();
   assert.deepEqual(
     result.tools.map((tool) => tool.name),
@@ -43,8 +42,8 @@ test("exposes bounded JS/reset and internal lifecycle schemas", async (t) => {
   assert.deepEqual(ui.visibility, []);
 });
 
-test("retains lexical state and top-level await, then resets bindings", async (t) => {
-  const client = await runtime(t);
+test("retains lexical state and top-level await, then resets bindings", async () => {
+  const client = await runtime();
   const a = await client.callTool({
     name: "js",
     arguments: {
@@ -74,8 +73,8 @@ test("retains lexical state and top-level await, then resets bindings", async (t
   );
 });
 
-test("reference text channels and console formatting remain stable without the reference installation", async (t) => {
-  const client = await runtime(t);
+test("reference text channels and console formatting remain stable without the reference installation", async () => {
+  const client = await runtime();
   const result = await client.callTool({
     name: "js",
     arguments: {
@@ -95,8 +94,8 @@ test("reference text channels and console formatting remain stable without the r
   assert.equal(result.structuredContent, undefined);
 });
 
-test("reference image blocks keep their MIME, detail hint and text channel", async (t) => {
-  const client = await runtime(t);
+test("reference image blocks keep their MIME, detail hint and text channel", async () => {
+  const client = await runtime();
   const data =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
   const result = await client.callTool({
@@ -116,8 +115,8 @@ test("reference image blocks keep their MIME, detail hint and text channel", asy
   ]);
 });
 
-test("images beyond the limit are left out without ending the call or its state", async (t) => {
-  const client = await runtime(t);
+test("images beyond the limit are left out without ending the call or its state", async () => {
+  const client = await runtime();
   const data =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
   const result = await client.callTool({
@@ -141,8 +140,8 @@ test("images beyond the limit are left out without ending the call or its state"
   );
 });
 
-test("syntax errors preserve bindings and say that nothing ran; infinite code is terminated and reset", async (t) => {
-  const client = await runtime(t);
+test("syntax errors preserve bindings and say that nothing ran; infinite code is terminated and reset", async () => {
+  const client = await runtime();
   await client.callTool({
     name: "js",
     arguments: { code: "var retained = 42;" },
@@ -208,8 +207,8 @@ const end = (client, turn, reason = "Stop", session = "test-session") =>
     _meta: meta(turn),
   });
 
-test("a chat session keeps JS state across turns; Stop fences only the ended turn", async (t) => {
-  const client = await runtime(t);
+test("a chat session keeps JS state across turns; Stop fences only the ended turn", async () => {
+  const client = await runtime();
   assert.equal(
     (
       await run(
@@ -237,8 +236,8 @@ test("a chat session keeps JS state across turns; Stop fences only the ended tur
   assert.equal(text(await run(client, "nodeRepl.write(kept)", "turn-2")), "41");
 });
 
-test("a restarted desktop keeps variables and says that windows must be bound again", async (t) => {
-  const client = await runtime(t);
+test("a restarted desktop keeps variables and says that windows must be bound again", async () => {
+  const client = await runtime();
   await run(client, 'var survivor = "here";', "turn-1", {
     generation: 1,
     epoch: "a",

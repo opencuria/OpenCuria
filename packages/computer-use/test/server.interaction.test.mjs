@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -16,7 +16,6 @@ import {
   output,
 } from "./testUtils.mjs";
 
-/** @typedef {import("node:test").TestContext} TestContext */
 /** @typedef {NodeJS.ProcessEnv} Environment */
 
 const desktop = DESKTOP;
@@ -38,10 +37,9 @@ const serverBus = (values) => {
 };
 
 /**
- * @param {TestContext} t
  * @param {Environment} values
  */
-async function session(t, values) {
+async function session(values) {
   const client = new Client({ name: "cua-interaction", version: "1" });
   await client.connect(
     new StdioClientTransport({
@@ -58,7 +56,7 @@ async function session(t, values) {
       stderr: "pipe",
     }),
   );
-  t.after(() => client.close());
+  onTestFinished(() => client.close());
   /**
    * @param {string} code
    * @param {{ error?: boolean }} [options]
@@ -75,18 +73,17 @@ async function session(t, values) {
 
 /**
  * Start a program in its own process group, ended with the test.
- * @param {TestContext} t
  * @param {string} command
  * @param {string[]} args
  * @param {Environment} values
  */
-function launch(t, command, args, values) {
+function launch(command, args, values) {
   const child = spawn(command, args, {
     env: values,
     detached: true,
     stdio: "ignore",
   });
-  t.after(() => {
+  onTestFinished(() => {
     if (child.pid === undefined) return;
     try {
       process.kill(-child.pid, "SIGTERM");
@@ -98,14 +95,13 @@ function launch(t, command, args, values) {
 }
 
 /**
- * @param {TestContext} t
  * @param {Environment} values
  * @param {string} page
  * @param {string} windowClass
  */
-async function chromeWindow(t, values, page, windowClass) {
+async function chromeWindow(values, page, windowClass) {
   const profile = await mkdtemp(`${tmpdir()}/opencuria-cua-chrome-`);
-  t.after(() =>
+  onTestFinished(() =>
     rm(profile, {
       recursive: true,
       force: true,
@@ -114,7 +110,6 @@ async function chromeWindow(t, values, page, windowClass) {
     }),
   );
   launch(
-    t,
     chrome,
     [
       "--no-sandbox",
@@ -135,11 +130,11 @@ async function chromeWindow(t, values, page, windowClass) {
 test(
   "real Chrome: queries, waits, setValue, contexts, modals and an event-maintained tree",
   { skip: !desktop || !existsSync(chrome), timeout: 180000 },
-  async (t) => {
+  async () => {
     const values = await environment();
     const windowClass = `CuaForm${String(process.pid)}`;
-    await chromeWindow(t, values, "web/form.html", windowClass);
-    const js = await session(t, values);
+    await chromeWindow(values, "web/form.html", windowClass);
+    const js = await session(values);
     await js(
       `var app; for (let i = 0; i < 100 && !app; i++) { try { app = await cua.getApp({ app: ${JSON.stringify(windowClass)} }, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await app.waitFor({ role: 'button', name: 'Load data' }, { timeoutMs: 20000 });`,
     );
@@ -199,10 +194,10 @@ test(
 test(
   "real Chrome: native file dialogs and file drops",
   { skip: !desktop || !existsSync(chrome), timeout: 180000 },
-  async (t) => {
+  async () => {
     const values = await environment();
     const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-files-`);
-    t.after(() => rm(folder, { recursive: true, force: true }));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
     await mkdir(`${folder}/a`);
     await mkdir(`${folder}/b`);
     await writeFile(`${folder}/a/shot1.png`, "PNG1");
@@ -210,8 +205,8 @@ test(
     await writeFile(`${folder}/b/Datei mit Leerzeichen.txt`, "Ünïcödé");
     await writeFile(`${folder}/b/notes.txt`, "hello!");
     const windowClass = `CuaUpload${String(process.pid)}`;
-    await chromeWindow(t, values, "web/upload.html", windowClass);
-    const js = await session(t, values);
+    await chromeWindow(values, "web/upload.html", windowClass);
+    const js = await session(values);
     await js(
       `var app; for (let i = 0; i < 100 && !app; i++) { try { app = await cua.getApp({ app: ${JSON.stringify(windowClass)} }, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await app.waitFor({ role: 'button', name: 'Single' }, { timeoutMs: 20000 });`,
     );
@@ -376,19 +371,25 @@ await cua.listWindows({ emit: false }).then(ws => { if (ws.some(x => x.id === w.
 test(
   "real Chrome: a gallery of common web widgets and patterns",
   { skip: !desktop || !existsSync(chrome), timeout: 300000 },
-  async (t) => {
+  async () => {
     const values = await environment();
     const windowClass = `CuaWidgets${String(process.pid)}`;
-    await chromeWindow(t, values, "web/widgets.html", windowClass);
-    const js = await session(t, values);
+    await chromeWindow(values, "web/widgets.html", windowClass);
+    const js = await session(values);
     await js(
       `globalThis.web = undefined; for (let i = 0; i < 100 && !web; i++) { try { web = await cua.getApp({ app: ${JSON.stringify(windowClass)} }, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await web.waitFor({ role: 'heading', name: 'Widget gallery' }, { timeoutMs: 20000, emit: false });`,
     );
+    // Every scenario runs; the test fails with each one that failed.
+    /** @type {string[]} */
+    const failures = [];
     for (const scenario of widgetScenarios) {
-      await t.test(scenario.name, async () => {
+      try {
         await js(scenario.code);
-      });
+      } catch (error) {
+        failures.push(`${scenario.name}: ${String(error)}`);
+      }
     }
+    assert.deepEqual(failures, []);
   },
 );
 
@@ -396,26 +397,22 @@ for (const toolkit of ["GTK", "Qt"]) {
   test(
     `real ${toolkit}: a whole form by queries, layout contexts and its file dialog`,
     { skip: !desktop, timeout: 120000 },
-    async (t) => {
-      if (toolkit === "Qt" && !hasPyQt()) {
-        t.skip("Install python3-pyqt5");
-        return;
-      }
+    async (context) => {
+      if (toolkit === "Qt" && !hasPyQt()) context.skip("Install python3-pyqt5");
       const values = await environment();
       const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);
-      t.after(() => rm(folder, { recursive: true, force: true }));
+      onTestFinished(() => rm(folder, { recursive: true, force: true }));
       await writeFile(`${folder}/one.txt`, "1");
       await mkdir(`${folder}/other`);
       await writeFile(`${folder}/other/two.txt`, "2");
       const title = `OpenCuria ${toolkit} form ${String(process.pid)}`;
       const result = `${folder}/result.json`;
       launch(
-        t,
         "/usr/bin/python3",
         [fixture(toolkit === "GTK" ? "gtk_form.py" : "qt_form.py")],
         { ...values, CUA_TEST_TITLE: title, CUA_TEST_RESULT: result },
       );
-      const js = await session(t, values);
+      const js = await session(values);
       await js(
         `var app; for (let i = 0; i < 100 && !app; i++) { try { app = await cua.getApp(${JSON.stringify(title)}, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await app.waitFor({ role: 'button', name: 'Save form' });`,
       );

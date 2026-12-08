@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -21,9 +21,8 @@ import {
 
 /**
  * Start the GTK fixture window and a runtime connected to the desktop.
- * @param {import("node:test").TestContext} t
  */
-async function startFixture(t) {
+async function startFixture() {
   const directory = await mkdtemp(`${tmpdir()}/opencuria-cua-test-`);
   const title = `OpenCuria desktop contract ${String(process.pid)}`;
   const resultFile = `${directory}/saved.txt`;
@@ -43,7 +42,7 @@ async function startFixture(t) {
     },
   );
   const client = new Client({ name: "real-desktop-contract", version: "1" });
-  t.after(async () => {
+  onTestFinished(async () => {
     await client.close();
     fixture.kill();
     await rm(directory, { recursive: true, force: true });
@@ -276,8 +275,8 @@ async function checkScreenshot(js) {
 test(
   "real GTK desktop: AX, Unicode typing, clipboard, screenshots, and stale bindings",
   { skip: !DESKTOP },
-  async (t) => {
-    const { client, js, title, resultFile } = await startFixture(t);
+  async () => {
+    const { client, js, title, resultFile } = await startFixture();
     const state = await bindFixture(js, title);
     await compareWithReference(js, state);
     await checkTyping(js, state, resultFile);

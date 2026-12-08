@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -17,17 +17,16 @@ const WAIT = "await new Promise((resolve) => setTimeout(resolve, 5000));";
 
 /**
  * A supervisor in a runtime folder with the built worker and the fake driver.
- * @param {import("node:test").TestContext} t
  */
-async function supervisor(t) {
-  const folder = await runtimeFolder(t);
+async function supervisor() {
+  const folder = await runtimeFolder();
   /** @type {typeof import("../src/supervisor.js")} */
   const { Supervisor } = await loadSourceIn(
     folder,
     new URL("../src/supervisor.ts", import.meta.url),
   );
   const runtime = new Supervisor();
-  t.after(() => runtime.end());
+  onTestFinished(() => runtime.end());
   /**
    * Run code in a context of the test session.
    * @param {string} code
@@ -66,8 +65,8 @@ async function stillRunning(call) {
   ]);
 }
 
-test("refuses empty, oversized or non-string code and invalid timeouts", async (t) => {
-  const { runtime } = await supervisor(t);
+test("refuses empty, oversized or non-string code and invalid timeouts", async () => {
+  const { runtime } = await supervisor();
   /** @type {[Record<string, unknown>, RegExp][]} */
   const invalid = [
     [{ code: "" }, /non-empty JavaScript source/],
@@ -94,8 +93,8 @@ test("refuses empty, oversized or non-string code and invalid timeouts", async (
   assert.equal(limits.isError, false);
 });
 
-test("a run needs a session and turn identity and keeps its first session", async (t) => {
-  const { runtime, run } = await supervisor(t);
+test("a run needs a session and turn identity and keeps its first session", async () => {
+  const { runtime, run } = await supervisor();
   const anonymous = await runtime.execute(
     { code: "1" },
     { session_id: "session", turn_id: "" },
@@ -113,8 +112,8 @@ test("a run needs a session and turn identity and keeps its first session", asyn
   assert.equal(text(next), "next");
 });
 
-test("keeps state between calls and passes what the worker prints itself", async (t) => {
-  const { run } = await supervisor(t);
+test("keeps state between calls and passes what the worker prints itself", async () => {
+  const { run } = await supervisor();
   const first = await run(
     "var kept = 41; process.stdout.write('raw'); await new Promise((resolve) => setTimeout(resolve, 100));",
   );
@@ -122,8 +121,8 @@ test("keeps state between calls and passes what the worker prints itself", async
   assert.equal(text(await run("nodeRepl.write(kept + 1)")), "42");
 });
 
-test("an exception keeps the state and the output; a timeout resets the state", async (t) => {
-  const { run } = await supervisor(t);
+test("an exception keeps the state and the output; a timeout resets the state", async () => {
+  const { run } = await supervisor();
   const thrown = await run(
     "var kept = 1; nodeRepl.write('before'); throw new Error('boom');",
   );
@@ -138,8 +137,8 @@ test("an exception keeps the state and the output; a timeout resets the state", 
   assert.equal(text(await run("nodeRepl.write(typeof kept)")), "undefined");
 });
 
-test("an abort cancels the running call and resets the state; an aborted call never runs", async (t) => {
-  const { run } = await supervisor(t);
+test("an abort cancels the running call and resets the state; an aborted call never runs", async () => {
+  const { run } = await supervisor();
   const controller = new AbortController();
   const running = run(`var kept = 1; ${WAIT}`, { signal: controller.signal });
   await sleep(100);
@@ -156,8 +155,8 @@ test("an abort cancels the running call and resets the state; an aborted call ne
   assert.doesNotMatch(text(aborted), /ran/);
 });
 
-test("a call while another runs is busy, also when both arrive at once", async (t) => {
-  const { run } = await supervisor(t);
+test("a call while another runs is busy, also when both arrive at once", async () => {
+  const { run } = await supervisor();
   const first = run(
     "await new Promise((resolve) => setTimeout(resolve, 300)); nodeRepl.write('first');",
   );
@@ -172,8 +171,8 @@ test("a call while another runs is busy, also when both arrive at once", async (
   assert.equal(text(await third), "third");
 });
 
-test("a worker that exits resets the state and the next call starts a new one", async (t) => {
-  const { run } = await supervisor(t);
+test("a worker that exits resets the state and the next call starts a new one", async () => {
+  const { run } = await supervisor();
   await run("var kept = 1;");
   const crashed = await run("process.exit(7)");
   assert.deepEqual(failure(crashed), {
@@ -184,8 +183,8 @@ test("a worker that exits resets the state and the next call starts a new one", 
   assert.equal(text(await run("nodeRepl.write(typeof kept)")), "undefined");
 });
 
-test("driver operations of a call run between one begin and one end", async (t) => {
-  const { folder, run } = await supervisor(t);
+test("driver operations of a call run between one begin and one end", async () => {
+  const { folder, run } = await supervisor();
   assert.equal(text(await run("nodeRepl.write('no driver')")), "no driver");
   assert.deepEqual(await driverRequests(folder), []);
   const result = await run(
@@ -203,8 +202,8 @@ test("driver operations of a call run between one begin and one end", async (t) 
   assert.equal((await driverRequests(folder)).length, 4);
 });
 
-test("a failed driver operation reaches the code; an unconfirmed end fails the call", async (t) => {
-  const { folder, run } = await supervisor(t);
+test("a failed driver operation reaches the code; an unconfirmed end fails the call", async () => {
+  const { folder, run } = await supervisor();
   const caught = await run(
     "try { await cua.computer.launch_app({ app: 'fail', error: 'no such app' }); } catch (error) { nodeRepl.write(error.message); }",
   );
@@ -221,8 +220,8 @@ test("a failed driver operation reaches the code; an unconfirmed end fails the c
   assert.match(text(unconfirmed), /Could not confirm desktop input cleanup/);
 });
 
-test("a restarted desktop restarts only the driver and says so once", async (t) => {
-  const { run } = await supervisor(t);
+test("a restarted desktop restarts only the driver and says so once", async () => {
+  const { run } = await supervisor();
   const code =
     "var kept = 'here'; const state = await cua.getState({ emit: false }); nodeRepl.write(`pid=${state.pid} ${kept}`);";
   /** @param {CallToolResult} result */
@@ -241,8 +240,8 @@ test("a restarted desktop restarts only the driver and says so once", async (t) 
   assert.notEqual(pid(newEpoch), pid(first));
 });
 
-test("Stop ends only the running call of its own turn and fences that turn", async (t) => {
-  const { runtime, run } = await supervisor(t);
+test("Stop ends only the running call of its own turn and fences that turn", async () => {
+  const { runtime, run } = await supervisor();
   const running = run(WAIT, { context: { turn_id: "t1" } });
   await sleep(100);
   await runtime.endTurn("t2", "Stop");
@@ -259,8 +258,8 @@ test("Stop ends only the running call of its own turn and fences that turn", asy
   }
 });
 
-test("other turn endings cancel whatever runs and leave the turn open", async (t) => {
-  const { runtime, run } = await supervisor(t);
+test("other turn endings cancel whatever runs and leave the turn open", async () => {
+  const { runtime, run } = await supervisor();
   const running = run(WAIT, { context: { turn_id: "t3" } });
   await sleep(100);
   await runtime.endTurn("another", "Interrupt");
@@ -271,8 +270,8 @@ test("other turn endings cancel whatever runs and leave the turn open", async (t
   assert.equal(text(again), "again");
 });
 
-test("only the last 256 stopped turns stay fenced", async (t) => {
-  const { runtime, run } = await supervisor(t);
+test("only the last 256 stopped turns stay fenced", async () => {
+  const { runtime, run } = await supervisor();
   for (let index = 0; index <= 256; index++)
     await runtime.endTurn(`old-${String(index)}`, "Stop");
   const oldest = await run("nodeRepl.write('back')", {
@@ -286,8 +285,8 @@ test("only the last 256 stopped turns stay fenced", async (t) => {
     );
 });
 
-test("reset cancels the running call and clears the state; end refuses later calls", async (t) => {
-  const { runtime, run } = await supervisor(t);
+test("reset cancels the running call and clears the state; end refuses later calls", async () => {
+  const { runtime, run } = await supervisor();
   await run("var kept = 1;");
   const running = run(WAIT);
   await sleep(100);
@@ -300,8 +299,8 @@ test("reset cancels the running call and clears the state; end refuses later cal
   assert.match(text(ended), /runtime has ended/);
 });
 
-test("a driver operation still running when the code returns restarts the worker and the driver", async (t) => {
-  const { run } = await supervisor(t);
+test("a driver operation still running when the code returns restarts the worker and the driver", async () => {
+  const { run } = await supervisor();
   const pid = async () =>
     text(
       await run(

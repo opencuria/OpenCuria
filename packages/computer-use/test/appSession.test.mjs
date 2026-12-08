@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test, vi } from "vitest";
 import assert from "node:assert/strict";
 import {
   callMethod,
@@ -129,8 +129,11 @@ test("of several replacement windows none is guessed", async () => {
   await assert.rejects(session.call("click"), /Several windows match "Chrome"/);
 });
 
-test("without a replacement window the app is started again; if that fails the call's error stands", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"] });
+test("without a replacement window the app is started again; if that fails the call's error stands", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   /** @type {(boolean | undefined)[]} */
   const launches = [];
   let relaunch = true;
@@ -138,7 +141,7 @@ test("without a replacement window the app is started again; if that fails the c
   const lookup = (resolve) => async (target, timeoutMs, launch) => {
     launches.push(launch);
     if (launch === false) {
-      t.mock.timers.tick(9000); // The replacement wait (8 s) runs out.
+      vi.advanceTimersByTime(9000); // The replacement wait (8 s) runs out.
       throw new Error("No open window matches");
     }
     if (launch && !relaunch) throw new Error("Could not launch");

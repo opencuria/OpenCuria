@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -22,14 +22,15 @@ const PNG =
 
 /**
  * The worker as the supervisor forks it, driven over IPC.
- * @param {import("node:test").TestContext} t
  */
-function worker(t) {
+function worker() {
   const child = fork(WORKER, [], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     serialization: "advanced",
   });
-  t.after(() => child.kill("SIGKILL"));
+  onTestFinished(() => {
+    child.kill("SIGKILL");
+  });
   /** @type {WorkerEvent[]} */
   const events = [];
   child.on("message", (/** @type {WorkerEvent} */ event) => {
@@ -107,16 +108,15 @@ function imageTypes(run) {
 
 /**
  * A temporary folder under /tmp, one of the roots readFile may read.
- * @param {import("node:test").TestContext} t
  */
-async function tmpFolder(t) {
+async function tmpFolder() {
   const folder = await mkdtemp("/tmp/opencuria-cua-worker-");
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
   return folder;
 }
 
-test("prints values on their channels and ends console lines before the next output", async (t) => {
-  const { execute } = worker(t);
+test("prints values on their channels and ends console lines before the next output", async () => {
+  const { execute } = worker();
   const run = await execute(
     'nodeRepl.write("a", "first"); console.log("x", 1); nodeRepl.write({ b: 2 });',
   );
@@ -129,8 +129,8 @@ test("prints values on their channels and ends console lines before the next out
   ]);
 });
 
-test("keeps declarations between calls and exposes the call's request metadata", async (t) => {
-  const { execute } = worker(t);
+test("keeps declarations between calls and exposes the call's request metadata", async () => {
+  const { execute } = worker();
   await execute("var kept = 41;");
   const run = await execute(
     "nodeRepl.write(`${kept + 1} ${JSON.stringify(nodeRepl.requestMeta)}`)",
@@ -139,8 +139,8 @@ test("keeps declarations between calls and exposes the call's request metadata",
   assert.deepEqual(texts(run), [["", '42 {"chat":"c-1"}']]);
 });
 
-test("asks the supervisor for driver operations and resolves or rejects them by request", async (t) => {
-  const { child, execute } = worker(t);
+test("asks the supervisor for driver operations and resolves or rejects them by request", async () => {
+  const { child, execute } = worker();
   // An answer to no pending request is ignored.
   child.send({ type: "native_result", requestId: 99, value: {} });
   const run = await execute(
@@ -164,8 +164,8 @@ test("asks the supervisor for driver operations and resolves or rejects them by 
   assert.deepEqual(texts(run).at(-1), ["", "1 no such app"]);
 });
 
-test("a call that returns with a driver operation pending fails", async (t) => {
-  const { execute } = worker(t);
+test("a call that returns with a driver operation pending fails", async () => {
+  const { execute } = worker();
   const run = await execute(
     "void cua.computer.launch_app({ app: 'slow' }); nodeRepl.write('returned');",
     { answer: () => undefined },
@@ -175,8 +175,8 @@ test("a call that returns with a driver operation pending fails", async (t) => {
   assert.equal(run.native.length, 1);
 });
 
-test("driver operations and output of an earlier call are refused, also while another runs", async (t) => {
-  const { execute } = worker(t);
+test("driver operations and output of an earlier call are refused, also while another runs", async () => {
+  const { execute } = worker();
   const late =
     "setTimeout(() => { cua.computer.launch_app({ app: 'late' }).catch((error) => { globalThis.late = error.message; }); try { nodeRepl.write('late'); } catch (error) { globalThis.lateWrite = error.message; } }, DELAY);";
   const report = "nodeRepl.write(`${late} | ${lateWrite}`);";
@@ -196,8 +196,8 @@ test("driver operations and output of an earlier call are refused, also while an
   assert.deepEqual(texts(during), [["", refused]]);
 });
 
-test("a call that arrives while another runs is not started", async (t) => {
-  const { child, events, execute } = worker(t);
+test("a call that arrives while another runs is not started", async () => {
+  const { child, events, execute } = worker();
   const first = execute(
     "await cua.computer.launch_app({ app: 'wait' }); nodeRepl.write('first');",
     { answer: () => undefined },
@@ -228,8 +228,8 @@ test("a call that arrives while another runs is not started", async (t) => {
   ]);
 });
 
-test("syntax errors name the unexpected token's place and that nothing ran", async (t) => {
-  const { execute } = worker(t);
+test("syntax errors name the unexpected token's place and that nothing ran", async () => {
+  const { execute } = worker();
   const token = await execute("var never = 1;\nlet x = in;");
   assert.equal(
     token.error,
@@ -250,8 +250,8 @@ test("syntax errors name the unexpected token's place and that nothing ran", asy
 test(
   "a call past its timeout ends as timed out and the worker takes the next one",
   { timeout: 10_000 },
-  async (t) => {
-    const { execute } = worker(t);
+  async () => {
+    const { execute } = worker();
     const run = await execute("while (true) {}", { timeout: 100 });
     assert.equal(run.error, "JavaScript execution timed out");
     assert.deepEqual(texts(await execute("nodeRepl.write('next')")), [
@@ -260,15 +260,15 @@ test(
   },
 );
 
-test("emitImage takes data URLs, file URLs, bytes and typed bytes, and checks the type", async (t) => {
-  const folder = await tmpFolder(t);
+test("emitImage takes data URLs, file URLs, bytes and typed bytes, and checks the type", async () => {
+  const folder = await tmpFolder();
   const webp = Buffer.concat([
     Buffer.from("RIFF"),
     Buffer.alloc(4),
     Buffer.from("WEBPVP8 "),
   ]);
   await writeFile(`${folder}/image.webp`, webp);
-  const { execute } = worker(t);
+  const { execute } = worker();
   const run = await execute(
     [
       `await nodeRepl.emitImage("data:image/png;base64,${PNG}");`,
@@ -295,8 +295,8 @@ test("emitImage takes data URLs, file URLs, bytes and typed bytes, and checks th
   });
 });
 
-test("emitImage refuses other inputs and image types", async (t) => {
-  const { execute } = worker(t);
+test("emitImage refuses other inputs and image types", async () => {
+  const { execute } = worker();
   /** @type {[string, RegExp][]} */
   const inputs = [
     ["'not an image'", /^emitImage expects a data URL/],
@@ -319,10 +319,10 @@ test("emitImage refuses other inputs and image types", async (t) => {
   }
 });
 
-test("readFile reads files under the workspace roots as text or bytes", async (t) => {
-  const folder = await tmpFolder(t);
+test("readFile reads files under the workspace roots as text or bytes", async () => {
+  const folder = await tmpFolder();
   await writeFile(`${folder}/text.txt`, "Grüße ✅\nZeile 2");
-  const { execute } = worker(t);
+  const { execute } = worker();
   const file = JSON.stringify(`${folder}/text.txt`);
   const run = await execute(
     `nodeRepl.write(await nodeRepl.readFile(${file})); nodeRepl.write((await nodeRepl.readFile(${file}, { encoding: null })).length, "bytes"); nodeRepl.write(await nodeRepl.readFile(${file}, { encoding: "base64" }), "base64");`,
@@ -334,12 +334,12 @@ test("readFile reads files under the workspace roots as text or bytes", async (t
   ]);
 });
 
-test("readFile refuses other paths, links out of the roots, folders and huge files", async (t) => {
-  const folder = await tmpFolder(t);
+test("readFile refuses other paths, links out of the roots, folders and huge files", async () => {
+  const folder = await tmpFolder();
   await symlink("/etc/hostname", `${folder}/link`);
   await writeFile(`${folder}/huge.bin`, "");
   await truncate(`${folder}/huge.bin`, 32 * 1024 * 1024 + 1);
-  const { execute } = worker(t);
+  const { execute } = worker();
   /** @type {[string, RegExp][]} */
   const refused = [
     ["", /^readFile expects a file path\.$/],
@@ -356,8 +356,8 @@ test("readFile refuses other paths, links out of the roots, folders and huge fil
   }
 });
 
-test("the worker exits when the supervisor disconnects", async (t) => {
-  const { child } = worker(t);
+test("the worker exits when the supervisor disconnects", async () => {
+  const { child } = worker();
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.disconnect();
   assert.equal(await exited, 0);

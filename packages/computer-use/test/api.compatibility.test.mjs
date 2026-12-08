@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -25,7 +25,7 @@ test(
   {
     skip: !existsSync(bindingPath),
   },
-  async (t) => {
+  async () => {
     const createCua = await loadCreateCua();
     const { bind_linux_app } = await import(pathToFileURL(bindingPath).href);
     const bytes = Uint8Array.from([1, 2, 3]);
@@ -45,7 +45,7 @@ test(
     };
     const previous = Reflect.get(globalThis, "nodeRepl");
     Reflect.set(globalThis, "nodeRepl", { write, emitImage });
-    t.after(() => {
+    onTestFinished(() => {
       Reflect.set(globalThis, "nodeRepl", previous);
     });
     const window = { id: 42 };

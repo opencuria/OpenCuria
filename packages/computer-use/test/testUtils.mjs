@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { build } from "esbuild";
+import { onTestFinished } from "vitest";
 
 /** @typedef {import("@modelcontextprotocol/sdk/types.js").CallToolResult} CallToolResult */
 /** @typedef {import("@modelcontextprotocol/sdk/types.js").ImageContent} ImageContent */
@@ -223,13 +224,13 @@ export async function loadSourceIn(directory, ...sources) {
 
 /**
  * A temporary runtime folder as the runner installs it, with the fake Linux
- * driver (test/fixtures/fake_driver.py) as linux.py and the built worker.
- * @param {import("node:test").TestContext} t removes the folder afterwards
+ * driver (test/fixtures/fake_driver.py) as linux.py and the built worker;
+ * removed when the test has finished.
  * @returns {Promise<string>}
  */
-export async function runtimeFolder(t) {
+export async function runtimeFolder() {
   const folder = await mkdtemp(path.join(tmpdir(), "opencuria-cua-test-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
   await copyFile(
     fileURLToPath(new URL("./fixtures/fake_driver.py", import.meta.url)),
     path.join(folder, "linux.py"),

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -13,10 +13,9 @@ const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
 /**
- * @param {import("node:test").TestContext} t
  * @param {boolean} reference
  */
-async function connect(t, reference) {
+async function connect(reference) {
   const client = new Client({ name: "cua-compatibility", version: "1" });
   const transport = reference
     ? {
@@ -46,7 +45,7 @@ async function connect(t, reference) {
   await client.connect(
     new StdioClientTransport({ ...transport, stderr: "pipe" }),
   );
-  t.after(() => client.close());
+  onTestFinished(() => client.close());
   return client;
 }
 
@@ -55,16 +54,16 @@ test(
   {
     skip: !existsSync(`${referenceRoot}/bin/node_repl`),
   },
-  async (t) => {
-    const original = await connect(t, true);
-    const actual = await connect(t, false);
+  async () => {
+    const original = await connect(true);
+    const actual = await connect(false);
     const names = new Set(["js", "js_reset", "turn_ended"]);
     assert.deepEqual(
       (await actual.listTools()).tools,
       (await original.listTools()).tools.filter((tool) => names.has(tool.name)),
     );
     const directory = await mkdtemp("/tmp/opencuria-cua-parity-");
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const path = `${directory}/image.png`;
     await writeFile(path, Buffer.from(png, "base64"));
     const inputs = [

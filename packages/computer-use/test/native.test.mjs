@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadSourceIn, runtimeFolder } from "./testUtils.mjs";
@@ -9,18 +9,17 @@ const CONTEXT = { session_id: "s", turn_id: "t" };
 
 /**
  * A driver client whose linux.py is the fake driver.
- * @param {import("node:test").TestContext} t
  * @param {import("../src/protocol.js").RuntimeContext} [context]
  */
-async function client(t, context = CONTEXT) {
+async function client(context = CONTEXT) {
   /** @type {Modules} */
   const { NativeClient, CuaError } = await loadSourceIn(
-    await runtimeFolder(t),
+    await runtimeFolder(),
     new URL("../src/native.ts", import.meta.url),
     new URL("../src/protocol.ts", import.meta.url),
   );
   const native = new NativeClient(context);
-  t.after(() => native.close());
+  onTestFinished(() => native.close());
   return { native, CuaError };
 }
 
@@ -40,8 +39,8 @@ function cuaError(CuaError, code, message, effectStatus) {
     (effectStatus === undefined || error.effectStatus === effectStatus);
 }
 
-test("starts the driver with the session's display and only its own environment", async (t) => {
-  const { native } = await client(t, {
+test("starts the driver with the session's display and only its own environment", async () => {
+  const { native } = await client({
     ...CONTEXT,
     display: ":7",
     xauthority: "/run/xauth",
@@ -59,15 +58,15 @@ test("starts the driver with the session's display and only its own environment"
   });
 });
 
-test("an unset generation and screenshot size use their defaults", async (t) => {
-  const { native } = await client(t);
+test("an unset generation and screenshot size use their defaults", async () => {
+  const { native } = await client();
   const environment = await native.request("environment");
   assert.equal(environment["OPENCURIA_CUA_GENERATION"], "0");
   assert.equal(environment["OPENCURIA_CUA_MAX_DIMENSION"], "2400");
 });
 
-test("answers each request by its id, whatever order the driver replies in", async (t) => {
-  const { native } = await client(t);
+test("answers each request by its id, whatever order the driver replies in", async () => {
+  const { native } = await client();
   const first = native.request("later", { n: 1 });
   const second = native.request("echo", { n: 2 });
   const [a, b] = await Promise.all([first, second]);
@@ -76,14 +75,14 @@ test("answers each request by its id, whatever order the driver replies in", asy
   assert.equal(a["pid"], b["pid"]);
 });
 
-test("a reply line may arrive in pieces; replies to no pending request are skipped", async (t) => {
-  const { native } = await client(t);
+test("a reply line may arrive in pieces; replies to no pending request are skipped", async () => {
+  const { native } = await client();
   assert.deepEqual(await native.request("split"), { split: true });
   assert.equal((await native.request("echo"))["op"], "echo");
 });
 
-test("driver errors keep their code and effect, with bounded messages", async (t) => {
-  const { native, CuaError } = await client(t);
+test("driver errors keep their code and effect, with bounded messages", async () => {
+  const { native, CuaError } = await client();
   await assert.rejects(
     native.request("fail", {
       code: "NO_WINDOW",
@@ -108,8 +107,8 @@ const INVALID_REPLIES = [
   ["a successful reply without an output object", "scalar"],
 ];
 for (const [kind, op] of INVALID_REPLIES)
-  test(`${kind} fails the request and the next request starts a new driver`, async (t) => {
-    const { native, CuaError } = await client(t);
+  test(`${kind} fails the request and the next request starts a new driver`, async () => {
+    const { native, CuaError } = await client();
     const before = (await native.request("echo"))["pid"];
     await assert.rejects(
       native.request(op),
@@ -129,16 +128,16 @@ for (const [kind, op] of INVALID_REPLIES)
     assert.notEqual(after, before);
   });
 
-test("an oversized reply is refused", async (t) => {
-  const { native, CuaError } = await client(t);
+test("an oversized reply is refused", async () => {
+  const { native, CuaError } = await client();
   await assert.rejects(
     native.request("flood"),
     cuaError(CuaError, "OUTPUT_LIMIT", /exceeded its byte limit/, "unknown"),
   );
 });
 
-test("a driver that exits fails its requests; the next request restarts it", async (t) => {
-  const { native, CuaError } = await client(t);
+test("a driver that exits fails its requests; the next request restarts it", async () => {
+  const { native, CuaError } = await client();
   await assert.rejects(
     native.request("exit"),
     cuaError(CuaError, "DRIVER_CLOSED", /disconnected/, "unknown"),
@@ -146,8 +145,8 @@ test("a driver that exits fails its requests; the next request restarts it", asy
   assert.equal((await native.request("echo"))["op"], "echo");
 });
 
-test("a request to a driver that died unnoticed fails without ending the runtime", async (t) => {
-  const { native, CuaError } = await client(t);
+test("a request to a driver that died unnoticed fails without ending the runtime", async () => {
+  const { native, CuaError } = await client();
   const pid = Number((await native.request("echo"))["pid"]);
   process.kill(pid, "SIGKILL");
   // Wait until the driver is dead but not yet reaped: its exit is unseen.
@@ -165,8 +164,8 @@ test("a request to a driver that died unnoticed fails without ending the runtime
   assert.equal((await native.request("echo"))["op"], "echo");
 });
 
-test("close fails pending requests and refuses later ones", async (t) => {
-  const { native, CuaError } = await client(t);
+test("close fails pending requests and refuses later ones", async () => {
+  const { native, CuaError } = await client();
   const pending = native.request("later");
   await native.close();
   await assert.rejects(

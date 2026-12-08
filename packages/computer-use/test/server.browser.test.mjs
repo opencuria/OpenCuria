@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -23,7 +23,7 @@ test(
   {
     skip: !DESKTOP || !existsSync(chromePath),
   },
-  async (t) => {
+  async () => {
     const directory = await mkdtemp("/tmp/opencuria-cua-chrome-");
     const windowClass = `OpenCuriaBrowserTest${process.pid}`;
     const server = createServer((_, response) => {
@@ -56,7 +56,7 @@ test(
       name: "native-browser-contract",
       version: "1",
     });
-    t.after(async () => {
+    onTestFinished(async () => {
       await client.close();
       chrome.kill();
       if (chrome.exitCode === null) await once(chrome, "exit");

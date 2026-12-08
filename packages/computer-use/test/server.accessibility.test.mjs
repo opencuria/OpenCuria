@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -277,10 +277,9 @@ async function agentProcessId(directory) {
 /**
  * One Chrome mode: a browser the user opened before the agent, or one the
  * agent launched.
- * @param {import("node:test").TestContext} t
  * @param {{ mode: "manual" | "agent"; directory: string; chrome: string; environment: Environment }} run
  */
-async function chromeMode(t, { mode, directory, chrome, environment }) {
+async function chromeMode({ mode, directory, chrome, environment }) {
   const title = `OpenCuria AX ${mode} ${String(process.pid)}`;
   const page = `${directory}/${mode}.html`;
   await writePage(page, title);
@@ -296,7 +295,7 @@ async function chromeMode(t, { mode, directory, chrome, environment }) {
   let processId;
   /** @type {Client | undefined} */
   let client;
-  t.after(async () => {
+  onTestFinished(async () => {
     if (client) await client.close();
     processId ??= await agentProcessId(directory);
     if (processId) terminateGroup(processId);
@@ -325,33 +324,34 @@ async function chromeMode(t, { mode, directory, chrome, environment }) {
     await saveScreenshot(js, process.env["CUA_TEST_CHROME_SCREENSHOT"], saved);
 }
 
-test(
-  "real Chrome: manually opened and agent-launched windows expose working web AX controls without CDP or force flags",
-  { skip: !DESKTOP, timeout: 90000 },
-  async (t) => {
-    const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-chrome-`);
-    const environment = await desktopEnvironment();
-    const chrome =
-      process.env["CUA_TEST_CHROME"] ?? "/usr/bin/google-chrome-stable";
-    t.after(() => removeDirectory(directory));
-    /** @type {("manual" | "agent")[]} */
-    const modes = ["manual", "agent"];
-    for (const mode of modes) {
-      await t.test(mode, (t) =>
-        chromeMode(t, { mode, directory, chrome, environment }),
-      );
-    }
-  },
-);
+/** @type {[mode: "manual" | "agent", window: string][]} */
+const CHROME_MODES = [
+  ["manual", "a manually opened window exposes"],
+  ["agent", "an agent-launched window exposes"],
+];
+for (const [mode, window] of CHROME_MODES) {
+  test(
+    `real Chrome: ${window} working web AX controls without CDP or force flags`,
+    { skip: !DESKTOP, timeout: 90000 },
+    async () => {
+      const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-chrome-`);
+      const environment = await desktopEnvironment();
+      const chrome =
+        process.env["CUA_TEST_CHROME"] ?? "/usr/bin/google-chrome-stable";
+      onTestFinished(() => removeDirectory(directory));
+      await chromeMode({ mode, directory, chrome, environment });
+    },
+  );
+}
 
 test(
   "real Qt: pre-existing native window exposes actionable AX controls",
   { skip: !DESKTOP, timeout: 45000 },
-  async (t) => {
-    if (!hasPyQt()) {
-      t.skip("Install python3-pyqt5 to verify the Qt accessibility bridge");
-      return;
-    }
+  async (context) => {
+    if (!hasPyQt())
+      context.skip(
+        "Install python3-pyqt5 to verify the Qt accessibility bridge",
+      );
     const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-qt-`);
     const environment = await desktopEnvironment();
     const title = `OpenCuria Qt AX ${String(process.pid)}`;
@@ -369,7 +369,7 @@ test(
       },
     );
     const { client, js } = await connect(environment, title);
-    t.after(async () => {
+    onTestFinished(async () => {
       await client.close();
       fixture.kill();
       await removeDirectory(directory);
@@ -421,7 +421,7 @@ async function showFolderAsList(js, state) {
 test(
   "real Thunar: attach to an existing file manager and open a folder by AX index",
   { skip: !DESKTOP, timeout: 45000 },
-  async (t) => {
+  async () => {
     const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-thunar-`);
     await mkdir(`${directory}/Semantic folder`);
     const environment = await desktopEnvironment();
@@ -434,7 +434,7 @@ test(
       env: environment,
       stdio: "ignore",
     });
-    t.after(async () => {
+    onTestFinished(async () => {
       if (client) await client.close();
       if (windowId) closeWindow(environment, windowId);
       fixture.kill();
