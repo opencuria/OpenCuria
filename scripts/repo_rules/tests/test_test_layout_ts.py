@@ -67,6 +67,29 @@ def test_platform_variants_folder_indexes_and_vue_files_are_modules():
     assert forward_problems(texts) == []
 
 
+def test_a_platform_variant_test_imports_its_module_by_the_platform_free_name():
+    # The Android Jest project resolves "./Drawer" to Drawer.android.tsx and
+    # the iOS one "./Sheet" to Sheet.ios.tsx; each test covers its module.
+    texts = {
+        "mobile/src/ui/Drawer.tsx": LOGIC,
+        "mobile/src/ui/Drawer.android.tsx": LOGIC,
+        "mobile/src/ui/Drawer.android.test.tsx": 'import { Drawer } from "./Drawer";\n',
+        "mobile/src/ui/Sheet.tsx": LOGIC,
+        "mobile/src/ui/Sheet.ios.tsx": LOGIC,
+        "mobile/src/ui/Sheet.ios.test.tsx": 'import { Sheet } from "./Sheet";\n',
+        "mobile/src/ui/Menu.tsx": LOGIC,
+        "mobile/src/ui/Menu.android.test.tsx": 'import { run } from "./Other";\n',
+    }
+
+    assert forward_problems(texts) == [
+        (
+            "mobile/src/ui/Menu.android.test.tsx: does not import mobile/src/ui/Menu, "
+            "the module it is named after"
+        )
+    ]
+    assert missing_tests(texts, ()) == []
+
+
 def test_a_test_may_reach_its_module_through_a_helper_or_a_folder_index():
     texts = {
         "webapp/src/components/ui/dialog/DialogContent.vue": "<template />\n",

@@ -49,8 +49,20 @@ export function prop(element: HostElement, name: string): unknown {
   return field(element.props, name);
 }
 
+/** An asymmetric matcher such as `expect.any(Function)`. */
+function isMatcher(
+  value: unknown,
+): value is { asymmetricMatch: (actual: unknown) => boolean } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof field(value, "asymmetricMatch") === "function"
+  );
+}
+
 /** Loose deep equality: Expo UI's modifiers are class instances. */
 function sameValue(actual: unknown, expected: unknown): boolean {
+  if (isMatcher(expected)) return expected.asymmetricMatch(actual);
   try {
     deepEqual(actual, expected);
     return true;
@@ -61,7 +73,8 @@ function sameValue(actual: unknown, expected: unknown): boolean {
 
 /**
  * The native views (host elements) of `@expo/ui` and React Native whose
- * props include `match`, compared deeply, in render order. Expo UI renders
+ * props include `match`, compared deeply (or by an asymmetric matcher such
+ * as `expect.any(Function)`), in render order. Expo UI renders
  * its SwiftUI views as host elements with their props and modifiers, so a
  * test can read them and fire their events (`onButtonPress`, ...).
  */
