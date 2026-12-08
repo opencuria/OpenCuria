@@ -79,7 +79,10 @@ export class Directory {
   get name(): string {
     return this.uri.split("/").pop() ?? "";
   }
+  /** Like expo-file-system: an existing directory fails unless `idempotent`. */
   create(options?: { intermediates?: boolean; idempotent?: boolean }): void {
+    if (this.exists && options?.idempotent) return;
+    if (this.exists) throw new Error("Unable to create: it already exists");
     if (options?.intermediates) addWithAncestors(this.uri);
     else directories.add(this.uri);
   }
@@ -154,7 +157,10 @@ export class File {
   get name(): string {
     return this.uri.split("/").pop() ?? "";
   }
-  create(options?: { intermediates?: boolean }): void {
+  /** Like expo-file-system: an existing file fails unless `overwrite`. */
+  create(options?: { intermediates?: boolean; overwrite?: boolean }): void {
+    if (this.exists && !options?.overwrite)
+      throw new Error("Unable to create: it already exists");
     if (options?.intermediates)
       addWithAncestors(this.uri.slice(0, this.uri.lastIndexOf("/")));
     files.set(this.uri, { data: "", encoding: "utf8" });
