@@ -1,5 +1,6 @@
 import { AccessibilityInfo, Animated, Text } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { finishTimingAnimationsAtOnce } from "./testing.fixtures";
 import { ThemeProvider, getTheme } from "./theme";
 import { dismissToast, showToast } from "./toast";
 import { ToastHost } from "./ToastHost";
@@ -30,14 +31,7 @@ function host() {
 
 beforeEach(() => {
   jest.useFakeTimers();
-  // Animations finish at once in this test.
-  jest.spyOn(Animated, "timing").mockImplementation(() => ({
-    start: (done?: (result: { finished: boolean }) => void) => {
-      done?.({ finished: true });
-    },
-    stop: () => undefined,
-    reset: () => undefined,
-  }));
+  finishTimingAnimationsAtOnce();
 });
 afterEach(() => {
   act(() => {
@@ -92,6 +86,21 @@ describe("ToastHost", () => {
       "accessibilityLabel",
       "Note",
     );
+  });
+
+  it("animates out only a toast it showed", () => {
+    const timing = jest.mocked(Animated.timing);
+    host();
+    // A host without a toast starts no animation (and no late state update).
+    expect(timing).not.toHaveBeenCalled();
+    act(() => {
+      showToast({ title: "Copied" });
+    });
+    act(() => {
+      dismissToast();
+    });
+    expect(timing).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("toast")).toBeNull();
   });
 
   it("dismisses on the accessibility action", () => {

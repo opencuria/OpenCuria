@@ -6,7 +6,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import { actAsync } from "../../ui/testing.fixtures";
+import {
+  actAsync,
+  finishTimingAnimationsAtOnce,
+} from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import { ToastHost } from "../../ui/ToastHost";
 import { dismissToast } from "../../ui/toast";
@@ -33,6 +36,12 @@ jest.mock("../../components/WorkspaceFileIcon", () => ({
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
+// A toast stays until the test dismisses it: in a slow run its own timer
+// would hide it mid-test, outside act() (toast timing has its own tests).
+jest.mock("../../ui/toast", () => ({
+  ...jest.requireActual<typeof import("../../ui/toast")>("../../ui/toast"),
+  armToast: () => undefined,
+}));
 
 function renderPanel(client: GitClient, media: GitMedia | null = null) {
   return render(
@@ -50,10 +59,14 @@ function renderPanel(client: GitClient, media: GitMedia | null = null) {
   );
 }
 
+// A toast handed to a sheet's host (the diff sheet) hides in the panel's host
+// at once, inside act(), instead of on a real animation timer.
+beforeEach(finishTimingAnimationsAtOnce);
 afterEach(() => {
   act(() => {
     dismissToast();
   });
+  jest.restoreAllMocks();
 });
 
 it("shows repository, branch and outgoing commits in one row and commits like VS Code", async () => {

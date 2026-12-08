@@ -5,6 +5,7 @@
  */
 import React from "react";
 import {
+  Animated,
   Image,
   ScrollView,
   Text,
@@ -29,6 +30,21 @@ export async function actAsync(work: () => void): Promise<void> {
     work();
     return Promise.resolve();
   });
+}
+
+/**
+ * Lets `Animated.timing` animations finish at once (call it in `beforeEach`;
+ * `jest.restoreAllMocks()` undoes it), so what runs at their end happens in
+ * the act() of the update that started them, not later on a real timer.
+ */
+export function finishTimingAnimationsAtOnce(): void {
+  jest.spyOn(Animated, "timing").mockImplementation(() => ({
+    start: (done?: (result: { finished: boolean }) => void) => {
+      done?.({ finished: true });
+    },
+    stop: () => undefined,
+    reset: () => undefined,
+  }));
 }
 
 /** `value[key]` when `value` is an object, to narrow or compare in a test. */

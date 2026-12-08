@@ -36,7 +36,8 @@ function useToastPresence(toast: Toast | null): {
   if (toast && toast !== shown) setShown(toast);
 
   useEffect(() => {
-    if (toast) return;
+    // Only a toast on screen animates away; an empty host has nothing to hide.
+    if (toast || !shown) return;
     Animated.timing(appearance, {
       toValue: 0,
       duration: 200,
@@ -44,7 +45,7 @@ function useToastPresence(toast: Toast | null): {
     }).start(({ finished }) => {
       if (finished) setShown(null);
     });
-  }, [appearance, toast]);
+  }, [appearance, shown, toast]);
 
   const visible = toast !== null && toast.id === shown?.id;
   useEffect(() => {
