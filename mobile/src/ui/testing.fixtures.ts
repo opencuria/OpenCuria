@@ -122,6 +122,21 @@ export function viewsWithModifier(type: string): HostElement[] {
   );
 }
 
+/** The SwiftUI views spoken as `label` (an accessibilityLabel modifier). */
+export function spokenAs(label: string): HostElement[] {
+  return viewsWithModifier("accessibilityLabel").filter(
+    (view) => modifierOf(view, "accessibilityLabel")?.["label"] === label,
+  );
+}
+
+/** The Compose views described as `description` (a semantics modifier). */
+export function describedAs(description: string): HostElement[] {
+  return viewsWithModifier("semantics").filter(
+    (view) =>
+      modifierOf(view, "semantics")?.["contentDescription"] === description,
+  );
+}
+
 /** Reports an Expo UI modifier's event (e.g. `searchable`) as SwiftUI does. */
 export function fireModifierEvent(
   element: HostElement,
