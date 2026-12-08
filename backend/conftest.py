@@ -2,6 +2,7 @@
 
 import os
 import socket
+import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from django.db import connection
 from django.test.utils import override_settings
 
 from common.process_ownership import ExecutionProcessGuard
+from tests.support.redis_guard import GUARD as REAL_REDIS_GUARD
 
 #: Socket.IO events stay in the test process: no test opens a Redis connection.
 IN_PROCESS_SOCKETIO = override_settings(SOCKETIO_REDIS_URL=None)
@@ -19,6 +21,7 @@ IN_PROCESS_SOCKETIO = override_settings(SOCKETIO_REDIS_URL=None)
 def pytest_configure() -> None:
     """Apply process-wide test settings before test modules are imported."""
     IN_PROCESS_SOCKETIO.enable()
+    sys.addaudithook(REAL_REDIS_GUARD)
 
 
 def pytest_unconfigure() -> None:
@@ -54,6 +57,15 @@ def fast_test_password_hashing() -> Iterator[None]:
         ]
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def no_real_redis() -> Iterator[None]:
+    """Fail a test that tried to connect to the Redis of ``REDIS_URL``."""
+    yield
+    attempts = REAL_REDIS_GUARD.take()
+    if attempts:
+        pytest.fail(f"connected to the real Redis: {attempts}")
 
 
 @pytest.fixture(autouse=True)
