@@ -77,7 +77,10 @@ class QemuSSH(QemuNetwork):
         try:
             return asyncssh.import_known_hosts(entry)
         except ValueError:
-            # A malformed stored key is treated like no stored key.
+            # A malformed stored key is treated like no stored key: forget it,
+            # so the next successful connect pins the server's key again.
+            self._host_key_cache.pop(instance_id, None)
+            logger.warning("vm_host_key_invalid", instance_id=instance_id)
             return None
 
     async def _save_tofu_key(
