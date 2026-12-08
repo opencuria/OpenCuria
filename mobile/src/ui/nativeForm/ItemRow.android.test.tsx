@@ -173,6 +173,13 @@ describe("ItemRow (Android)", () => {
     });
   });
 
+  it("leads with a plain symbol's own icon in ink", () => {
+    item({ symbol: "play.fill" });
+    const icon = first(nativeViews({ size: 24 }));
+    expect(icon).toHaveProp("tint", light.text);
+    expect(prop(icon, "source")).toEqual({ uri: "icon:play.fill" });
+  });
+
   it("colors a plain symbol by its status, the workspace icon standing in", () => {
     item({ symbol: "hare", symbolStatus: "critical" });
     const icon = first(nativeViews({ size: 24 }));
