@@ -49,13 +49,33 @@ interface PromptEdit {
 
 type TextUpdate = string | ((current: string) => string);
 
+/** The requests of submitting plus the file search for mentions. */
+type ComposerInputClient = Omit<
+  NonNullable<ComposerContext["client"]>,
+  "files"
+> & {
+  files: NonNullable<ComposerContext["client"]>["files"] &
+    Pick<OpenCuriaClient["files"], "findFiles">;
+};
+
+/** Submitting plus the queue of outgoing messages and the run notice. */
+type ComposerInputController = NonNullable<ComposerContext["controller"]> &
+  Pick<
+    ChatController,
+    | "withdrawSteer"
+    | "sendScheduledNow"
+    | "reschedule"
+    | "withdrawScheduled"
+    | "dismissNotice"
+  >;
+
 /** What the composer works with besides the submission context. */
 export interface ComposerInput extends Omit<
   ComposerContext,
   "activeSessionId" | "client" | "controller"
 > {
-  client: OpenCuriaClient | null;
-  controller: ChatController | null;
+  client: ComposerInputClient | null;
+  controller: ComposerInputController | null;
   chat: ChatControllerSnapshot;
   offline: boolean;
   setSkillIds: Dispatch<SetStateAction<string[]>>;
@@ -136,7 +156,7 @@ function usePromptEdit(input: ComposerInput) {
 
 /** File mentions in the workspace on screen; a newer search wins. */
 function useMentionSearch(
-  client: OpenCuriaClient | null,
+  client: ComposerInputClient | null,
   navigator: ChatNavigator,
 ) {
   const generation = useRef(0);
@@ -206,7 +226,7 @@ async function queueAction(
 
 /** The outgoing messages of the chat: queued steers and scheduled messages. */
 function outgoingQueue(
-  controller: ChatController,
+  controller: ComposerInputController,
   input: ComposerInput,
   restoreToDraft: (texts: string[], skills?: string[]) => void,
 ): ComposerQueue {
