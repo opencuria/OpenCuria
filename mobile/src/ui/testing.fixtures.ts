@@ -17,7 +17,7 @@ import { deepEqual } from "node:assert";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 
 /** An element the queries return. */
-type HostElement = ReturnType<typeof screen.getByText>;
+export type HostElement = ReturnType<typeof screen.getByText>;
 
 /**
  * Runs `work` in an async act scope, so the updates of the promises it
