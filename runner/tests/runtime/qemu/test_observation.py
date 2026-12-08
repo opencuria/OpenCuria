@@ -6,10 +6,11 @@ import os
 import threading
 import uuid
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import libvirt
 import pytest
+from defusedxml import EntitiesForbidden
 
 from src.config import RunnerSettings
 from src.runtime.json_values import JsonObject
@@ -328,3 +329,24 @@ async def test_unexpected_inspection_errors_propagate(tmp_path, failure):
         expected = AttributeError
     with pytest.raises(expected):
         await r.workspace_incarnation(workspace_id)
+
+
+async def test_a_disk_target_is_never_read_from_xml_that_declares_entities(tmp_path):
+    """The capacity fallback parses the domain XML with entities refused."""
+    r, domain, _ = state_runtime(tmp_path, libvirt.VIR_DOMAIN_RUNNING)
+    instance_id = str(uuid.uuid4())
+    qcow(r._disk_path(instance_id))
+    domain.memoryStats.return_value = {}
+    domain.blockInfo.side_effect = [
+        libvirt.libvirtError("unknown disk vda"),
+        (16 * 1024**3, 0, 0),
+    ]
+    domain.XMLDesc.return_value = (
+        '<!DOCTYPE domain [<!ENTITY target "sda">]>'
+        "<domain><devices><disk device='disk'><target dev='&target;'/></disk>"
+        "</devices></domain>"
+    )
+    r.exec_command_wait = AsyncMock(return_value=(1, ""))
+    with pytest.raises(EntitiesForbidden):
+        await r.get_workspace_usage(instance_id)
+    assert domain.blockInfo.call_args_list == [call("vda", 0)]
