@@ -44,8 +44,10 @@ checked by `tests/config/test_openapi.py`; after changing an endpoint or schema 
 `.venv/bin/python manage.py export_openapi`, then `npm run generate:openapi` at the
 repository root for the client types.
 
-PostgreSQL-only concurrency tests skip on SQLite. Codex engine tests against the
-pinned runtime (Linux, from the repository root) skip without its artifacts:
+PostgreSQL-only concurrency tests skip on SQLite; with `DB_*` naming a disposable
+PostgreSQL server, `--ds=tests.support.settings_postgresql` runs them there.
+Codex engine tests against the pinned runtime (Linux, from the repository root)
+skip without its artifacts:
 
 ```bash
 python3 scripts/fetch-codex-test-runtime.py

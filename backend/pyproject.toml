@@ -1142,6 +1142,7 @@ executionEnvironments = [
   { root = "tests/common", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/config", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/project", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/support", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },
 ]
