@@ -14,7 +14,7 @@ import {
   type ViewProps,
 } from "react-native";
 import { deepEqual } from "node:assert";
-import { act, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen } from "@testing-library/react-native";
 
 /** An element the queries return. */
 type HostElement = ReturnType<typeof screen.getByText>;
@@ -85,6 +85,49 @@ export function nativeViews(match: Record<string, unknown>): HostElement[] {
       Object.entries(match).every(([key, value]) =>
         sameValue(field(node.props, key), value),
       ),
+  );
+}
+
+/** The modifiers (`{ $type, ... }` records) of an Expo UI view. */
+export function modifiersOf(element: HostElement): Record<string, unknown>[] {
+  const modifiers = prop(element, "modifiers");
+  return Array.isArray(modifiers)
+    ? modifiers.filter(
+        (entry): entry is Record<string, unknown> =>
+          typeof entry === "object" && entry !== null,
+      )
+    : [];
+}
+
+/** The modifier of a type on an Expo UI view, if it has one. */
+export function modifierOf(
+  element: HostElement,
+  type: string,
+): Record<string, unknown> | undefined {
+  return modifiersOf(element).find((entry) => entry["$type"] === type);
+}
+
+/** The Expo UI views that carry a modifier of a type, in render order. */
+export function viewsWithModifier(type: string): HostElement[] {
+  return screen.UNSAFE_root.findAll(
+    (node) =>
+      typeof node.type === "string" && modifierOf(node, type) !== undefined,
+  );
+}
+
+/** Reports an Expo UI modifier's event (e.g. `searchable`) as SwiftUI does. */
+export function fireModifierEvent(
+  element: HostElement,
+  type: string,
+  params: unknown,
+): void {
+  fireEvent(element, "globalEvent", { nativeEvent: { [type]: params } });
+}
+
+/** The SwiftUI toolbar slots (ToolbarItem placements) rendered, in order. */
+export function toolbarPlacements(): unknown[] {
+  return nativeViews({ name: "item" }).map((item) =>
+    field(prop(item, "extraProps"), "placement"),
   );
 }
 

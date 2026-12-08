@@ -77,3 +77,27 @@ jest.mock("expo-video", () => ({
     require("react-native/Libraries/Components/TextInput/TextInput").default;
   TextInput.prototype.setSelection ??= jest.fn();
 }
+
+// Expo UI keeps SwiftUI view state (`useNativeState`, e.g. a search field's
+// text) in a native shared object that jest-expo's module stand-in lacks.
+// This one keeps the value in JavaScript; tests fire the view's own events
+// for edits.
+{
+  const modules = globalThis.expo.modules;
+  modules.ExpoUI ??= {};
+  modules.ExpoUI.ObservableState ??= class ObservableState extends (
+    globalThis.expo.SharedObject
+  ) {
+    constructor({ value }) {
+      super();
+      this.state = value;
+    }
+    getValue() {
+      return this.state;
+    }
+    setValue({ value }) {
+      this.state = value;
+    }
+    setOnChange() {}
+  };
+}
