@@ -293,6 +293,9 @@ describe('voice pointing', () => {
     await rejected
   })
 
+  // Ten minutes are 13,000 fake timers, 8,400 viewer messages through jsdom
+  // (each checks its origin with a URL parse) and 1,200 captures: 2.5-3 s of
+  // CPU on an idle machine, so the default 5 s budget fails under load.
   it('records ten minutes of changing desktop content, movement and clicks within the limits', async () => {
     const { iframe, send } = viewer()
     send.mockImplementation((data) => {
@@ -343,7 +346,7 @@ describe('voice pointing', () => {
     expect(lastClick.target?.path).toBe(lastFrame.path)
     expect(transport.upload).toHaveBeenCalledTimes(1201)
     expect(vi.getTimerCount()).toBe(0)
-  })
+  }, 30_000)
 
   it('aborts an in-flight capture on stop without corrupting the accepted recording', async () => {
     const { iframe, send } = viewer()
