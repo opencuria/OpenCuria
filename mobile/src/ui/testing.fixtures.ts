@@ -210,6 +210,24 @@ export function callGesture(
   Reflect.apply(handler, undefined, args);
 }
 
+/**
+ * ./androidIcons with every icon named by its symbol (`{ uri: "icon:<symbol>"
+ * }`): Jest loads every vector drawable as the same stub, so a test could not
+ * tell which icon a view draws. Which symbols have an icon stays the app's.
+ */
+export function namedAndroidIcons() {
+  const actual =
+    jest.requireActual<typeof import("./androidIcons")>("./androidIcons");
+  const named = (symbol: string) => ({ uri: `icon:${symbol}` });
+  return {
+    ...actual,
+    androidIcon: (symbol: string | undefined) =>
+      symbol && actual.androidIcon(symbol) ? named(symbol) : null,
+    bundledIcon: named,
+    WORKSPACE_ICON: named("server.rack"),
+  };
+}
+
 /** lucide-react-native: every icon is a View with the icon's props. */
 export function lucideIconViews(): object {
   const icon = (props: ViewProps) => React.createElement(View, props);
