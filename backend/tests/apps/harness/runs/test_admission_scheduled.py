@@ -5,17 +5,16 @@ import uuid
 
 import pytest
 
-from apps.harness.models.sessions import HarnessSessionStatus
 from apps.harness.providers.base import (
     Delta,
     Usage,
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.admission import RunAdmission
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
 from apps.harness.services import HarnessService
 from common.exceptions import ConflictError
-from common.workspace_lifecycle import WorkspaceOperation
 from tests.apps.harness.support.fakes import FakeProvider
 from tests.apps.harness.support.helpers import (
     acreate_session,
@@ -26,33 +25,9 @@ from tests.apps.harness.support.helpers import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_scheduled_run_admission_rejects_active_workspace_lifecycle_operation(
-    harness_workspace,
-):
-    workspace = harness_workspace
-    session = HarnessSessionRepository.create(
-        workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
-    )
-    workspace.active_operation = WorkspaceOperation.STOPPING
-    workspace.save(update_fields=["active_operation"])
-
-    reserved = HarnessService().reserve_run(session, scheduled=True)
-    assert not reserved
-    session.refresh_from_db()
-    assert session.status == HarnessSessionStatus.IDLE
-
-
-def test_scheduled_run_admission_accepts_idle_running_workspace(harness_workspace):
-    workspace = harness_workspace
-    session = HarnessSessionRepository.create(
-        workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
-    )
-
-    assert HarnessService().reserve_run(session, scheduled=True)
-    session.refresh_from_db()
-    assert session.status == HarnessSessionStatus.BUSY
+def admission(service: HarnessService) -> RunAdmission:
+    """The run admission HarnessService.start_run delegates to."""
+    return service.collaborators.admission()
 
 
 async def test_manual_chat_can_start_while_scheduled_run_is_active(
@@ -87,7 +62,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
     scheduled_session = await acreate_session(harness_workspace)
     manual_session = await acreate_session(harness_workspace)
 
-    await service.start_run(
+    await admission(service).start(
         scheduled_session,
         "scheduled run",
         organization_id=harness_workspace.runner.organization_id,
@@ -96,7 +71,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
     )
     await asyncio.wait_for(scheduled_started.wait(), timeout=2)
 
-    await service.start_run(
+    await admission(service).start(
         manual_session,
         "manual chat",
         organization_id=harness_workspace.runner.organization_id,
@@ -139,7 +114,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
     manual_session = await acreate_session(harness_workspace)
     scheduled_session = await acreate_session(harness_workspace)
 
-    await service.start_run(
+    await admission(service).start(
         manual_session,
         "manual first",
         organization_id=harness_workspace.runner.organization_id,
@@ -148,7 +123,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
     await asyncio.wait_for(started.wait(), timeout=2)
 
     with pytest.raises(ConflictError, match="already active in this workspace"):
-        await service.start_run(
+        await admission(service).start(
             scheduled_session,
             "scheduled second",
             organization_id=harness_workspace.runner.organization_id,
@@ -173,7 +148,7 @@ async def test_scheduled_admission_error_returns_session_to_idle(
 
     monkeypatch.setattr(service.history, "build", fail_history)
     with pytest.raises(RuntimeError, match="history unavailable"):
-        await service.start_run(
+        await admission(service).start(
             session,
             "scheduled failure",
             organization_id=harness_workspace.runner.organization_id,

@@ -23,6 +23,7 @@ from apps.harness.providers.base import (
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
+from apps.harness.runs.execution import RunExecution
 from apps.harness.services import HarnessService
 from common.exceptions import ConflictError
 from tests.apps.harness.support.fakes import (
@@ -36,6 +37,7 @@ from tests.apps.harness.support.helpers import (
     finish_run,
     make_service,
     parts_for_session,
+    record_calls,
 )
 
 
@@ -88,9 +90,10 @@ async def test_native_run_reuses_persisted_always_allowlist(
 
 @pytest.mark.django_db(transaction=True)
 async def test_start_run_persists_messages_parts_and_history(
-    harness_workspace,
+    harness_workspace, monkeypatch
 ) -> None:
     """Run start persists user+assistant messages and streams parts to DB."""
+    executed = record_calls(RunExecution, "execute", monkeypatch)
     service, _fake, events = make_service()
     session = await acreate_session(harness_workspace)
     history_before = HarnessMessageRepository.list_for_session(session.id)
@@ -107,6 +110,9 @@ async def test_start_run_persists_messages_parts_and_history(
     stored = HarnessMessageRepository.list_for_session(session.id)
     assert [m.role for m in stored] == ["user", "assistant"]
     assert stored[0].content == "do the thing"
+    assert [(turn["session"].id, turn["assistant"].id) for _, turn in executed] == [
+        (session.id, assistant.id)
+    ]
     assistant.refresh_from_db()
     assert assistant.content == "hello"
     assert assistant.finish == "stop"
@@ -242,9 +248,10 @@ async def test_start_run_settles_open_text_and_reasoning_parts(
 
 @pytest.mark.django_db(transaction=True)
 async def test_run_error_preserves_stream_content_and_fails_tools(
-    harness_workspace,
+    harness_workspace, monkeypatch
 ) -> None:
     """A provider crash completes thoughts and fails leftover tools."""
+    executed = record_calls(RunExecution, "execute", monkeypatch)
 
     class FailingProvider(FakeProvider):
         async def chat_stream(self, model, messages, tools, opts=None):
@@ -265,6 +272,7 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
     assistant = next(m for m in stored if m.role == "assistant")
     assert assistant.finish == "error"
     assert "provider exploded" in (assistant.error or "")
+    assert [turn["prompt"] for _, turn in executed] == ["will fail"]
     parts = parts_for_session(session.id)
     reasoning = [p for p in parts if p.type == "reasoning"]
     assert reasoning

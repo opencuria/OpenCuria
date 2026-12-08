@@ -25,6 +25,7 @@ from apps.harness.providers.base import (
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.cancellation import RunCancellation
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from common.generated.realtime_frontend import ServerEvent
@@ -33,13 +34,15 @@ from tests.apps.harness.support.helpers import (
     acreate_session,
     make_service,
     parts_for_session,
+    record_calls,
     wait_for_part,
 )
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_abort_marks_message_and_parts(harness_workspace) -> None:
+async def test_abort_marks_message_and_parts(harness_workspace, monkeypatch) -> None:
     """Abort cancels the task and keeps streamed reasoning content."""
+    trees = record_calls(RunCancellation, "abort_run_tree", monkeypatch)
     gate = asyncio.Event()
     streamed = asyncio.Event()
 
@@ -65,6 +68,7 @@ async def test_abort_marks_message_and_parts(harness_workspace) -> None:
     aborted = await service.abort_run(session.id)
     assert aborted.status == "idle"
     assert not service.is_running(session.id)
+    assert [root.id for (root,), _ in trees] == [session.id]
 
     stored = HarnessMessageRepository.list_for_session(session.id)
     assistant = next(m for m in stored if m.role == "assistant")
@@ -210,6 +214,7 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
     harness_workspace, monkeypatch
 ) -> None:
     """Aborting a child with pending gates must keep ORM calls off the event loop."""
+    trees = record_calls(RunCancellation, "abort_run_tree", monkeypatch)
     service, _, events = make_service()
     parent = await acreate_session(harness_workspace)
     child = await acreate_session(
@@ -237,6 +242,9 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
     finally:
         os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
     assert aborted.status == "idle"
+    # A native child owns its run tree; only externally projected children
+    # are stopped through their root.
+    assert [root.id for (root,), _ in trees] == [child.id]
     stored_permission = await sync_to_async(PermissionRequest.objects.get)(
         id=permission.id
     )

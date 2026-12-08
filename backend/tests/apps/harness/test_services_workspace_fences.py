@@ -1,10 +1,10 @@
-"""Capture fences apply to live harness actions, not saved history."""
+"""Workspace fences on harness actions: reservations, edits, live work, history."""
 
 import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.runner_accessor import create_harness_accessor
-from apps.harness.models.sessions import HarnessSession
+from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
@@ -12,6 +12,7 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation
 
 
 def session_for(workspace, *, parent=None):
@@ -345,3 +346,32 @@ async def test_capture_between_abort_join_and_gate_cleanup_keeps_tree_cleanup(
     finally:
         if not task.done():
             await service.abort_run(root.id)
+
+
+def test_scheduled_run_admission_rejects_active_workspace_lifecycle_operation(
+    harness_workspace,
+):
+    workspace = harness_workspace
+    session = HarnessSessionRepository.create(
+        workspace_id=workspace.id,
+        organization_id=workspace.runner.organization_id,
+    )
+    workspace.active_operation = WorkspaceOperation.STOPPING
+    workspace.save(update_fields=["active_operation"])
+
+    reserved = HarnessService().reserve_run(session, scheduled=True)
+    assert not reserved
+    session.refresh_from_db()
+    assert session.status == HarnessSessionStatus.IDLE
+
+
+def test_scheduled_run_admission_accepts_idle_running_workspace(harness_workspace):
+    workspace = harness_workspace
+    session = HarnessSessionRepository.create(
+        workspace_id=workspace.id,
+        organization_id=workspace.runner.organization_id,
+    )
+
+    assert HarnessService().reserve_run(session, scheduled=True)
+    session.refresh_from_db()
+    assert session.status == HarnessSessionStatus.BUSY

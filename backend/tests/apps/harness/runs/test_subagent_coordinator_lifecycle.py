@@ -13,13 +13,18 @@ import structlog
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import Delta, LLMMessage, ProviderError
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
+from apps.harness.runs.subagent_coordinator import SubagentCoordinator
 from apps.harness.services import HarnessService
 from tests.apps.harness.mcp_client.mcp_fixtures import (
     ScriptedAccessor,
     prepared_servers,
 )
 from tests.apps.harness.support.fakes import FakeAccessor, FakeProvider, message_text
-from tests.apps.harness.support.helpers import acreate_session, make_service
+from tests.apps.harness.support.helpers import (
+    acreate_session,
+    make_service,
+    record_calls,
+)
 from tests.apps.harness.support.subagents import (
     TIMEOUT,
     assert_settled,
@@ -179,7 +184,9 @@ async def test_independent_child_cancel_preserves_parent_and_sibling(
 async def test_failed_child_returns_error_and_resume_id_not_completed_result(
     harness_workspace,
     partial,
+    monkeypatch,
 ) -> None:
+    delegations = record_calls(SubagentCoordinator, "run_tool", monkeypatch)
     provider = RoutingProvider()
     provider.block_child = False
     provider.failure = "scripted provider failure"
@@ -205,6 +212,8 @@ async def test_failed_child_returns_error_and_resume_id_not_completed_result(
     assert assistant.content == "parent continued"
     assert task_parts(parent)[0].state == "error"
     assert task_parts(parent, "subtask")[0].state == "error"
+    ((_, delegation),) = delegations
+    assert delegation["parent"].id == parent.id
     assert any(
         e["event"] == "harness.subtask_finished" and e["status"] == "error"
         for e in events

@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from asgiref.sync import sync_to_async
 from django.test import Client
 
@@ -222,3 +223,24 @@ async def wait_for_part(
     except TimeoutError as exc:
         raise AssertionError(f"no {part_type} part within {within}s") from exc
     return found[0]
+
+
+#: The positional and keyword arguments of one recorded call.
+Call = tuple[tuple[Any, ...], dict[str, Any]]
+
+
+def record_calls(owner: type, name: str, monkeypatch: pytest.MonkeyPatch) -> list[Call]:
+    """Record every call of the coroutine method ``owner.name``; it still runs.
+
+    Tests named after a run domain module reach it through HarnessService; the
+    recorded calls show the scenario really went through that module.
+    """
+    calls: list[Call] = []
+    original = getattr(owner, name)
+
+    async def recording(self: object, *args: Any, **kwargs: Any) -> Any:
+        calls.append((args, kwargs))
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(owner, name, recording)
+    return calls

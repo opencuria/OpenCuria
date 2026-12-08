@@ -10,8 +10,10 @@ import pytest
 
 from apps.harness.providers.base import Delta
 from apps.harness.runs import cancellation as service_module
+from apps.harness.runs.subagent_coordinator import SubagentCoordinator
 from common.generated.realtime_frontend import ServerEvent
 from tests.apps.harness.support.fakes import FakeProvider
+from tests.apps.harness.support.helpers import record_calls
 from tests.apps.harness.support.subagents import (
     TIMEOUT,
     NestedProvider,
@@ -78,9 +80,10 @@ class ParallelTreeProvider(FakeProvider):
 @pytest.mark.parametrize("agent", ["general", "explore"])
 @pytest.mark.parametrize("failure", ["cancel", "provider-error"])
 async def test_independent_grandchild_failure_keeps_both_ancestors_running(
-    harness_workspace, agent, failure
+    harness_workspace, agent, failure, monkeypatch
 ) -> None:
     """A failed leaf supplies its real resume ID without aborting ancestors."""
+    delegations = record_calls(SubagentCoordinator, "run_tool", monkeypatch)
     provider = NestedProvider(agent, failure=failure == "provider-error")
     service, runs, _ = recording_service(provider)
     root = await subagent_session(harness_workspace)
@@ -109,12 +112,17 @@ async def test_independent_grandchild_failure_keeps_both_ancestors_running(
     for session, prompt in zip(sessions[:2], ("parent", "child"), strict=True):
         message = assistant_for(session)
         assert (message.finish, message.content) == ("stop", f"{prompt} continued")
-        expected_state = "completed" if session.id == root.id else "error"
         for kind in ("tool", "subtask"):
-            assert [p.state for p in task_parts(session, kind)] == [expected_state]
+            assert [p.state for p in task_parts(session, kind)] == [
+                "completed" if session.id == root.id else "error"
+            ]
     assistant.refresh_from_db()
     assert assistant.finish == "stop"
     assert [options.depth for options in runs] == [0, 1, 2]
+    # The coordinator spawned the child for the root and the leaf for the child.
+    assert [call["parent"].id for _, call in delegations] == [
+        session.id for session in sessions[:2]
+    ]
     assert [options.max_depth for options in runs] == [2, 2, 2]
     assert grandchild.agent_name == agent
     assert_tree_settled(service, sessions)
