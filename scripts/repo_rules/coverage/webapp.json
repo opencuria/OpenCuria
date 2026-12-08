@@ -1,0 +1,43 @@
+{
+  "package_roots": [
+    "src"
+  ],
+  "floors": {
+    "src/*:branches": 25,
+    "src/*:functions": 100,
+    "src/*:lines": 91,
+    "src/*:statements": 92,
+    "src/components:branches": 78,
+    "src/components:functions": 81,
+    "src/components:lines": 85,
+    "src/components:statements": 83,
+    "src/composables:branches": 82,
+    "src/composables:functions": 93,
+    "src/composables:lines": 94,
+    "src/composables:statements": 91,
+    "src/lib:branches": 85,
+    "src/lib:functions": 97,
+    "src/lib:lines": 96,
+    "src/lib:statements": 93,
+    "src/router:branches": 100,
+    "src/router:functions": 91,
+    "src/router:lines": 95,
+    "src/router:statements": 96,
+    "src/services:branches": 81,
+    "src/services:functions": 83,
+    "src/services:lines": 90,
+    "src/services:statements": 86,
+    "src/stores:branches": 77,
+    "src/stores:functions": 87,
+    "src/stores:lines": 86,
+    "src/stores:statements": 84,
+    "src/views:branches": 63,
+    "src/views:functions": 70,
+    "src/views:lines": 81,
+    "src/views:statements": 80,
+    "total:branches": 78,
+    "total:functions": 83,
+    "total:lines": 87,
+    "total:statements": 85
+  }
+}

@@ -45,6 +45,10 @@ export function sharedTest(options: SharedTestOptions) {
     setupFiles: [FAIL_ON_CONSOLE, ...(options.setupFiles ?? [])],
     coverage: {
       provider: "v8" as const,
+      // Statements, branches and functions from the source's syntax tree
+      // (V8's ranges only give the counts): V8's own ranges vary with how
+      // often code ran, so branch totals moved with the test order.
+      experimentalAstAwareRemapping: true,
       all: options.allMeasured ?? true,
       include: options.measured,
       exclude: [...coverageConfigDefaults.exclude, ...NOT_MEASURED],

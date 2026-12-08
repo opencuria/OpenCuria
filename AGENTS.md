@@ -85,6 +85,7 @@ cd runner && .venv/bin/pytest -q
 cd push-proxy && .venv/bin/pytest -q
 npm run type-check
 npm run test
+npm run test:coverage          # coverage floors: scripts/repo_rules/coverage/
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace
 ```
 

@@ -30,6 +30,10 @@ module.exports = {
   coverageProvider: "v8",
   coverageReporters: ["text-summary", "json-summary"],
   coverageDirectory: "<rootDir>/coverage/ui",
+  // A worker keeps every module its test files load; with V8 coverage on it
+  // grew past 3 GB and was killed for memory. Past 1 GB it is replaced after
+  // its current test file.
+  workerIdleMemoryLimit: "1GB",
   projects: [
     {
       ...shared,

@@ -12,7 +12,8 @@
     "test": "vitest run",
     "type-check": "vue-tsc --build",
     "lint": "eslint --max-warnings 0 .",
-    "lint:fix": "eslint --fix ."
+    "lint:fix": "eslint --fix .",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@fontsource-variable/noto-sans": "^5.2.10",

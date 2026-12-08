@@ -16,7 +16,8 @@
     "test:logic": "vitest run --config vitest.config.ts",
     "test:ui": "jest --runInBand",
     "export": "expo export --platform android --platform ios",
-    "prebuild:production": "APP_VARIANT=production expo prebuild --clean"
+    "prebuild:production": "APP_VARIANT=production expo prebuild --clean",
+    "test:coverage": "vitest run --config vitest.config.ts --coverage && jest --maxWorkers=2 --coverage"
   },
   "dependencies": {
     "@expo/plist": "^0.8.2",

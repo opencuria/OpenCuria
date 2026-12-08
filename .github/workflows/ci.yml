@@ -179,8 +179,11 @@ jobs:
       - name: Install dependencies
         working-directory: .
         run: npm ci
-      - name: Run tests
-        run: npm test
+      - name: Run tests with coverage
+        run: npm run test:coverage
+      - name: Check the coverage floors
+        working-directory: .
+        run: npm run check:coverage -- webapp
       - name: Run type-check
         run: npm run type-check
 
@@ -195,12 +198,12 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npm run test:shared
-      - run: npm run test:computer-use
+      - run: npm run test:coverage -w packages/chat-core -w packages/client -w packages/computer-use
       - run: npm run type-check -w mobile
       - run: npx tsc -p packages/client/tsconfig.json
       - run: npm run type-check -w packages/computer-use
-      - run: npm run test -w mobile
+      - run: npm run test:coverage -w mobile
+      - run: npm run check:coverage -- chat-core client computer-use mobile-logic mobile-ui
       - run: npm run export -w mobile
 
   test-mobile-android:
