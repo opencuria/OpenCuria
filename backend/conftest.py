@@ -1,5 +1,6 @@
 """Use production SQLite locking semantics in concurrent backend tests."""
 
+import gc
 import os
 import socket
 import sys
@@ -7,8 +8,9 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
+from asgiref.sync import SyncToAsync
 from django.conf import settings
-from django.db import connection
+from django.db import connection, connections
 from django.test.utils import override_settings
 
 from common.process_ownership import ExecutionProcessGuard
@@ -41,6 +43,20 @@ def django_db_modify_db_settings(
     if connection.vendor == "sqlite":
         directory = tmp_path_factory.mktemp("backend-sqlite")
         connection.settings_dict["TEST"]["NAME"] = str(directory / "db.sqlite3")
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup: None) -> Iterator[None]:
+    """Close what async tests left open before the test databases are dropped.
+
+    Outside ``async_to_sync``, ``sync_to_async`` runs in one process-wide
+    thread whose connection stays open, and async tests leave database
+    wrappers as unreachable cycles until the garbage collector frees them.
+    Either session keeps PostgreSQL from dropping the test database.
+    """
+    yield
+    gc.collect()
+    SyncToAsync.single_thread_executor.submit(connections.close_all).result()
 
 
 @pytest.fixture(scope="session", autouse=True)
