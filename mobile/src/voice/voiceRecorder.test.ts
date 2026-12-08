@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { VOICE_BITS_PER_SECOND } from "@opencuria/chat-core/voiceInput";
 import { __files } from "../platform/test-mocks/expo-file-system";
 import { requestMicrophone, startVoiceCapture } from "./voiceRecorder";
@@ -90,7 +98,8 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("expo-audio", () => ({
+/** expo-audio as the tests' native module offers it. */
+const expoAudio = vi.hoisted(() => () => ({
   getRecordingPermissionsAsync: () => Promise.resolve(native.state.current),
   requestRecordingPermissionsAsync: audio.requestRecordingPermissionsAsync,
   setAudioModeAsync: audio.setAudioModeAsync,
@@ -98,6 +107,7 @@ vi.mock("expo-audio", () => ({
   IOSOutputFormat: { MPEG4AAC: "aac " },
   AudioQuality: { HIGH: 96 },
 }));
+vi.mock("expo-audio", expoAudio);
 vi.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: (tag: string) => {
     keepAwake.activations.push(tag);
@@ -177,12 +187,16 @@ describe("requestMicrophone", () => {
     vi.doMock("expo-audio", () => {
       throw new Error("Cannot find native module 'ExpoAudio'");
     });
+    // The module imported above loads expo-audio on first use, which may
+    // come after this test: give it the tests' module again.
+    onTestFinished(() => {
+      vi.doMock("expo-audio", expoAudio);
+    });
     const isolated = await import("./voiceRecorder");
     await expect(isolated.requestMicrophone()).resolves.toBe("unavailable");
     await expect(isolated.startVoiceCapture()).rejects.toThrow(
       "Dictation needs an updated app.",
     );
-    vi.doUnmock("expo-audio");
   });
 });
 
