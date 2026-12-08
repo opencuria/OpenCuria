@@ -9,8 +9,8 @@
     "type-check": "tsc -b",
     "lint": "eslint --max-warnings 0 .",
     "lint:fix": "eslint --fix .",
-    "test": "python3 -m unittest discover -s test/native && npm run build && vitest run",
-    "test:coverage": "python3 -m unittest discover -s test/native && npm run build && vitest run --coverage"
+    "test": "python3 -W error -m unittest discover -s test/native && npm run build && vitest run",
+    "test:coverage": "python3 -W error -m unittest discover -s test/native && npm run build && vitest run --coverage"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1"
