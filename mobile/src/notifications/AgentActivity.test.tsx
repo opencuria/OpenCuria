@@ -1,9 +1,19 @@
 import { join } from "node:path";
-import { runInNewContext } from "node:vm";
 import type {
   AgentActivityRow,
   AgentActivitySnapshot,
 } from "@opencuria/client/types/account";
+import {
+  compileLayout,
+  findNode,
+  findNodes,
+  freeNames,
+  isNode,
+  isRecord,
+  metroLayout,
+  widgetRuntime,
+  type WidgetNode,
+} from "../widgets/widgetLayout.fixtures";
 import { AgentActivity } from "./AgentActivity";
 
 jest.mock("@expo/ui/swift-ui", () => ({}));
@@ -12,68 +22,32 @@ jest.mock("expo-widgets", () => ({
   createLiveActivity: (name: string, layout: unknown) => ({ name, layout }),
 }));
 
-interface Node {
-  type: string;
-  props: Record<string, unknown>;
-}
+type Node = WidgetNode;
 type View = Record<string, Node>;
 type Layout = (
   props: Partial<AgentActivitySnapshot>,
   environment: { isStale?: boolean; colorScheme: "dark" },
 ) => View;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNode(value: unknown): value is Node {
-  return (
-    isRecord(value) &&
-    typeof value["type"] === "string" &&
-    isRecord(value["props"])
-  );
-}
-
-/** Runs code in a fresh context that has only `globals` (and JS built-ins). */
-function evaluate(code: string, globals: Record<string, unknown> = {}) {
-  const result: unknown = runInNewContext(code, { ...globals });
-  return result;
-}
-
 /**
  * Only what Expo's widget extension provides: the SwiftUI components and
  * modifiers as globals, plus the JSX runtime. Anything else the compiled
  * layout needs (a Babel helper, an imported function) throws here.
  */
-const runtime: Record<string, unknown> = {
-  _jsx: (type: string, props: Record<string, unknown>) => ({ type, props }),
-  _jsxs: (type: string, props: Record<string, unknown>) => ({ type, props }),
-  ...Object.fromEntries(
-    ["HStack", "Image", "Link", "Spacer", "Text", "VStack"].map((name) => [
-      name,
-      name,
-    ]),
-  ),
-  ...Object.fromEntries(
-    ["font", "foregroundStyle", "lineLimit", "padding", "widgetURL"].map(
-      (name) => [name, (value: unknown) => ({ [name]: value })],
-    ),
-  ),
-};
+const runtime = widgetRuntime(
+  ["HStack", "Image", "Link", "Spacer", "Text", "VStack"],
+  ["font", "foregroundStyle", "lineLimit", "padding", "widgetURL"],
+);
 
 /** What the mocked createLiveActivity kept: the widget function's source. */
 const kept: unknown = Reflect.get(AgentActivity, "layout");
 const source = typeof kept === "string" ? kept : "";
 
-const compiled = evaluate(`(${source})`, runtime);
+const compiled = compileLayout(kept, runtime);
 
 /** The compiled layout, with its views checked to be nodes. */
 const layout: Layout = (props, environment) => {
-  if (typeof compiled !== "function") throw new Error("no layout function");
-  const result: unknown = Reflect.apply(compiled, undefined, [
-    props,
-    environment,
-  ]);
+  const result = compiled(props, environment);
   if (!isRecord(result)) throw new Error("the layout returned no views");
   return Object.fromEntries(
     Object.entries(result).map(([slot, node]) => {
@@ -127,22 +101,8 @@ function render(
   );
 }
 
-/** Every node of *type* below *node*, in order. */
-function find(node: unknown, type: string): Node[] {
-  if (Array.isArray(node)) return node.flatMap((child) => find(child, type));
-  if (!isNode(node)) return [];
-  return [
-    ...(node.type === type ? [node] : []),
-    ...find(node.props["children"], type),
-  ];
-}
-
-/** The first node of *type* below *node*. */
-function findFirst(node: unknown, type: string): Node {
-  const found = find(node, type)[0];
-  if (!found) throw new Error(`no ${type} node`);
-  return found;
-}
+const find = findNodes;
+const findFirst = findNode;
 
 const header = (view: View) =>
   findFirst(slot(view, "expandedCenter"), "Text").props["children"];
@@ -153,82 +113,6 @@ const glyphs = (view: View) =>
 const trailing = (view: View) =>
   findFirst(slot(view, "compactTrailing"), "Text").props["children"];
 
-/** A node of the Babel AST, read field by field. */
-type AstNode = Record<string, unknown>;
-
-/** The parts of @babel/core this test uses. */
-interface BabelCore {
-  transformFileSync(file: string, options: object): { code?: string | null };
-  parseSync(code: string, options: object): object | null;
-  traverse(
-    ast: object | null,
-    visitors: Record<string, (path: BabelPath) => void>,
-  ): void;
-}
-interface BabelPath {
-  node: AstNode;
-  scope: { globals: Record<string, unknown> };
-}
-
-/** The Babel core babel-preset-expo (and with it Metro) compiles the app with. */
-function appBabel(): BabelCore {
-  return jest.requireActual<BabelCore>(
-    require.resolve("@babel/core", {
-      paths: [require.resolve("babel-preset-expo")],
-    }),
-  );
-}
-
-/** A field of an AST node that is itself a node, or null. */
-function child(node: AstNode, key: string): AstNode | null {
-  const value = node[key];
-  return isRecord(value) ? value : null;
-}
-
-/**
- * The layout string Metro builds for iOS. Jest compiles for Node; the app's
- * Babel profiles may turn syntax into helpers (`_slicedToArray`).
- */
-function metroLayout(engine: "hermes" | undefined): string {
-  const babel = appBabel();
-  const code =
-    babel.transformFileSync(join(__dirname, "AgentActivity.tsx"), {
-      configFile: join(__dirname, "../../babel.config.cjs"),
-      babelrc: false,
-      caller: {
-        name: "metro",
-        bundler: "metro",
-        platform: "ios",
-        engine,
-        isDev: false,
-      },
-    }).code ?? "";
-  let literal = "";
-  babel.traverse(babel.parseSync(code, { configFile: false, babelrc: false }), {
-    VariableDeclarator(path) {
-      const init = child(path.node, "init");
-      if (child(path.node, "id")?.["name"] !== "layout" || !init) return;
-      literal = code.slice(Number(init["start"]), Number(init["end"]));
-    },
-  });
-  return String(evaluate(literal));
-}
-
-/** Names the code reads without defining them. */
-function freeNames(code: string): string[] {
-  const babel = appBabel();
-  let names: string[] = [];
-  babel.traverse(
-    babel.parseSync(`(${code})`, { configFile: false, babelrc: false }),
-    {
-      Program(path) {
-        names = Object.keys(path.scope.globals);
-      },
-    },
-  );
-  return names;
-}
-
 describe("Agent Live Activity layout", () => {
   it("compiles into a self-contained widget function", () => {
     expect(typeof kept).toBe("string");
@@ -238,7 +122,9 @@ describe("Agent Live Activity layout", () => {
   it.each([["hermes"], [undefined]] as const)(
     "uses only what the widget extension provides when Metro builds it (engine %s)",
     (engine) => {
-      const names = freeNames(metroLayout(engine));
+      const names = freeNames(
+        metroLayout(join(__dirname, "AgentActivity.tsx"), engine),
+      );
       expect(names).toContain("_jsx");
       expect(
         names.filter((name) => !(name in runtime) && !(name in globalThis)),
