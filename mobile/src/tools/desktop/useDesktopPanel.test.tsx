@@ -158,7 +158,7 @@ describe("useArea", () => {
       act(() => {
         result.current.onLayout({
           nativeEvent: { layout: { x: 0, y: 0, width, height } },
-        } as Parameters<typeof result.current.onLayout>[0]);
+        });
       });
     };
     layout(390, 700);

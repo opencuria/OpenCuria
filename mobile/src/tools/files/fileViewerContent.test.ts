@@ -31,10 +31,19 @@ function media(overrides: Partial<ViewerMedia> = {}) {
     resolvePinned: vi.fn(() =>
       Promise.resolve({ uri: "file:///cache/pic", release }),
     ),
-    describe: vi.fn(),
-    openFile: vi.fn(() => Promise.resolve({ uri: "file:///cache/doc.pdf" })),
+    describe: vi.fn((path: string) =>
+      Promise.resolve(buildWorkspaceFileLink({ path })),
+    ),
+    openFile: vi.fn<ViewerMedia["openFile"]>(() =>
+      Promise.resolve({
+        uri: "file:///cache/doc.pdf",
+        mimeType: "application/pdf",
+        name: "doc.pdf",
+        kind: "binary",
+      }),
+    ),
     ...overrides,
-  } as ViewerMedia;
+  };
   return { viewer, release };
 }
 

@@ -92,7 +92,7 @@ export function useScreenBox(viewport: DesktopViewport, box: Size): void {
 /** The panel's body size as laid out natively. */
 export function useArea() {
   const [area, setArea] = useState<Size>({ width: 0, height: 0 });
-  const onLayout = (event: LayoutChangeEvent) => {
+  const onLayout = (event: Pick<LayoutChangeEvent, "nativeEvent">) => {
     const { width, height } = event.nativeEvent.layout;
     setArea((current) =>
       current.width === width && current.height === height

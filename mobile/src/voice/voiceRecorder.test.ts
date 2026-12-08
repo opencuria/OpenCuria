@@ -57,12 +57,15 @@ const native = vi.hoisted(() => {
       return { remove: this.removeListener };
     }
   }
+  const recorders: Recorder[] = [];
+  const current: Permission = { granted: false, canAskAgain: true };
+  const requested: Permission = { granted: true, canAskAgain: true };
   const state = {
     OS: "ios",
     failPrepare: false,
-    recorders: [] as Recorder[],
-    current: { granted: false, canAskAgain: true } as Permission,
-    requested: { granted: true, canAskAgain: true } as Permission,
+    recorders,
+    current,
+    requested,
     /** Keep-awake answers: a plain promise, so a rejection stays unhandled unless caught. */
     keepAwakeRejects: false,
   };

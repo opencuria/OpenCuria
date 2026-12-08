@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { createClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
 import { FilesPanel } from "./FilesPanel";
+import type { useFileTreeEntries } from "./useFileTreeEntries";
 
 jest.mock(
   "lucide-react-native",
@@ -31,9 +32,10 @@ const mockTree = {
   entries: [{ path: "README.md", kind: "file" }],
   selectPath: jest.fn(),
 };
-const mockUseFileTreeEntries = jest.fn<undefined, [unknown]>();
+type TreeOptions = Parameters<typeof useFileTreeEntries>[0];
+const mockUseFileTreeEntries = jest.fn<undefined, [TreeOptions]>();
 jest.mock("./useFileTreeEntries", () => ({
-  useFileTreeEntries: (options: unknown) => {
+  useFileTreeEntries: (options: TreeOptions) => {
     mockUseFileTreeEntries(options);
     return {
       ...mockTree,
@@ -52,7 +54,17 @@ jest.mock("./useFileTreeEntries", () => ({
   },
 }));
 
-const client = { files: {} } as OpenCuriaClient;
+// The tree and the viewer are stand-ins: the panel only hands the client on.
+const client = createClient({
+  apiBaseUrl: "https://files.test/api/v1",
+  wsBaseUrl: "https://files.test",
+  getAccessToken: () => null,
+  getRefreshToken: () => null,
+  setTokens: jest.fn(),
+  getOrganizationId: () => null,
+  onAuthenticationExpired: jest.fn(),
+  fetch: () => Promise.reject(new Error("The panel asks the server nothing.")),
+});
 
 function renderPanel(active = true) {
   const element = (on: boolean) => (
@@ -76,11 +88,10 @@ function renderPanel(active = true) {
 }
 
 /** The options of the last tree request. */
-function lastOptions() {
-  return mockUseFileTreeEntries.mock.calls.at(-1)?.[0] as {
-    searchQuery: string;
-    enabled: boolean;
-  };
+function lastOptions(): TreeOptions {
+  const options = mockUseFileTreeEntries.mock.calls.at(-1)?.[0];
+  if (!options) throw new Error("The tree was never asked for.");
+  return options;
 }
 
 beforeEach(() => {

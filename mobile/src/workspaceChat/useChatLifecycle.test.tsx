@@ -9,7 +9,6 @@ import {
   useChatLifecycle,
   useChatRefresh,
   type LifecycleInput,
-  type ChatHostCallbacks,
 } from "./useChatLifecycle";
 
 const session = buildHarnessSession({ id: "s1", workspace_id: "w1" });
@@ -23,11 +22,11 @@ const reply: HarnessMessage = {
 
 function lifecycleInput(overrides: Partial<LifecycleInput> = {}) {
   const navigator = new ChatNavigator();
-  const latest = {
+  const latest: ReturnType<LifecycleInput["latest"]> = {
     offline: false,
-    options: {} as ChatHostCallbacks,
+    options: {},
     workspaces: [buildWorkspace({ id: "w1", name: "API" })],
-    conversations: [] as ReturnType<typeof buildConversation>[],
+    conversations: [],
   };
   const controller = {
     newChat: jest.fn<Promise<void>, [string]>(() => Promise.resolve()),
