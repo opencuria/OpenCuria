@@ -95,15 +95,19 @@ export function renderedBy(view: HostElement, component: unknown): boolean {
   return false;
 }
 
-/** The modifiers (`{ $type, ... }` records) of an Expo UI view. */
-export function modifiersOf(element: HostElement): Record<string, unknown>[] {
-  const modifiers = prop(element, "modifiers");
-  return Array.isArray(modifiers)
-    ? modifiers.filter(
+/** The object entries of a list (e.g. a prop of unknown shape) as records. */
+export function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
         (entry): entry is Record<string, unknown> =>
           typeof entry === "object" && entry !== null,
       )
     : [];
+}
+
+/** The modifiers (`{ $type, ... }` records) of an Expo UI view. */
+export function modifiersOf(element: HostElement): Record<string, unknown>[] {
+  return records(prop(element, "modifiers"));
 }
 
 /** The modifier of a type on an Expo UI view, if it has one. */
