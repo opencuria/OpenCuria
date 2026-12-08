@@ -854,6 +854,30 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Unknown markers and settings fail, and so does an xfail test that passes.
+# pytest-randomly shuffles the order with a printed seed (-p randomly
+# --randomly-seed=<seed> repeats a run).
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+# Every warning fails its test. An ignore below names one third-party warning
+# we cannot fix and why.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+# Branch coverage of the production code (pytest --cov); floors per app and
+# per harness/runners package: scripts/repo_rules/coverage/backend.json.
+branch = true
+source = ["apps", "common", "config"]
+omit = ["*/migrations/*"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines only the type checker reads.
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.coverage.json]
+output = "coverage.json"
 
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose

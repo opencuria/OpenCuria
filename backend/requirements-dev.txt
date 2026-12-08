@@ -8,6 +8,12 @@ aiohttp
 pytest-django>=4.0
 pytest-asyncio>=0.24
 pytest-xdist==3.8.0
+# Random test order; the run prints its seed (-p randomly --randomly-seed=<seed>).
+pytest-randomly==5.1.0
+# Branch coverage checked against scripts/repo_rules/coverage/backend.json;
+# coverage itself is pinned as well, its measurement decides the floors.
+pytest-cov==7.1.0
+coverage==7.18.0
 
 # Static checks, pinned exactly: new releases change their findings.
 ruff==0.16.7

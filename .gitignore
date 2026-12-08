@@ -12,6 +12,10 @@ __pycache__/
 /backend/media/
 .venv/
 *.egg-info/
+# coverage.py data and its JSON report (pytest --cov)
+.coverage
+.coverage.*
+coverage.json
 
 # Node
 node_modules/
