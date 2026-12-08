@@ -26,8 +26,94 @@ import { ChatMessages } from "../components/messages/ChatMessages";
 import type { RenderPublishedApp } from "../components/messages/ChatMessages.types";
 import { ModelSheet } from "../components/ModelSheet";
 
+/** The chat controller's part the view uses: stop, gates, fork, details. */
+type ViewController = Pick<
+  ChatController,
+  | "stop"
+  | "dismissError"
+  | "fork"
+  | "requestPartDetail"
+  | "resolveQuestion"
+  | "resolvePermission"
+>;
+
+/** What the view reads of the chat state (`useWorkspaceChat`). */
+type WorkspaceChatViewState = Pick<
+  WorkspaceChat,
+  | "navigationReady"
+  | "resolving"
+  | "chat"
+  | "gateAction"
+  | "activeEdit"
+  | "offline"
+  | "draft"
+  | "setComposerText"
+  | "submitEdit"
+  | "send"
+  | "attachments"
+  | "setComposerAttachments"
+  | "scheduleDraft"
+  | "setEditing"
+  | "steering"
+  | "restoreToDraft"
+  | "chatUnavailable"
+  | "missingModel"
+  | "skills"
+  | "skillIds"
+  | "setSkillIds"
+  | "harness"
+  | "engines"
+  | "mode"
+  | "selectedModel"
+  | "model"
+  | "effort"
+  | "openSheet"
+  | "searchMentions"
+  | "voice"
+  | "outgoing"
+  | "notice"
+  | "contextKey"
+  | "error"
+  | "setNoticeInset"
+  | "offlineNoticeHidden"
+  | "setOfflineNoticeHidden"
+  | "refresh"
+  | "setError"
+  | "loading"
+  | "workspaceId"
+  | "activeIsSubtask"
+  | "startEdit"
+  | "setAttachments"
+  | "openRelatedChat"
+  | "openFile"
+  | "navigation"
+  | "ready"
+  | "resolveMedia"
+  | "noticeInset"
+  | "sheet"
+  | "setSheet"
+  | "saveRename"
+  | "renameText"
+  | "renaming"
+  | "setRenameText"
+  | "closeSheet"
+  | "modelsForEngine"
+  | "recentModels"
+  | "engineOptions"
+  | "catalogError"
+  | "selectModel"
+  | "selectEffort"
+  | "selectAgent"
+  | "client"
+  | "workspace"
+  | "media"
+  | "file"
+  | "insertIntoChat"
+  | "closeFile"
+> & { controller: ViewController | null };
+
 export interface WorkspaceChatViewProps {
-  chat: WorkspaceChat;
+  chat: WorkspaceChatViewState;
   /** Until its first message, a new chat may still change workspace. */
   composerWorkspace?: ComposerWorkspace | undefined;
   /** Shown in an empty chat instead of the greeting, e.g. the setup guide. */
@@ -60,11 +146,11 @@ export interface WorkspaceChatViewProps {
 const OFFLINE_MESSAGE =
   "You’re offline. Saved chats and installed apps still open.";
 
-type ControllerAction<T> = (controller: ChatController) => Promise<T>;
+type ControllerAction<T> = (controller: ViewController) => Promise<T>;
 
 /** Runs a controller action; without an open chat it fails like a request. */
 function withController<T>(
-  controller: ChatController | null,
+  controller: ViewController | null,
   action: ControllerAction<T>,
 ): Promise<T> {
   return controller
@@ -73,7 +159,7 @@ function withController<T>(
 }
 
 /** Pending questions and permissions of the chat on screen. */
-function composerGates(chat: WorkspaceChat): ComposerGates {
+function composerGates(chat: WorkspaceChatViewState): ComposerGates {
   const { controller, navigationReady, resolving } = chat;
   const snapshot = chat.chat;
   const gate = (id: string, action: ControllerAction<void>) =>
@@ -99,7 +185,7 @@ function composerGates(chat: WorkspaceChat): ComposerGates {
 }
 
 /** What is typed and sent: the draft, or a sent prompt being edited. */
-function draftProps(chat: WorkspaceChat) {
+function draftProps(chat: WorkspaceChatViewState) {
   const { activeEdit, offline } = chat;
   return {
     draft: activeEdit ? activeEdit.text : chat.draft,
@@ -125,7 +211,7 @@ function draftProps(chat: WorkspaceChat) {
 }
 
 /** Whether the composer can send, stop or steer right now. */
-function stateProps(chat: WorkspaceChat) {
+function stateProps(chat: WorkspaceChatViewState) {
   const { activeEdit, offline, navigationReady } = chat;
   // An edit restarts the chat; it never steers a running turn.
   const steering = chat.steering && !activeEdit;
@@ -146,7 +232,7 @@ function stateProps(chat: WorkspaceChat) {
 }
 
 /** Model, skills and mentions; offline only the skills stay. */
-function settingsProps(chat: WorkspaceChat) {
+function settingsProps(chat: WorkspaceChatViewState) {
   const online = !chat.offline;
   return {
     skills: chat.skills.map((item) => ({ id: item.id, name: item.name })),
@@ -176,7 +262,7 @@ function WorkspaceComposer({
   chat,
   workspace,
 }: {
-  chat: WorkspaceChat;
+  chat: WorkspaceChatViewState;
   workspace: ComposerWorkspace | undefined;
 }): React.JSX.Element {
   const props: ChatComposerProps = {
@@ -263,14 +349,14 @@ type TranscriptProps = Pick<
 >;
 
 /** The transcript waits for the lists and the navigation (unless it failed). */
-function transcriptLoading(chat: WorkspaceChat): boolean {
+function transcriptLoading(chat: WorkspaceChatViewState): boolean {
   if (chat.loading) return true;
   const failed = Boolean(chat.error) || Boolean(chat.chat.error);
   return chat.workspaceId !== null && !chat.navigationReady && !failed;
 }
 
 /** What the transcript's messages offer; offline only reading. */
-function transcriptHandlers(chat: WorkspaceChat) {
+function transcriptHandlers(chat: WorkspaceChatViewState) {
   const { offline, controller } = chat;
   return {
     // Subtasks take no prompts from the user.
@@ -367,7 +453,11 @@ export function WorkspaceChatView({
 }
 
 /** Renaming the chat on screen. */
-function RenameSheet({ chat }: { chat: WorkspaceChat }): React.JSX.Element {
+function RenameSheet({
+  chat,
+}: {
+  chat: WorkspaceChatViewState;
+}): React.JSX.Element {
   const save = () => {
     void chat.saveRename();
   };
