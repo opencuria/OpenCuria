@@ -9,6 +9,7 @@ import unittest
 import uuid
 from unittest.mock import AsyncMock
 
+import structlog.testing
 from typing_extensions import override
 
 from src.config import RunnerSettings
@@ -439,6 +440,57 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             if c.args[0] == "workspace:stream_closed" and c.args[1].get("error")
         ]
         assert errors
+
+    async def test_a_failed_close_report_is_logged_and_the_pump_still_ends(
+        self,
+    ) -> None:
+        """PY-runner-1: a stream_closed report that cannot be sent is a warning."""
+        svc, rt, ws_id, interface, handlers = _setup()
+        pending = [b"data"]
+
+        async def _read(
+            handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+        ) -> bytes:
+            if pending and stream == "stdout":
+                return pending.pop(0)
+            return b""
+
+        async def _emit(event: str, payload: object) -> None:
+            if event == "workspace:stream_closed":
+                raise ConnectionError("backend gone")
+
+        rt.process_read = _read
+        interface._sio.call = AsyncMock(return_value={"ok": False})
+        _emitted(interface).side_effect = _emit
+        with structlog.testing.capture_logs() as logs:
+            await handlers["workspace:stream_start"](
+                {
+                    "connection_id": "cr1",
+                    "workspace_id": str(ws_id),
+                    "kind": "process",
+                    "command": ["yes"],
+                }
+            )
+            pump = interface._running_tasks.get("stream:cr1")
+            assert pump is not None
+            await asyncio.wait_for(pump, timeout=10)
+        assert "cr1" not in svc.streams._streams
+        reports = [
+            c.args[1]
+            for c in _emitted(interface).await_args_list
+            if c.args[0] == "workspace:stream_closed"
+        ]
+        assert len(reports) == 1
+        assert reports[0]["error"]
+        failures = [
+            (e["event"], e["log_level"], e.get("exc_info"), e.get("connection_id"))
+            for e in logs
+            if e["event"] in {"stream_closed_report_failed", "stream_pump_failed"}
+        ]
+        assert failures == [
+            ("stream_closed_report_failed", "warning", True, "cr1"),
+            ("stream_pump_failed", "error", True, "cr1"),
+        ]
 
 
 class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
