@@ -18,7 +18,7 @@
     "test": "npm run test:computer-use && npm run test:shared && npm run test:mobile && npm test -w webapp",
     "test:computer-use": "npm test -w packages/computer-use",
     "test:coverage": "npm run test:coverage --workspaces && npm run check:coverage",
-    "test:mutation": "stryker run stryker.client.config.mjs && stryker run stryker.webapp.config.mjs && stryker run stryker.mobile.config.mjs",
+    "test:mutation": "stryker run stryker.client.config.mjs && stryker run stryker.webapp.config.mjs && stryker run stryker.mobile.config.mjs && npm run check:mutation",
     "format": "prettier --write --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "lint": "npm run lint --workspaces && eslint --max-warnings 0 . && npm run format:check",
@@ -31,6 +31,7 @@
     "generate:realtime": "node scripts/contracts/realtime_types.mjs",
     "check:realtime": "node scripts/contracts/realtime_types.mjs --check",
     "check:coverage": "cd scripts && python3 -m repo_rules.coverage_floors_ts",
+    "check:mutation": "cd scripts && python3 -m repo_rules.mutation_floors_ts",
     "postinstall": "patch-package --error-on-fail"
   },
   "devDependencies": {

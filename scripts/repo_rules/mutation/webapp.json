@@ -1,0 +1,8 @@
+{
+  "floors": {
+    "src/lib/browserStorage.ts": 100,
+    "src/lib/markdownHtml.ts": 100,
+    "src/lib/storedSession.ts": 100,
+    "total": 100
+  }
+}

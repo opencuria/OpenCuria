@@ -1,0 +1,177 @@
+{
+  "src/api.ts:136:7 ConditionalExpression: false": {
+    "mutation": [
+      "- if (!isRecord(data)) return null;",
+      "+ if (false) return null;"
+    ],
+    "reason": "a null body throws on destructuring inside the caught refresh exchange, arrays and strings give no tokens: unavailable either way"
+  },
+  "src/api.ts:163:41 ObjectLiteral: {}": {
+    "mutation": [
+      "- const UNAVAILABLE: RefreshUnavailable = { kind: \"unavailable\" };",
+      "+ const UNAVAILABLE: RefreshUnavailable = {};"
+    ],
+    "reason": "callers only compare an outcome's kind with \"refreshed\" and \"rejected\""
+  },
+  "src/api.ts:163:49 StringLiteral: \"\"": {
+    "mutation": [
+      "- const UNAVAILABLE: RefreshUnavailable = { kind: \"unavailable\" };",
+      "+ const UNAVAILABLE: RefreshUnavailable = { kind: \"\" };"
+    ],
+    "reason": "callers only compare an outcome's kind with \"refreshed\" and \"rejected\""
+  },
+  "src/api.ts:183:31 StringLiteral: \"Stryker was here!\"": {
+    "mutation": [
+      "- context.organizationId ?? \"\",",
+      "+ context.organizationId ?? \"Stryker was here!\","
+    ],
+    "reason": "getContext starts a new generation whenever the organization changes, so the generation already tells organizations apart"
+  },
+  "src/api.ts:183:5 LogicalOperator: context.organizationId && \"\"": {
+    "mutation": [
+      "- context.organizationId ?? \"\",",
+      "+ context.organizationId && \"\","
+    ],
+    "reason": "getContext starts a new generation whenever the organization changes, so the generation already tells organizations apart"
+  },
+  "src/api.ts:184:29 StringLiteral: \"Stryker was here!\"": {
+    "mutation": [
+      "- context.refreshToken ?? \"\",",
+      "+ context.refreshToken ?? \"Stryker was here!\","
+    ],
+    "reason": "a context without a refresh token never refreshes, so its key never meets a rejected one"
+  },
+  "src/api.ts:185:10 StringLiteral: \"\"": {
+    "mutation": [
+      "- ].join(\":\");",
+      "+ ].join(\"\");"
+    ],
+    "reason": "within a generation only the refresh token varies, and one varying field cannot make two keys collide"
+  },
+  "src/api.ts:318:53 ObjectLiteral: {}": {
+    "mutation": [
+      "- signal.addEventListener(\"abort\", onAbort, { once: true });",
+      "+ signal.addEventListener(\"abort\", onAbort, {});"
+    ],
+    "reason": "the listener is removed in finally and an AbortSignal fires abort only once"
+  },
+  "src/api.ts:318:61 BooleanLiteral: false": {
+    "mutation": [
+      "- signal.addEventListener(\"abort\", onAbort, { once: true });",
+      "+ signal.addEventListener(\"abort\", onAbort, { once: false });"
+    ],
+    "reason": "the listener is removed in finally and an AbortSignal fires abort only once"
+  },
+  "src/api.ts:332:11 ConditionalExpression: true": {
+    "mutation": [
+      "- if (timer !== undefined) clearTimeout(timer);",
+      "+ if (true) clearTimeout(timer);"
+    ],
+    "reason": "clearTimeout(undefined) does nothing"
+  },
+  "src/api.ts:333:11 ConditionalExpression: true": {
+    "mutation": [
+      "- if (onAbort) signal?.removeEventListener(\"abort\", onAbort);",
+      "+ if (true) signal?.removeEventListener(\"abort\", onAbort);"
+    ],
+    "reason": "onAbort is set exactly when a signal is given"
+  },
+  "src/api.ts:333:20 OptionalChaining: signal.removeEventListener": {
+    "mutation": [
+      "- if (onAbort) signal?.removeEventListener(\"abort\", onAbort);",
+      "+ if (onAbort) signal.removeEventListener(\"abort\", onAbort);"
+    ],
+    "reason": "onAbort is set exactly when a signal is given"
+  },
+  "src/api.ts:504:7 ConditionalExpression: true": {
+    "mutation": [
+      "- left.baseUrl === right.baseUrl &&",
+      "+ true &&"
+    ],
+    "reason": "both contexts come from getContext, which starts a new generation when the API base changes"
+  },
+  "src/api.ts:505:7 ConditionalExpression: true": {
+    "mutation": [
+      "- left.organizationId === right.organizationId",
+      "+ true"
+    ],
+    "reason": "both contexts come from getContext, which starts a new generation when the organization changes"
+  },
+  "src/api.ts:534:11 ConditionalExpression: true": {
+    "mutation": [
+      "- if (this.refreshFlights.get(key) === flight)",
+      "+ if (true)"
+    ],
+    "reason": "no second flight can take the key while the first one is in the map"
+  },
+  "src/api.ts:537:57 BlockStatement: {}": {
+    "mutation": [
+      "- for (const rejectedKey of this.rejectedRefreshes) {",
+      "- if (rejectedKey !== currentKey)",
+      "- this.rejectedRefreshes.delete(rejectedKey);",
+      "- }",
+      "+ for (const rejectedKey of this.rejectedRefreshes) {}"
+    ],
+    "reason": "dropping stale rejections only bounds memory: their generation or token never comes back"
+  },
+  "src/api.ts:538:13 ConditionalExpression: false": {
+    "mutation": [
+      "- if (rejectedKey !== currentKey)",
+      "+ if (false)"
+    ],
+    "reason": "dropping stale rejections only bounds memory: their generation or token never comes back"
+  },
+  "src/api.ts:539:11 CallExpression: ;": {
+    "mutation": [
+      "- this.rejectedRefreshes.delete(rejectedKey);",
+      "+ ;"
+    ],
+    "reason": "dropping stale rejections only bounds memory: their generation or token never comes back"
+  },
+  "src/api.ts:617:11 ConditionalExpression: false": {
+    "mutation": [
+      "- ...(request.body === undefined",
+      "+ ...(false"
+    ],
+    "reason": "JSON.stringify(undefined) is undefined, and fetch sends no body for body: undefined"
+  },
+  "src/api.ts:626:34 BlockStatement: {}": {
+    "mutation": [
+      "- if (response.status === 204) {",
+      "- return { ok: response.ok, status: response.status, data: undefined as T };",
+      "- }",
+      "+ if (response.status === 204) {}"
+    ],
+    "reason": "json() of a 204's empty body throws and the catch gives undefined data as well"
+  },
+  "src/api.ts:626:9 ConditionalExpression: false": {
+    "mutation": [
+      "- if (response.status === 204) {",
+      "+ if (false) {"
+    ],
+    "reason": "json() of a 204's empty body throws and the catch gives undefined data as well"
+  },
+  "src/api.ts:627:14 ObjectLiteral: {}": {
+    "mutation": [
+      "- return { ok: response.ok, status: response.status, data: undefined as T };",
+      "+ return {};"
+    ],
+    "reason": "json() of a 204's empty body throws and the catch gives undefined data as well"
+  },
+  "src/api.ts:632:13 BlockStatement: {}": {
+    "mutation": [
+      "- } catch {",
+      "- data = undefined;",
+      "- }",
+      "+ } catch {}"
+    ],
+    "reason": "data is declared undefined, so the catch's assignment changes nothing"
+  },
+  "src/api.ts:86:7 OptionalChaining: signal.aborted": {
+    "mutation": [
+      "- if (signal?.aborted) throw abortReason(signal);",
+      "+ if (signal.aborted) throw abortReason(signal);"
+    ],
+    "reason": "every caller passes the request's own AbortSignal, never undefined"
+  }
+}

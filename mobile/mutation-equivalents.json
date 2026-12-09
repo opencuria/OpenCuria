@@ -1,0 +1,106 @@
+{
+  "scripts/sync-app-runtime.mjs:48:73 ArrayDeclaration: [\"Stryker was here\"]": {
+    "mutation": [
+      "- export function packageDir(name, bases = require.resolve.paths(name) ?? []) {",
+      "+ export function packageDir(name, bases = require.resolve.paths(name) ?? [\"Stryker was here\"]) {"
+    ],
+    "reason": "require.resolve.paths is null only for Node's built-in modules"
+  },
+  "scripts/sync-app-runtime.mjs:74:64 StringLiteral: \"\"": {
+    "mutation": [
+      "- JSON.parse(readFileSync(join(dirOf(name), \"package.json\"), \"utf8\")).version;",
+      "+ JSON.parse(readFileSync(join(dirOf(name), \"package.json\"), \"\")).version;"
+    ],
+    "reason": "without an encoding readFileSync returns a Buffer, which JSON.parse reads as UTF-8 text"
+  },
+  "scripts/sync-app-runtime.mjs:93:52 StringLiteral: \"\"": {
+    "mutation": [
+      "- readFileSync(join(mobileRoot, \"package.json\"), \"utf8\"),",
+      "+ readFileSync(join(mobileRoot, \"package.json\"), \"\"),"
+    ],
+    "reason": "without an encoding readFileSync returns a Buffer, which JSON.parse reads as UTF-8 text"
+  },
+  "src/apps/appInstaller.ts:282:5 CallExpression: ;": {
+    "mutation": [
+      "- this.fs.makeDirectory(this.fs.root);",
+      "+ ;"
+    ],
+    "reason": "writeText creates the missing directories itself (create({ intermediates: true }))"
+  },
+  "src/apps/appInstaller.ts:367:7 ConditionalExpression: true": {
+    "mutation": [
+      "- this.fs.exists(file.target) &&",
+      "- this.fs.size(file.target) === file.size &&",
+      "+ true &&"
+    ],
+    "reason": "an equal MD5 implies the file exists with that size; a missing file's MD5 is null"
+  },
+  "src/apps/appInstaller.ts:367:7 LogicalOperator: this.fs.exists(file.target) || this.fs.size(file.target) === file.size": {
+    "mutation": [
+      "- this.fs.exists(file.target) &&",
+      "- this.fs.size(file.target) === file.size &&",
+      "+ this.fs.exists(file.target) || this.fs.size(file.target) === file.size &&"
+    ],
+    "reason": "an equal MD5 implies the file exists with that size; a missing file's MD5 is null"
+  },
+  "src/apps/appInstaller.ts:368:7 ConditionalExpression: true": {
+    "mutation": [
+      "- this.fs.size(file.target) === file.size &&",
+      "+ true &&"
+    ],
+    "reason": "an equal MD5 implies the file exists with that size; a missing file's MD5 is null"
+  },
+  "src/apps/appInstaller.ts:413:9 ConditionalExpression: false": {
+    "mutation": [
+      "- this.fs.size(partial) !== file.size ||",
+      "+ false ||"
+    ],
+    "reason": "the MD5 check refuses every size change as well"
+  },
+  "src/apps/appInstaller.ts:96:9 OptionalChaining: parsed.version": {
+    "mutation": [
+      "- if (parsed?.version !== 2 || !Array.isArray(parsed.apps)) return null;",
+      "+ if (parsed.version !== 2 || !Array.isArray(parsed.apps)) return null;"
+    ],
+    "reason": "a null registry throws inside the try, which returns null as well"
+  },
+  "src/apps/appInstaller.ts:98:11 BlockStatement: {}": {
+    "mutation": [
+      "- } catch {",
+      "- return null;",
+      "- }",
+      "+ } catch {}"
+    ],
+    "reason": "loadRegistry skips an undefined result like null"
+  },
+  "src/platform/storage.ts:100:9 ConditionalExpression: true": {
+    "mutation": [
+      "- ...(typeof userId === \"number\" && Number.isInteger(userId)",
+      "+ ...(true && Number.isInteger(userId)"
+    ],
+    "reason": "Number.isInteger is false for everything but numbers"
+  },
+  "src/platform/storage.ts:36:45 ConditionalExpression: false": {
+    "mutation": [
+      "- if (generation !== this.generation || raw === null) return null;",
+      "+ if (generation !== this.generation || false) return null;"
+    ],
+    "reason": "JSON.parse(null) is null, which is no session"
+  },
+  "src/platform/storage.ts:40:15 BlockStatement: {}": {
+    "mutation": [
+      "- } catch {",
+      "- return null;",
+      "- }",
+      "+ } catch {}"
+    ],
+    "reason": "parsed stays undefined, which is no session either"
+  },
+  "src/platform/storage.ts:60:5 AssignmentOperator: this.generation -= 1": {
+    "mutation": [
+      "- this.generation += 1;",
+      "+ this.generation -= 1;"
+    ],
+    "reason": "any change of the generation invalidates the captured one"
+  }
+}

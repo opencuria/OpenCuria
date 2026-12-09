@@ -1,0 +1,9 @@
+{
+  "floors": {
+    "scripts/sync-app-runtime.mjs": 100,
+    "src/apps/appInstaller.ts": 100,
+    "src/apps/appLinks.ts": 100,
+    "src/platform/storage.ts": 100,
+    "total": 100
+  }
+}

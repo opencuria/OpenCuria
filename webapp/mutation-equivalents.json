@@ -1,0 +1,37 @@
+{
+  "src/lib/browserStorage.ts:104:20 ArithmeticOperator: storage.length + 1": {
+    "mutation": [
+      "- for (let index = storage.length - 1; index >= 0; index -= 1) {",
+      "+ for (let index = storage.length + 1; index >= 0; index -= 1) {"
+    ],
+    "reason": "key() past the end is null and skipped, the loop still visits every index"
+  },
+  "src/lib/browserStorage.ts:106:9 OptionalChaining: key.startsWith": {
+    "mutation": [
+      "- if (key?.startsWith(family.prefix) && matches(key.slice(family.prefix.length)))",
+      "+ if (key.startsWith(family.prefix) && matches(key.slice(family.prefix.length)))"
+    ],
+    "reason": "key() of an index below length is never null"
+  },
+  "src/lib/browserStorage.ts:33:18 StringLiteral: \"\"": {
+    "mutation": [
+      "- return { area: 'session', key }",
+      "+ return { area: \"\", key }"
+    ],
+    "reason": "storageOf gives sessionStorage for every area but 'local'"
+  },
+  "src/lib/markdownHtml.ts:29:12 Regex: /\\s/": {
+    "mutation": [
+      "- .split(/\\s+/)",
+      "+ .split(/\\s/)"
+    ],
+    "reason": "the empty names between repeated spaces fail LANGUAGE_CLASS and are filtered out"
+  },
+  "src/lib/storedSession.ts:24:12 OptionalChaining: user.id": {
+    "mutation": [
+      "- return user?.id == null ? '' : String(user.id)",
+      "+ return user.id == null ? '' : String(user.id)"
+    ],
+    "reason": "a null user throws inside the try, which returns '' as well"
+  }
+}

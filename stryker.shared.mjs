@@ -8,7 +8,10 @@
  * (`tests`) that cover it: the tests next to a module must kill its mutants,
  * not tests that happen to load it. A score below `floor` (the measured score
  * rounded down) fails the run; raise the floor when tests improve it, never
- * lower it.
+ * lower it. `npm run check:mutation` then holds every mutated file to its
+ * floor in scripts/repo_rules/mutation/<name>.json, without the mutants that
+ * <workspace>/mutation-equivalents.json documents as equivalent
+ * (scripts/repo_rules/mutation_floors_ts.py).
  */
 
 /**
