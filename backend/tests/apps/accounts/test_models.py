@@ -26,7 +26,7 @@ def manager() -> UserManager:
 @pytest.mark.parametrize("email", ["", None])
 def test_create_user_requires_an_email(manager: UserManager, email: str | None) -> None:
     """Email is the login field; an account without one is refused."""
-    with pytest.raises(ValueError, match="Email is required"):
+    with pytest.raises(ValueError, match=r"^Email is required$"):
         manager.create_user(username="name", email=email, password="pw")
 
     assert not User.objects.filter(username="name").exists()
@@ -61,10 +61,17 @@ def test_create_superuser_grants_staff_and_superuser(manager: UserManager) -> No
         email="limited@example.com", password="pw", is_staff=False
     )
 
+    named = manager.create_superuser(
+        username="root", email="named@example.com", password="secret"
+    )
+
     assert admin.is_staff
     assert admin.is_superuser
+    assert admin.check_password("pw")
     assert not limited.is_staff
     assert limited.is_superuser
+    assert named.username == "root"
+    assert named.check_password("secret")
 
 
 def _key(permissions: list[str]) -> APIKey:

@@ -7,7 +7,12 @@ from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
 from ninja.errors import AuthenticationError
 
-from apps.accounts.api_auth import authenticated_user
+from apps.accounts.api_auth import (
+    API_KEY_ATTRIBUTE,
+    authenticated_user,
+    check_api_key_permission,
+)
+from apps.accounts.models import APIKey, APIKeyPermission
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -30,3 +35,20 @@ def test_authenticated_user_answers_401_without_an_account(rf: RequestFactory) -
         authenticated_user(request)
 
     assert error.value.status_code == 401
+
+
+def test_jwt_requests_pass_every_api_key_permission_check(rf: RequestFactory) -> None:
+    """Permissions narrow API keys only; a JWT request carries no key."""
+    request = rf.get("/")
+
+    assert check_api_key_permission(request, APIKeyPermission.WORKSPACES_CREATE)
+    assert check_api_key_permission(request, "unknown:permission")
+
+
+def test_api_key_requests_pass_only_the_key_s_permissions(rf: RequestFactory) -> None:
+    request = rf.get("/")
+    key = APIKey(permissions=[APIKeyPermission.WORKSPACES_READ.value])
+    setattr(request, API_KEY_ATTRIBUTE, key)
+
+    assert check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ)
+    assert not check_api_key_permission(request, APIKeyPermission.WORKSPACES_CREATE)

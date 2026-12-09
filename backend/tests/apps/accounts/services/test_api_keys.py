@@ -9,6 +9,7 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
+from apps.accounts.services import api_keys
 from apps.accounts.services.api_keys import API_KEY_MARKER, APIKeyService
 from common.exceptions import NotFoundError, ServiceError
 from common.utils import hash_token
@@ -201,3 +202,47 @@ def test_authenticate_rejects_empty_and_unknown_tokens(
     _create(service, owner)
 
     assert service.authenticate(token) is None
+
+
+def test_a_key_keeps_the_expiry_it_was_created_with(
+    service: APIKeyService, owner: User
+) -> None:
+    expires_at = timezone.now() + timedelta(days=3)
+
+    key, _ = _create(service, owner, expires_at=expires_at)
+
+    assert APIKey.objects.get(id=key.id).expires_at == expires_at
+
+
+def test_a_key_works_up_to_its_expiry_instant(
+    service: APIKeyService, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expires_at = timezone.now() + timedelta(hours=1)
+    _, token = _create(service, owner, expires_at=expires_at)
+
+    monkeypatch.setattr(api_keys, "timezone", _Clock(expires_at))
+    assert service.authenticate(token) is not None
+    monkeypatch.setattr(api_keys, "timezone", _Clock(expires_at + timedelta(0, 0, 1)))
+    assert service.authenticate(token) is None
+
+
+def test_not_found_names_the_api_key_and_its_id(
+    service: APIKeyService, owner: User
+) -> None:
+    missing = uuid.uuid4()
+
+    with pytest.raises(NotFoundError) as raised:
+        service.revoke(user=owner, key_id=missing)
+
+    assert raised.value.message == f"API key '{missing}' not found"
+    assert (raised.value.resource, raised.value.identifier) == ("API key", str(missing))
+
+
+class _Clock:
+    """Stands in for django.utils.timezone in the service: a fixed now()."""
+
+    def __init__(self, now: datetime) -> None:
+        self._now = now
+
+    def now(self) -> datetime:
+        return self._now
