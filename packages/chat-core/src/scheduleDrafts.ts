@@ -99,11 +99,8 @@ export function defaultScheduleDraft(
   };
 }
 
-/**
- * Cron day-of-week field for UI weekdays (0 = Monday); ranges for ≥3 days.
- * @internal Exported for its tests.
- */
-export function cronWeekdayField(weekdays: number[]): string {
+/** Cron day-of-week field for UI weekdays (0 = Monday); ranges for ≥3 days. */
+function cronWeekdayField(weekdays: number[]): string {
   const days = [...new Set(weekdays.map((day) => (day + 1) % 7))].sort(
     (a, b) => a - b,
   );

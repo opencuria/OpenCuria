@@ -11,7 +11,7 @@ import {
   collectRunningChildSessionIds,
   hasRunningToolOrSubtask,
   isTaskToolPart,
-  latestRunningChildTool,
+  subtaskActivityLabel,
 } from "../src/harnessSubtaskActivity";
 import { buildHarnessSession } from "../src/harness.fixtures";
 
@@ -106,7 +106,22 @@ describe("isTaskToolPart", () => {
   });
 });
 
-describe("latestRunningChildTool", () => {
+describe("subtaskActivityLabel", () => {
+  it("names the newest running child tool, never reasoning or a finished tool", () => {
+    const running = makePart({ type: "subtask", state: "running" });
+    const tool = (id: string, state: HarnessPart["state"], title: string) =>
+      makePart({ id, type: "tool", state, title });
+    expect(
+      subtaskActivityLabel(running, [
+        makeMessage([tool("a", "running", "Read a.ts")]),
+        makeMessage([
+          tool("b", "pending", "Run tests"),
+          tool("c", "completed", "Done"),
+        ]),
+      ]),
+    ).toBe("Run tests");
+  });
+
   it("ignores reasoning and completed tools", () => {
     const messages = [
       makeMessage([
@@ -124,7 +139,8 @@ describe("latestRunningChildTool", () => {
         }),
       ]),
     ];
-    expect(latestRunningChildTool(messages)).toBeNull();
+    const running = makePart({ type: "subtask", state: "running" });
+    expect(subtaskActivityLabel(running, messages)).toBeNull();
   });
 });
 

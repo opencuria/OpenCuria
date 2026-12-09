@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { isValidTimeZone, validateSchedule } from "../src/scheduledTasks";
-import { cronWeekdayField } from "../src/scheduleDrafts";
 import { nextCronOccurrences } from "../src/scheduleCron";
 
 const base = {
@@ -49,7 +48,7 @@ describe("scheduled-task schedule helpers", () => {
     ).toBe("2025-03-31T00:30:00.000Z");
     expect(
       nextCronOccurrences(
-        `30 2 * * ${cronWeekdayField([6])}`,
+        "30 2 * * 0", // Sundays
         "Europe/Berlin",
         now,
       )[0]?.toISOString(),

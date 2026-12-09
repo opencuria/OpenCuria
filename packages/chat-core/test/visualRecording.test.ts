@@ -4,12 +4,10 @@ import {
   PointerTimeline,
   VISUAL_FRAME_INTERVAL_MS,
   appRecordingEvent,
-  frameCaptureInterval,
   frameTexts,
   isWorkspacePath,
   pointerElement,
   recordingFramePath,
-  redactedUrl,
   visualRecordingInput,
   type PointerSample,
   type PointerTarget,
@@ -31,11 +29,18 @@ const frame = (index: number): PointerTarget => ({
 
 describe("visual recordings", () => {
   it("captures often while something happens and ever less while idle", () => {
-    expect(frameCaptureInterval(0)).toBe(VISUAL_FRAME_INTERVAL_MS);
-    expect(frameCaptureInterval(5_000)).toBe(VISUAL_FRAME_INTERVAL_MS * 2);
-    expect(frameCaptureInterval(10 * 60_000)).toBe(
-      VISUAL_MAX_FRAME_INTERVAL_MS,
-    );
+    // The pause after a capture: the base interval, doubled every five idle
+    // seconds, never longer than the maximum.
+    const pauseAfterIdle = (idle: number): number => {
+      const idleCadence = new FrameCadence(0);
+      idleCadence.captured(idle);
+      let pause = 0;
+      while (!idleCadence.due(idle + pause)) pause += 1;
+      return pause;
+    };
+    expect(pauseAfterIdle(0)).toBe(VISUAL_FRAME_INTERVAL_MS);
+    expect(pauseAfterIdle(5_000)).toBe(VISUAL_FRAME_INTERVAL_MS * 2);
+    expect(pauseAfterIdle(10 * 60_000)).toBe(VISUAL_MAX_FRAME_INTERVAL_MS);
     const cadence = new FrameCadence(0);
     expect(cadence.due(0)).toBe(true);
     cadence.captured(0);
@@ -106,7 +111,11 @@ describe("visual recordings", () => {
       frameTexts(Array.from({ length: 99 }, (_, index) => `#${String(index)}`)),
     ).toHaveLength(VISUAL_MAX_FRAME_TEXTS);
     expect(
-      redactedUrl("http://api.opencuria.local:8080/a?token=s3cret&x=1#f"),
+      appRecordingEvent({
+        t_ms: 0,
+        kind: "network",
+        url: "http://api.opencuria.local:8080/a?token=s3cret&x=1#f",
+      })?.url,
     ).toBe("http://api.opencuria.local:8080/a?token=…&x=…");
     expect(
       appRecordingEvent({

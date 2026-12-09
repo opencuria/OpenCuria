@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isValidDate, nextDateAt, onceOccurrence } from "../src/scheduledTasks";
 import {
-  cronWeekdayField,
   defaultScheduleDraft,
   describeSchedule,
   describeScheduleDraft,
@@ -125,7 +124,10 @@ describe("schedule drafts", () => {
       weekdays: [0, 1, 2, 3, 4],
       times: ["09:00", "14:30", "18:00"],
     });
-    expect(cronWeekdayField([5, 6])).toBe("0,6");
+    // Saturday and Sunday (UI 5, 6) are cron 6 and 0, listed in cron order.
+    expect(
+      scheduleDraftToCron(draft({ weekdays: [5, 6], times: ["09:00"] })),
+    ).toBe("0 9 * * 0,6");
   });
 
   it("round-trips repeating intervals with optional active hours", () => {

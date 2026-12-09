@@ -193,11 +193,8 @@ export function recordingFramePath(recordingId: string, index: number): string {
   return `${recordingFramesDirectory(recordingId)}/${recordingFrameName(index)}`;
 }
 
-/**
- * Pause before the next frame after `idleMs` without activity.
- * @internal Exported for its tests.
- */
-export function frameCaptureInterval(
+/** Pause before the next frame after `idleMs` without activity. */
+function frameCaptureInterval(
   idleMs: number,
   base = VISUAL_FRAME_INTERVAL_MS,
 ): number {
@@ -593,11 +590,8 @@ export function frameTexts(
   return result;
 }
 
-/**
- * Strip query values and fragments from a URL an app requested.
- * @internal Exported for its tests.
- */
-export function redactedUrl(url: string): string {
+/** Strip query values and fragments from a URL an app requested. */
+function redactedUrl(url: string): string {
   const [withoutFragment = ""] = url.split("#", 1);
   const [base = "", query] = withoutFragment.split("?", 2);
   if (query === undefined) return base.slice(0, 500);
