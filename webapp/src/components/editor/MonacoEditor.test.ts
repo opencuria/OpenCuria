@@ -61,9 +61,16 @@ class FakeCodeEditor {
     Object.assign(this.options, options)
   }
 
+  /** The editor's element; `layOut` gives it a place on the page. */
+  dom: HTMLElement | null = null
+  scrollTop = 0
+
   saveViewState = () => null
   restoreViewState = () => undefined
-  getDomNode = () => null
+  getDomNode = () => this.dom
+  getScrollTop = () => this.scrollTop
+  /** Every line is 20 px high. */
+  getTopForLineNumber = (line: number) => line * 20
   focus(): void {
     this.focused = true
   }
@@ -94,6 +101,9 @@ vi.mock('@/lib/monaco', () => ({
     value,
     getValue(this: { value: string }) {
       return this.value
+    },
+    getLineCount(this: { value: string }) {
+      return this.value.split('\n').length
     },
   })),
   getMonacoViewState: () => null,
@@ -192,11 +202,60 @@ function button(wrapper: Awaited<ReturnType<typeof mountEditor>>, label: string)
   return found
 }
 
+/** Animation frames the editor requested and has not cancelled; `runFrames` runs them. */
+const frames = new Map<number, FrameRequestCallback>()
+let lastFrame = 0
+
+function runFrames(): void {
+  const pending = [...frames.values()]
+  frames.clear()
+  for (const callback of pending) callback(0)
+}
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  const box = { left, top, width, height, right: left + width, bottom: top + height }
+  return { ...box, x: left, y: top, toJSON: () => box }
+}
+
+/**
+ * jsdom does no layout: the host spans 200 px from y=100 (x=10), the modified
+ * editor starts 10 px lower (x=50), so line n of the file sits at 10 + 20n.
+ */
+function layOut(wrapper: Awaited<ReturnType<typeof mountEditor>>, diff: FakeDiffEditor): void {
+  vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue(rect(10, 100, 400, 200))
+  const dom = document.createElement('div')
+  vi.spyOn(dom, 'getBoundingClientRect').mockReturnValue(rect(50, 110, 300, 190))
+  diff.modified.dom = dom
+}
+
+/** Where the inline actions of each change in view are, as `top,left` in px. */
+function inlineActions(wrapper: Awaited<ReturnType<typeof mountEditor>>): string[] {
+  return wrapper
+    .findAll('[aria-label="Stage change"], [aria-label="Unstage change"]')
+    .map((found) => {
+      const style = found.element.parentElement?.style
+      return `${style?.top ?? ''},${style?.left ?? ''}`
+    })
+}
+
 beforeEach(() => {
   runtime.texts = []
   runtime.diffs = []
   vi.mocked(getMonacoModel).mockClear()
   vi.mocked(updateMonacoModel).mockClear()
+  frames.clear()
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    lastFrame += 1
+    frames.set(lastFrame, callback)
+    return lastFrame
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames.delete(id)
+  })
+  // Runs after afterEach, so the auto-unmount above still cancels with the stub.
+  return () => {
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('MonacoEditor text mode', () => {
@@ -308,5 +367,101 @@ describe('MonacoEditor diff mode', () => {
     expect(readOnlyDiff.text()).not.toContain('Stage selection')
     lastDiff().modified.actions.get('opencuria.stage-selection')?.()
     expect(readOnlyDiff.emitted('stage')).toBeUndefined()
+  })
+})
+
+/** Line 9 changed on both sides. */
+const LATER = {
+  originalStartLineNumber: 9,
+  originalEndLineNumber: 9,
+  modifiedStartLineNumber: 9,
+  modifiedEndLineNumber: 9,
+}
+const TEN_LINES = Array.from({ length: 10 }, (_, index) => `line ${String(index + 1)}`).join('\n')
+
+describe('MonacoEditor inline change actions', () => {
+  it('puts stage and revert beside each change in view and follows scrolling', async () => {
+    const wrapper = await mountEditor({
+      diff: true,
+      gitActionsEnabled: true,
+      modelValue: TEN_LINES,
+    })
+    const diff = lastDiff()
+    layOut(wrapper, diff)
+    diff.setLineChanges([CHANGE, LATER])
+    runFrames()
+    await flushPromises()
+    // Line 9 would end below the host (10 + 180 + 22 > 200).
+    expect(inlineActions(wrapper)).toEqual(['50px,42px'])
+
+    diff.modified.scrollTop = 45
+    diff.modified.fire('scroll')
+    runFrames()
+    await flushPromises()
+    // Line 2 scrolled above the editor's top (10 + 40 - 45 < 10).
+    expect(inlineActions(wrapper)).toEqual(['145px,42px'])
+    await button(wrapper, 'Stage change').trigger('click')
+    await button(wrapper, 'Revert change').trigger('click')
+    const later = { originalStart: 9, originalEnd: 10, modifiedStart: 9, modifiedEnd: 10 }
+    expect(wrapper.emitted('stage')).toEqual([[later]])
+    expect(wrapper.emitted('discard')).toEqual([[later]])
+  })
+
+  it('anchors a change past the last line at that line and never offers to revert staged ones', async () => {
+    const wrapper = await mountEditor({
+      diff: true,
+      gitActionsEnabled: true,
+      staged: true,
+      modelValue: 'a\nb\nc',
+    })
+    const diff = lastDiff()
+    layOut(wrapper, diff)
+    // Lines 4-5 deleted after the last line: Monaco names line 3 with an empty end.
+    diff.setLineChanges([
+      {
+        originalStartLineNumber: 4,
+        originalEndLineNumber: 5,
+        modifiedStartLineNumber: 3,
+        modifiedEndLineNumber: 0,
+      },
+    ])
+    runFrames()
+    await flushPromises()
+    expect(inlineActions(wrapper)).toEqual(['70px,42px'])
+    expect(wrapper.find('[aria-label="Revert change"]').exists()).toBe(false)
+    await button(wrapper, 'Unstage change').trigger('click')
+    expect(wrapper.emitted('stage')).toEqual([
+      [{ originalStart: 4, originalEnd: 6, modifiedStart: 4, modifiedEnd: 4 }],
+    ])
+    await wrapper.setProps({ busy: true })
+    expect(button(wrapper, 'Unstage change').attributes('disabled')).toBeDefined()
+  })
+
+  it('measures once per frame, only while the diff is shown, and cancels the frame on unmount', async () => {
+    const wrapper = await mountEditor({ diff: true, gitActionsEnabled: true })
+    const diff = lastDiff()
+    diff.setLineChanges([CHANGE])
+    diff.modified.fire('scroll')
+    diff.modified.fire('layout')
+    expect(frames.size).toBe(1)
+    // Before the editor has an element there is nothing to measure.
+    runFrames()
+    await flushPromises()
+    expect(inlineActions(wrapper)).toEqual([])
+
+    layOut(wrapper, diff)
+    diff.modified.fire('layout')
+    await wrapper.setProps({ diff: false })
+    // The diff editor is gone when its frame comes.
+    expect(() => {
+      runFrames()
+    }).not.toThrow()
+    expect(runtime.texts).toHaveLength(1)
+
+    await wrapper.setProps({ diff: true })
+    lastDiff().setLineChanges([CHANGE])
+    expect(frames.size).toBe(1)
+    wrapper.unmount()
+    expect(frames.size).toBe(0)
   })
 })

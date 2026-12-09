@@ -15,7 +15,7 @@
     "src/composables:functions": 93,
     "src/composables:lines": 94,
     "src/composables:statements": 91,
-    "src/lib:branches": 85,
+    "src/lib:branches": 86,
     "src/lib:functions": 97,
     "src/lib:lines": 96,
     "src/lib:statements": 93,
