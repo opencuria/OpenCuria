@@ -12,6 +12,9 @@ addopts = ["--strict-markers", "--strict-config"]
 xfail_strict = true
 # Every warning fails its test.
 filterwarnings = ["error"]
+# The guest Python check (tests/project/test_guest_python.py) shares its
+# checker with the repository rules (scripts/repo_rules).
+pythonpath = ["../scripts"]
 
 [tool.coverage.run]
 # Branch coverage of the daemon (pytest --cov); floors per src package:
@@ -351,6 +354,6 @@ reportMissingTypeStubs = "error"
 # Tests: fixtures are injected by name and white-box assertions read internals,
 # matching the Ruff test ignores (ANN, SLF001); every other rule applies.
 executionEnvironments = [
-  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests", extraPaths = [".", "../scripts"], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },
 ]

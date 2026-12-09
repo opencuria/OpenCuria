@@ -1,5 +1,10 @@
 """What Python 3.8, the oldest guest Python, accepts and provides.
 
+Guests run OpenCuria's guest programs with their system ``python3``; the
+oldest supported guest (Ubuntu 20.04) has Python 3.8. The runner's tests
+(tests/project/test_guest_python.py) and this package's tree checks (backend
+guest programs, the Computer Use native driver) check every such program here.
+
 ``python38_violations`` parses a program with the 3.8 grammar and reports what
 Python 3.8 lacks at run time: imports and module attributes outside the
 verified 3.8 table, builtins newer than 3.8, PEP 585 subscripts and PEP 604
@@ -12,8 +17,8 @@ check. Methods of built-in types (``str.removeprefix``) are beyond both.
 ``PY38_BUILTINS`` is ``dir(builtins)`` of CPython 3.8 (complete; 3.8 no longer
 changes). ``PY38_STDLIB`` maps each standard-library module that guest programs
 import to the names they use from it; every entry was checked against CPython
-3.8 on Linux. A guest program that needs another module or name fails the guest
-Python test until the name is checked in the Python 3.8 documentation (or a 3.8
+3.8 on Linux. A guest program that needs another module or name fails its check
+until the name is checked in the Python 3.8 documentation (or a 3.8
 interpreter) and added here.
 """
 
@@ -29,12 +34,14 @@ from typing import TypedDict
 
 from typing_extensions import override
 
-from tests.support.local_runtime import run_guest_command_sync
+from repo_rules.repository import run_program
 
 OLDEST_GUEST_PYTHON = (3, 8)
 #: Debian/Ubuntu packages the Computer Use installer requires (python3-xlib,
-#: python3-pil, python3-structlog, python3-gi); ``_bridges_importable`` probes them.
-GUEST_PACKAGES = frozenset({"Xlib", "PIL", "structlog", "gi"})
+#: python3-pil, python3-structlog, python3-gi; the runner's
+#: ``_bridges_importable`` probes them) and python3-uno, which the desktop
+#: image recipe installs for LibreOffice automation.
+GUEST_PACKAGES = frozenset({"Xlib", "PIL", "structlog", "gi", "uno"})
 
 
 def _names(text: str) -> frozenset[str]:
@@ -68,52 +75,80 @@ PY38_BUILTINS = _names(
 
 PY38_STDLIB = {
     "__future__": _names("annotations"),
+    "asyncio": _names(
+        "create_subprocess_exec create_task get_running_loop run sleep "
+        "start_unix_server subprocess wait_for"
+    ),
     "base64": _names("b64decode b64encode"),
     "collections": _names(""),
     "collections.abc": _names("Sequence"),
     "contextlib": _names("suppress"),
+    "contextvars": _names("copy_context"),
     "ctypes": _names(
         "CDLL POINTER Structure Union byref c_char_p c_int c_long c_uint c_ulong "
         "c_void_p get_errno"
     ),
     "ctypes.util": _names("find_library"),
-    "dataclasses": _names("dataclass"),
+    "dataclasses": _names("dataclass field"),
     "errno": _names("EEXIST ENOSYS"),
-    "fcntl": _names("LOCK_EX LOCK_UN flock"),
+    "fcntl": _names("LOCK_EX LOCK_NB LOCK_UN flock"),
+    "functools": _names("partial"),
     "gzip": _names("open"),
     "hashlib": _names("sha256"),
-    "io": _names("RawIOBase"),
+    "io": _names("BytesIO RawIOBase"),
     "json": _names("dump dumps load loads"),
+    "math": _names("isfinite"),
     "os": _names(
-        "O_CREAT O_DIRECTORY O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR chmod close "
-        "environ fdopen fsencode fstat fsync getcwd getpid getsid killpg listdir "
-        "lstat makedirs mkdir open read replace sep setsid stat umask unlink walk"
+        "O_CREAT O_DIRECTORY O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR O_WRONLY "
+        "chmod close dup dup2 environ fchmod fdopen fsencode fstat fsync getcwd "
+        "geteuid getpid getsid getuid killpg listdir lstat makedirs mkdir open read "
+        "rename replace rmdir scandir sep setsid stat symlink umask unlink walk write"
     ),
-    "os.path": _names("exists isdir islink join lexists realpath"),
+    "os.path": _names(
+        "abspath basename commonpath dirname exists expanduser isdir islink join "
+        "lexists normpath realpath relpath"
+    ),
     "pathlib": _names("Path"),
-    "re": _names("fullmatch"),
+    "re": _names("I IGNORECASE compile escape finditer fullmatch search sub"),
     "select": _names("select"),
-    "shlex": _names("quote"),
+    "shlex": _names("quote split"),
     "shutil": _names("copyfileobj rmtree which"),
     "signal": _names("SIGKILL SIGTERM SIG_DFL SIG_IGN signal"),
     "socket": _names(
-        "SHUT_WR SOCK_STREAM create_connection gaierror getaddrinfo socket"
+        "AF_UNIX SHUT_WR SOCK_STREAM create_connection gaierror getaddrinfo socket"
     ),
+    "sqlite3": _names("connect"),
     "ssl": _names("create_default_context"),
-    "stat": _names("S_IMODE S_ISDIR S_ISREG"),
+    "stat": _names("S_IMODE S_ISDIR S_ISLNK S_ISREG"),
     "subprocess": _names("DEVNULL PIPE Popen TimeoutExpired check_output run"),
     "sys": _names("argv exit platform stderr stdin stdout"),
     "tarfile": _names("open"),
-    "tempfile": _names("TemporaryDirectory mkdtemp"),
+    "tempfile": _names("TemporaryDirectory TemporaryFile mkdtemp mkstemp"),
     "threading": _names("Event Thread"),
-    "time": _names("monotonic sleep"),
-    "typing": _names("Any IO TYPE_CHECKING TypedDict"),
+    "time": _names("monotonic sleep time"),
+    "typing": _names("Any Callable IO TYPE_CHECKING TypedDict"),
+    "urllib": _names(""),
+    "urllib.parse": _names("quote"),
+    "uuid": _names("uuid4"),
 }
 
 _MODULE_GLOBALS = frozenset({"__file__"})
 _BUILTIN_GENERICS = frozenset({"dict", "frozenset", "list", "set", "tuple", "type"})
 _BUILTIN_TYPES = _BUILTIN_GENERICS | {"bool", "bytes", "float", "int", "object", "str"}
 _GENERIC_MODULES = frozenset({"collections", "collections.abc"})
+#: Methods of built-in and standard-library types newer than Python 3.8, by the
+#: version that added them; flagged on any receiver (the AST has no types).
+_NEWER_METHODS = {
+    "removeprefix": "3.9",
+    "removesuffix": "3.9",
+    "is_relative_to": "3.9",
+    "with_stem": "3.9",
+    "bit_count": "3.10",
+    "hardlink_to": "3.10",
+    "add_note": "3.11",
+    "is_junction": "3.12",
+    "with_segments": "3.12",
+}
 _NEWER_KEYWORDS = {
     "zip": frozenset({"strict"}),
     "dataclass": frozenset({"kw_only", "match_args", "slots", "weakref_slot"}),
@@ -127,13 +162,19 @@ def called_name(func: ast.expr) -> str | None:
     return func.attr if isinstance(func, ast.Attribute) else None
 
 
-def python38_violations(source: str) -> list[str]:
-    """What the Python 3.8 grammar rejects or Python 3.8 lacks at run time."""
+def python38_violations(
+    source: str, local_modules: frozenset[str] = frozenset()
+) -> list[str]:
+    """Return what the Python 3.8 grammar rejects or Python 3.8 lacks at run time.
+
+    *local_modules* names the sibling modules of a program shipped as several
+    files (their imports are checked as programs of their own).
+    """
     try:
         tree = ast.parse(source, feature_version=OLDEST_GUEST_PYTHON)
     except SyntaxError as exc:
         return [f"line {exc.lineno}: {exc.msg} (Python 3.8 grammar)"]
-    checker = _Python38Checker(tree)
+    checker = _Python38Checker(tree, local_modules)
     checker.visit(tree)
     return checker.violations
 
@@ -161,12 +202,15 @@ def python38_grammar_errors(
     ruff = shutil.which("ruff", path=sysconfig.get_path("scripts")) or shutil.which(
         "ruff"
     )
-    assert ruff is not None, "the Python 3.8 syntax check needs requirements-dev.txt"
+    if ruff is None:
+        message = "the Python 3.8 syntax check needs Ruff (requirements-dev.txt)"
+        raise RuntimeError(message)
     options = ["--isolated", "--no-cache", "--exit-zero", "--target-version", "py38"]
-    run = run_guest_command_sync(
-        [ruff, "check", *options, "--output-format", "json", str(workdir)]
+    run = run_program(
+        [ruff, "check", *options, "--output-format", "json", str(workdir)], workdir
     )
-    assert run.returncode == 0, run.stderr
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.decode("utf-8", "replace"))
     diagnostics: list[_RuffDiagnostic] = json.loads(run.stdout)
     errors: dict[str, list[str]] = {}
     for diagnostic in diagnostics:
@@ -213,7 +257,7 @@ def _dotted(node: ast.expr) -> list[str] | None:
 
 
 def _packages(module: str) -> list[str]:
-    """``["a", "a.b", "a.b.c"]`` for ``a.b.c``."""
+    """Return ``["a", "a.b", "a.b.c"]`` for ``a.b.c``."""
     parts = module.split(".")
     return [".".join(parts[: count + 1]) for count in range(len(parts))]
 
@@ -221,8 +265,9 @@ def _packages(module: str) -> list[str]:
 class _Python38Checker(ast.NodeVisitor):
     """Collect run-time uses of what Python 3.8 does not have."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, local_modules: frozenset[str]) -> None:
         self.violations: list[str] = []
+        self._local = local_modules
         self._postponed = _postponed_annotations(tree)
         self._bound = frozenset(
             name for node in ast.walk(tree) for name in _binders(node)
@@ -237,7 +282,7 @@ class _Python38Checker(ast.NodeVisitor):
     def _stdlib_module(self, module: str, node: ast.AST) -> bool:
         if all(package in PY38_STDLIB for package in _packages(module)):
             return True
-        if module.partition(".")[0] not in GUEST_PACKAGES:
+        if module.partition(".")[0] not in GUEST_PACKAGES | self._local:
             self._report(node, f"module {module} is not verified for Python 3.8")
         return False
 
@@ -308,6 +353,9 @@ class _Python38Checker(ast.NodeVisitor):
     def visit_Attribute(self, node: ast.Attribute) -> None:
         chain = _dotted(node)
         if chain is None or chain[0] not in self._modules:
+            if node.attr in _NEWER_METHODS:
+                version = _NEWER_METHODS[node.attr]
+                self._report(node, f"method {node.attr} needs Python {version}")
             self.generic_visit(node)
             return
         owner = self._owner(chain)
