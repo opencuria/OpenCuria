@@ -25,6 +25,7 @@ const authStore = {
 const socketHandlers = new Map<string, (data: unknown) => void>()
 
 const workspaceStore = {
+  error: null as string | null,
   getWorkspaceTransitionLabel: vi.fn<(id: string) => string | null>(() => null),
   isWorkspaceTransitioning: vi.fn<(id: string) => boolean>(() => false),
   workspaces: [
@@ -74,6 +75,7 @@ const defaultConversation: HarnessConversation = {
 }
 
 const conversationStore = {
+  error: null as string | null,
   conversations: [defaultConversation] as HarnessConversation[],
   uniqueWorkspaceIds: ['ws-1'],
   fetchConversations: vi.fn(),
@@ -188,6 +190,8 @@ describe('ChatSidebar', () => {
     workspaceStore.isWorkspaceTransitioning.mockReturnValue(false)
     conversationStore.conversations = [makeConversation({ unread: true })]
     conversationStore.uniqueWorkspaceIds = ['ws-1']
+    conversationStore.error = null
+    workspaceStore.error = null
     workspaceStore.workspaces = [
       {
         id: 'ws-1',
@@ -224,6 +228,15 @@ describe('ChatSidebar', () => {
     expect(wrapper.get('[data-testid="inbox-count"]').text()).toBe('1')
     expect(wrapper.findAll('[data-testid="inbox-result-icon"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="unread-dot"]')).toHaveLength(1)
+  })
+
+  it('shows why the workspaces or chats could not be loaded', () => {
+    const loadError = '[data-testid="workspaces-load-error"]'
+    expect(mountSidebar().find(loadError).exists()).toBe(false)
+    conversationStore.error = 'Failed to load conversations'
+    expect(mountSidebar().get(loadError).text()).toBe('Failed to load conversations')
+    workspaceStore.error = 'Failed to load workspaces'
+    expect(mountSidebar().get(loadError).text()).toBe('Failed to load workspaces')
   })
 
   it('passes workspace lifecycle events to the typed store handlers', () => {

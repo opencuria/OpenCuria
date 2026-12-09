@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 
+import { STORED, removeStored, writeStored } from '@/lib/browserStorage'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { makeWorkspace } from '@/stores/workspaces.fixtures'
@@ -35,6 +36,53 @@ describe('workspace detail loads', () => {
     resolveFirst(first)
     await Promise.all([a, duplicate])
     expect(store.activeWorkspace?.id).toBe('workspace-2')
+  })
+})
+
+describe('workspace list loads', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    removeStored(STORED.activeOrganization)
+  })
+
+  it('keeps a load error while refreshes fail and clears it once one succeeds', async () => {
+    const store = useWorkspaceStore()
+    let fail!: (error: Error) => void
+    vi.mocked(workspacesApi.listWorkspaces)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          fail = reject
+        }),
+      )
+    await store.fetchWorkspaces()
+    expect(store.error).toBe('offline')
+    expect(store.loaded).toBe(true)
+    const retry = store.fetchWorkspaces()
+    // A refresh in flight does not hide the error it may not fix.
+    expect(store.error).toBe('offline')
+    fail(new Error('still offline'))
+    await retry
+    expect(store.error).toBe('still offline')
+    vi.mocked(workspacesApi.listWorkspaces).mockResolvedValueOnce([makeWorkspace()])
+    await store.fetchWorkspaces()
+    expect(store.error).toBeNull()
+  })
+
+  it('forgets the load error of the previous organization', async () => {
+    writeStored(STORED.activeOrganization, 'org-a')
+    const store = useWorkspaceStore()
+    vi.mocked(workspacesApi.listWorkspaces).mockRejectedValueOnce(new Error('offline'))
+    await store.fetchWorkspaces()
+    expect(store.error).toBe('offline')
+    writeStored(STORED.activeOrganization, 'org-b')
+    vi.mocked(workspacesApi.listWorkspaces).mockReturnValueOnce(new Promise(() => undefined))
+    void store.fetchWorkspaces()
+    expect(store.error).toBeNull()
   })
 })
 

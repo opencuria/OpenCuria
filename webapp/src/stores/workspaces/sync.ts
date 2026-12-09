@@ -106,6 +106,7 @@ function createListSync(state: WorkspaceState, transitions: WorkspaceTransitions
     loads.generation += 1
     workspaces.value = []
     loaded.value = false
+    error.value = null
   }
 
   function listFlight(key: string, context: string, runnerId?: string): Promise<Workspace[]> {
@@ -136,9 +137,10 @@ function createListSync(state: WorkspaceState, transitions: WorkspaceTransitions
     const current = () => context === requestContext() && generation === loads.generation
     loads.activeKey = key
     loading.value = true
-    error.value = null
     try {
       await flight
+      // Cleared only on success so a failing background refresh does not blink.
+      if (current()) error.value = null
     } catch (e: unknown) {
       if (current()) error.value = errorMessage(e, 'Failed to load workspaces')
     } finally {

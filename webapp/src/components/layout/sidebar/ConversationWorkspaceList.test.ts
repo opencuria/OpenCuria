@@ -103,6 +103,27 @@ describe('ConversationWorkspaceList', () => {
       ).toBeDefined()
     },
   )
+  it('says why an empty list could not be loaded instead of offering a first workspace', () => {
+    const wrapper = mountList({
+      workspaces: [],
+      conversations: [],
+      totalCount: 0,
+      error: 'Failed to load workspaces',
+    })
+    const error = wrapper.get('[data-testid="workspaces-load-error"]')
+    expect(error.attributes('role')).toBe('alert')
+    expect(error.text()).toBe('Failed to load workspaces')
+    expect(wrapper.find('[data-testid="sidebar-create-workspace"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('No running workspaces')
+  })
+
+  it('keeps the last loaded chats under a failed refresh', () => {
+    const wrapper = mountList({ error: 'offline' })
+    expect(wrapper.get('[data-testid="workspaces-load-error"]').text()).toBe('offline')
+    expect(wrapper.get(groupSelector('Alpha')).findAll(rows)).toHaveLength(4)
+    expect(mountList().find('[data-testid="workspaces-load-error"]').exists()).toBe(false)
+  })
+
   it('shows four newest chats per workspace without a global cap', async () => {
     const wrapper = mountList()
     const alpha = wrapper.get(groupSelector('Alpha'))

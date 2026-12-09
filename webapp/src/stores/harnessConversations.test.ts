@@ -253,4 +253,37 @@ describe('harnessConversations store unread', () => {
     expect(store.error).toBe('offline')
     expect(store.loading).toBe(false)
   })
+
+  it('keeps a load error while refreshes fail and clears it once one succeeds', async () => {
+    const store = useHarnessConversationStore()
+    let fail!: (error: Error) => void
+    listMock.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject
+      }),
+    )
+    await store.fetchConversations()
+    expect(store.error).toBe('offline')
+    const retry = store.fetchConversations()
+    // A refresh in flight does not hide the error it may not fix.
+    expect(store.error).toBe('offline')
+    fail(new Error('still offline'))
+    await retry
+    expect(store.error).toBe('still offline')
+    listMock.mockResolvedValueOnce([makeConversation()])
+    await store.fetchConversations()
+    expect(store.error).toBeNull()
+  })
+
+  it('forgets the load error of the previous organization', async () => {
+    writeStored(STORED.activeOrganization, 'org-a')
+    listMock.mockRejectedValueOnce(new Error('offline'))
+    const store = useHarnessConversationStore()
+    await store.fetchConversations()
+    expect(store.error).toBe('offline')
+    writeStored(STORED.activeOrganization, 'org-b')
+    listMock.mockReturnValueOnce(new Promise(() => undefined))
+    void store.fetchConversations()
+    expect(store.error).toBeNull()
+  })
 })

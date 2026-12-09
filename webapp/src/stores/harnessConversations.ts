@@ -66,6 +66,7 @@ function createConversationFeed() {
     feed.generation += 1
     fetchFlights.clear()
     conversations.value = []
+    error.value = null
   }
 
   function flightFor(context: string): Promise<HarnessConversation[]> {
@@ -92,12 +93,13 @@ function createConversationFeed() {
     const generation = feed.generation
     feed.activeFetchContext = context
     loading.value = true
-    error.value = null
+    const current = () => generation === feed.generation && context === organizationContext()
     try {
       await flight
+      // Cleared only on success so a failing background refresh does not blink.
+      if (current()) error.value = null
     } catch (e: unknown) {
-      if (generation === feed.generation && context === organizationContext())
-        error.value = e instanceof Error ? e.message : 'Failed to load conversations'
+      if (current()) error.value = e instanceof Error ? e.message : 'Failed to load conversations'
     } finally {
       if (generation === feed.generation && feed.activeFetchContext === context) {
         loading.value = false

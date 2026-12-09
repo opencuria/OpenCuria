@@ -417,6 +417,7 @@ watch(
           :conversations="conversationStore.conversations"
           :total-count="workspaceTotal"
           :loading="!workspaceStore.loaded"
+          :error="workspaceStore.error ?? conversationStore.error"
           :active-session-id="activeSessionId"
           :active-workspace-id="activeWorkspaceId"
           @set-collapsed="setCollapsed"
