@@ -20,6 +20,12 @@ raise it to, and floors without measured code or measured code without a
 floor fail too. ``--update`` adds missing floors and raises outgrown ones; it
 never lowers one.
 
+The two mobile runners (Vitest for logic, Jest for the React Native UI) test
+one source tree, so each measures only the files its tests load. Together
+they must load every module the test layout rule asks a test for
+(``test_layout_ts.needs_test``): a module no test loads fails, unless
+``UNLOADED`` names it with the reason no run can load it.
+
 Usage, from ``scripts/`` after the runs (``npm run test:coverage``):
 ``python3 -m repo_rules.coverage_floors_ts [<run> ...] [--update]``, every
 run of ``RUNS`` when none is named.
@@ -29,12 +35,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from repo_rules import test_layout_ts
 from repo_rules.coverage_floors import (
     FLOORS_DIR,
     Counts,
@@ -45,11 +53,14 @@ from repo_rules.coverage_floors import (
     updated,
     write_floors,
 )
+from repo_rules.repository import read_text, tracked_files
 
 REPO = Path(__file__).resolve().parents[2]
 METRICS = ("branches", "functions", "lines", "statements")
 SUMMARY = "coverage-summary.json"
 TOTAL_KEY = "total"
+#: The modules V8 coverage measures: TypeScript, JavaScript and Vue.
+_MEASURABLE = re.compile(r"\.(?:ts|tsx|mts|cts|vue|js|jsx|mjs|cjs)$")
 
 
 @dataclass(frozen=True)
@@ -74,6 +85,27 @@ RUNS: dict[str, Run] = {
     "mobile-ui": Run("mobile", "coverage/ui"),
     "webapp": Run("webapp", "coverage"),
 }
+
+#: Runs that test one workspace's modules between them, each measuring only
+#: the files its tests load.
+SHARED: dict[str, tuple[str, ...]] = {"mobile": ("mobile-logic", "mobile-ui")}
+
+
+@dataclass(frozen=True)
+class Unloaded:
+    """A module with logic that no run can load, and why."""
+
+    path: str
+    reason: str
+
+
+UNLOADED: tuple[Unloaded, ...] = (
+    Unloaded(
+        "mobile/modules/opencuria-app-runtime/inspector/app-inspector.js",
+        "The script published apps run, shipped as an Android asset: "
+        "src/apps/app-inspector.test.ts evaluates its text in a sandbox.",
+    ),
+)
 
 
 def _mapping(value: object, what: str) -> Mapping[str, object]:
@@ -147,6 +179,74 @@ def check_run(name: str, run: Run, *, update: bool, repo: Path) -> list[str]:
     return problems(measured, floors.floors)
 
 
+def measured_files(run: Run, repo: Path) -> set[str] | None:
+    """Return the repository paths a run measured, or None without a report."""
+    report_path = run.summary(repo)
+    if not report_path.is_file():
+        return None
+    report: object = json.loads(report_path.read_text(encoding="utf-8"))
+    return {
+        f"{run.workspace}/{path}" for path in file_counts(report, repo / run.workspace)
+    }
+
+
+def unloaded_problems(
+    workspace: str,
+    measured: set[str],
+    texts: Mapping[str, str | None],
+    unloaded: tuple[Unloaded, ...] = UNLOADED,
+) -> list[str]:
+    """Return the workspace's modules with logic that no run loaded.
+
+    ``measured`` holds the repository paths the workspace's runs measured,
+    ``texts`` the tracked files; ``UNLOADED`` entries of the workspace that
+    name no file, a measured one or give no reason fail too.
+    """
+    excused = {entry.path for entry in unloaded}
+    problems = [
+        f"{path}: has logic, but no test loads it"
+        for path, text in sorted(texts.items())
+        if path.startswith(f"{workspace}/")
+        and _MEASURABLE.search(path)
+        and path not in measured
+        and path not in excused
+        and test_layout_ts.needs_test(path, text)
+    ]
+    for entry in unloaded:
+        if not entry.path.startswith(f"{workspace}/"):
+            continue
+        if not entry.reason.strip():
+            problems.append(f"{entry.path}: an unloaded entry needs a reason")
+        if entry.path not in texts:
+            problems.append(f"{entry.path}: stale unloaded entry, no such file")
+        elif entry.path in measured:
+            problems.append(f"{entry.path}: a test loads it, remove its unloaded entry")
+    return problems
+
+
+def check_shared(workspace: str, runs: tuple[str, ...], repo: Path) -> list[str]:
+    """Check that the runs of a workspace together load its modules with logic."""
+    measured: set[str] = set()
+    for name in runs:
+        files = measured_files(RUNS[name], repo)
+        if files is None:
+            return [f"no report of {name}, run npm run test:coverage first"]
+        measured |= files
+    texts = {
+        path: read_text(repo / path)
+        for path in tracked_files(repo)
+        if path.startswith(f"{workspace}/")
+    }
+    return unloaded_problems(workspace, measured, texts)
+
+
+def _report(name: str, found: list[str]) -> bool:
+    for problem in found:
+        sys.stdout.write(f"coverage {name} {problem}\n")
+    sys.stdout.write(f"coverage {name}: {len(found)} problems\n")
+    return bool(found)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Check (or with ``--update`` ratchet) the named runs; 1 on problems."""
     parser = argparse.ArgumentParser(description="Check the TS coverage floors.")
@@ -160,10 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     failed = False
     for name in names:
         found = check_run(name, RUNS[name], update=arguments.update, repo=REPO)
-        for problem in found:
-            sys.stdout.write(f"coverage {name} {problem}\n")
-        sys.stdout.write(f"coverage {name}: {len(found)} problems\n")
-        failed = failed or bool(found)
+        failed = _report(name, found) or failed
+    for workspace, runs in SHARED.items():
+        if set(runs) <= set(names):
+            failed = _report(workspace, check_shared(workspace, runs, REPO)) or failed
     return 1 if failed else 0
 
 

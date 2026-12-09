@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -8,10 +9,14 @@ from repo_rules.coverage_floors import Counts, Floors, write_floors
 from repo_rules.coverage_floors_ts import (
     METRICS,
     RUNS,
+    SHARED,
+    UNLOADED,
     Run,
+    Unloaded,
     check_run,
     file_counts,
     measured_groups,
+    unloaded_problems,
 )
 
 WORKSPACE = Path("/repo/webapp")
@@ -153,9 +158,9 @@ def write_summary(repo: Path, files: dict[str, dict[str, object]]) -> None:
 
 def floors_of(repo: Path) -> dict[str, object]:
     """The floors file of the run fixture."""
-    data = json.loads((repo / "floors" / "web.json").read_text(encoding="utf-8"))
+    data: object = json.loads((repo / "floors" / "web.json").read_text("utf-8"))
     assert isinstance(data, dict)
-    return data
+    return cast("dict[str, object]", data)
 
 
 def test_a_run_matching_its_floors_passes(tmp_path: Path, run: Run):
@@ -251,3 +256,95 @@ def test_main_refuses_unknown_runs(capsys: pytest.CaptureFixture[str]):
 
     assert exit_info.value.code == 2
     assert "unknown runs: nope" in capsys.readouterr().err
+
+
+LOGIC = "export function next(value: number): number {\n  return value + 1;\n}\n"
+TYPES = "export type Count = number;\n"
+
+
+def test_a_module_with_logic_no_run_loaded_fails():
+    texts = {
+        "mobile/src/loaded.ts": LOGIC,
+        "mobile/src/unloaded.ts": LOGIC,
+        "mobile/src/unloaded.android.tsx": LOGIC,
+        # Not asked for: no logic, a test, an UNTESTED route, native code.
+        "mobile/src/types.ts": TYPES,
+        "mobile/src/loaded.test.ts": LOGIC,
+        "mobile/app/index.tsx": LOGIC,
+        "mobile/modules/m/android/src/main/M.kt": "fun m() = 1\n",
+        # Another workspace.
+        "webapp/src/unloaded.ts": LOGIC,
+    }
+
+    assert unloaded_problems("mobile", {"mobile/src/loaded.ts"}, texts, ()) == [
+        "mobile/src/unloaded.android.tsx: has logic, but no test loads it",
+        "mobile/src/unloaded.ts: has logic, but no test loads it",
+    ]
+
+
+def test_unloaded_entries_excuse_a_module_and_must_stay_valid():
+    texts = {"mobile/src/script.js": LOGIC, "mobile/src/loaded.ts": LOGIC}
+    entries = (
+        Unloaded("mobile/src/script.js", "Evaluated as text in a sandbox."),
+        Unloaded("mobile/src/gone.js", "Deleted since."),
+        Unloaded("mobile/src/loaded.ts", "A test loads it now."),
+        Unloaded("mobile/src/script.js", " "),
+        Unloaded("webapp/src/other.ts", "Another workspace's entry."),
+    )
+
+    assert unloaded_problems("mobile", {"mobile/src/loaded.ts"}, texts, entries) == [
+        "mobile/src/gone.js: stale unloaded entry, no such file",
+        "mobile/src/loaded.ts: a test loads it, remove its unloaded entry",
+        "mobile/src/script.js: an unloaded entry needs a reason",
+    ]
+
+
+def test_every_unloaded_entry_belongs_to_a_shared_workspace():
+    workspaces = tuple(f"{workspace}/" for workspace in SHARED)
+
+    assert all(entry.path.startswith(workspaces) for entry in UNLOADED)
+    assert all(set(runs) <= RUNS.keys() for runs in SHARED.values())
+
+
+def test_main_checks_the_runs_of_a_shared_workspace_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    floors = tmp_path / "floors"
+    floors.mkdir()
+    monkeypatch.setattr(coverage_floors_ts, "FLOORS_DIR", floors)
+    monkeypatch.setattr(coverage_floors_ts, "REPO", tmp_path)
+    runs = {"ui": Run("app", "coverage/ui"), "logic": Run("app", "coverage/logic")}
+    monkeypatch.setattr(coverage_floors_ts, "RUNS", runs)
+    monkeypatch.setattr(coverage_floors_ts, "SHARED", {"app": ("ui", "logic")})
+    monkeypatch.setattr(coverage_floors_ts, "UNLOADED", ())
+    sources = ["app/src/view.tsx", "app/src/rules.ts", "app/src/lost.ts"]
+
+    def tracked(root: Path) -> list[str]:
+        assert root == tmp_path
+        return sources
+
+    monkeypatch.setattr(coverage_floors_ts, "tracked_files", tracked)
+    for path in sources:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(LOGIC, encoding="utf-8")
+    for name, path in (("ui", "src/view.tsx"), ("logic", "src/rules.ts")):
+        write_floors(floors / f"{name}.json", Floors(("src",), {}))
+        reports = tmp_path / "app" / runs[name].reports
+        reports.mkdir(parents=True)
+        (reports / "coverage-summary.json").write_text(
+            json.dumps({f"{tmp_path}/app/{path}": entry((0, 0))}), encoding="utf-8"
+        )
+
+    one = coverage_floors_ts.main(["ui"])
+    both = coverage_floors_ts.main([])
+
+    assert (one, both) == (0, 1)
+    assert capsys.readouterr().out == (
+        "coverage ui: 0 problems\n"
+        "coverage ui: 0 problems\n"
+        "coverage logic: 0 problems\n"
+        "coverage app app/src/lost.ts: has logic, but no test loads it\n"
+        "coverage app: 1 problems\n"
+    )

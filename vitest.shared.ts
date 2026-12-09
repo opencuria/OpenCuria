@@ -29,7 +29,9 @@ interface SharedTestOptions {
   measured: string[];
   /**
    * Count every measured file (the default) or only the files the tests
-   * load: a workspace whose sources two runners test measures per runner.
+   * load: a workspace whose sources two runners test measures per runner,
+   * and `npm run check:coverage` asks them to load every module with logic
+   * between them.
    */
   allMeasured?: boolean;
   /** Where the coverage reports go (relative to the Vitest root). */

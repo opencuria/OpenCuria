@@ -616,6 +616,18 @@ def _candidate(path: str) -> bool:
     )
 
 
+def needs_test(
+    path: str, text: str | None, untested: tuple[Entry, ...] = UNTESTED
+) -> bool:
+    """Return whether a file is a source with logic no ``untested`` entry excuses."""
+    return (
+        text is not None
+        and _candidate(path)
+        and _untested_entry(path, untested) is None
+        and module_has_logic(path, text)
+    )
+
+
 def expected_test(path: str) -> str:
     """Return where the reverse rule expects a module's test file."""
     workspace = workspace_of(path) or ""
@@ -700,15 +712,11 @@ def missing_tests(
     uncovered: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
     for path in tree.paths:
         text = texts.get(path)
-        if (
-            text is None
-            or not _candidate(path)
-            or _untested_entry(path, untested) is not None
-            or coverage.covers(path)
-            or not module_has_logic(path, text)
-        ):
+        # The name lookup first: judging a module's text is the costly part.
+        if not _candidate(path) or coverage.covers(path):
             continue
-        uncovered[module_keys(path)[0]].append(path)
+        if needs_test(path, text, untested):
+            uncovered[module_keys(path)[0]].append(path)
     return [_missing(texts, files) for files in uncovered.values()]
 
 

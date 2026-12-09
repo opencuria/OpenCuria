@@ -5,7 +5,8 @@ const shared = {
   // Vitest tests the logic of the same sources (vitest.config.ts), so each
   // runner measures the files its tests load: no collectCoverageFrom, which
   // would count every unloaded file too; helpers and other workspaces' code
-  // are never measured.
+  // are never measured. `npm run check:coverage` fails a module with logic
+  // that neither runner loads.
   coveragePathIgnorePatterns: [
     "/node_modules/",
     "^(?!<rootDir>/)",
