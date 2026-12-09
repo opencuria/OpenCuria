@@ -81,6 +81,7 @@ def test_scan_with_non_text_runtime_errors_is_rejected(runner):
         {"aliases": "alias"},
         {"dependencies": [None]},
         {"metadata": ["not", "an", "object"]},
+        {"metadata": [["workspace_id", "w"], ["kind", "disk"]]},
         {"metadata": "image"},
         {"logical_bytes": 1.5},
         {"logical_bytes": True},
