@@ -26,7 +26,8 @@ class HeldRuntime(FakeGitRuntime):
         self.phase = phase
         self.release = asyncio.Event()
         self.four_active = asyncio.Event()
-        self.peer_finished = asyncio.Event()
+        # The first (slow) read of a batch finishes only after the second.
+        self.second_finished = asyncio.Event()
         self.started: list[str] = []
         self.finished: list[str] = []
         self.active = 0
@@ -58,11 +59,12 @@ class HeldRuntime(FakeGitRuntime):
         if self.active == 4:
             self.four_active.set()
         slow = key.endswith(("repo-00", "00 slow.txt"))
+        second = key.endswith(("repo-01", "01.txt"))
         try:
             await self.release.wait()
             if slow:
-                await self.peer_finished.wait()
-            if self.fail and (slow or key.endswith(("repo-01", "01.txt"))):
+                await self.second_finished.wait()
+            if self.fail and (slow or second):
                 if self.phase == "discovery":
                     raise RuntimeError(f"failed {key}")
                 raise GitError("git_failed", f"failed {key}")
@@ -74,8 +76,8 @@ class HeldRuntime(FakeGitRuntime):
         finally:
             self.active -= 1
             self.finished.append(key)
-            if not slow:
-                self.peer_finished.set()
+            if second:
+                self.second_finished.set()
 
 
 @pytest.fixture(autouse=True)
