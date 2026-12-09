@@ -25,9 +25,8 @@ export interface ToolAttachment {
 
 /**
  * Backend cap (`TOOL_ATTACHMENT_MAX_COUNT` in `media/limits.py`): max 2 entries.
- * @internal Exported for its tests.
  */
-export const TOOL_ATTACHMENT_MAX_COUNT = 2;
+const TOOL_ATTACHMENT_MAX_COUNT = 2;
 
 /**
  * Read sanitized attachments from `part.meta.attachments`.

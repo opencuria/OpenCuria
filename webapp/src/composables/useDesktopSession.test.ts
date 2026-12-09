@@ -5,7 +5,6 @@ import {
   desktopViewerSession,
   refreshDesktopViewer,
 } from '../stores/desktopViewer'
-import { RELEASE_GRACE_MS } from '@opencuria/chat-core/desktopViewer'
 import { useDesktopStore } from '@/stores/desktop'
 import * as api from '@/services/workspaces.api'
 import {
@@ -14,6 +13,9 @@ import {
   surface,
   teardownDesktopSessionTest,
 } from './useDesktopSession.fixtures'
+
+/** How long a released viewer intent waits for a replacement (chat-core desktopViewer.ts). */
+const RELEASE_GRACE_MS = 1_500
 
 vi.mock('@/stores/clipboard', async () =>
   (await import('./desktopSessionModules.fixtures')).clipboardStoreModule(),

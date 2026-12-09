@@ -11,9 +11,8 @@ export const MEBIBYTE = 1024 * 1024;
 /**
  * Images and videos embedded in a chat load by themselves up to this size.
  * Larger ones show a blurred preview and load when the user taps it.
- * @internal Exported for its tests.
  */
-export const MEDIA_AUTOLOAD_MAX_BYTES = 5 * MEBIBYTE;
+const MEDIA_AUTOLOAD_MAX_BYTES = 5 * MEBIBYTE;
 
 /** Largest file a client opens, downloads or uploads. */
 export const FILE_TRANSFER_MAX_BYTES = 500 * MEBIBYTE;

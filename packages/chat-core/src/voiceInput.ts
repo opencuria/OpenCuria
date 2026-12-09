@@ -142,8 +142,7 @@ export interface VoiceFailure {
 
 export const VOICE_OFFLINE_MESSAGE =
   "No connection. The recording is saved and transcribed once you’re back online.";
-/** @internal Exported for its tests. */
-export const VOICE_TIMEOUT_MESSAGE =
+const VOICE_TIMEOUT_MESSAGE =
   "Voice input processing timed out. Retry or discard the recording.";
 const UNAVAILABLE_MESSAGE =
   "The speech service is unavailable right now. The recording is saved.";

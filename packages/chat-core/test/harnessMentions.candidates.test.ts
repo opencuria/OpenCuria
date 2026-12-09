@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   HARNESS_AGENT_NAMES,
-  MENTION_FILE_LIMIT,
-  MENTION_TOTAL_LIMIT,
   applyMentionCandidate,
   consumeSlashQuery,
   detectSlashQuery,
   filterMentionCandidates,
   filterSkillCandidates,
 } from "../src/harnessMentions";
+
+/** Agent and file rows the `@` picker shows together (harnessMentions.ts). */
+const MENTION_TOTAL_LIMIT = 10;
+
+/** File rows the `@` picker shows (harnessMentions.ts). */
+const MENTION_FILE_LIMIT = 8;
 
 describe("harnessMentions", () => {
   it("restricts to agents for agent: queries and to files for file: queries", () => {

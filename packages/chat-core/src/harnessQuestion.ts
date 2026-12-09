@@ -15,9 +15,8 @@ import { parseToolArguments } from "./toolDisplay";
 
 /**
  * Joins multi-select answers; the backend splits submitted answers on NUL.
- * @internal Exported for its tests.
  */
-export const QUESTION_MULTI_SELECT_SEPARATOR = String.fromCharCode(0);
+const QUESTION_MULTI_SELECT_SEPARATOR = String.fromCharCode(0);
 
 /**
  * Unsent answers of one pending question request, one entry per question.

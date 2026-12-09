@@ -48,15 +48,13 @@ export function createViewerClientId(): string {
 const DESKTOP_RENEW_MS = 45_000;
 const POLL_MS = 1_000;
 const STARTUP_OBSERVE_MS = 1_000;
-/** @internal Exported for its tests. */
-export const DESKTOP_STARTUP_MS = 30_000;
+const DESKTOP_STARTUP_MS = 30_000;
 const DESKTOP_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_START_ATTEMPTS = 3;
 /**
  * Navigation unmounts a surface before its replacement retains the intent.
- * @internal Exported for its tests.
  */
-export const RELEASE_GRACE_MS = 1_500;
+const RELEASE_GRACE_MS = 1_500;
 
 interface DeferredRelease {
   timer: ReturnType<typeof setTimeout>;

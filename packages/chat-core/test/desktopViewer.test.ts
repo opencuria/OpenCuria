@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  DESKTOP_STARTUP_MS,
-  RELEASE_GRACE_MS,
   createDesktopViewerCoordinator,
   type DesktopStatus,
   type DesktopViewerIntent,
 } from "../src/desktopViewer";
 import { buildDesktopStatus } from "../src/desktopViewer.fixtures";
+
+/** How long a released viewer intent waits for a replacement (chat-core desktopViewer.ts). */
+const RELEASE_GRACE_MS = 1_500;
+
+/** How long a desktop start may take before the viewer gives up (desktopViewer.ts). */
+const DESKTOP_STARTUP_MS = 30_000;
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
 

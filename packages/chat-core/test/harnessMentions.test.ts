@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  filterMentionCandidates,
-  MENTION_FILE_LIMIT,
-} from "../src/harnessMentions";
+import { filterMentionCandidates } from "../src/harnessMentions";
+
+/** File rows the `@` picker shows (harnessMentions.ts). */
+const MENTION_FILE_LIMIT = 8;
 
 describe("file mention ranking", () => {
   it("retains the best matches even when they arrive after the file cap", () => {

@@ -13,14 +13,12 @@ export const HARNESS_AGENT_NAMES = [
 
 /**
  * Max file rows shown in the `@` picker.
- * @internal Exported for its tests.
  */
-export const MENTION_FILE_LIMIT = 8;
+const MENTION_FILE_LIMIT = 8;
 /**
  * Max combined agent+file rows shown in the `@` picker.
- * @internal Exported for its tests.
  */
-export const MENTION_TOTAL_LIMIT = 10;
+const MENTION_TOTAL_LIMIT = 10;
 /** Runner search cap requested when typing `@`. */
 export const MENTION_FIND_LIMIT = 50;
 

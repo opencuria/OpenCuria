@@ -151,8 +151,7 @@ export const VISUAL_PRESS_RESULT_MS = 700;
 export const VISUAL_PRESS_FRAME_MS = 500;
 /** Every this long without speech or pointer activity doubles the pause. */
 const VISUAL_IDLE_BACKOFF_STEP_MS = 5_000;
-/** @internal Exported for its tests. */
-export const VISUAL_MAX_FRAME_INTERVAL_MS = 30_000;
+const VISUAL_MAX_FRAME_INTERVAL_MS = 30_000;
 /** Pointer positions are sampled this often. */
 export const VISUAL_SAMPLE_INTERVAL_MS = 100;
 export const VISUAL_MAX_FRAME_BYTES = 2 * 1024 * 1024;
@@ -170,9 +169,8 @@ export const VISUAL_MAX_VIEWS = 1000;
 export const VISUAL_VIEW_SETTLE_MS = 600;
 /**
  * Visible texts kept per frame, and their length.
- * @internal Exported for its tests.
  */
-export const VISUAL_MAX_FRAME_TEXTS = 40;
+const VISUAL_MAX_FRAME_TEXTS = 40;
 const VISUAL_MAX_TEXT_LENGTH = 120;
 /** Log messages are cut to this length. */
 const VISUAL_MAX_MESSAGE_LENGTH = 1_000;

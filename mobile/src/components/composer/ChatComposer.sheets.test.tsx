@@ -11,13 +11,15 @@ import type {
   HarnessQuestionRequest,
 } from "@opencuria/chat-core/harness";
 import type { MentionCandidate } from "@opencuria/chat-core/harnessMentions";
-import { QUESTION_MULTI_SELECT_SEPARATOR as NUL } from "@opencuria/chat-core/harnessQuestion";
 import { ChatComposer } from "./ChatComposer";
 import { ChatLayout, useChatLayout } from "../ChatLayout";
 import type { ComposerGates } from "./ComposerSheets.types";
 import { prop } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
+
+/** Joins multi-select answers; the backend splits on NUL (harnessQuestion.ts). */
+const NUL = String.fromCharCode(0);
 
 type Fixtures = typeof import("../../ui/testing.fixtures");
 

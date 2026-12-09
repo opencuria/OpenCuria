@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import type { HarnessQuestionRequest } from "../src/harness";
 import {
-  QUESTION_MULTI_SELECT_SEPARATOR as NUL,
   collectQuestionAnswers,
   emptyQuestionDraft,
   isQuestionCustomActive,
   setQuestionCustomAnswer,
   toggleQuestionOption,
 } from "../src/harnessQuestion";
+
+/** Joins multi-select answers; the backend splits on NUL (harnessQuestion.ts). */
+const NUL = String.fromCharCode(0);
 
 const request: HarnessQuestionRequest = {
   request_id: "q1",

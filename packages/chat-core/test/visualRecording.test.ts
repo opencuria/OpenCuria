@@ -3,8 +3,6 @@ import {
   FrameCadence,
   PointerTimeline,
   VISUAL_FRAME_INTERVAL_MS,
-  VISUAL_MAX_FRAME_INTERVAL_MS,
-  VISUAL_MAX_FRAME_TEXTS,
   appRecordingEvent,
   frameCaptureInterval,
   frameTexts,
@@ -16,6 +14,12 @@ import {
   type PointerSample,
   type PointerTarget,
 } from "../src/visualRecording";
+
+/** Visible texts kept per frame (visualRecording.ts). */
+const VISUAL_MAX_FRAME_TEXTS = 40;
+
+/** Longest pause between two frames (visualRecording.ts). */
+const VISUAL_MAX_FRAME_INTERVAL_MS = 30_000;
 
 const ID = "8d4d1b3e-5a59-4f39-9d9c-0c3c8a1b2f10";
 const frame = (index: number): PointerTarget => ({

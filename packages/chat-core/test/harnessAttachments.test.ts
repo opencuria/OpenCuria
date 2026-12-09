@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { HarnessPart } from "../src/harness";
-import {
-  toolAttachments,
-  TOOL_ATTACHMENT_MAX_COUNT,
-} from "../src/harnessAttachments";
+import { toolAttachments } from "../src/harnessAttachments";
+
+/** The backend cap on tool attachments (media/limits.py). */
+const TOOL_ATTACHMENT_MAX_COUNT = 2;
 
 function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {

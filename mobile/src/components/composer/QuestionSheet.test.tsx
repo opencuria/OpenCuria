@@ -8,9 +8,11 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import type { HarnessQuestionRequest } from "@opencuria/chat-core/harness";
-import { QUESTION_MULTI_SELECT_SEPARATOR as NUL } from "@opencuria/chat-core/harnessQuestion";
 import { ThemeProvider } from "../../ui/theme";
 import { QuestionSheet, useQuestionDrafts } from "./QuestionSheet";
+
+/** Joins multi-select answers; the backend splits on NUL (harnessQuestion.ts). */
+const NUL = String.fromCharCode(0);
 
 jest.mock(
   "lucide-react-native",

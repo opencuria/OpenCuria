@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   FILE_TRANSFER_MAX_BYTES,
-  MEDIA_AUTOLOAD_MAX_BYTES,
   canTransferFile,
   fileTransferLimitMessage,
   mediaLoadMode,
 } from "@opencuria/chat-core/workspaceFiles";
+
+/** Largest embedded image or video that loads by itself (workspaceFiles.ts). */
+const MEDIA_AUTOLOAD_MAX_BYTES = 5 * 1024 * 1024;
 
 describe("workspace file policy", () => {
   it("loads small chat media by itself and larger media on request", () => {
