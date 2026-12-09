@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildActivityBlocks,
   buildActivityMessageBlocks,
   findTodoAnchor,
   summarizeActivity,
+  type ActivityMessageBlock,
 } from "@opencuria/chat-core/harnessActivity";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
 
@@ -23,9 +23,8 @@ const part = (
 });
 
 /** The ids an activity block shows, or `kind:id` of a single-part block. */
-function blockIds(
-  block: ReturnType<typeof buildActivityBlocks>[number],
-): string | string[] {
+function blockIds(block: ActivityMessageBlock): string | string[] {
+  if (block.kind === "workedFor") return block.kind;
   return block.kind === "activity"
     ? block.parts.map((item) => item.id)
     : `${block.kind}:${block.part.id}`;
@@ -116,9 +115,9 @@ const tool = (
 ): HarnessPart => part(id, "tool", { tool: name, ...extra });
 const text = (id: string, output = id) => part(id, "text", { output });
 
-describe("buildActivityBlocks", () => {
+describe("buildActivityMessageBlocks without folding", () => {
   it("groups every contiguous kind of work and splits runs only at reader content", () => {
-    const blocks = buildActivityBlocks([
+    const blocks = buildActivityMessageBlocks([
       part("think", "reasoning", { output: "Plan" }),
       tool("read", "read"),
       tool("bash", "bash", { state: "error" }),
@@ -145,7 +144,7 @@ describe("buildActivityBlocks", () => {
   });
 
   it("renders the anchored to-do call in place and keeps other updates as work", () => {
-    const blocks = buildActivityBlocks(
+    const blocks = buildActivityMessageBlocks(
       [
         tool("todo-1", "todowrite"),
         tool("read", "read"),
@@ -241,7 +240,7 @@ describe("published apps", () => {
     );
     expect(blocks.map((block) => block.kind)).toEqual(["workedFor", "text"]);
     expect(
-      buildActivityBlocks([tool("bash", "bash"), published()]).map(
+      buildActivityMessageBlocks([tool("bash", "bash"), published()]).map(
         (block) => block.kind,
       ),
     ).toEqual(["activity"]);

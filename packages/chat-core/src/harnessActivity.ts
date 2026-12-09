@@ -21,8 +21,7 @@ import {
 import { isTaskToolPart } from "./harnessSubtaskActivity";
 import { resolveToolName } from "./toolDisplay";
 
-/** @internal Exported for its tests. */
-export type ActivityTimelineBlock =
+type ActivityTimelineBlock =
   | { kind: "text"; part: HarnessPart }
   | { kind: "steer"; part: HarnessPart }
   | { kind: "question"; part: HarnessPart }
@@ -48,9 +47,8 @@ function isTodoToolPart(part: HarnessPart): boolean {
 /**
  * Group visible parts into reader content and activity runs.
  * `todoPartId` marks the call that renders the to-do card in place.
- * @internal Exported for its tests.
  */
-export function buildActivityBlocks(
+function buildActivityBlocks(
   parts: HarnessPart[],
   options: { todoPartId?: string | null } = {},
 ): ActivityTimelineBlock[] {

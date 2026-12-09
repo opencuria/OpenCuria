@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HarnessPart, HarnessPartType } from "../src/harness";
-import { buildRenderBlocks, wrapFinishedWork } from "../src/harnessBlocks";
+import { buildMessageBlocks, wrapFinishedWork } from "../src/harnessBlocks";
 
 function makePart(
   type: HarnessPartType,
@@ -18,7 +18,7 @@ function makePart(
   };
 }
 
-describe("buildRenderBlocks", () => {
+describe("buildMessageBlocks", () => {
   it("keeps text, tool, and text in chronological order", () => {
     const parts = [
       makePart("text", { id: "t1", output: "Hello" }),
@@ -26,7 +26,7 @@ describe("buildRenderBlocks", () => {
       makePart("text", { id: "t2", output: "Done" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
 
     expect(blocks.map((block) => block.kind)).toEqual([
       "text",
@@ -44,7 +44,7 @@ describe("buildRenderBlocks", () => {
       makePart("tool", { id: "tool-2", tool: "grep", title: "Grep foo" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
 
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toMatchObject({ kind: "group" });
@@ -69,7 +69,7 @@ describe("buildRenderBlocks", () => {
       makePart("tool", { id: "tool-3", tool: "grep", title: "Grep foo" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
     expect(blocks.map((block) => block.kind)).toEqual([
       "single",
       "single",
@@ -86,7 +86,7 @@ describe("buildRenderBlocks", () => {
       makePart("patch", { id: "patch-1", title: "Patch a.ts" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
 
     expect(blocks.map((block) => block.kind)).toEqual([
       "single",
@@ -109,7 +109,7 @@ describe("buildRenderBlocks", () => {
       makePart("tool", { id: "read-1", tool: "read", title: "Read a.ts" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
     expect(blocks.map((block) => block.kind)).toEqual(["card", "single"]);
     expect(blocks[0]).toMatchObject({ kind: "card", part: { id: "sub-1" } });
     expect(blocks[1]).toMatchObject({ kind: "single", part: { id: "read-1" } });
@@ -131,7 +131,7 @@ describe("buildRenderBlocks", () => {
       makePart("tool", { id: "read-1", tool: "read", title: "Read b.ts" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
     expect(blocks.map((block) => block.kind)).toEqual(["card", "single"]);
     expect(blocks[0]).toMatchObject({ kind: "card", part: { id: "patch-1" } });
     expect(blocks[1]).toMatchObject({ kind: "single", part: { id: "read-1" } });
@@ -150,7 +150,7 @@ describe("buildRenderBlocks", () => {
       makePart("tool", { id: "tool-2", tool: "grep", title: "Grep foo" }),
     ];
 
-    const blocks = buildRenderBlocks(parts);
+    const blocks = buildMessageBlocks(parts);
     expect(blocks.map((block) => block.kind)).toEqual([
       "single",
       "card",
@@ -163,7 +163,7 @@ describe("buildRenderBlocks", () => {
 describe("wrapFinishedWork", () => {
   /** The blocks of the one workedFor shell that a closing text follows. */
   function shellBlocks(parts: HarnessPart[]) {
-    const wrapped = wrapFinishedWork(buildRenderBlocks(parts));
+    const wrapped = wrapFinishedWork(buildMessageBlocks(parts));
     expect(wrapped.map((block) => block.kind)).toEqual(["workedFor", "text"]);
     const shell = wrapped[0];
     if (shell?.kind !== "workedFor") throw new Error("expected workedFor");
@@ -244,7 +244,7 @@ describe("wrapFinishedWork", () => {
 
 describe("steer blocks", () => {
   it("renders delivered steers as their own blocks that break tool runs", () => {
-    const blocks = buildRenderBlocks([
+    const blocks = buildMessageBlocks([
       makePart("tool", { id: "tool-1", tool: "read" }),
       makePart("tool", { id: "tool-2", tool: "grep" }),
       makePart("steer", {
@@ -266,7 +266,7 @@ describe("steer blocks", () => {
 
   it("keeps the steer visible outside Worked for and splits the timeline chronologically", () => {
     const wrapped = wrapFinishedWork(
-      buildRenderBlocks([
+      buildMessageBlocks([
         makePart("text", { id: "t1", output: "Looking" }),
         makePart("tool", { id: "tool-1", tool: "read" }),
         makePart("steer", { id: "steer-1", output: "Use pnpm" }),

@@ -1,19 +1,33 @@
 import { describe, expect, it } from "vitest";
 
 import type { GitRefTag } from "../src/gitTypes";
-import { groupRefTags, parseRemoteRef } from "../src/gitRefGroups";
+import { groupRefTags } from "../src/gitRefGroups";
 import { present } from "./testUtils";
 
 function tag(name: string, remote = false, current = false): GitRefTag {
   return { name, remote, current };
 }
 
-describe("parseRemoteRef", () => {
-  it("prefers the longest known-remote prefix (origin/feature/foo)", () => {
-    expect(parseRemoteRef("origin/feature/foo", ["origin"])).toEqual({
-      remote: "origin",
-      branch: "feature/foo",
+describe("remote refs", () => {
+  it("keep the branch path after the remote (origin/feature/foo)", () => {
+    const [group] = groupRefTags(
+      [tag("feature/foo"), tag("origin/feature/foo", true)],
+      ["origin"],
+    );
+    expect(group).toMatchObject({
+      local: { name: "feature/foo" },
+      remotes: [{ full: "origin/feature/foo", remote: "origin" }],
     });
+  });
+
+  it("belong to the longest known remote prefix", () => {
+    const [group] = groupRefTags(
+      [tag("main"), tag("team/eu/main", true)],
+      ["team", "team/eu"],
+    );
+    expect(present(group).remotes).toEqual([
+      { full: "team/eu/main", remote: "team/eu" },
+    ]);
   });
 });
 

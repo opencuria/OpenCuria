@@ -24,11 +24,8 @@ export function appendUploadMentions(prompt: string, paths: string[]): string {
   return prompt ? `${prompt}\n${block}` : block;
 }
 
-/**
- * True when `prompt` already references `path` via an exact `@file:` token.
- * @internal Exported for its tests.
- */
-export function hasUploadMention(prompt: string, path: string): boolean {
+/** True when `prompt` already references `path` via an exact `@file:` token. */
+function hasUploadMention(prompt: string, path: string): boolean {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|\\s)@file:${escaped}(?=\\s|$)`).test(prompt);
 }

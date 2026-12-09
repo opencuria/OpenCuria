@@ -3,9 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   CHAT_UPLOAD_DIR,
   appendUploadMentions,
-  hasUploadMention,
   sanitizeUploadFilename,
 } from "@opencuria/chat-core/chatUploads";
+
+/** Whether the prompt already references the path: appending it changes nothing. */
+function mentioned(prompt: string, path: string): boolean {
+  return appendUploadMentions(prompt, [path]) === prompt;
+}
 
 describe("chatUploads", () => {
   it("sanitizes upload filenames", () => {
@@ -21,20 +25,16 @@ describe("chatUploads", () => {
   });
 
   it("never inserts the same @file: reference twice", () => {
-    expect(
-      hasUploadMention("@file:/workspace/a.txt ", "/workspace/a.txt"),
-    ).toBe(true);
-    expect(
-      hasUploadMention("see @file:/workspace/a.txt", "/workspace/a.txt"),
-    ).toBe(true);
-    expect(hasUploadMention("@file:/workspace/a.txt", "/workspace/a.txt")).toBe(
+    expect(mentioned("@file:/workspace/a.txt ", "/workspace/a.txt")).toBe(true);
+    expect(mentioned("see @file:/workspace/a.txt", "/workspace/a.txt")).toBe(
       true,
     );
+    expect(mentioned("@file:/workspace/a.txt", "/workspace/a.txt")).toBe(true);
     // Prefix paths must not count as a match.
-    expect(
-      hasUploadMention("@file:/workspace/a.txt.bak ", "/workspace/a.txt"),
-    ).toBe(false);
-    expect(hasUploadMention("", "/workspace/a.txt")).toBe(false);
+    expect(mentioned("@file:/workspace/a.txt.bak ", "/workspace/a.txt")).toBe(
+      false,
+    );
+    expect(mentioned("", "/workspace/a.txt")).toBe(false);
     const once = appendUploadMentions("", ["/workspace/a.txt"]);
     expect(appendUploadMentions(once, ["/workspace/a.txt"])).toBe(once);
     expect(
@@ -44,12 +44,10 @@ describe("chatUploads", () => {
 
   it("matches paths with regex characters literally", () => {
     const path = `${CHAT_UPLOAD_DIR}/a+b (1).txt`;
-    expect(hasUploadMention(`@file:${path}`, path)).toBe(true);
-    expect(hasUploadMention(`@file:${CHAT_UPLOAD_DIR}/aab (1).txt`, path)).toBe(
-      false,
-    );
+    expect(mentioned(`@file:${path}`, path)).toBe(true);
+    expect(mentioned(`@file:${CHAT_UPLOAD_DIR}/aab (1).txt`, path)).toBe(false);
     // A mention glued to a word is not a mention.
-    expect(hasUploadMention(`x@file:${path}`, path)).toBe(false);
+    expect(mentioned(`x@file:${path}`, path)).toBe(false);
   });
 
   it("appends one space-separated block below the prompt", () => {

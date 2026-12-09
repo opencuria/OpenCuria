@@ -152,9 +152,8 @@ export function visibleTimelineParts(parts: HarnessPart[]): HarnessPart[] {
 /**
  * Collapse consecutive successful/running tool parts into a group when two
  * or more appear in a row. Reasoning, errors, text, and cards flush the run.
- * @internal Exported for its tests.
  */
-export function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
+function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
   const blocks: RenderBlock[] = [];
   let run: HarnessPart[] = [];
 

@@ -8,11 +8,8 @@
 
 import type { GitRefTag } from "./gitTypes";
 
-/**
- * Parsed remote ref: remote name + branch name without the remote prefix.
- * @internal Exported for its tests.
- */
-export interface ParsedRemoteRef {
+/** Parsed remote ref: remote name + branch name without the remote prefix. */
+interface ParsedRemoteRef {
   remote: string;
   branch: string;
 }
@@ -39,9 +36,8 @@ export interface GitRefGroup {
  * branch. The longest known-remote prefix wins (protects
  * `origin/feature/foo` → `feature/foo`); otherwise the first path segment
  * is used as a fallback so unknown remotes still parse.
- * @internal Exported for its tests.
  */
-export function parseRemoteRef(
+function parseRemoteRef(
   full: string,
   knownRemotes: string[],
 ): ParsedRemoteRef | null {
