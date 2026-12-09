@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -14,7 +15,7 @@ import structlog
 
 from src.generated import realtime_runner as protocol
 from src.models import DesktopSession
-from src.realtime import conform, json_object
+from src.realtime import conform, conform_ack, json_object
 
 from .connection import Connection
 
@@ -52,6 +53,26 @@ _STOP_DESKTOP = _ViewerTask(
 def _generation(value: object) -> int | None:
     """Return a desktop generation, or ``None`` when *value* is none."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _refused_ack(_data: object, error: str) -> protocol.DesktopClipboardAck:
+    """Answer an off-contract clipboard call."""
+    return {"ok": False, "error": error}
+
+
+def _refused_tunnel(_data: object, error: str) -> protocol.DesktopProxyWsOpenAck:
+    """Answer an off-contract tunnel open, so the browser recovers at once."""
+    return {"ok": False, "error": error}
+
+
+def _bad_request() -> protocol.DesktopProxyHttpResponse:
+    """Answer an off-contract proxied HTTP request without touching the guest."""
+    return {
+        "status": 400,
+        "headers": [["Content-Type", "text/plain"]],
+        "body": base64.b64encode(b"Bad Request").decode("ascii"),
+        "body_encoding": "base64",
+    }
 
 
 def _clipboard_read_options(data: Mapping[str, object]) -> dict[str, bool]:
@@ -262,28 +283,59 @@ class DesktopHandlers(Connection):
 
     def _register_desktop_handlers(self) -> None:
         """Register desktop task, clipboard, proxy and action events."""
-        self._on_unchecked(protocol.TASK_START_DESKTOP)(self._on_start_desktop)
-        self._on_unchecked(protocol.TASK_STOP_DESKTOP)(self._on_stop_desktop)
-        self._on_unchecked(protocol.DESKTOP_CLIPBOARD_WRITE)(self._on_clipboard_write)
-        self._on_unchecked(protocol.DESKTOP_CLIPBOARD_READ)(self._on_clipboard_read)
-        self._on_unchecked(protocol.DESKTOP_PROXY_HTTP_REQUEST)(
-            self._on_proxy_http_request
+        self._on(protocol.TASK_START_DESKTOP, self._on_start_desktop, self._refuse_task)
+        self._on(protocol.TASK_STOP_DESKTOP, self._on_stop_desktop, self._refuse_task)
+        self._on_call(
+            protocol.DESKTOP_CLIPBOARD_WRITE, self._on_clipboard_write, _refused_ack
         )
-        self._on_unchecked(protocol.DESKTOP_PROXY_WS_OPEN)(self._on_proxy_ws_open)
-        self._on_unchecked(protocol.DESKTOP_PROXY_WS_SEND)(self._on_proxy_ws_send)
-        self._on_unchecked(protocol.DESKTOP_PROXY_WS_CLOSE)(self._on_proxy_ws_close)
-        self._on_unchecked(protocol.HARNESS_DESKTOP_ACTION)(
-            self._on_harness_desktop_action
+        self._on_call(
+            protocol.DESKTOP_CLIPBOARD_READ, self._on_clipboard_read, _refused_ack
+        )
+        self._on_call(
+            protocol.DESKTOP_PROXY_HTTP_REQUEST,
+            self._on_proxy_http_request,
+            lambda _data, _error: _bad_request(),
+        )
+        self._on_call(
+            protocol.DESKTOP_PROXY_WS_OPEN, self._on_proxy_ws_open, _refused_tunnel
+        )
+        self._on(protocol.DESKTOP_PROXY_WS_SEND, self._on_proxy_ws_send)
+        self._on(protocol.DESKTOP_PROXY_WS_CLOSE, self._on_proxy_ws_close)
+        self._on(
+            protocol.HARNESS_DESKTOP_ACTION,
+            self._on_harness_desktop_action,
+            self._refuse_harness_action,
         )
 
-    async def _on_start_desktop(self, data: dict[str, Any]) -> None:
+    async def _refuse_task(self, data: object, error: str) -> None:
+        """Answer an off-contract viewer task the backend waits for by task id."""
+        task_id = (json_object(data) or {}).get("task_id")
+        if isinstance(task_id, str):
+            await self._emit(
+                protocol.WORKSPACE_ERROR, {"task_id": task_id, "error": error}
+            )
+
+    async def _refuse_harness_action(self, data: object, error: str) -> None:
+        """Answer an off-contract harness desktop action with its correlation."""
+        raw = json_object(data) or {}
+        workspace_id, request_id = raw.get("workspace_id"), raw.get("request_id")
+        await self._emit(
+            protocol.HARNESS_DESKTOP_ACTION_RESULT,
+            {
+                "workspace_id": workspace_id if isinstance(workspace_id, str) else "",
+                "request_id": request_id if isinstance(request_id, str) else "",
+                "error": error,
+            },
+        )
+
+    async def _on_start_desktop(self, data: protocol.DesktopViewerTask) -> None:
         await self._run_viewer_task(_START_DESKTOP, data, self._report_desktop_started)
 
-    async def _on_stop_desktop(self, data: dict[str, Any]) -> None:
+    async def _on_stop_desktop(self, data: protocol.DesktopViewerTask) -> None:
         await self._run_viewer_task(_STOP_DESKTOP, data, self._report_viewer_released)
 
     async def _run_viewer_task(
-        self, task: _ViewerTask, data: dict[str, Any], report: _ViewerReport
+        self, task: _ViewerTask, data: protocol.DesktopViewerTask, report: _ViewerReport
     ) -> None:
         """Hold or release the viewer lease; report a failure as a task error."""
         task_id = data["task_id"]
@@ -349,25 +401,25 @@ class DesktopHandlers(Connection):
             conform(protocol.DESKTOP_VIEWER_RELEASED, released),
         )
 
-    async def _on_clipboard_write(self, data: dict[str, Any]) -> dict[str, object]:
+    async def _on_clipboard_write(
+        self, data: protocol.DesktopClipboardWrite
+    ) -> protocol.DesktopClipboardAck:
         workspace_id = uuid.UUID(data["workspace_id"])
         log = logger.bind(workspace_id=str(workspace_id))
         try:
             await self._service.desktop.write_desktop_clipboard(
-                workspace_id,
-                data.get("text", ""),
+                workspace_id, data["text"]
             )
         except Exception as exc:
             log.exception("desktop_clipboard_write_failed")
             return {"ok": False, "error": str(exc)}
         return {"ok": True}
 
-    async def _on_clipboard_read(self, payload: object) -> dict[str, object]:
+    async def _on_clipboard_read(
+        self, data: protocol.DesktopClipboardRead
+    ) -> protocol.DesktopClipboardAck:
         workspace_id: uuid.UUID | None = None
         try:
-            data = json_object(payload)
-            if data is None:
-                raise TypeError("Invalid clipboard read request")
             workspace_id = uuid.UUID(data["workspace_id"])
             text = await self._service.desktop.read_desktop_clipboard(
                 workspace_id, **_clipboard_read_options(data)
@@ -381,21 +433,21 @@ class DesktopHandlers(Connection):
         return {"ok": True, "text": text}
 
     async def _on_proxy_http_request(
-        self, data: dict[str, Any]
+        self, data: protocol.DesktopProxyHttpRequest
     ) -> protocol.DesktopProxyHttpResponse:
         workspace_id = uuid.UUID(data["workspace_id"])
-        rest_path = str(data.get("path", "/"))
-        return await self._desktop_proxy.fetch_http(workspace_id, rest_path)
+        return await self._desktop_proxy.fetch_http(workspace_id, data["path"])
 
-    async def _on_proxy_ws_open(self, data: dict[str, Any]) -> dict[str, object]:
+    async def _on_proxy_ws_open(
+        self, data: protocol.DesktopProxyWsOpen
+    ) -> protocol.DesktopProxyWsOpenAck:
         workspace_id = uuid.UUID(data["workspace_id"])
         tunnel_id = data["tunnel_id"]
         try:
-            return await self._desktop_proxy.open_tunnel(
-                workspace_id,
-                tunnel_id,
-                list(data.get("subprotocols") or []),
+            opened = await self._desktop_proxy.open_tunnel(
+                workspace_id, tunnel_id, data.get("subprotocols", [])
             )
+            return conform_ack(protocol.DESKTOP_PROXY_WS_OPEN, opened)
         except (aiohttp.ClientError, OSError, RuntimeError, ValueError):
             # Always ACK a failed handshake so the browser can recover
             # immediately instead of waiting for the control RPC timeout.
@@ -406,7 +458,7 @@ class DesktopHandlers(Connection):
             )
             return {"ok": False, "error": "Desktop connection unavailable"}
 
-    async def _on_proxy_ws_send(self, data: dict[str, Any]) -> None:
+    async def _on_proxy_ws_send(self, data: protocol.DesktopProxyWsSend) -> None:
         await self._desktop_proxy.send(
             data["tunnel_id"],
             text=data.get("text"),
@@ -414,15 +466,17 @@ class DesktopHandlers(Connection):
             encoding=data.get("encoding"),
         )
 
-    async def _on_proxy_ws_close(self, data: dict[str, Any]) -> None:
+    async def _on_proxy_ws_close(self, data: protocol.DesktopProxyWsClose) -> None:
         await self._desktop_proxy.close_tunnel(data["tunnel_id"])
 
-    async def _on_harness_desktop_action(self, data: dict[str, Any]) -> None:
+    async def _on_harness_desktop_action(
+        self, data: protocol.HarnessDesktopAction
+    ) -> None:
         workspace_id = uuid.UUID(data["workspace_id"])
-        request_id = data.get("request_id", "")
+        request_id = data["request_id"]
         task = asyncio.create_task(
             self._run_harness_desktop_action(
-                workspace_id, request_id, data.get("action", ""), data.get("args") or {}
+                workspace_id, request_id, data["action"], dict(data.get("args", {}))
             )
         )
         self._running_tasks[f"harness:{request_id}"] = task

@@ -620,3 +620,40 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         await interface._sio.handlers["/"]["disconnect"]()
         interface._desktop_proxy.close_all.assert_awaited_once_with()
         interface._uploads.clear.assert_called_once_with()
+
+
+async def test_off_contract_desktop_requests_get_their_answers() -> None:
+    """Nothing off the contract reaches the desktop service or the proxy."""
+    service = FakeWorkspaceService()
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface._sio.emit = emit = AsyncMock()
+    interface._desktop_proxy = proxy = Mock()
+    handlers = interface._sio.handlers["/"]
+    ws = str(uuid.uuid4())
+
+    await handlers["task:start_desktop"]({"task_id": "t1", "workspace_id": ws})
+    await handlers["harness:desktop_action"](
+        {"workspace_id": ws, "request_id": "r1", "action": "hold", "args": []}
+    )
+    written = await handlers["desktop:clipboard_write"]({"workspace_id": ws})
+    response = await handlers["desktop:proxy_http_request"]({"workspace_id": ws})
+    opened = await handlers["desktop:proxy_ws_open"](
+        {"workspace_id": ws, "tunnel_id": "t", "subprotocols": "chat"}
+    )
+    await handlers["desktop:proxy_ws_send"]({"tunnel_id": "t", "encoding": "hex"})
+
+    events = [c.args[0] for c in emit.await_args_list]
+    assert events == ["workspace:error", "harness:desktop_action_result"]
+    task_error, action_result = (c.args[1] for c in emit.await_args_list)
+    assert task_error["task_id"] == "t1"
+    assert "lease_id" in task_error["error"]
+    assert (action_result["request_id"], "args" in action_result["error"]) == (
+        "r1",
+        True,
+    )
+    assert written["ok"] is False
+    assert "text" in written["error"]
+    assert response["status"] == 400
+    assert opened["ok"] is False
+    assert "subprotocols" in opened["error"]
+    assert proxy.method_calls == []
