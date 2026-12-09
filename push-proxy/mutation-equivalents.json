@@ -1,0 +1,86 @@
+{
+  "push_proxy.encoding.x_b64url_decode__mutmut_17": {
+    "mutation": [
+      "- return base64.urlsafe_b64decode(value + \"=\" * (-len(value) % 4))",
+      "+ return base64.urlsafe_b64decode(value + \"=\" * (+len(value) % 4))"
+    ],
+    "reason": "4n+1 lengths are refused first; for 4n+3 the decoder ignores the two surplus '=' and 4n/4n+2 pad the same"
+  },
+  "push_proxy.encoding.x_b64url_encode__mutmut_7": {
+    "mutation": [
+      "- return base64.urlsafe_b64encode(data).rstrip(b\"=\").decode(\"ascii\")",
+      "+ return base64.urlsafe_b64encode(data).rstrip(b\"=\").decode(\"ASCII\")"
+    ],
+    "reason": "codec names are case-insensitive: \"ASCII\" is the ascii codec"
+  },
+  "push_proxy.handles.xǁHandleSealerǁopen__mutmut_4": {
+    "mutation": [
+      "- if len(raw) < 17 or raw[0] != HANDLE_VERSION:",
+      "+ if len(raw) <= 17 or raw[0] != HANDLE_VERSION:"
+    ],
+    "reason": "17 bytes hold only an AES-SIV tag, which opens to empty plaintext at best and never validates: None either way"
+  },
+  "push_proxy.handles.xǁHandleSealerǁopen__mutmut_5": {
+    "mutation": [
+      "- if len(raw) < 17 or raw[0] != HANDLE_VERSION:",
+      "+ if len(raw) < 18 or raw[0] != HANDLE_VERSION:"
+    ],
+    "reason": "17 bytes hold only an AES-SIV tag, which opens to empty plaintext at best and never validates: None either way"
+  },
+  "push_proxy.ratelimit.x_client_address__mutmut_12": {
+    "mutation": [
+      "- last = forwarded_for[-1].rsplit(\",\", 1)[-1].strip()",
+      "+ last = forwarded_for[-1].rsplit(\",\", )[-1].strip()"
+    ],
+    "reason": "the last element of rsplit(\",\") is the same with any maxsplit of at least 1 and without one"
+  },
+  "push_proxy.ratelimit.x_client_address__mutmut_17": {
+    "mutation": [
+      "- last = forwarded_for[-1].rsplit(\",\", 1)[-1].strip()",
+      "+ last = forwarded_for[-1].rsplit(\",\", 2)[-1].strip()"
+    ],
+    "reason": "the last element of rsplit(\",\") is the same with any maxsplit of at least 1 and without one"
+  },
+  "push_proxy.ratelimit.x_client_address__mutmut_36": {
+    "mutation": [
+      "- last = last.partition(\":\")[0]",
+      "+ last = last.rpartition(\":\")[0]"
+    ],
+    "reason": "this branch only sees values with exactly one \":\", where partition and rpartition split alike"
+  },
+  "push_proxy.ratelimit.x_client_key__mutmut_6": {
+    "mutation": [
+      "- return str(ipaddress.IPv6Network((ip, 64), strict=False))",
+      "+ return str(ipaddress.IPv6Network((ip, 64), strict=None))"
+    ],
+    "reason": "strict is only tested for truth; None is false like False"
+  },
+  "push_proxy.ratelimit.x_network_key__mutmut_12": {
+    "mutation": [
+      "- return str(ipaddress.ip_network((ip, prefix), strict=False))",
+      "+ return str(ipaddress.ip_network((ip, prefix), strict=None))"
+    ],
+    "reason": "strict is only tested for truth; None is false like False"
+  },
+  "push_proxy.ratelimit.xǁConcurrencyLimiterǁrelease__mutmut_7": {
+    "mutation": [
+      "- count = self._active.get(key, 0) - 1",
+      "+ count = self._active.get(key, 1) - 1"
+    ],
+    "reason": "the default only serves keys without requests in flight: a count of 0 or -1 both drop the absent key"
+  },
+  "push_proxy.ratelimit.xǁRateLimiterǁacquire__mutmut_39": {
+    "mutation": [
+      "- self._buckets.popitem(last=False)",
+      "+ self._buckets.popitem(last=None)"
+    ],
+    "reason": "popitem tests last for truth; None pops the oldest key like False"
+  },
+  "push_proxy.ratelimit.xǁRecentKeysǁadd__mutmut_9": {
+    "mutation": [
+      "- self._added.popitem(last=False)",
+      "+ self._added.popitem(last=None)"
+    ],
+    "reason": "popitem tests last for truth; None pops the oldest key like False"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "floors": {
+    "push_proxy/encoding.py": 100,
+    "push_proxy/handles.py": 100,
+    "push_proxy/ratelimit.py": 100,
+    "push_proxy/vapid.py": 100,
+    "total": 100
+  }
+}

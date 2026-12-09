@@ -79,6 +79,25 @@ exclude_also = ["if TYPE_CHECKING:", "@overload"]
 [tool.coverage.json]
 output = "coverage.json"
 
+[tool.mutmut]
+# Mutation testing of the security-critical modules (nightly workflow
+# .github/workflows/mutation.yml): handle sealing, VAPID verification, rate
+# limits and the base64url/key helpers they share, each with its own tests.
+# Score floors and documented equivalent mutants: scripts/repo_rules/mutation/.
+source_paths = ["push_proxy"]
+only_mutate = [
+  "push_proxy/encoding.py",
+  "push_proxy/handles.py",
+  "push_proxy/ratelimit.py",
+  "push_proxy/vapid.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/test_encoding.py",
+  "tests/test_handles.py",
+  "tests/test_ratelimit.py",
+  "tests/test_vapid.py",
+]
+
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.
