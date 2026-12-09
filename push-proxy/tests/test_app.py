@@ -8,7 +8,6 @@ import os
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
 
 from push_proxy import app as app_module
 from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, PushProxy, create_app
@@ -19,6 +18,7 @@ from .conftest import (
     APNS_TOKEN,
     FCM_TOKEN,
     IOS_APP,
+    AppClient,
     Backend,
     ciphertext,
     write_handle_keys,
@@ -142,7 +142,7 @@ def test_registration_is_rate_limited_per_client(env, network, backend):
     # counts; entries a client adds itself do not.
     settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
     app = create_app(settings, transport=httpx.MockTransport(network.handle))
-    with TestClient(app, client=("172.18.0.2", 40000)) as client:
+    with AppClient(app, peer=("172.18.0.2", 40000)) as client:
         proxy = client.app.state.proxy
         proxy.registrations.burst = 2
         proxy.registrations.rate = 0.001
@@ -160,7 +160,7 @@ def test_registrations_are_also_limited_per_network(env, network, backend):
     # Each /64 of one /48 is its own client, but the /48 shares one budget.
     settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
     app = create_app(settings, transport=httpx.MockTransport(network.handle))
-    with TestClient(app, client=("172.18.0.2", 40000)) as client:
+    with AppClient(app, peer=("172.18.0.2", 40000)) as client:
         proxy = client.app.state.proxy
         proxy.registration_networks.burst = 2
         proxy.registration_networks.rate = 0.001
@@ -387,11 +387,11 @@ def test_a_handle_works_only_for_its_backend(client, backend, network):
 
 
 def test_rotated_handle_keys_keep_old_handles_working(env, tmp_path, backend, network):
-    def app(*keys: bytes) -> TestClient:
+    def app(*keys: bytes) -> AppClient:
         path = write_handle_keys(tmp_path / "rotated", *keys)
         settings = load_settings({**env, "PUSH_PROXY_HANDLE_KEYS_FILE": path})
         transport = httpx.MockTransport(network.handle)
-        return TestClient(create_app(settings, transport=transport))
+        return AppClient(create_app(settings, transport=transport))
 
     old_key, new_key = os.urandom(64), os.urandom(64)
     with app(old_key) as client:
