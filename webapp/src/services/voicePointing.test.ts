@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VOICE_MAX_DURATION_MS, VOICE_MAX_POINTERS } from '@opencuria/chat-core/voiceInput'
 import {
   activePointingWorkspace,
-  captureDesktopFrame,
   pointingEngaged,
   pointingError,
   registerPointingDesktop,
   startPointing,
 } from './voicePointing'
 import { present } from '@/components/queries.fixtures'
+import { frameReply, frameRequests, viewer } from './desktopViewer.fixtures'
 
 const transport = vi.hoisted(() => ({
   upload: vi.fn<
@@ -41,18 +41,6 @@ function markedImage(): HTMLImageElement {
   return image
 }
 
-function viewer(): { iframe: HTMLIFrameElement; send: ReturnType<typeof vi.fn> } {
-  const iframe = document.createElement('iframe')
-  iframe.src = 'https://desktop.test/viewer'
-  iframe.dataset['voiceDesktop'] = ''
-  iframe.dataset['voiceWorkspace'] = 'workspace-a'
-  iframe.getBoundingClientRect = () => ({ width: 960, height: 540 }) as DOMRect
-  document.body.append(iframe)
-  const send = vi.fn()
-  Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: send } })
-  return { iframe, send }
-}
-
 function pointAt(iframe: HTMLIFrameElement, overrides = {}): void {
   window.dispatchEvent(
     new MessageEvent('message', {
@@ -69,25 +57,6 @@ function pointAt(iframe: HTMLIFrameElement, overrides = {}): void {
         y: 540,
         ...overrides,
       },
-    }),
-  )
-}
-
-function frameReply(iframe: HTMLIFrameElement, requestId: string, overrides = {}): void {
-  window.dispatchEvent(
-    new MessageEvent('message', {
-      origin: 'https://desktop.test',
-      source: iframe.contentWindow,
-      data: {
-        type: 'opencuria:voice-frame',
-        requestId,
-        frameId: requestId,
-        blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
-        width: 1920,
-        height: 1080,
-        captured_at: performance.timeOrigin + performance.now(),
-      },
-      ...overrides,
     }),
   )
 }
@@ -186,47 +155,6 @@ describe('voice pointing', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('accepts capture replies only from the exact viewer, origin and request', async () => {
-    const { iframe, send } = viewer()
-    const abort = new AbortController()
-    const promise = captureDesktopFrame(iframe, abort.signal)
-    const requestId = present(send.mock.calls[0])[0].requestId as string
-    let settled = false
-    void promise.then(() => {
-      settled = true
-    })
-    frameReply(iframe, requestId, { origin: 'https://evil.test' })
-    frameReply(iframe, 'wrong-request')
-    frameReply(iframe, requestId, { source: window })
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    frameReply(iframe, requestId)
-    expect(await promise).toMatchObject({ blob: expect.any(Blob), frameId: requestId })
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('times out frame capture and clears its listener on abort', async () => {
-    const { iframe } = viewer()
-    const abort = new AbortController()
-    const timedOut = expect(captureDesktopFrame(iframe, abort.signal)).rejects.toThrow('timed out')
-    await vi.advanceTimersByTimeAsync(5000)
-    await timedOut
-    const cancelled = expect(captureDesktopFrame(iframe, abort.signal)).rejects.toThrow('cancelled')
-    abort.abort()
-    await cancelled
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('fails capture without sending a request when secure randomness is unavailable', async () => {
-    vi.stubGlobal('crypto', undefined)
-    const { iframe, send } = viewer()
-    await expect(captureDesktopFrame(iframe, new AbortController().signal)).rejects.toThrow(
-      'Secure desktop capture IDs are unavailable',
-    )
-    expect(send).not.toHaveBeenCalled()
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
   it('ignores a frame observed after stop and never uploads it', async () => {
     const { iframe, send } = viewer()
     unregister = registerPointingDesktop('workspace-a', () => iframe)
@@ -276,21 +204,6 @@ describe('voice pointing', () => {
     const result = present(await recording.stop())
     expect(result.frames).toHaveLength(1)
     expect(result.pointers.find((point) => point.event === 'down')?.target).toBeNull()
-  })
-
-  it('rejects an unchanged reply without an accepted baseline', async () => {
-    const { iframe, send } = viewer()
-    const promise = captureDesktopFrame(iframe, new AbortController().signal)
-    const rejected = expect(promise).rejects.toThrow('could not be captured')
-    frameReply(iframe, present(frameRequests(send)[0]).requestId, {
-      data: {
-        type: 'opencuria:voice-frame',
-        requestId: present(frameRequests(send)[0]).requestId,
-        unchanged: true,
-        captured_at: performance.timeOrigin + performance.now(),
-      },
-    })
-    await rejected
   })
 
   // Ten minutes at the recorder's limits: a pointer move per 100 ms sample
@@ -385,29 +298,4 @@ describe('voice pointing', () => {
     recording = null
     expect(signal.aborted).toBe(true)
   })
-
-  it('rejects malformed framebuffer dimensions instead of assigning workspace display dimensions', async () => {
-    const { iframe, send } = viewer()
-    const promise = captureDesktopFrame(iframe, new AbortController().signal)
-    const rejected = expect(promise).rejects.toThrow('could not be captured')
-    frameReply(iframe, present(frameRequests(send)[0]).requestId, {
-      data: {
-        type: 'opencuria:voice-frame',
-        requestId: present(frameRequests(send)[0]).requestId,
-        blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
-        width: 0,
-        height: 1080,
-        captured_at: performance.timeOrigin,
-      },
-    })
-    await rejected
-  })
 })
-
-function frameRequests(
-  send: ReturnType<typeof vi.fn>,
-): { requestId: string; previousFrameId?: string }[] {
-  return send.mock.calls
-    .map((call) => call[0])
-    .filter((data) => data.type === 'opencuria:voice-frame')
-}

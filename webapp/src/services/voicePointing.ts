@@ -7,14 +7,18 @@
  */
 import { shallowRef } from 'vue'
 import { workspaceFiles } from '@/services/workspaceFiles'
-import { isTrustedDesktopMessage } from '@/lib/desktopSurfaceRecovery'
-import { createSecureUuid } from '@/lib/secureUuid'
+import {
+  captureDesktopFrame,
+  field,
+  trustedData,
+  validDimension,
+  type DesktopFrame,
+} from '@/services/desktopFrameCapture'
 import { VOICE_MAX_DURATION_MS } from '@opencuria/chat-core/voiceInput'
 import {
   FrameCadence,
   PointerTimeline,
   VISUAL_FRAME_INTERVAL_MS,
-  VISUAL_MAX_FRAME_BYTES,
   VISUAL_MAX_PENDING_UPLOADS,
   VISUAL_MAX_TOTAL_BYTES,
   VISUAL_SAMPLE_INTERVAL_MS,
@@ -63,117 +67,6 @@ function imagePoint(image: HTMLImageElement, point: { x: number; y: number }) {
   )
 }
 
-/** A changed desktop frame as the viewer captured it. */
-interface DesktopFrame {
-  blob: Blob
-  width: number
-  height: number
-  capturedAt: number
-  frameId: string
-}
-
-interface UnchangedDesktopFrame {
-  unchanged: true
-  capturedAt: number
-}
-
-type CapturedFrame = DesktopFrame | UnchangedDesktopFrame
-
-/** The data of a trusted message from `iframe` when it is an object. */
-function trustedData(event: MessageEvent, iframe: HTMLIFrameElement | null): object | null {
-  if (!isTrustedDesktopMessage(event, iframe, window.location.href)) return null
-  const data: unknown = event.data
-  return typeof data === 'object' && data !== null ? data : null
-}
-
-function validFrameId(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 80
-}
-
-function validJpeg(value: unknown): value is Blob {
-  return (
-    value instanceof Blob &&
-    value.type === 'image/jpeg' &&
-    value.size > 0 &&
-    value.size <= VISUAL_MAX_FRAME_BYTES
-  )
-}
-
-/** The frame a viewer answered with, or null when the answer is invalid. */
-function capturedFrame(data: object, previousFrameId: string | undefined): CapturedFrame | null {
-  const capturedAt = field(data, 'captured_at')
-  if (typeof capturedAt !== 'number' || !Number.isFinite(capturedAt)) return null
-  if (field(data, 'unchanged') === true)
-    return previousFrameId ? { unchanged: true, capturedAt } : null
-  const [frameId, blob, width, height] = ['frameId', 'blob', 'width', 'height'].map((key) =>
-    field(data, key),
-  )
-  if (!validFrameId(frameId) || !validJpeg(blob)) return null
-  if (!validDimension(width) || !validDimension(height)) return null
-  return { frameId, blob, width, height, capturedAt }
-}
-
-/**
- * Request changed pixels as JPEG, accepting only this viewer, origin and request.
- * @internal Exported for its tests.
- */
-export function captureDesktopFrame(
-  iframe: HTMLIFrameElement,
-  signal: AbortSignal,
-  previousFrameId?: string,
-): Promise<CapturedFrame> {
-  return new Promise((resolve, reject) => {
-    const requestId = createSecureUuid()
-    if (!requestId) {
-      reject(new Error('Secure desktop capture IDs are unavailable in this browser.'))
-      return
-    }
-    const release = (): void => {
-      clearTimeout(timer)
-      window.removeEventListener('message', onMessage)
-      signal.removeEventListener('abort', onAbort)
-    }
-    const fail = (error: Error): void => {
-      release()
-      reject(error)
-    }
-    const onAbort = (): void => {
-      fail(new Error('Desktop capture cancelled.'))
-    }
-    const onMessage = (event: MessageEvent): void => {
-      const data = trustedData(event, iframe)
-      if (!data || field(data, 'type') !== 'opencuria:voice-frame') return
-      if (field(data, 'requestId') !== requestId) return
-      const frame = capturedFrame(data, previousFrameId)
-      if (!frame) {
-        fail(new Error('The desktop frame could not be captured.'))
-        return
-      }
-      release()
-      resolve(frame)
-    }
-    const timer = setTimeout(() => {
-      fail(new Error('Desktop capture timed out. Reopen the desktop and retry.'))
-    }, 5000)
-    window.addEventListener('message', onMessage)
-    signal.addEventListener('abort', onAbort, { once: true })
-    if (signal.aborted) {
-      onAbort()
-      return
-    }
-    try {
-      const origin = new URL(iframe.src, window.location.href).origin
-      if (!iframe.contentWindow) throw new Error('Desktop viewer is unavailable.')
-      iframe.contentWindow.postMessage(
-        { type: 'opencuria:voice-frame', requestId, previousFrameId },
-        origin,
-      )
-    } catch {
-      fail(new Error('Desktop viewer is unavailable.'))
-    }
-  })
-}
-
 interface Point {
   x: number
   y: number
@@ -201,15 +94,6 @@ interface PointingRecording {
 
 const POINTER_EVENTS = ['pointermove', 'pointerdown', 'pointerup'] as const
 const NO_POINT: ResolvedPoint = { x: null, y: null, target: null }
-
-/** A property of an untrusted message object. */
-function field(data: object, key: string): unknown {
-  return Reflect.get(data, key)
-}
-
-function validDimension(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 32768
-}
 
 function within(value: unknown, size: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value < size
