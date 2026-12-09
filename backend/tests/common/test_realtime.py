@@ -150,6 +150,22 @@ def test_real_server_uses_the_bounded_packet_and_limit(monkeypatch) -> None:
         monkeypatch.setattr(realtime._server, "server", None)
 
 
+def test_with_a_redis_url_events_cross_processes_on_the_shared_channel(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(realtime._server, "server", None)
+    redis_manager = Mock(return_value=socketio.AsyncManager())
+    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", redis_manager)
+
+    with override_settings(SOCKETIO_REDIS_URL="redis://events:6379/5"):
+        server = realtime.get_sio_server()
+
+    redis_manager.assert_called_once_with(
+        "redis://events:6379/5", channel=realtime.SOCKETIO_REDIS_CHANNEL
+    )
+    assert server.manager is redis_manager.return_value
+
+
 def test_without_a_redis_url_events_stay_in_the_process(monkeypatch) -> None:
     """The test suite runs without Redis: no Redis manager, no connection."""
     monkeypatch.setattr(realtime._server, "server", None)

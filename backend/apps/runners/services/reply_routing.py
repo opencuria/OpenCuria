@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from asgiref.sync import sync_to_async
+from django.conf import settings
 
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
@@ -96,7 +96,7 @@ async def start_runner_reply_relay() -> None:
     if _holder.relay is not None:
         return
     relay = RunnerReplyRelay(
-        os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
+        settings.REDIS_URL,
         ReplyRouting(
             events=frozenset(RUNNER_REPLY_METHODS),
             dispatch=_dispatch_local,

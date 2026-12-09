@@ -172,9 +172,13 @@ CORS_ALLOW_CREDENTIALS = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# The Redis every backend process shares (API server, execution service,
+# lifecycle worker): runner reply relay and, in production, the cache.
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
 # Socket.IO events reach the clients of every backend process (API server and
 # execution service) through Redis pub/sub; None keeps them in this process.
-SOCKETIO_REDIS_URL: str | None = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+SOCKETIO_REDIS_URL: str | None = REDIS_URL
 
 # A chat's Computer Use REPL and desktop reservation close after this idle time.
 COMPUTER_USE_SESSION_IDLE_SECONDS = float(

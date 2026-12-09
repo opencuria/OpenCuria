@@ -163,8 +163,26 @@ def test_socketio_events_cross_processes_through_redis(
         env["REDIS_URL"] = redis_url
 
     result = run_python(
-        "from django.conf import settings; print(settings.SOCKETIO_REDIS_URL)", **env
+        "from django.conf import settings; "
+        "print(settings.REDIS_URL, settings.SOCKETIO_REDIS_URL)",
+        **env,
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == (expected or redis_url)
+    assert result.stdout.split() == [expected or redis_url] * 2
+
+
+def test_production_caches_in_the_shared_redis() -> None:
+    result = run_python(
+        "from django.conf import settings; "
+        "print(settings.CACHES['default']['LOCATION'])",
+        DJANGO_SETTINGS_MODULE="config.settings.production",
+        DJANGO_SECRET_KEY=STRONG_SECRET,
+        CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        MCP_OAUTH_CALLBACK_URL="https://cp.example.com/api/v1/mcp-oauth/callback/",
+        MCP_OAUTH_FRONTEND_RETURN_URL="https://cp.example.com/",
+        REDIS_URL="redis://cache:6379/4",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "redis://cache:6379/4"

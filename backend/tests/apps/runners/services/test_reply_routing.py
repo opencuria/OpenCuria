@@ -44,11 +44,13 @@ class _Relay:
 
 
 @pytest.fixture
-def relay(monkeypatch):
+def relay(monkeypatch, settings):
     _Relay.instances = []
     monkeypatch.setattr(reply_routing, "RunnerReplyRelay", _Relay)
     monkeypatch.setattr(reply_routing, "_holder", reply_routing._RelayHolder())
-    monkeypatch.setenv("REDIS_URL", "redis://relay:6379/3")
+    settings.REDIS_URL = "redis://relay:6379/3"
+    # The settings name the Redis, never the process environment.
+    monkeypatch.setenv("REDIS_URL", "redis://environment:6379/0")
     return _Relay.instances
 
 

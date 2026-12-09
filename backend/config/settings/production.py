@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403 -- extends the base settings
-from .base import LOG_LEVEL
+from .base import LOG_LEVEL, REDIS_URL
 from .logging_setup import logging_settings
 
 DEBUG = False
@@ -59,7 +59,7 @@ ALLOWED_HOSTS = [
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        "LOCATION": REDIS_URL,
     }
 }
 

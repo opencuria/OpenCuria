@@ -35,6 +35,9 @@ SOCKETIO_MAX_FRAME_BYTES = runner_protocol.SOCKETIO_MAX_FRAME_BYTES
 #: Binary attachments one packet may announce. Clients send base64 JSON, so
 #: this only stops a client from pinning many frames in memory per packet.
 MAX_BINARY_ATTACHMENTS = 8
+#: Redis pub/sub channel of the Socket.IO server every backend process shares;
+#: the lifecycle worker publishes on it too (``recover_lifecycle``).
+SOCKETIO_REDIS_CHANNEL = "opencuria-runner"
 
 
 class BoundedPacket(socketio.packet.Packet):
@@ -89,7 +92,7 @@ def _client_manager() -> socketio.AsyncManager:
     redis_url: str | None = django_settings.SOCKETIO_REDIS_URL
     if redis_url is None:
         return socketio.AsyncManager()
-    return socketio.AsyncRedisManager(redis_url, channel="opencuria-runner")
+    return socketio.AsyncRedisManager(redis_url, channel=SOCKETIO_REDIS_CHANNEL)
 
 
 def get_sio_server() -> socketio.AsyncServer:
