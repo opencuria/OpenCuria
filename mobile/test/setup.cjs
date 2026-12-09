@@ -119,7 +119,9 @@ jest.mock("expo-video", () => ({
 // (`jest.spyOn(console, "warn").mockImplementation(...)`) and asserts the
 // calls. Every test starts guarded, and each test's check puts the guard
 // back, so output after a check fails the next test, output after the last
-// one the file. A test fails when it replaced a method with anything but a
+// one the file. jest-circus runs a file's root afterAll hooks after this
+// file's final check, so from then on a write throws (the hook fails instead
+// of the output vanishing). A test fails when it replaced a method with anything but a
 // spy, or left a spy without an implementation: Jest's mockReset and
 // resetAllMocks drop a spy's call-through, so it would swallow the output.
 // Testing Library's automatic cleanup (registered when it is first required)
@@ -168,7 +170,18 @@ require("@testing-library/react-native");
   afterEach(() => {
     check("during or before this test");
   });
+  const lateGuardOf =
+    (method) =>
+    (...data) => {
+      throw new Error(
+        `Unexpected console output after the last test: console.${method}: ${format(...data)}`,
+      );
+    };
   afterAll(() => {
     check("after the last test");
+    Object.assign(console, {
+      error: lateGuardOf("error"),
+      warn: lateGuardOf("warn"),
+    });
   });
 }

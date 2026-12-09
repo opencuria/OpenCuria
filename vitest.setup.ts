@@ -9,8 +9,10 @@
  * implementation (`vi.spyOn(console, "warn").mockImplementation(...)`) and
  * asserts the calls. Every test starts guarded, and each test's check puts
  * the guard back, so output after a check fails the next test, output after
- * the last one the file. A test that replaces a method with anything but a
- * spy fails as well.
+ * the last one the file; after the file's final check a write throws. A test
+ * that replaces a method with anything but a spy fails as well, and so does
+ * one that leaves a mock that swallows the output (`vi.fn()` without an
+ * implementation; a spy that calls through still reaches the guard).
  */
 import { format } from "node:util";
 import { afterAll, afterEach, beforeEach, vi } from "vitest";
@@ -34,14 +36,28 @@ function guard(): void {
   Object.assign(console, GUARDS);
 }
 
-/** The guarded methods a test replaced with something other than a spy. */
+const PROBE = Symbol("console guard probe");
+
+/** Whether the method a mock without an implementation replaced drops its input. */
+function swallows(method: string): boolean {
+  const current: unknown = Reflect.get(console, method);
+  if (typeof current !== "function") return true;
+  const before = written.length;
+  Reflect.apply(current, console, [PROBE]);
+  return written.splice(before).length === 0;
+}
+
+/** The guarded methods a test replaced with something that hides output. */
 function replaced(): string[] {
-  return Object.entries(GUARDS)
-    .filter(([method, own]) => {
-      const current: unknown = Reflect.get(console, method);
-      return current !== own && !vi.isMockFunction(current);
-    })
-    .map(([method]) => `console.${method}`);
+  return Object.entries(GUARDS).flatMap(([method, own]) => {
+    const current: unknown = Reflect.get(console, method);
+    if (current === own) return [];
+    if (!vi.isMockFunction(current))
+      return [`console.${method} replaced by something other than a spy`];
+    if (current.getMockImplementation() === undefined && swallows(method))
+      return [`console.${method} is a mock that swallows the output`];
+    return [];
+  });
 }
 
 function check(when: string): void {
@@ -50,8 +66,7 @@ function check(when: string): void {
   guard();
   if (removed.length > 0)
     throw new Error(
-      `A test removed the console guard ${when}: ${removed.join(", ")} ` +
-        "replaced by something other than a spy",
+      `A test removed the console guard ${when}: ${removed.join(", ")}`,
     );
   if (found.length > 0)
     throw new Error(`Unexpected console output ${when}:\n${found.join("\n")}`);
@@ -67,6 +82,19 @@ afterEach(() => {
   check("during or before this test");
 });
 
+/** Output nothing checks any more: written after the file's final check. */
+function lateGuardOf(method: Guarded): (...data: unknown[]) => void {
+  return (...data) => {
+    throw new Error(
+      `Unexpected console output after the last test: console.${method}: ${format(...data)}`,
+    );
+  };
+}
+
 afterAll(() => {
   check("after the last test");
+  Object.assign(console, {
+    error: lateGuardOf("error"),
+    warn: lateGuardOf("warn"),
+  });
 });
