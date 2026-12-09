@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from starlette.applications import Starlette
 
-from push_proxy.__main__ import configure_logging
+from push_proxy.__main__ import SERVER_LOGGERS, configure_logging
 from push_proxy.app import create_app
 from push_proxy.config import Settings, load_settings
 from push_proxy.encoding import b64url_encode
@@ -219,8 +219,22 @@ def client(settings, network) -> Iterator[AppClient]:
 
 
 @pytest.fixture
-def production_logging() -> Iterator[None]:
-    """Log as the deployed proxy does (`python -m push_proxy`)."""
-    configure_logging(logging.DEBUG)
+def logging_state() -> Iterator[None]:
+    """Restore the standard-library logging setup that configure_logging replaces."""
+    root = logging.getLogger()
+    saved = [(root, root.handlers[:], root.level, root.propagate)]
+    for name in SERVER_LOGGERS:
+        server = logging.getLogger(name)
+        saved.append((server, server.handlers[:], server.level, server.propagate))
     yield
     structlog.reset_defaults()
+    for logger, handlers, level, propagate in saved:
+        logger.handlers = handlers
+        logger.setLevel(level)
+        logger.propagate = propagate
+
+
+@pytest.fixture
+def production_logging(logging_state) -> None:
+    """Log as the deployed proxy does (`python -m push_proxy`)."""
+    configure_logging(logging.DEBUG)
