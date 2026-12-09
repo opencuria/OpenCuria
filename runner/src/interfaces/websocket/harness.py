@@ -74,14 +74,14 @@ class HarnessHandlers(Connection):
 
     def _register_harness_handlers(self) -> None:
         """Register harness artifact, exec, process and cancel events."""
-        self._on(protocol.WORKSPACE_ARTIFACT_ENSURE)(self._on_artifact_ensure)
-        self._on(protocol.HARNESS_EXEC_WAIT)(self._on_exec_wait)
-        self._on(protocol.HARNESS_PROCESS_START)(self._on_process_start)
-        self._on(protocol.HARNESS_PROCESS_LIST)(self._on_process_list)
-        self._on(protocol.HARNESS_PROCESS_GET)(self._on_process_get)
-        self._on(protocol.HARNESS_PROCESS_STOP)(self._on_process_stop)
-        self._on(protocol.HARNESS_PROCESS_VERIFY)(self._on_process_verify)
-        self._on(protocol.HARNESS_CANCEL)(self._on_cancel)
+        self._on_unchecked(protocol.WORKSPACE_ARTIFACT_ENSURE)(self._on_artifact_ensure)
+        self._on_unchecked(protocol.HARNESS_EXEC_WAIT)(self._on_exec_wait)
+        self._on_unchecked(protocol.HARNESS_PROCESS_START)(self._on_process_start)
+        self._on_unchecked(protocol.HARNESS_PROCESS_LIST)(self._on_process_list)
+        self._on_unchecked(protocol.HARNESS_PROCESS_GET)(self._on_process_get)
+        self._on_unchecked(protocol.HARNESS_PROCESS_STOP)(self._on_process_stop)
+        self._on_unchecked(protocol.HARNESS_PROCESS_VERIFY)(self._on_process_verify)
+        self._on_unchecked(protocol.HARNESS_CANCEL)(self._on_cancel)
 
     async def _on_artifact_ensure(self, data: object) -> protocol.ArtifactEnsureResult:
         """Ensure the one approved native artifact and emit its correlated reply."""

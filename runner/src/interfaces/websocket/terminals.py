@@ -67,11 +67,11 @@ class TerminalHandlers(Connection):
 
     def _register_terminal_handlers(self) -> None:
         """Register terminal task and stream events."""
-        self._on(protocol.TASK_START_TERMINAL)(self._on_start_terminal)
-        self._on(protocol.TERMINAL_INPUT)(self._on_terminal_input)
-        self._on(protocol.TERMINAL_RESIZE)(self._on_terminal_resize)
-        self._on(protocol.TERMINAL_CLOSE)(self._on_terminal_close)
-        self._on(protocol.TERMINAL_RENEW)(self._on_terminal_renew)
+        self._on_unchecked(protocol.TASK_START_TERMINAL)(self._on_start_terminal)
+        self._on_unchecked(protocol.TERMINAL_INPUT)(self._on_terminal_input)
+        self._on_unchecked(protocol.TERMINAL_RESIZE)(self._on_terminal_resize)
+        self._on_unchecked(protocol.TERMINAL_CLOSE)(self._on_terminal_close)
+        self._on_unchecked(protocol.TERMINAL_RENEW)(self._on_terminal_renew)
 
     async def _on_start_terminal(self, data: dict[str, Any]) -> None:
         task_id = data.get("task_id", str(uuid.uuid4()))

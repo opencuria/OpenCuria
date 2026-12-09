@@ -123,7 +123,7 @@ class GitHandlers(Connection):
 
     def _register_git_handlers(self) -> None:
         """Register the git operation event."""
-        self._on(protocol.GIT_OPERATION)(self._on_git_operation)
+        self._on_unchecked(protocol.GIT_OPERATION)(self._on_git_operation)
 
     async def _on_git_operation(self, payload: object) -> None:
         data = json_object(payload)

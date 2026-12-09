@@ -81,9 +81,27 @@ def _stream_refused(
     }
 
 
-def _decode_stream_data(raw: object) -> bytes:
+def _stream_off_contract(data: object, error: str) -> protocol.StreamControlAck:
+    """Refuse a stream control call whose payload is off the contract."""
+    workspace_echo, connection_id = _stream_echo(data)
+    return {
+        "ok": False,
+        "connection_id": connection_id,
+        "workspace_id": workspace_echo,
+        "error": error,
+    }
+
+
+def _stream_close_off_contract(data: object, error: str) -> protocol.StreamControlAck:
+    """Refuse an off-contract close: nothing was closed."""
+    refused = _stream_off_contract(data, error)
+    refused["closed"] = False
+    return refused
+
+
+def _decode_stream_data(raw: str) -> bytes:
     """Strictly validate one base64 stream input chunk (bounded raw)."""
-    if not isinstance(raw, str) or not raw:
+    if not raw:
         raise ValueError("data must be non-empty base64")
     try:
         decoded = base64.b64decode(raw, validate=True)
@@ -392,13 +410,22 @@ class StreamHandlers(Connection):
 
     def _register_stream_handlers(self) -> None:
         """Register process and TCP stream events."""
-        self._on(protocol.WORKSPACE_STREAM_START)(self._on_stream_start)
-        self._on(protocol.WORKSPACE_STREAM_INPUT)(self._on_stream_input)
-        self._on(protocol.WORKSPACE_STREAM_CLOSE)(self._on_stream_close)
+        self._on_call(
+            protocol.WORKSPACE_STREAM_START, self._on_stream_start, _stream_off_contract
+        )
+        self._on_call(
+            protocol.WORKSPACE_STREAM_INPUT, self._on_stream_input, _stream_off_contract
+        )
+        self._on_call(
+            protocol.WORKSPACE_STREAM_CLOSE,
+            self._on_stream_close,
+            _stream_close_off_contract,
+        )
 
-    async def _on_stream_start(self, data: object) -> protocol.StreamControlAck:
-        ws_echo, conn_echo = _stream_echo(data)
-        raw = json_object(data) or {}
+    async def _on_stream_start(
+        self, data: protocol.StreamStart
+    ) -> protocol.StreamControlAck:
+        ws_echo, conn_echo = data["workspace_id"], data["connection_id"]
         try:
             workspace_id = uuid.UUID(ws_echo)
             if not conn_echo.strip():
@@ -407,7 +434,7 @@ class StreamHandlers(Connection):
             existing = self._running_tasks.get(task_key)
             if existing is not None and not existing.done():
                 raise ValueError(f"Duplicate connection_id: {conn_echo!r}")
-            await self._start_stream(workspace_id, conn_echo, raw)
+            await self._start_stream(workspace_id, conn_echo, data)
             pump = asyncio.create_task(
                 self._pump_stream_to_backend(
                     connection_id=conn_echo,
@@ -426,48 +453,44 @@ class StreamHandlers(Connection):
         return _stream_accepted(workspace_id, conn_echo)
 
     async def _start_stream(
-        self, workspace_id: uuid.UUID, connection_id: str, raw: dict[str, Any]
+        self, workspace_id: uuid.UUID, connection_id: str, start: protocol.StreamStart
     ) -> None:
         """Start the process or TCP stream the request names."""
-        kind = raw.get("kind", "")
         streams = self._service.streams
-        if kind == "process":
+        if start["kind"] == "process":
             options: dict[str, Any] = {}
-            if raw.get("owner") is not None:
-                options["owner"] = raw["owner"]
-            if "process_profile" in raw:
-                options["process_profile"] = raw["process_profile"]
+            if "owner" in start:
+                options["owner"] = start["owner"]
+            if "process_profile" in start:
+                options["process_profile"] = start["process_profile"]
             await streams.stream_start_process(
                 workspace_id,
                 connection_id,
-                raw.get("command", []),
-                workdir=raw.get("workdir", "/workspace"),
-                env=raw.get("env", {}),
+                start.get("command", []),
+                workdir=start.get("workdir", "/workspace"),
+                env=start.get("env", {}),
                 **options,
             )
-        elif kind == "tcp":
+        else:
             await streams.stream_start_tcp(
                 workspace_id,
                 connection_id,
-                raw.get("host", ""),
-                raw.get("port", 0),
-                tls=bool(raw.get("tls", False)),
-                server_hostname=raw.get("server_hostname"),
-            )
-        else:
-            raise ValueError(
-                f"unknown stream kind: {kind!r} (expected 'process' or 'tcp')"
+                start.get("host", ""),
+                start.get("port", 0),
+                tls=start.get("tls", False),
+                server_hostname=start.get("server_hostname"),
             )
 
-    async def _on_stream_input(self, data: object) -> protocol.StreamControlAck:
-        ws_echo, conn_echo = _stream_echo(data)
-        raw = json_object(data) or {}
+    async def _on_stream_input(
+        self, data: protocol.StreamInput
+    ) -> protocol.StreamControlAck:
+        ws_echo, conn_echo = data["workspace_id"], data["connection_id"]
         try:
             workspace_id = uuid.UUID(ws_echo)
             session = self._service.streams.get_stream(conn_echo)
             if session.workspace_id != workspace_id:
                 raise ValueError("workspace mismatch for stream")
-            decoded = _decode_stream_data(raw.get("data", ""))
+            decoded = _decode_stream_data(data["data"])
             await self._service.streams.stream_write(conn_echo, decoded)
         except Exception as exc:
             logger.warning(
@@ -495,14 +518,15 @@ class StreamHandlers(Connection):
         elif session.workspace_id != workspace_id:
             raise ValueError("workspace mismatch for stream")
 
-    async def _on_stream_close(self, data: object) -> protocol.StreamControlAck:
-        ws_echo, conn_echo = _stream_echo(data)
-        raw = json_object(data) or {}
+    async def _on_stream_close(
+        self, data: protocol.StreamClose
+    ) -> protocol.StreamControlAck:
+        ws_echo, conn_echo = data["workspace_id"], data["connection_id"]
         try:
             workspace_id = uuid.UUID(ws_echo)
             if conn_echo:
                 await self._check_stream_workspace(conn_echo, workspace_id)
-            if raw.get("eof") and conn_echo:
+            if data.get("eof") and conn_echo:
                 # Half-close: deliver stdin EOF but NEVER cancel the
                 # output pump: the process reply still follows.
                 await self._service.streams.stream_write_eof(conn_echo)

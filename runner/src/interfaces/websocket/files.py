@@ -80,15 +80,21 @@ class FileHandlers(Connection):
 
     def _register_file_handlers(self) -> None:
         """Register harness file transfers and file explorer events."""
-        self._on(protocol.HARNESS_READ_FILE)(self._on_harness_read_file)
-        self._on(protocol.HARNESS_WRITE_FILE_START)(self._on_harness_write_start)
-        self._on(protocol.HARNESS_WRITE_FILE_CHUNK)(self._on_harness_write_chunk)
-        self._on(protocol.HARNESS_WRITE_FILE_FINISH)(self._on_harness_write_finish)
-        self._on(protocol.HARNESS_LIST)(self._on_harness_list)
-        self._on(protocol.FILES_LIST)(self._on_files_list)
-        self._on(protocol.FILES_FIND)(self._on_files_find)
-        self._on(protocol.FILES_EDITOR_READ)(self._on_editor_read)
-        self._on(protocol.FILES_EDITOR_WRITE)(self._on_editor_write)
+        self._on_unchecked(protocol.HARNESS_READ_FILE)(self._on_harness_read_file)
+        self._on_unchecked(protocol.HARNESS_WRITE_FILE_START)(
+            self._on_harness_write_start
+        )
+        self._on_unchecked(protocol.HARNESS_WRITE_FILE_CHUNK)(
+            self._on_harness_write_chunk
+        )
+        self._on_unchecked(protocol.HARNESS_WRITE_FILE_FINISH)(
+            self._on_harness_write_finish
+        )
+        self._on_unchecked(protocol.HARNESS_LIST)(self._on_harness_list)
+        self._on_unchecked(protocol.FILES_LIST)(self._on_files_list)
+        self._on_unchecked(protocol.FILES_FIND)(self._on_files_find)
+        self._on_unchecked(protocol.FILES_EDITOR_READ)(self._on_editor_read)
+        self._on_unchecked(protocol.FILES_EDITOR_WRITE)(self._on_editor_write)
 
     async def _on_harness_read_file(self, data: dict[str, Any]) -> None:
         echo = _FileEcho.of(data)

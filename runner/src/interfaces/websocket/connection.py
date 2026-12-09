@@ -19,7 +19,7 @@ from src.interfaces.desktop_proxy import DesktopLookups, DesktopProxy, QemuDispl
 from src.interfaces.file_transfers import UploadTransfers
 from src.models import DesktopSession
 from src.operations.executor import OperationExecutor
-from src.realtime import PayloadContractError, conform
+from src.realtime import PayloadContractError, accept, conform
 from src.runtime.display_stream import DisplayStream, novnc_file
 from src.service import WorkspaceService
 from src.services.system_metrics import SystemMetricsCollector
@@ -27,6 +27,7 @@ from src.services.system_metrics import SystemMetricsCollector
 logger = structlog.get_logger(__name__)
 
 P = TypeVar("P")
+A = TypeVar("A")
 #: A handler of a backend event; Socket.IO passes the payload (and answers
 #: calls with the return value).
 Handler = Callable[..., Awaitable[object]]
@@ -178,15 +179,56 @@ class Connection(Interface):
         ack: object = await self._sio.call(event, payload, timeout=ack_timeout)
         return ack
 
-    def _on(
+    def _on_unchecked(
         self,
         event: protocol.BackendToRunnerEvent[Any]
         | protocol.BackendToRunnerCall[Any, Any],
     ) -> Callable[[H], H]:
-        """Register the decorated function as the handler of a catalogue event."""
+        """Register a handler that parses the raw payload itself (being migrated)."""
 
         def register(handler: H) -> H:
             self._sio.on(event, handler)
             return handler
 
         return register
+
+    def _on(
+        self,
+        event: protocol.BackendToRunnerEvent[P],
+        handler: Callable[[P], Awaitable[object]],
+        refuse: Callable[[object, str], Awaitable[object]] | None = None,
+    ) -> None:
+        """Handle *event* with its payload checked against the contract on arrival.
+
+        An off-contract payload is logged (field names only) and dropped, or
+        answered by *refuse* (raw payload, reason) where the backend waits for
+        a correlated reply.
+        """
+
+        async def receive(data: object) -> object:
+            try:
+                payload = accept(event, data)
+            except PayloadContractError as exc:
+                logger.warning("realtime_payload_off_contract", error=str(exc))
+                return None if refuse is None else await refuse(data, str(exc))
+            return await handler(payload)
+
+        self._sio.on(event, receive)
+
+    def _on_call(
+        self,
+        event: protocol.BackendToRunnerCall[P, A],
+        handler: Callable[[P], Awaitable[A]],
+        refuse: Callable[[object, str], A],
+    ) -> None:
+        """Answer the call *event*; an off-contract payload gets *refuse*'s answer."""
+
+        async def receive(data: object) -> A:
+            try:
+                payload = accept(event, data)
+            except PayloadContractError as exc:
+                logger.warning("realtime_payload_off_contract", error=str(exc))
+                return refuse(data, str(exc))
+            return await handler(payload)
+
+        self._sio.on(event, receive)

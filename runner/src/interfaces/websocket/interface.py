@@ -240,12 +240,14 @@ class WebSocketInterface(
         # Register command entry points once, before delivery. The executor owns
         # admission/effects/results; Socket.IO owns only inbound/outbound delivery.
         for event in COMMANDS:
-            self._on(event)(partial(self._dispatch, event))
-        self._on(protocol.OPERATION_ACK)(self._operations.acknowledge)
-        self._on(protocol.OPERATION_INSPECT)(self._operations.inspect)
-        self._on(protocol.OPERATION_SEAL)(self._operations.seal)
-        self._on(protocol.OPERATION_INSPECT_REQUEST)(self._operations.inspect_request)
-        self._on(protocol.INVENTORY_REFRESH)(self._on_inventory_refresh)
+            self._on_unchecked(event)(partial(self._dispatch, event))
+        self._on_unchecked(protocol.OPERATION_ACK)(self._operations.acknowledge)
+        self._on_unchecked(protocol.OPERATION_INSPECT)(self._operations.inspect)
+        self._on_unchecked(protocol.OPERATION_SEAL)(self._operations.seal)
+        self._on_unchecked(protocol.OPERATION_INSPECT_REQUEST)(
+            self._operations.inspect_request
+        )
+        self._on(protocol.INVENTORY_REFRESH, self._on_inventory_refresh)
 
         @sio.event
         async def connect() -> None:
@@ -269,7 +271,7 @@ class WebSocketInterface(
     async def _dispatch(self, event: str, data: object) -> dict[str, Any] | None:
         return await self._operations.execute(event, data)
 
-    async def _on_inventory_refresh(self, _data: object = None) -> None:
+    async def _on_inventory_refresh(self, _request: protocol.InventoryRefresh) -> None:
         await self._send_inventory()
 
     async def _connected(self) -> None:

@@ -7,7 +7,7 @@ import base64
 import tempfile
 import unittest
 import uuid
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import structlog.testing
 from typing_extensions import override
@@ -193,6 +193,40 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         assert not result["ok"]
+
+    async def test_off_contract_calls_are_refused_on_arrival_with_their_echo(
+        self,
+    ) -> None:
+        """No stream service call sees a payload the contract does not allow."""
+        svc, _rt, ws_id, _if, handlers = _setup()
+        start = {
+            "connection_id": "c9",
+            "workspace_id": str(ws_id),
+            "kind": "process",
+        }
+        refusals = [
+            ("workspace:stream_start", {**start, "command": "ls"}, "command"),
+            ("workspace:stream_start", {**start, "kind": "tcp", "port": "22"}, "port"),
+            ("workspace:stream_start", {**start, "env": {"A": 1}}, "env.A"),
+            ("workspace:stream_input", {**start, "data": 7}, "data"),
+            ("workspace:stream_close", {**start, "eof": "yes"}, "eof"),
+        ]
+        with patch.object(svc.streams, "stream_start_process") as started:
+            for event, payload, field in refusals:
+                result = await handlers[event](payload)
+                assert result["ok"] is False
+                assert result["connection_id"] == "c9"
+                assert result["workspace_id"] == str(ws_id)
+                assert field in result["error"]
+            started.assert_not_called()
+        nameless = await handlers["workspace:stream_close"]([1, 2])
+        assert nameless == {
+            "ok": False,
+            "connection_id": "",
+            "workspace_id": "",
+            "error": nameless["error"],
+            "closed": False,
+        }
 
     async def test_input_validates_base64_and_workspace(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()

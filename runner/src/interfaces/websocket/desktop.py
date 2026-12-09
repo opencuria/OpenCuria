@@ -262,15 +262,19 @@ class DesktopHandlers(Connection):
 
     def _register_desktop_handlers(self) -> None:
         """Register desktop task, clipboard, proxy and action events."""
-        self._on(protocol.TASK_START_DESKTOP)(self._on_start_desktop)
-        self._on(protocol.TASK_STOP_DESKTOP)(self._on_stop_desktop)
-        self._on(protocol.DESKTOP_CLIPBOARD_WRITE)(self._on_clipboard_write)
-        self._on(protocol.DESKTOP_CLIPBOARD_READ)(self._on_clipboard_read)
-        self._on(protocol.DESKTOP_PROXY_HTTP_REQUEST)(self._on_proxy_http_request)
-        self._on(protocol.DESKTOP_PROXY_WS_OPEN)(self._on_proxy_ws_open)
-        self._on(protocol.DESKTOP_PROXY_WS_SEND)(self._on_proxy_ws_send)
-        self._on(protocol.DESKTOP_PROXY_WS_CLOSE)(self._on_proxy_ws_close)
-        self._on(protocol.HARNESS_DESKTOP_ACTION)(self._on_harness_desktop_action)
+        self._on_unchecked(protocol.TASK_START_DESKTOP)(self._on_start_desktop)
+        self._on_unchecked(protocol.TASK_STOP_DESKTOP)(self._on_stop_desktop)
+        self._on_unchecked(protocol.DESKTOP_CLIPBOARD_WRITE)(self._on_clipboard_write)
+        self._on_unchecked(protocol.DESKTOP_CLIPBOARD_READ)(self._on_clipboard_read)
+        self._on_unchecked(protocol.DESKTOP_PROXY_HTTP_REQUEST)(
+            self._on_proxy_http_request
+        )
+        self._on_unchecked(protocol.DESKTOP_PROXY_WS_OPEN)(self._on_proxy_ws_open)
+        self._on_unchecked(protocol.DESKTOP_PROXY_WS_SEND)(self._on_proxy_ws_send)
+        self._on_unchecked(protocol.DESKTOP_PROXY_WS_CLOSE)(self._on_proxy_ws_close)
+        self._on_unchecked(protocol.HARNESS_DESKTOP_ACTION)(
+            self._on_harness_desktop_action
+        )
 
     async def _on_start_desktop(self, data: dict[str, Any]) -> None:
         await self._run_viewer_task(_START_DESKTOP, data, self._report_desktop_started)
