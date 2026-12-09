@@ -200,6 +200,7 @@ jobs:
       - run: npm ci
       - run: npm run test:coverage -w packages/chat-core -w packages/client -w packages/computer-use
       - run: npm run type-check -w mobile
+      - run: npx tsc --noEmit -p tsconfig.node.json
       - run: npx tsc -p packages/client/tsconfig.json
       - run: npm run type-check -w packages/computer-use
       - run: npm run test:coverage -w mobile
