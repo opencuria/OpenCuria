@@ -511,7 +511,7 @@ def transfer(request: pytest.FixtureRequest) -> Transfer:
 @pytest.mark.parametrize(
     ("chunk", "error"),
     [
-        ({"index": "bad"}, "invalid chunk index/total"),
+        ({"index": "bad"}, "index"),
         ({"index": -1}, "chunk index out of range"),
         ({"index": 1}, "chunk index out of range"),
         ({"total_chunks": 2}, "total_chunks mismatch for upload"),
@@ -531,7 +531,9 @@ async def test_invalid_chunk_drops_transfer(
     await handlers[f"{prefix}_chunk"](
         {**payload, "index": 0, "total_chunks": 1, "content": "QUJD", **chunk}
     )
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == error
+    # An index that is no integer is off the contract: refused on arrival,
+    # the error names the field.
+    assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
     label = "write" if prefix.startswith("harness:") else "upload"
     assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
@@ -541,22 +543,24 @@ async def test_invalid_chunk_drops_transfer(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("announced", [None, "bad", 2])
+@pytest.mark.parametrize(
+    ("announced", "error"),
+    [
+        (None, "total_chunks"),
+        ("bad", "total_chunks"),
+        (2, "total_chunks mismatch for write"),
+    ],
+)
 async def test_invalid_finish_count_drops_transfer(
-    transfer: Transfer, announced: object
+    transfer: Transfer, announced: object, error: str
 ) -> None:
-    """Null, unparsable and mismatched finish counts retain their wire errors."""
+    """Null and unparsable counts are off the contract; a mismatch has its error."""
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     await handlers[f"{prefix}_finish"]({**payload, "total_chunks": announced})
     label = "write" if prefix.startswith("harness:") else "upload"
-    error = (
-        f"total_chunks mismatch for {label}"
-        if announced == 2
-        else f"invalid total_chunks for {label}"
-    )
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == error
+    assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
     assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
         f"unknown {label} transfer"
@@ -691,7 +695,7 @@ async def test_finish_keeps_namespace_specific_error_precedence(
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     invalid = {"workspace_id": str(uuid.uuid4()), "path": "/workspace/other"}
     await handlers[f"{prefix}_finish"](
-        {**payload, field: invalid[field], "total_chunks": None}
+        {**payload, field: invalid[field], "total_chunks": 2}
     )
     expected = (
         f"{'workspace' if field == 'workspace_id' else 'path'} mismatch for write"

@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 from src.generated import realtime_runner as protocol
 
 P = TypeVar("P")
+A = TypeVar("A")
 
 _adapters: dict[str, TypeAdapter[Any]] = {}
 
@@ -88,3 +89,18 @@ def accept(
     except ValidationError as exc:
         raise _contract_error(event, exc) from exc
     return payload
+
+
+_ack_adapters: dict[str, TypeAdapter[Any]] = {}
+
+
+def conform_ack(event: protocol.BackendToRunnerCall[Any, A], data: object) -> A:
+    """Return *data* as the answer to the call *event*, or raise ``PayloadContractError``."""
+    adapter = _ack_adapters.get(event)
+    if adapter is None:
+        adapter = _ack_adapters[event] = TypeAdapter(event.ack)
+    try:
+        ack: A = adapter.validate_python(data, strict=True)
+    except ValidationError as exc:
+        raise _contract_error(event, exc) from exc
+    return ack

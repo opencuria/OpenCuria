@@ -193,22 +193,26 @@ async def test_a_failed_read_echoes_what_it_can_and_logs_an_error() -> None:
         await handlers["harness:read_file"](
             {"workspace_id": 7, "request_id": ["r"], "path": None}
         )
-        await handlers["harness:read_file"](harness_payload(WORKSPACE, "r2"))
+        await handlers["harness:read_file"](
+            harness_payload(WORKSPACE, "r2", path="/workspace/a")
+        )
     malformed, denied = _results(emit, "harness:read_file_result")
     assert (malformed["workspace_id"], malformed["request_id"], malformed["path"]) == (
         "",
         "",
         "/workspace",
     )
+    assert "workspace_id" in malformed["error"]
     assert denied["error"] == "denied"
-    assert [e["log_level"] for e in logs] == ["error", "error"]
+    # Off the contract: refused on arrival; a failed read: logged as an error.
+    assert [e["log_level"] for e in logs] == ["warning", "error"]
 
 
 @pytest.mark.parametrize(
     ("fields", "message"),
     [
         ({"request_id": ""}, "request_id must not be empty"),
-        ({"mode": "rwx"}, "Invalid file mode: 'rwx'"),
+        ({"mode": "rwx"}, "mode"),
         ({"mode": 0o1000}, "Invalid file mode: 512"),
         ({"mode": -1}, "Invalid file mode: -1"),
         ({"path": "/workspace/a\x00b"}, "Invalid path"),
@@ -240,7 +244,7 @@ async def _upload(handlers: dict[str, Any], request_id: str, **start: object) ->
     )
 
 
-@pytest.mark.parametrize(("mode", "expected"), [(None, 0o644), ("384", 0o600)])
+@pytest.mark.parametrize(("mode", "expected"), [(None, 0o644), (0o600, 0o600)])
 async def test_a_write_keeps_its_mode(mode, expected) -> None:
     service, emit, handlers = _rig()
     await _upload(handlers, "w1", **({} if mode is None else {"mode": mode}))
@@ -274,10 +278,7 @@ async def test_chunks_and_finishes_without_a_request_id_are_dropped() -> None:
         await handlers["harness:write_file_chunk"]({"workspace_id": str(WORKSPACE)})
         await handlers["harness:write_file_finish"]({"workspace_id": str(WORKSPACE)})
     emit.assert_not_awaited()
-    assert [e["event"] for e in logs] == [
-        "harness_write_file_chunk_missing_request_id",
-        "harness_write_file_finish_missing_request_id",
-    ]
+    assert [e["event"] for e in logs] == ["realtime_payload_off_contract"] * 2
 
 
 async def test_a_failed_chunk_aborts_the_upload() -> None:
@@ -327,7 +328,7 @@ async def test_a_harness_listing_maps_entries_and_reports_failures() -> None:
             {"name": "link", "type": "symlink"},
         ]
     )
-    await handlers["harness:list"](harness_payload(WORKSPACE, "l1"))
+    await handlers["harness:list"](harness_payload(WORKSPACE, "l1", path="/workspace"))
     service._list_files_impl.side_effect = OSError("gone")
     await handlers["harness:list"](harness_payload(WORKSPACE, "l2", path="/x"))
     listed, failed = _results(emit, "harness:list_result")
@@ -361,14 +362,18 @@ async def test_a_find_answers_defaults_and_echoes_only_text_queries() -> None:
     await handlers["files:find"](harness_payload(WORKSPACE, "f1", query="main"))
     service._find_files_impl.assert_awaited_once_with(WORKSPACE, query="main", limit=50)
     service._find_files_impl.side_effect = ValueError("Invalid find query")
-    await handlers["files:find"](harness_payload(WORKSPACE, "f2", query=["main"]))
-    found, failed = _results(emit, "files:find_result")
+    await handlers["files:find"](harness_payload(WORKSPACE, "f2", query="ma\x00in"))
+    await handlers["files:find"](harness_payload(WORKSPACE, "f3", query=["main"]))
+    found, failed, refused = _results(emit, "files:find_result")
     assert (found["paths"], found["truncated"], found["query"]) == ([], False, "main")
     assert (failed["query"], failed["paths"], failed["error"]) == (
-        "",
+        "ma\x00in",
         [],
         "Invalid find query",
     )
+    # Off the contract (a list): refused on arrival, the query echoed as "".
+    assert (refused["query"], refused["paths"]) == ("", [])
+    assert "query" in refused["error"]
 
 
 async def test_editor_reads_and_writes_answer_their_acknowledgement() -> None:
@@ -399,11 +404,20 @@ async def test_failed_editor_calls_answer_a_coded_failure() -> None:
         read = await handlers["files:editor_read"](
             {"workspace_id": str(WORKSPACE), "path": "/workspace/a"}
         )
-        written = await handlers["files:editor_write"]({"workspace_id": "nope"})
+        written = await handlers["files:editor_write"](
+            {
+                "workspace_id": "nope",
+                "path": "/workspace/a",
+                "content": "y",
+                "expected_revision": None,
+            }
+        )
+        refused = await handlers["files:editor_write"]({"workspace_id": "nope"})
     # PY-runner-1: editor RPC failures are logged, not only answered.
     assert [(e["event"], e["log_level"]) for e in logs] == [
         ("files_editor_read_failed", "error"),
         ("files_editor_write_failed", "error"),
+        ("realtime_payload_off_contract", "warning"),
     ]
     assert read == {"ok": False, "code": "file_read_failed", "message": "unreadable"}
     assert written == {
@@ -411,4 +425,7 @@ async def test_failed_editor_calls_answer_a_coded_failure() -> None:
         "code": "file_write_failed",
         "message": "badly formed hexadecimal UUID string",
     }
+    assert refused["ok"] is False
+    assert refused["code"] == "file_write_failed"
+    assert "content" in refused["message"]
     save.assert_not_awaited()
