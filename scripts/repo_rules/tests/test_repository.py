@@ -8,6 +8,7 @@ from repo_rules import (
     duplicates,
     eslint_owners,
     file_size,
+    internal_tags,
     ruff_ignores,
     scope,
     shipped_runtime,
@@ -94,6 +95,12 @@ def test_every_eslint_owner_exemption_names_files_that_use_it():
     problems = eslint_owners.exemption_problems(found, _texts())
 
     assert len(found) >= 6
+    assert not problems, _report(problems)
+
+
+def test_production_ts_modules_keep_no_exports_for_their_tests():
+    problems = internal_tags.tag_problems(_texts())
+
     assert not problems, _report(problems)
 
 

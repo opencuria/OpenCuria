@@ -62,8 +62,11 @@ const config: KnipConfig = {
     mobile: {
       entry: [
         "src/**/*.android.{ts,tsx}!",
+        // Writes src/components/fileIconSvgs.generated.ts, which the app ships:
+        // part of the production graph, unlike the other scripts.
+        "scripts/generate-file-icons.mjs!",
         "metro.config.cjs",
-        "scripts/*.mjs",
+        "scripts/!(generate-file-icons).mjs",
         "test/native-ui/*.cjs",
       ],
       project: [
@@ -75,7 +78,7 @@ const config: KnipConfig = {
         "!src/settings/testUtils.tsx!",
         "*.{ts,cjs}",
         "plugins/**/*.{js,ts}",
-        "scripts/**/*.mjs",
+        "scripts/**/!(generate-file-icons).mjs",
         "test/**/*.cjs",
       ],
       metro: false,

@@ -425,8 +425,8 @@ export function resolveWorkspaceIconKey(target: FileIconTarget): string {
 }
 
 /**
- * Every key the resolvers can return; bundles ship exactly these SVGs.
- * @internal Exported for mobile/scripts/generate-file-icons.mjs.
+ * Every key the resolvers can return; bundles ship exactly these SVGs
+ * (mobile/scripts/generate-file-icons.mjs writes the mobile app's).
  */
 export const WORKSPACE_ICON_KEYS: readonly string[] = [
   ...new Set([
