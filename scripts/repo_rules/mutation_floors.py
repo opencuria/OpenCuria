@@ -1,8 +1,10 @@
 """Mutation score floors: a ratchet on the mutants the tests of a project kill.
 
 ``mutmut run`` (configured in ``<project>/pyproject.toml``, ``[tool.mutmut]``)
-writes one ``<file>.meta`` per mutated module below ``<project>/mutants/`` with
-the exit code of every mutant's test run. A mutant counts as:
+writes one ``<file>.meta`` per mutated module below its ``mutants_dir``
+(``<project>/mutants`` unless configured; pass another one with
+``--mutants-dir``) with the exit code of every mutant's test run. A mutant
+counts as:
 
 - killed: its tests failed (or timed out, or the type checker refused it);
 - skipped: mutmut skipped it; not scored;
@@ -34,7 +36,7 @@ changes something else (mutmut numbers the mutants of a function anew when the
 function changes), so the list cannot outlive what it documents.
 
 Usage, from ``scripts/``: ``python3 -m repo_rules.mutation_floors <project>
-<project directory> [--update]``.
+<project directory> [--mutants-dir <dir below it>] [--update]``.
 """
 
 from __future__ import annotations
@@ -325,11 +327,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check the mutation score floors.")
     parser.add_argument("project", help="name of mutation/<project>.json")
     parser.add_argument("directory", type=Path, help="project directory")
+    parser.add_argument(
+        "--mutants-dir", default=MUTANTS_DIR, help="mutmut's mutants_dir in it"
+    )
     parser.add_argument("--update", action="store_true", help="add and raise floors")
     arguments = parser.parse_args(argv)
     floors_path = FLOORS_DIR / f"{arguments.project}.json"
     floors = load_floors(floors_path)
-    mutants = Path(arguments.directory) / MUTANTS_DIR
+    mutants = Path(arguments.directory) / arguments.mutants_dir
     run = load_run(mutants)
     equivalents = load_equivalents(Path(arguments.directory) / EQUIVALENTS_FILE)
     measured = scores(run, equivalents)

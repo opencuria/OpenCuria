@@ -333,3 +333,13 @@ def test_main_reports_a_run_without_mutants(tmp_path, floors_dir, capsys):
         "mutation p total: no scored mutants, remove its floor",
         "mutation p: no scored mutants, 0 equivalent, 0 groups, 1 problems",
     ]
+
+
+def test_main_reads_the_results_of_another_mutants_dir(tmp_path, floors_dir, capsys):
+    project = tmp_path / "project"
+    write_mutants(project / "mutants", {ONE: 1, TWO: 1})
+    write_floors(floors_dir / "p.json", {"total": 100, "pkg/mod.py": 100})
+
+    arguments = ["p", str(project), "--mutants-dir", "mutants/mutants"]
+    assert mutation_floors.main(arguments) == 0
+    assert capsys.readouterr().out.endswith("2 groups, 0 problems\n")
