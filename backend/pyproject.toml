@@ -923,10 +923,12 @@ pytest_add_cli_args_test_selection = [
   "tests/apps/harness/permissions",
   "tests/apps/harness/providers/test_egress.py",
   "tests/apps/harness/providers/test_egress_bodies.py",
+  "tests/apps/harness/providers/test_egress_clients.py",
   "tests/apps/harness/providers/test_egress_urls.py",
   "tests/apps/notifications/test_encryption.py",
   "tests/apps/notifications/test_vapid.py",
   "tests/common/test_public_egress.py",
+  "tests/common/test_public_egress_backends.py",
   "tests/common/test_utils.py",
 ]
 

@@ -20,6 +20,22 @@
     ],
     "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
   },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁgenerate_tokens__mutmut_42": {
+    "mutation": [
+      "- access_payload, self._secret, algorithm=self._algorithm",
+      "- )",
+      "+ access_payload, self._secret, )"
+    ],
+    "reason": "PyJWT signs with HS256 when no algorithm is given, the algorithm the backend names"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁgenerate_tokens__mutmut_49": {
+    "mutation": [
+      "- refresh_payload, self._secret, algorithm=self._algorithm",
+      "- )",
+      "+ refresh_payload, self._secret, )"
+    ],
+    "reason": "PyJWT signs with HS256 when no algorithm is given, the algorithm the backend names"
+  },
   "apps.accounts.auth_backends.xǁFailedLoginsǁ_key__mutmut_5": {
     "mutation": [
       "- normalized = email.strip().lower().encode(\"utf-8\")",
@@ -39,7 +55,7 @@
       "- user.save(using=self._db)",
       "+ user.save(using=None)"
     ],
-    "reason": "the manager's _db is None unless db_manager() names a database, which no code does"
+    "reason": "_db is None unless db_manager() names a database (Django's createsuperuser does); every settings module defines only the 'default' alias, so both write to the same database"
   },
   "apps.harness.permissions.evaluator.x__matches__mutmut_4": {
     "mutation": [
@@ -160,6 +176,32 @@
     ],
     "reason": "lower() runs first, so no host holds the X that strip would also remove"
   },
+  "apps.harness.providers.egress.x_pinned_client__mutmut_3": {
+    "mutation": [
+      "- follow_redirects=False,",
+      "+ follow_redirects=None,"
+    ],
+    "reason": "follow_redirects is only tested for truth; None is false like False"
+  },
+  "apps.harness.providers.egress.x_pinned_client__mutmut_7": {
+    "mutation": [
+      "- follow_redirects=False,"
+    ],
+    "reason": "httpx clients follow no redirects unless told to (follow_redirects defaults to False)"
+  },
+  "apps.harness.providers.egress.x_provider_sync_client__mutmut_11": {
+    "mutation": [
+      "- follow_redirects=False,",
+      "+ follow_redirects=None,"
+    ],
+    "reason": "follow_redirects is only tested for truth; None is false like False"
+  },
+  "apps.harness.providers.egress.x_provider_sync_client__mutmut_15": {
+    "mutation": [
+      "- follow_redirects=False,"
+    ],
+    "reason": "httpx clients follow no redirects unless told to (follow_redirects defaults to False)"
+  },
   "apps.harness.providers.egress.x_read_error_text__mutmut_10": {
     "mutation": [
       "- return body.text(limit, failed=False)",
@@ -243,6 +285,20 @@
       "+ results = socket.getaddrinfo(host, port, )"
     ],
     "reason": "without type= getaddrinfo adds UDP and raw entries of the same addresses, which dict.fromkeys drops"
+  },
+  "common.public_egress.xǁAsyncPinnedBackendǁopen_tcp__mutmut_7": {
+    "mutation": [
+      "- last_error: Exception | None = None",
+      "+ last_error: Exception | None = \"\""
+    ],
+    "reason": "a pin always holds an address (_pinned refuses none) and every failed attempt sets last_error before the final raise reads it"
+  },
+  "common.public_egress.xǁPinnedBackendǁconnect_tcp__mutmut_7": {
+    "mutation": [
+      "- last_error: Exception | None = None",
+      "+ last_error: Exception | None = \"\""
+    ],
+    "reason": "a pin always holds an address (_pinned refuses none) and every failed attempt sets last_error before the final raise reads it"
   },
   "common.public_egress.xǁ_AsyncPinnedHTTPTransportǁ__init____mutmut_1": {
     "mutation": [
