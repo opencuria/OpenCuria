@@ -61,6 +61,9 @@ class FakeNft:
                 depth = 1
             else:
                 tables.setdefault(line.removeprefix("table "), [])
+        if body is not None:
+            # nft refuses the whole batch when a block is never closed.
+            raise HostInputGuardError("syntax error, unexpected end of file")
         self.tables = tables
 
 
