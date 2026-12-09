@@ -88,6 +88,10 @@ ignore = [
 "push-proxy/push_proxy/__main__.py" = ["TID251"]
 # urllib.request: the runner's HTTPS downloads of pinned images and installers.
 "runner/src/runtime/qemu/downloads.py" = ["TID251"]
+# urllib.request: stdlib-only developer and CI scripts that run before any
+# project venv exists (pinned Codex test runtime, GitHub advisory severities).
+"scripts/fetch-codex-test-runtime.py" = ["TID251"]
+"scripts/check_python_critical_vulns.py" = ["TID251"]
 # libvirt: the QEMU runtime modules that talk to libvirt.
 "runner/src/runtime/qemu/display.py" = ["TID251"]
 "runner/src/runtime/qemu/host.py" = ["TID251"]

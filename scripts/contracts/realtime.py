@@ -32,6 +32,7 @@ import argparse
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -200,6 +201,14 @@ def load(schema: str) -> Json:
     return document
 
 
+def run_program(argv: list[str]) -> str:
+    """Run a generator program (no shell) and return its standard output."""
+    result = subprocess.run(  # noqa: S603 -- argv of a generator program, no shell
+        argv, check=True, capture_output=True, text=True
+    )
+    return result.stdout
+
+
 def constant_name(event: str) -> str:
     """Return the Python constant naming *event* (``runner:heartbeat`` -> ...)."""
     return re.sub(r"[^A-Za-z0-9]+", "_", event).upper()
@@ -238,7 +247,7 @@ def payload_types(document: Json, schema: str, python: str) -> str:
             "--output",
             str(target),
         ]
-        subprocess.run(argv, check=True, capture_output=True)  # noqa: S603 -- fixed argv, no shell
+        run_program(argv)
         body = target.read_text()
     # The definitions-only root has no type of its own.
     body = body.replace("Model: TypeAlias = Any\n\n\n", "", 1)
@@ -366,13 +375,11 @@ def render_python(output: Output) -> str:
 def render_typescript() -> str:
     """Return the content of the generated TypeScript module (Node.js)."""
     script = Path(__file__).with_name("realtime_types.mjs")
-    result = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-        ["node", str(script), "--stdout"],  # noqa: S607 -- node from PATH like npm
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout
+    node = shutil.which("node")
+    if node is None:
+        message = "node is required to render the TypeScript module"
+        raise RuntimeError(message)
+    return run_program([node, str(script), "--stdout"])
 
 
 def render(output: Output) -> str:

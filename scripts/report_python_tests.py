@@ -18,17 +18,17 @@ def escape(value: str) -> str:
 def main(path: Path) -> None:
     """Print each failing node and bounded failure text from a pytest JUnit report."""
     if not path.is_file():
-        print("::warning::No Python JUnit report was produced.")
+        sys.stdout.write("::warning::No Python JUnit report was produced.\n")
         return
-    root = ET.parse(path).getroot()
+    root = ET.parse(path).getroot()  # noqa: S314 -- the job's own pytest JUnit report
     for case in root.iter("testcase"):
         for failure in case:
             if failure.tag not in {"failure", "error"}:
                 continue
             node = f"{case.get('classname', '')}::{case.get('name', '')}"
             detail = (failure.get("message") or failure.text or "Test failed")[:2500]
-            print(
-                f"::error title=Python test failure::{escape(node)}: {escape(detail)}"
+            sys.stdout.write(
+                f"::error title=Python test failure::{escape(node)}: {escape(detail)}\n"
             )
 
 
