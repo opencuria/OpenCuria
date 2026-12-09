@@ -254,31 +254,73 @@ async def test_runner_system_metrics_are_stored_and_old_samples_pruned(
 async def test_runner_inventory_is_recorded_for_the_current_session_only(
     runner_sio, runner
 ):
-    def scan(sequence: int, epoch: str) -> dict[str, object]:
-        return {
-            "schema_version": 1,
-            "inventory_epoch": epoch,
-            "inventory_sequence": sequence,
-            "complete": True,
-            "runtimes": [
-                {
-                    "collected_at": timezone.now().isoformat(),
-                    "complete": True,
-                    "errors": [],
-                    "resources": [],
-                }
-            ],
-        }
-
     epoch = str(uuid.uuid4())
     receive = runner_sio.handlers["/"]["runner:inventory"]
-    await receive(runner.sid, scan(1, epoch))
-    await receive("stale-sid", scan(2, epoch))
+    await receive(runner.sid, _inventory(1, epoch))
+    await receive("stale-sid", _inventory(2, epoch))
     assert list(
         InventorySnapshot.objects.filter(runner=runner).values_list(
             "session", "sequence"
         )
     ) == [(runner.sid, 1)]
+
+
+def _inventory(sequence: int, epoch: str, **resource: object) -> dict[str, object]:
+    """A runner:inventory scan with one disk (fields of *resource* replaced)."""
+    disk = {
+        "resource_id": "/disks/a.qcow2",
+        "kind": "disk",
+        "managed": True,
+        "aliases": [],
+        "dependencies": [],
+        "state": "observed",
+        "allocated_bytes": 1,
+        "logical_bytes": None,
+        "virtual_bytes": 2,
+        "shared_bytes": None,
+        "reclaimable_bytes": None,
+        "provenance": "inspection",
+        "metadata": {},
+    }
+    return {
+        "schema_version": 1,
+        "inventory_epoch": epoch,
+        "inventory_sequence": sequence,
+        "complete": True,
+        "runtimes": [
+            {
+                "collected_at": timezone.now().isoformat(),
+                "complete": True,
+                "errors": [],
+                "resources": [disk | resource],
+                "filesystems": [],
+                "foreign_resource_count": 0,
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [{"managed": "true"}, {"logical_bytes": "1"}, {"aliases": "a"}, {"metadata": []}],
+)
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_a_runtime_scan_off_the_contract_is_refused_on_arrival(
+    runner_sio, runner, monkeypatch, resource
+):
+    recorded: list[object] = []
+    monkeypatch.setattr(
+        sio_server.StorageService,
+        "record_inventory",
+        lambda *args: recorded.append(args),
+    )
+    receive = runner_sio.handlers["/"]["runner:inventory"]
+    epoch = str(uuid.uuid4())
+    await receive(runner.sid, _inventory(1, epoch, **resource))
+    assert recorded == []
+    await receive(runner.sid, _inventory(1, epoch))
+    assert len(recorded) == 1
 
 
 @pytest.mark.django_db(transaction=True)

@@ -796,19 +796,6 @@ class RunnerHeartbeat(TypedDict):
     inventory_sequence: NotRequired[int]
 
 
-class RunnerInventory(TypedDict, extra_items=JsonValue):
-    """
-    Full scan of the runner's runtime resources (storage reconciliation).
-    """
-
-    schema_version: int
-    complete: bool
-    runtimes: NotRequired[list[JsonObject]]
-    errors: NotRequired[list[str]]
-    inventory_epoch: str
-    inventory_sequence: int
-
-
 class DesktopLeases(TypedDict):
     """
     Desktop lease fencing of this runner process.
@@ -831,6 +818,53 @@ class RunnerRegister(TypedDict):
     """
     Desktop lease fencing of this runner process.
     """
+
+
+class StorageFilesystem(TypedDict, closed=True):
+    """
+    Capacity of one host filesystem that holds runtime storage.
+    """
+
+    filesystem_id: str
+    path: str
+    capacity_bytes: int
+    available_bytes: int
+    used_bytes: int
+
+
+class StorageResource(TypedDict, closed=True):
+    """
+    One observed storage object; a null size is unknown, never zero.
+    """
+
+    resource_id: str
+    """
+    Physical identity (path or libvirt name).
+    """
+    kind: str
+    managed: bool
+    """
+    Created and owned by this runner.
+    """
+    aliases: list[str]
+    """
+    Other physical identities of the same object.
+    """
+    dependencies: list[str]
+    """
+    Resource ids this one needs (a qcow2 backing file, a seed).
+    """
+    state: str
+    allocated_bytes: int | None
+    logical_bytes: int | None
+    virtual_bytes: int | None
+    shared_bytes: int | None
+    reclaimable_bytes: int | None
+    provenance: str
+    """
+    How the runner knows the resource (inspection, journal, ...).
+    """
+    metadata: JsonObject
 
 
 class StreamClose(TypedDict):
@@ -1082,6 +1116,44 @@ class RunnerSystemMetrics(TypedDict):
     """
     Per workspace id.
     """
+
+
+class RuntimeInventory(TypedDict, closed=True):
+    """
+    One runtime's observed storage graph (an inventory scan).
+    """
+
+    complete: bool
+    """
+    The scan saw every resource; only a complete scan proves an absence.
+    """
+    collected_at: str
+    """
+    ISO 8601 time of the scan, with a time zone.
+    """
+    resources: list[StorageResource]
+    errors: list[str]
+    """
+    Why parts of the scan failed (no secrets, no guest output).
+    """
+    filesystems: list[StorageFilesystem]
+    foreign_resource_count: int
+    """
+    Resources the runner does not manage, counted only.
+    """
+
+
+class RunnerInventory(TypedDict, extra_items=JsonValue):
+    """
+    Full scan of the runner's runtime resources (storage reconciliation).
+    """
+
+    schema_version: int
+    complete: bool
+    runtimes: list[RuntimeInventory]
+    errors: NotRequired[list[str]]
+    inventory_epoch: str
+    inventory_sequence: int
 
 
 # ---------------------------------------------------------------------------

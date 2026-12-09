@@ -2737,7 +2737,7 @@
         "runtimes": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/JsonObject"
+            "$ref": "#/$defs/RuntimeInventory"
           }
         },
         "errors": {
@@ -2756,6 +2756,7 @@
       "required": [
         "schema_version",
         "complete",
+        "runtimes",
         "inventory_epoch",
         "inventory_sequence"
       ],
@@ -2835,6 +2836,197 @@
         "disk_total_bytes",
         "vm_metrics"
       ]
+    },
+    "RuntimeInventory": {
+      "type": "object",
+      "description": "One runtime's observed storage graph (an inventory scan).",
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "The scan saw every resource; only a complete scan proves an absence."
+        },
+        "collected_at": {
+          "type": "string",
+          "description": "ISO 8601 time of the scan, with a time zone."
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StorageResource"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why parts of the scan failed (no secrets, no guest output)."
+        },
+        "filesystems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StorageFilesystem"
+          }
+        },
+        "foreign_resource_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Resources the runner does not manage, counted only."
+        }
+      },
+      "required": [
+        "complete",
+        "collected_at",
+        "resources",
+        "errors",
+        "filesystems",
+        "foreign_resource_count"
+      ],
+      "additionalProperties": false
+    },
+    "StorageFilesystem": {
+      "type": "object",
+      "description": "Capacity of one host filesystem that holds runtime storage.",
+      "properties": {
+        "filesystem_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "capacity_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "available_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "used_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "filesystem_id",
+        "path",
+        "capacity_bytes",
+        "available_bytes",
+        "used_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "StorageResource": {
+      "type": "object",
+      "description": "One observed storage object; a null size is unknown, never zero.",
+      "properties": {
+        "resource_id": {
+          "type": "string",
+          "description": "Physical identity (path or libvirt name)."
+        },
+        "kind": {
+          "type": "string"
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "Created and owned by this runner."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Other physical identities of the same object."
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Resource ids this one needs (a qcow2 backing file, a seed)."
+        },
+        "state": {
+          "type": "string"
+        },
+        "allocated_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logical_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "virtual_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shared_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reclaimable_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "type": "string",
+          "description": "How the runner knows the resource (inspection, journal, ...)."
+        },
+        "metadata": {
+          "$ref": "#/$defs/JsonObject"
+        }
+      },
+      "required": [
+        "resource_id",
+        "kind",
+        "managed",
+        "aliases",
+        "dependencies",
+        "state",
+        "allocated_bytes",
+        "logical_bytes",
+        "virtual_bytes",
+        "shared_bytes",
+        "reclaimable_bytes",
+        "provenance",
+        "metadata"
+      ],
+      "additionalProperties": false
     },
     "StreamClose": {
       "type": "object",
