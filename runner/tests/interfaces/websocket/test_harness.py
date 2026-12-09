@@ -6,6 +6,8 @@ import asyncio
 import unittest
 import uuid
 
+import pytest
+
 from tests.support.harness import (
     FakeHarnessService,
     harness_interface,
@@ -98,3 +100,89 @@ class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
         await task
         await asyncio.sleep(0)
         assert "harness:req-w" not in interface._running_tasks
+
+
+_WS = "8f14e45f-ceea-4e7e-8f9b-3a1d2f0c4b5e"
+
+
+@pytest.mark.parametrize(
+    ("event", "payload", "reply", "fields", "field"),
+    [
+        (
+            "harness:exec_wait",
+            {"command": 5},
+            "harness:exec_wait_result",
+            {},
+            "command",
+        ),
+        (
+            "harness:process_start",
+            {"process_id": "p1", "command": "run", "exit_path": "/x"},
+            "harness:process_start_result",
+            {"process_id": "p1"},
+            "log_path",
+        ),
+        (
+            "harness:process_list",
+            {"process_id": 5},
+            "harness:process_list_result",
+            {"processes": []},
+            "process_id",
+        ),
+        (
+            "harness:process_get",
+            {"process_id": ["p1"]},
+            "harness:process_get_result",
+            {},
+            "process_id",
+        ),
+        (
+            "harness:process_stop",
+            {"process_id": None},
+            "harness:process_stop_result",
+            {"stopped": False},
+            "process_id",
+        ),
+        (
+            "harness:process_verify",
+            {"expected": "all"},
+            "harness:process_verify_result",
+            {"processes": []},
+            "expected",
+        ),
+        (
+            "workspace:artifact_ensure",
+            {"artifact_id": "computer-use"},
+            "workspace:artifact_ensure_result",
+            {"ok": False},
+            "version",
+        ),
+    ],
+)
+async def test_off_contract_requests_get_their_correlated_error(
+    event, payload, reply, fields, field
+) -> None:
+    service = FakeHarnessService()
+    interface, emit = harness_interface(service)
+
+    await interface._sio.handlers["/"][event](
+        {"workspace_id": _WS, "request_id": "r1", **payload}
+    )
+
+    emit.assert_awaited_once()
+    assert emit.await_args is not None
+    sent, answer = emit.await_args.args
+    error = answer.pop("error")
+    assert (sent, answer) == (
+        reply,
+        {"workspace_id": _WS, "request_id": "r1", **fields},
+    )
+    assert field in error
+    assert service.exec_calls == []
+    assert interface._running_tasks == {}
+
+
+async def test_an_off_contract_cancel_is_dropped() -> None:
+    interface, emit = harness_interface(FakeHarnessService())
+    await interface._sio.handlers["/"]["harness:cancel"]({"request_id": 7})
+    emit.assert_not_awaited()
