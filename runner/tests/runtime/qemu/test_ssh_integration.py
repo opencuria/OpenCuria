@@ -9,6 +9,7 @@ host keys are generated in pytest's temporary directory.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -56,7 +57,7 @@ class _ServerControl:
     def notify(self) -> None:
         self.changed.set()
 
-    async def wait_for(self, predicate, *, timeout: float = 1.0) -> None:
+    async def wait_for(self, predicate, *, timeout: float = 5.0) -> None:
         async def wait() -> None:
             while not predicate():
                 self.changed.clear()
@@ -333,13 +334,13 @@ async def ssh_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         assert not control.task_errors
 
 
-async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
+async def _wait_until(predicate, *, timeout: float = 5.0) -> None:
     await eventually(predicate, timeout=timeout, interval=0.005)
 
 
 async def _start_stream(runtime: QemuRuntime, marker: str) -> ProcessHandle:
     handle = await runtime.spawn_process("vm", ProcessLaunch(command=[marker]))
-    first_chunk = await asyncio.wait_for(runtime.process_read(handle), timeout=1)
+    first_chunk = await asyncio.wait_for(runtime.process_read(handle), timeout=5)
     assert first_chunk == f"{marker}:ready\n".encode()
     return handle
 
@@ -349,11 +350,11 @@ async def _finish_stream(
 ) -> None:
     closed_before = control.closed_sessions
     control.stream_releases[marker].set()
-    assert await asyncio.wait_for(runtime.process_read(handle), timeout=1) == (
+    assert await asyncio.wait_for(runtime.process_read(handle), timeout=5) == (
         f"{marker}:finished\n".encode()
     )
-    assert await asyncio.wait_for(runtime.process_read(handle), timeout=1) == b""
-    assert await asyncio.wait_for(runtime.process_wait(handle), timeout=1) == 0
+    assert await asyncio.wait_for(runtime.process_read(handle), timeout=5) == b""
+    assert await asyncio.wait_for(runtime.process_wait(handle), timeout=5) == 0
     await _wait_until(lambda: control.closed_sessions == closed_before + 1)
 
 
@@ -442,19 +443,35 @@ async def test_reconnect_rejects_a_real_changed_host_key(ssh_harness) -> None:
     assert sum("once-token" in command for command in control.commands) == 1
 
 
-async def test_keepalive_survives_exec_channel_refusals(ssh_harness) -> None:
+def _keepalive_replies(caplog: pytest.LogCaptureFixture) -> int:
+    """Keepalive replies the client received (AsyncSSH logs each one)."""
+    return sum(
+        record.getMessage().endswith("Got keepalive response")
+        for record in caplog.records
+    )
+
+
+async def test_keepalive_survives_exec_channel_refusals(
+    ssh_harness, caplog: pytest.LogCaptureFixture
+) -> None:
     runtime, control = ssh_harness
+    caplog.set_level(logging.DEBUG, logger="asyncssh")
     # A fresh transport runs its session-cap probe before any refusal.
     shared_connection = await runtime._get_ssh("vm")
     control.max_sessions = 0
-    shared_connection.set_keepalive(0.02, 1)
+    # A keepalive every 20 ms. Up to 100 may go unanswered before AsyncSSH
+    # drops the transport, so a busy host cannot end it while the test waits
+    # for replies; detecting a dead transport is the blackhole test's job.
+    shared_connection.set_keepalive(0.02, 100)
 
     with pytest.raises(asyncssh.ChannelOpenError):
         await runtime.exec_command_wait("vm", ["refused-command"], max_output=4096)
     await control.wait_for(lambda: control.refused_sessions == 1)
     await _wait_until(lambda: len(control.connections) == 1)
 
-    await asyncio.wait_for(asyncio.sleep(0.1), timeout=0.2)
+    # The transport keeps answering keepalives after the refusal.
+    replies = _keepalive_replies(caplog)
+    await _wait_until(lambda: _keepalive_replies(caplog) >= replies + 3)
     state = runtime._ssh_state("vm")
     assert state.connection is shared_connection
     assert not shared_connection.is_closed()
@@ -481,8 +498,8 @@ async def test_keepalive_detects_a_real_blackholed_transport_without_replay(
     # TCP remains established while the relay silently drops both directions,
     # so only SSH's protocol keepalive detects the dead path.
     relay.blackhole = True
-    await _wait_until(old_connection.is_closed, timeout=2)
-    await _wait_until(lambda: not control.connections, timeout=2)
+    await _wait_until(old_connection.is_closed)
+    await _wait_until(lambda: not control.connections)
     relay.blackhole = False
 
     replacement = await runtime._get_ssh("vm")
