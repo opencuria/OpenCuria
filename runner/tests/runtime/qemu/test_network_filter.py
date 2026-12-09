@@ -6,6 +6,7 @@ import ipaddress
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import MagicMock
+from xml.etree.ElementTree import Element
 
 import pytest
 from defusedxml.ElementTree import fromstring as parse_xml
@@ -93,6 +94,16 @@ def _verdict(
         ("127.0.0.1", {}, "drop"),
         ("224.0.0.251", {"proto": "udp", "dport": 5353}, "drop"),
         ("255.255.255.255", {"proto": "udp", "dport": 9}, "drop"),
+        # DHCP is UDP from the client port to the server port only.
+        ("255.255.255.255", {"proto": "tcp", "sport": 68, "dport": 67}, "drop"),
+        ("255.255.255.255", {"proto": "udp", "sport": 9999, "dport": 67}, "drop"),
+        ("255.255.255.255", {"proto": "udp", "sport": 68, "dport": 9}, "drop"),
+        # DNS and the runner's replies go to the gateway only, replies only
+        # from the guest ports the runner connects to.
+        ("10.20.0.7", {"proto": "tcp", "dport": 53}, "drop"),
+        ("192.168.1.1", {"proto": "tcp", "dport": 53}, "drop"),
+        ("192.168.1.1", {"sport": 22, "dport": 51000}, "drop"),
+        (GATEWAY, {"sport": 40000, "dport": 51000}, "drop"),
     ],
 )
 def test_guest_egress_verdicts(dst: str, packet: dict[str, Any], verdict: str) -> None:
@@ -138,8 +149,29 @@ def test_workspace_bridges_leave_the_filter_unchanged() -> None:
     assert xml("10.20.0.7") != xml("10.20.0.8")
 
 
+#: libvirt refuses to redefine a filter under another UUID, so it never changes.
+FILTER_UUID = "e7e4e276-3d5f-55a5-937f-bcc1eb2f0d89"
+
+
+def _texts(root: Element) -> list[str]:
+    """Return the non-blank text of every element but ``uuid``, tails included."""
+    return [
+        text.strip()
+        for element in root.iter()
+        for text in (
+            (element.tail,) if element.tag == "uuid" else (element.text, element.tail)
+        )
+        if text and text.strip()
+    ]
+
+
 def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
     root = parse_xml(workspace_filter_xml(POLICY))
+    assert root.findtext("uuid") == FILTER_UUID
+    assert parse_xml(workspace_filter_xml(POLICY, name="other")).findtext("uuid") != (
+        FILTER_UUID
+    )
+    assert _texts(root) == []
     assert root.get("name") == WORKSPACE_FILTER
     assert (root.get("chain"), root.get("priority")) == ("ipv4-egress", "-690")
     assert [ref.get("filter") for ref in root.findall("filterref")] == ["clean-traffic"]
@@ -152,6 +184,20 @@ def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
     }
     for network in BLOCKED_NETWORKS:
         assert (str(network.network_address), str(network.prefixlen)) in blocked
+
+
+def test_rules_that_match_ports_name_their_protocol() -> None:
+    """ebtables matches ports only together with the TCP or UDP protocol."""
+    root = parse_xml(workspace_filter_xml(POLICY))
+    ports = ("srcportstart", "dstportstart", "dstportend")
+    port_rules = [
+        xml_node(rule, "ip").attrib
+        for rule in root.findall("rule")
+        if any(port in xml_node(rule, "ip").attrib for port in ports)
+    ]
+
+    assert len(port_rules) == 5
+    assert all(match.get("protocol") in {"tcp", "udp"} for match in port_rules)
 
 
 def test_guest_interface_references_the_filter_with_its_addresses() -> None:
@@ -173,8 +219,11 @@ def test_guest_interface_references_the_filter_with_its_addresses() -> None:
     assert ref.get("filter") == WORKSPACE_FILTER
     params = {p.get("name"): p.get("value") for p in ref.findall("parameter")}
     assert params == {"IP": NETWORK.address, "GATEWAY": NETWORK.gateway}
-    hostile = interface_xml(GuestNetwork("a'b", "1.1.1.1", "2.2.2.2"))
-    assert xml_attr(parse_xml(hostile), "source", "network") == "a'b"
+    assert xml_attr(interface, "model", "type") == "virtio"
+    assert _texts(parse_xml(interface_xml(NETWORK))) == []
+    for name in ("a'b", 'a"b', "a'\"<&>b"):
+        hostile = interface_xml(GuestNetwork(name, "1.1.1.1", "2.2.2.2"))
+        assert xml_attr(parse_xml(hostile), "source", "network") == name
 
 
 def test_allowed_networks_are_ipv4_cidrs_only() -> None:
@@ -200,9 +249,15 @@ def test_ephemeral_port_range_is_read_from_the_host(tmp_path) -> None:
     path = tmp_path / "range"
     path.write_text("1024\t2048\n")
     assert ephemeral_port_range(path) == (1024, 2048)
-    path.write_text("4000 100\n")
-    with pytest.raises(ValueError, match="Invalid ephemeral port range"):
-        ephemeral_port_range(path)
+    for valid in ((1, 65535), (5000, 5000)):
+        path.write_text(f"{valid[0]} {valid[1]}\n")
+        assert ephemeral_port_range(path) == valid
+    for low, high in ((4000, 100), (0, 100), (1, 65536)):
+        path.write_text(f"{low} {high}\n")
+        with pytest.raises(
+            ValueError, match=f"^Invalid ephemeral port range: {low} {high}$"
+        ):
+            ephemeral_port_range(path)
 
 
 @dataclass
