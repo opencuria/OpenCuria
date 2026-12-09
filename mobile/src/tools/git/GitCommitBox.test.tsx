@@ -13,8 +13,7 @@ import type { GitFileChange, GitRepo } from "@opencuria/chat-core/gitTypes";
 import { present } from "../../platform/expectations.fixtures";
 import { actAsync, field, prop } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
-import { createGitController } from "./gitController";
-import { fakeClient } from "./gitPanel.fixtures";
+import { fakeClient, gitController } from "./gitPanel.fixtures";
 import { gitChange, gitRepo } from "./gitRepo.fixtures";
 import { GitCommitBox } from "./GitCommitBox";
 
@@ -54,7 +53,7 @@ interface BoxOptions {
 }
 
 function renderBox(options: BoxOptions = {}) {
-  const controller = createGitController(fakeClient().client, "ws", jest.fn());
+  const controller = gitController(fakeClient().client);
   const spies = {
     stageAll: jest.spyOn(controller, "stageAll").mockResolvedValue(true),
     commit: jest.spyOn(controller, "commit").mockResolvedValue(true),

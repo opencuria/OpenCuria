@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AppInstaller, appLayout } from "./appInstaller";
+import { AppInstaller } from "./appInstaller";
 import {
   MemoryFileSystem,
   ROOT,
+  appPaths,
   manifest,
   options,
 } from "./appInstaller.fixtures";
@@ -40,7 +41,7 @@ describe("AppInstaller", () => {
       workspaceId: "ws-1",
     });
     expect(progress).toHaveBeenLastCalledWith({ done: 16, total: 16 });
-    const layout = appLayout(ROOT, "app-1");
+    const layout = appPaths("app-1");
     expect(fs.files.get(layout.bundle("v1"))).toBe("bundle-1");
     expect([...fs.files.keys()].some((key) => key.endsWith(".part"))).toBe(
       false,
@@ -93,7 +94,7 @@ describe("AppInstaller", () => {
     expect(fs.downloads.sort()).toEqual(["sha-b2", "sha-c"]);
     expect(installed.versionNumber).toBe(2);
     expect(installed.installedAt).toBe("2026-11-07T12:00:00.000Z");
-    const layout = appLayout(ROOT, "app-1");
+    const layout = appPaths("app-1");
     expect(fs.list(layout.versions)).toEqual(["v2"]);
     expect(fs.list(layout.assets).sort()).toEqual(
       v2.assets.map((asset) => `${asset.key}.png`).sort(),
@@ -110,7 +111,7 @@ describe("AppInstaller", () => {
 
     const [current] = await installer.installed();
     expect(current?.versionId).toBe("v1");
-    expect(fs.exists(appLayout(ROOT, "app-1").bundle("v1"))).toBe(true);
+    expect(fs.exists(appPaths("app-1").bundle("v1"))).toBe(true);
     expect([...fs.files.keys()].some((key) => key.endsWith(".part"))).toBe(
       false,
     );
@@ -230,11 +231,11 @@ describe("AppInstaller", () => {
       options(),
     );
     await installer.launchRequest(installed);
-    expect(fs.exists(appLayout(ROOT, "app-1").data)).toBe(true);
+    expect(fs.exists(appPaths("app-1").data)).toBe(true);
 
     await installer.uninstall("app-1");
 
-    expect(fs.exists(appLayout(ROOT, "app-1").app)).toBe(false);
+    expect(fs.exists(appPaths("app-1").app)).toBe(false);
     expect(await new AppInstaller(fs).installed()).toEqual([]);
   });
 });

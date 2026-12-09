@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppManifest } from "@opencuria/client/types/apps";
-import { AppInstaller, appLayout } from "./appInstaller";
+import { AppInstaller } from "./appInstaller";
 import {
   MemoryFileSystem,
   ROOT,
+  appPaths,
   manifest,
   options,
 } from "./appInstaller.fixtures";
@@ -34,31 +35,26 @@ async function launchOf(version: AppManifest) {
 }
 
 describe("app layout", () => {
-  it("puts every file where the native runtime derives it from the app id", () => {
-    const layout = appLayout(`${ROOT}/`, "app-1");
+  it("puts every file where the native runtime derives it from the app id", async () => {
+    const version = v1();
+    const asset = nth(version.assets, 0);
+    const bare = { ...asset, key: "kbare", extension: "" };
+    const installed = await installer.install(
+      { ...version, assets: [asset, bare] },
+      options(),
+    );
+    const request = await installer.launchRequest(installed);
+
     const app = `${ROOT}/app-1`;
-    expect({
-      app: layout.app,
-      data: layout.data,
-      assets: layout.assets,
-      icon: layout.icon,
-      versions: layout.versions,
-      version: layout.version("v1"),
-      bundle: layout.bundle("v1"),
-      manifest: layout.manifest("v1"),
-      asset: layout.asset("k1", "png"),
-      bare: layout.asset("k1", ""),
-    }).toEqual({
-      app,
-      data: `${app}/data`,
-      assets: `${app}/assets`,
-      icon: `${app}/icon.png`,
-      versions: `${app}/versions`,
-      version: `${app}/versions/v1`,
-      bundle: `${app}/versions/v1/index.bundle`,
-      manifest: `${app}/versions/v1/manifest.json`,
-      asset: `${app}/assets/k1.png`,
-      bare: `${app}/assets/k1`,
+    expect(fs.files.get(`${app}/versions/v1/index.bundle`)).toBe("bundle-1");
+    expect(fs.exists(`${app}/versions/v1/manifest.json`)).toBe(true);
+    expect(fs.files.get(`${app}/icon.png`)).toBe("icon");
+    expect(installer.iconUri(installed)).toBe(`${app}/icon.png`);
+    expect(fs.exists(`${app}/data`)).toBe(true);
+    expect(fs.files.get(`${app}/assets/kbare`)).toBe("logo");
+    expect(request.localAssets).toEqual({
+      [asset.key]: `${app}/assets/${asset.key}.png`,
+      kbare: `${app}/assets/kbare`,
     });
   });
 });
@@ -158,7 +154,7 @@ describe("app launches", () => {
 
   it("refuse an app whose bundle went missing", async () => {
     const installed = await installer.install(v1(), options());
-    fs.remove(appLayout(ROOT, "app-1").bundle("v1"));
+    fs.remove(appPaths("app-1").bundle("v1"));
     await expect(installer.launchRequest(installed)).rejects.toThrow(
       "Todo is incomplete; install it again.",
     );

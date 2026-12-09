@@ -7,8 +7,7 @@ import {
 import type { GitSnapshot } from "@opencuria/chat-core/gitSnapshot";
 import { present } from "../../platform/expectations.fixtures";
 import { ThemeProvider } from "../../ui/theme";
-import { createGitController } from "./gitController";
-import { fakeClient } from "./gitPanel.fixtures";
+import { fakeClient, gitController } from "./gitPanel.fixtures";
 import { useGitGraph, type GitListItem } from "./gitPanelModel";
 import {
   GitListHeader,
@@ -43,7 +42,7 @@ const staged = gitChange("src/a.ts", {
 const changed = gitChange("src/b.ts");
 
 function rowContext(overrides: Partial<GitRowContext> = {}): GitRowContext {
-  const controller = createGitController(fakeClient().client, "ws", jest.fn());
+  const controller = gitController(fakeClient().client);
   const setBranchForm = jest.fn();
   const base = {
     controller,
@@ -172,16 +171,12 @@ describe("GitListRow", () => {
 
 describe("GitPlaceholder", () => {
   const state = (overrides: Partial<GitSnapshot>) => ({
-    ...createGitController(fakeClient().client, "ws", jest.fn()).getSnapshot(),
+    ...gitController(fakeClient().client).getSnapshot(),
     ...overrides,
   });
 
   function renderPlaceholder(snapshot: GitSnapshot) {
-    const controller = createGitController(
-      fakeClient().client,
-      "ws",
-      jest.fn(),
-    );
+    const controller = gitController(fakeClient().client);
     const refresh = jest.spyOn(controller, "refresh").mockResolvedValue(true);
     const tree = render(
       <ThemeProvider>

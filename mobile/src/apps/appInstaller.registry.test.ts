@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppManifest } from "@opencuria/client/types/apps";
-import { AppInstaller, appLayout, type InstalledApp } from "./appInstaller";
+import { AppInstaller, type InstalledApp } from "./appInstaller";
 import {
   MemoryFileSystem,
   ROOT,
+  appPaths,
   manifest,
   options,
 } from "./appInstaller.fixtures";
@@ -170,7 +171,7 @@ describe("installed apps registry", () => {
 
   it("forgets the icon of an update without one", async () => {
     await installAt("2026-11-07T12:00:00Z", version("app-1", 1));
-    const icon = appLayout(ROOT, "app-1").icon;
+    const icon = appPaths("app-1").icon;
     expect(fs.exists(icon)).toBe(true);
 
     const updated = await installAt(
@@ -187,8 +188,8 @@ describe("installed apps registry", () => {
     await installAt("2026-11-07T13:00:00Z", version("app-2", 1));
     await installer.uninstall("app-1");
     expect((await reloaded()).map((app) => app.appId)).toEqual(["app-2"]);
-    expect(fs.exists(appLayout(ROOT, "app-1").app)).toBe(false);
-    expect(fs.exists(appLayout(ROOT, "app-2").bundle("app-2-v1"))).toBe(true);
+    expect(fs.exists(appPaths("app-1").app)).toBe(false);
+    expect(fs.exists(appPaths("app-2").bundle("app-2-v1"))).toBe(true);
   });
 
   it("refuses to uninstall by a path", async () => {

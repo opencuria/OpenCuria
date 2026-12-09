@@ -67,10 +67,10 @@ function launchOrientation(
 /**
  * Where an app's files live below the installer root. The native runtime
  * (`modules/opencuria-app-runtime`, `AppSandbox`) derives the same paths
- * from the app id: keep both in step.
- * @internal Exported for its tests.
+ * from the app id: keep both in step. The tests spell the layout out in
+ * `appPaths` (appInstaller.fixtures.ts).
  */
-export function appLayout(root: string, appId: string) {
+function appLayout(root: string, appId: string) {
   const app = joinUri(root, appId);
   return {
     app,

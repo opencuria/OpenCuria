@@ -1,8 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { GitSnapshot } from "@opencuria/chat-core/gitSnapshot";
 import { ThemeProvider } from "../../ui/theme";
-import { createGitController } from "./gitController";
-import { fakeClient } from "./gitPanel.fixtures";
+import { fakeClient, gitController } from "./gitPanel.fixtures";
 import { gitRepo } from "./gitRepo.fixtures";
 import { ChangesGroupRow, GraphHeader, RepositoryRow } from "./GitSections";
 
@@ -17,7 +16,7 @@ function wrap(element: React.JSX.Element) {
 
 /** The loaded state of a workspace with one repository. */
 async function loadedState(): Promise<GitSnapshot> {
-  const controller = createGitController(fakeClient().client, "ws", jest.fn());
+  const controller = gitController(fakeClient().client);
   await controller.refresh({ withDetails: false });
   const state = controller.getSnapshot();
   controller.dispose();

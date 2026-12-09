@@ -12,6 +12,27 @@ const md5 = (text: string) => createHash("md5").update(text).digest("hex");
 export const ROOT = "file:///docs/opencuria-apps";
 
 /**
+ * Where the native runtime (`modules/opencuria-app-runtime`, `AppSandbox`)
+ * expects an app's files below {@link ROOT}, spelled out: a layout that
+ * drifts from it fails the tests.
+ */
+export function appPaths(appId: string) {
+  const app = `${ROOT}/${appId}`;
+  return {
+    app,
+    data: `${app}/data`,
+    assets: `${app}/assets`,
+    icon: `${app}/icon.png`,
+    versions: `${app}/versions`,
+    bundle: (versionId: string) => `${app}/versions/${versionId}/index.bundle`,
+    manifest: (versionId: string) =>
+      `${app}/versions/${versionId}/manifest.json`,
+    asset: (key: string, extension: string) =>
+      `${app}/assets/${extension ? `${key}.${extension}` : key}`,
+  };
+}
+
+/**
  * In-memory file system; `remote` holds what the server serves by sha256.
  * Like expo-file-system, a download needs its directory to exist.
  */

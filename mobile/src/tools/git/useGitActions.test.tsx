@@ -5,8 +5,7 @@ import type { GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
 import type { GitCommit } from "@opencuria/chat-core/gitTypes";
 import { buildWorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles.fixtures";
 import { present } from "../../platform/expectations.fixtures";
-import { createGitController } from "./gitController";
-import { fakeClient } from "./gitPanel.fixtures";
+import { fakeClient, gitController } from "./gitPanel.fixtures";
 import { gitChange, gitCommit, gitRepo } from "./gitRepo.fixtures";
 import type { GitDiffTarget } from "./GitDiffSheet";
 import { useGitActions, type GitMedia } from "./useGitActions";
@@ -26,7 +25,7 @@ function actions(
     media?: GitMedia | null;
   } = {},
 ) {
-  const controller = createGitController(fakeClient().client, "ws", jest.fn());
+  const controller = gitController(fakeClient().client);
   const setDiff = jest.fn<undefined, [GitDiffTarget | null]>();
   const setBranchForm = jest.fn();
   const context = {

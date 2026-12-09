@@ -1,7 +1,9 @@
 /**
- * A repository snapshot as the runner sends it and a Git client double, shared
- * by the Git panel tests.
+ * A repository snapshot as the runner sends it, a Git client double and a
+ * controller over it, shared by the Git panel tests.
  */
+import { GitController } from "@opencuria/chat-core/gitController";
+import type { GitNotice } from "@opencuria/chat-core/gitSnapshot";
 import type {
   RawGitChange,
   RawGitRepoSnapshot,
@@ -153,4 +155,25 @@ export function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
   };
   const client: GitClient = { api, git };
   return { client, git };
+}
+
+/**
+ * A fresh Git controller of workspace `ws` over `client`, sending its notices
+ * to `notify` and keeping the selected repository in memory.
+ */
+export function gitController(
+  client: GitClient,
+  notify: (notice: GitNotice) => void = jest.fn(),
+): GitController {
+  let selected: string | null = null;
+  return new GitController(client.git, "ws", {
+    notify,
+    selection: {
+      load: () => Promise.resolve(selected),
+      save: (path) => {
+        selected = path;
+        return Promise.resolve();
+      },
+    },
+  });
 }

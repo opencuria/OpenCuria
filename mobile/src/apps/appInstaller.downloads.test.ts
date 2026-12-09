@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AppInstaller, appLayout } from "./appInstaller";
+import { AppInstaller } from "./appInstaller";
 import {
   MemoryFileSystem,
-  ROOT,
+  appPaths,
   manifest,
   options,
 } from "./appInstaller.fixtures";
@@ -72,7 +72,7 @@ describe("app downloads", () => {
     });
     await installer.install(v1, options());
     const asset = nth(v1.assets, 0);
-    const target = appLayout(ROOT, "app-1").asset(asset.key, "png");
+    const target = appPaths("app-1").asset(asset.key, "png");
     fs.files.set(target, "lgoo");
     fs.downloads = [];
 
