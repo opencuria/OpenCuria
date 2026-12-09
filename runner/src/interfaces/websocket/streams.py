@@ -331,10 +331,14 @@ class StreamHandlers(Connection):
                 closed["exit_code"] = int(exit_code)
             await self._emit(protocol.WORKSPACE_STREAM_CLOSED, closed)
         except asyncio.CancelledError:
-            # Our own teardown (full close / disconnect / shutdown):
-            # report only verified cleanup evidence, then re-raise
-            # so task bookkeeping stays correct.
-            await self._abort_stream(relay, connection_id, workspace_id)
+            # A full close (``_close_stream``) or shutdown cancelled us: the
+            # closer closes the stream, and the workspace:stream_close ACK
+            # carries the close evidence, the only answer the backend's
+            # RunnerStreamMux.close reads. No workspace:stream_closed here;
+            # closing here too would make that ACK report an unmanaged
+            # stream as unverified.
+            with contextlib.suppress(asyncio.CancelledError):
+                await relay.stop()
             raise
         except TimeoutError:
             # A genuine ACK timeout from _emit_stream_output: close

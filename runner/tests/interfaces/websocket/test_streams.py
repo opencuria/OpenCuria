@@ -59,6 +59,28 @@ class FakeStreamRuntime(FakeRuntime):
         return None
 
 
+class BlockingStreamRuntime(FakeStreamRuntime):
+    """Stream transport double whose output stays open until the close."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reading = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    @override
+    async def process_read(
+        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+    ) -> bytes:
+        self.reading.set()
+        await self.closed.wait()
+        return b""
+
+    @override
+    async def process_close(self, handle: ProcessHandle) -> bool | None:
+        self.closed.set()
+        return await super().process_close(handle)
+
+
 def _emitted(interface: WebSocketInterface) -> AsyncMock:
     """Return the emit mock :func:`_setup` installed on the client."""
     emit = interface._sio.emit
@@ -73,8 +95,8 @@ def _called(interface: WebSocketInterface) -> AsyncMock:
     return call
 
 
-def _setup():
-    runtime = FakeStreamRuntime()
+def _setup(runtime: FakeStreamRuntime | None = None):
+    runtime = runtime or FakeStreamRuntime()
     service = WorkspaceService(
         runtime=runtime, settings=RunnerSettings(state_dir=tempfile.mkdtemp())
     )
@@ -307,6 +329,42 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             and "error" in c.args[1]
         ]
         assert errors == []
+
+    async def test_full_close_mid_relay_answers_in_its_ack_without_a_notice(
+        self,
+    ) -> None:
+        """The close ACK carries the evidence; RunnerStreamMux.close reads only it."""
+        runtime = BlockingStreamRuntime()
+        _svc, _rt, ws_id, interface, handlers = _setup(runtime)
+        await handlers["workspace:stream_start"](
+            {
+                "connection_id": "c1",
+                "workspace_id": str(ws_id),
+                "kind": "process",
+                "command": ["sleep", "30"],
+            }
+        )
+        pump = interface._running_tasks["stream:c1"]
+        await asyncio.wait_for(runtime.reading.wait(), 1)
+
+        result = await asyncio.wait_for(
+            handlers["workspace:stream_close"](
+                {"connection_id": "c1", "workspace_id": str(ws_id)}
+            ),
+            1,
+        )
+
+        assert result == {
+            "ok": True,
+            "connection_id": "c1",
+            "workspace_id": str(ws_id),
+            "closed": True,
+        }
+        assert pump.cancelled()
+        assert runtime.closed.is_set()
+        assert "stream:c1" not in interface._running_tasks
+        events = [c.args[0] for c in _emitted(interface).await_args_list]
+        assert "workspace:stream_closed" not in events
 
 
 class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
