@@ -2,9 +2,11 @@
 
 import asyncio
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import psutil
 import pytest
 
 from src.operations.commands import CommandResult
@@ -116,6 +118,20 @@ def test_journal_exclusive_process_and_terminal_sanitization(tmp_path):
     reopened = Journal(str(tmp_path))
     assert reopened.pending()
     reopened.close()
+
+
+def test_a_refused_journal_keeps_no_file_open(tmp_path):
+    journal = Journal(str(tmp_path))
+    with pytest.raises(BlockingIOError) as refused:
+        Journal(str(tmp_path))
+
+    # The refused journal is still referenced (by the traceback), so only an
+    # explicit close released its lock file and database.
+    assert refused.traceback
+    files = [Path(file.path) for file in psutil.Process().open_files()]
+    assert files.count(tmp_path.resolve() / "operations.lock") == 1
+    assert files.count(tmp_path.resolve() / "operations.sqlite3") == 1
+    journal.close()
 
 
 def test_checkpoint_survives_restart_only_exact_incarnation(tmp_path):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -89,11 +90,24 @@ class Journal:
         self._io_lock = asyncio.Lock()
         path = Path(state_dir).expanduser()
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._lock_file = (path / "operations.lock").open("a")
-        fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.db = sqlite3.connect(path / "operations.sqlite3", check_same_thread=False)
-        os.chmod(path / "operations.sqlite3", 0o600)
-        self.instance_id = str(uuid.uuid4())
+        # A journal that fails to open (another writer holds the lock) keeps
+        # neither the lock file nor the database open.
+        with contextlib.ExitStack() as opened:
+            self._lock_file = opened.enter_context((path / "operations.lock").open("a"))
+            fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.db = sqlite3.connect(
+                path / "operations.sqlite3", check_same_thread=False
+            )
+            opened.callback(self.db.close)
+            os.chmod(path / "operations.sqlite3", 0o600)
+            self.instance_id = str(uuid.uuid4())
+            self._create_schema()
+            if not defer_recovery:
+                self.interrupt_unproven()
+            opened.pop_all()
+
+    def _create_schema(self) -> None:
+        """Enable WAL with full sync and create the tables once."""
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute(
@@ -109,8 +123,6 @@ class Journal:
             "CREATE INDEX IF NOT EXISTS operations_pending "
             "ON operations(ack) WHERE result IS NOT NULL"
         )
-        if not defer_recovery:
-            self.interrupt_unproven()
 
     async def call(
         self, method: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
