@@ -7,8 +7,8 @@ import HarnessChatInput from './HarnessChatInput.vue'
 import ComposerRichEditor from './ComposerRichEditor.vue'
 import * as harnessApi from '@/services/harness.api'
 import type { HarnessEngine, ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { resetProviderCatalogCache } from '@/services/providerCatalog'
-import { resetRecentModelsCache } from '@/services/recentModels'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
+import { clearRecentModels } from '@/services/recentModels'
 import { invalidateAgentConfigs } from '@/services/agentConfigs'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { FakeIntersectionObserver } from '@/components/observers.fixtures'
@@ -173,9 +173,9 @@ export function setupComposer(): void {
   }
   setActivePinia(createPinia())
   vi.clearAllMocks()
-  resetProviderCatalogCache()
+  invalidateProviderCatalog()
   invalidateAgentConfigs()
-  resetRecentModelsCache()
+  clearRecentModels()
   vi.mocked(harnessApi.listRecentModels).mockResolvedValue([])
   listAgentConfigsMock.mockResolvedValue([
     {

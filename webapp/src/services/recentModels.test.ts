@@ -10,7 +10,7 @@ import {
   recentCatalogModels,
   recentEffortFor,
   recordRecentModelUsage,
-  resetRecentModelsCache,
+  clearRecentModels,
   useRecentModels,
 } from './recentModels'
 import * as harnessApi from '@/services/harness.api'
@@ -43,7 +43,7 @@ function catalogModel(id: string): ProviderModel {
 describe('recentModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    resetRecentModelsCache()
+    clearRecentModels()
   })
 
   it('normalizes server rows (trim, dedupe, cap)', async () => {

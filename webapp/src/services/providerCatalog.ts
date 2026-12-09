@@ -48,17 +48,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, invalidateProviderCatalog)
 }
 
-/**
- * Clear user-context provider data when auth state is discarded.
- * @internal Exported for its tests.
- */
-export function resetProviderCatalogCache(): void {
-  cached.clear()
-}
-
 /** Refresh mounted chat surfaces after user or organization context changes. */
 export function notifyProviderCatalogContextChanged(): void {
-  resetProviderCatalogCache()
+  invalidateProviderCatalog()
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT))
   }

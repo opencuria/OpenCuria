@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import HarnessMessageView from './HarnessMessageView.vue'
 import type { HarnessMessage, HarnessPart } from '@opencuria/chat-core/harness'
-import { resetProviderCatalogCache } from '@/services/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -61,7 +61,7 @@ function mountView(msg: HarnessMessage, streaming = false, disabled = false) {
 describe('HarnessMessageView copy controls', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
   })
 
   it('keeps user copy independent of edit/fork busy state and optimistic ids', async () => {

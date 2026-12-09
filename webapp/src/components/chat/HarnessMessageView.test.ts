@@ -7,7 +7,7 @@ import HarnessMessageView from './HarnessMessageView.vue'
 import HarnessMessageFooter from './HarnessMessageFooter.vue'
 import type { HarnessMessage, HarnessPart, HarnessPartDelta } from '@opencuria/chat-core/harness'
 import { applyPartDelta } from '@opencuria/chat-core/harnessReducer'
-import { resetProviderCatalogCache } from '@/services/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
@@ -68,7 +68,7 @@ async function expandWorkedFor(wrapper: VueWrapper): Promise<void> {
 describe('HarnessMessageView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
   })
 
   it('paginates blocks while preserving order and bounds mounted rows', async () => {
@@ -279,7 +279,7 @@ describe('HarnessMessageView', () => {
 describe('HarnessMessageView live store updates', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
   })
 
   /** Mount a live turn on a reactive store array, counting component updates. */

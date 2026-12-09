@@ -23,6 +23,7 @@ import {
 } from '@/lib/storedSession'
 import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
+import { clearRecentModels } from '@/services/recentModels'
 import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
 import { isRecord } from '@opencuria/chat-core/records'
@@ -85,6 +86,7 @@ function forgetUserData(): void {
   useEditorStore().reset()
   clearWorkspaceDrafts()
   clearQuestionInputCaches()
+  clearRecentModels()
 }
 
 /** Tokens, profile and active organization, mirrored to browser storage. */
@@ -129,6 +131,7 @@ function createSessionState() {
     useEditorStore().reset()
     clearQuestionInputCaches()
     clearWorkspaceDrafts()
+    clearRecentModels()
     accessToken.value = null
     refreshToken.value = null
     saveProfile(null, [])

@@ -7,7 +7,7 @@ import {
   invalidateProviderCatalog,
   loadProviderModelsCached,
   loadEngineModelsCached,
-  resetProviderCatalogCache,
+  notifyProviderCatalogContextChanged,
 } from './providerCatalog'
 
 vi.mock('@/services/harness.api', async () => {
@@ -36,7 +36,7 @@ const catalog: ProviderModel[] = [
 
 describe('loadProviderModelsCached', () => {
   afterEach(() => {
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
     vi.clearAllMocks()
   })
 
@@ -77,7 +77,7 @@ describe('loadProviderModelsCached', () => {
     await loadProviderModelsCached()
     writeStored(STORED.user, JSON.stringify({ id: 2 }))
     await loadProviderModelsCached()
-    resetProviderCatalogCache()
+    notifyProviderCatalogContextChanged()
     removeStored(STORED.user)
     await loadProviderModelsCached()
     expect(listEngineModelsMock).toHaveBeenCalledTimes(3)

@@ -6,7 +6,7 @@ import { nextTick, ref } from 'vue'
 import HarnessMessageView from './HarnessMessageView.vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import { resetProviderCatalogCache } from '@/services/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import {
   makeFileLink,
   resetWorkspaceFiles,
@@ -57,7 +57,7 @@ async function flush(): Promise<void> {
 describe('HarnessMessageView mentions', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
     resetWorkspaceFiles()
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })

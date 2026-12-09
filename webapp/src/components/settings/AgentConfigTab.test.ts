@@ -129,7 +129,7 @@ describe('AgentConfigTab', () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
     agentConfigs.invalidateAgentConfigs()
-    providerCatalog.resetProviderCatalogCache()
+    providerCatalog.invalidateProviderCatalog()
     vi.spyOn(agentConfigs, 'loadAgentConfigsCached').mockResolvedValue(configs)
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue(catalog)
     vi.spyOn(harnessApi, 'getSubagentConfig').mockResolvedValue({ max_depth: 2 })

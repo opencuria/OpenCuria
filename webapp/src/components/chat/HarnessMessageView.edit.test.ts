@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import HarnessMessageView from './HarnessMessageView.vue'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
-import { resetProviderCatalogCache } from '@/services/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
 import { nth } from '@/components/queries.fixtures'
@@ -100,7 +100,7 @@ function makeAssistant(overrides: Partial<HarnessMessage> = {}): HarnessMessage 
 describe('HarnessMessageView edit/fork', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
   })
 
   it('shows edit but no fork for persisted user messages', () => {

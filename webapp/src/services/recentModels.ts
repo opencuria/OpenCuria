@@ -31,7 +31,7 @@ let cachedContext = ''
 function ensureContext(): void {
   const context = providerCatalogContext()
   if (context === cachedContext) return
-  resetRecentModelsCache()
+  clearRecentModels()
   cachedContext = context
 }
 
@@ -132,10 +132,11 @@ export function recordRecentModelUsage(
 }
 
 /**
- * Drop the current user-context cache.
- * @internal Exported for its tests.
+ * Forget the recent models held in memory: the auth store calls this when it
+ * discards auth state or the signed-in user changes, so no surface shows the
+ * previous user's selections before the next load.
  */
-export function resetRecentModelsCache(): void {
+export function clearRecentModels(): void {
   entries.value = []
   inflight = null
   cachedContext = ''
