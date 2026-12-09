@@ -155,6 +155,11 @@ class _Backend:
         await server.shutdown()
         await runner.cleanup()
 
+    async def close(self) -> None:
+        """Stop every server still running (each start listens on the port)."""
+        while self._servers:
+            await self.stop()
+
 
 def _free_port() -> int:
     """Return a loopback port nothing listens on (yet)."""
@@ -239,3 +244,4 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         runtime.release.set()
         await interface.stop()
         await asyncio.wait_for(running, 5)
+        await backend.close()
