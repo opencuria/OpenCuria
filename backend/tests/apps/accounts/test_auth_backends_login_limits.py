@@ -8,8 +8,10 @@ import pytest
 from django.test import Client
 from ninja.conf import settings as ninja_settings
 
+from apps.accounts import auth_backends
 from apps.accounts.auth_backends import FailedLogins
 from apps.accounts.models import User
+from common.exceptions import TooManyAttemptsError
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -121,3 +123,88 @@ def test_unknown_email_spends_one_password_hash(client: Client) -> None:
 
     assert response.status_code == 401
     make_password.assert_called_once_with("guess")
+
+
+class RecordingCache:
+    """A cache that records the calls of FailedLogins; *expire_before_incr*
+    makes a counter vanish between its add and its increment, as when its
+    window ends just then."""
+
+    def __init__(self, *, expire_before_incr: bool = False) -> None:
+        self.values: dict[str, int] = {}
+        self.calls: list[tuple[object, ...]] = []
+        self.expire_before_incr = expire_before_incr
+
+    def get(self, key: str, default: int = 0) -> int:
+        return self.values.get(key, default)
+
+    def add(self, key: str, value: int, timeout: int) -> bool:
+        self.calls.append(("add", key, value, timeout))
+        if key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    def incr(self, key: str) -> int:
+        self.calls.append(("incr", key))
+        if self.expire_before_incr:
+            self.expire_before_incr = False
+            del self.values[key]
+        if key not in self.values:
+            raise ValueError(key)
+        self.values[key] += 1
+        return self.values[key]
+
+    def set(self, key: str, value: int, timeout: int) -> None:
+        self.calls.append(("set", key, value, timeout))
+        self.values[key] = value
+
+
+def test_a_failure_window_starts_atomically_with_the_first_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """add() opens the window once; increments never move its end."""
+    cache = RecordingCache()
+    monkeypatch.setattr(auth_backends, "cache", cache)
+    failed = FailedLogins()
+    key = FailedLogins._key("Ada@Example.com")
+
+    failed.record_failure("Ada@Example.com")
+    failed.record_failure("ada@example.com ")
+
+    window = FailedLogins.WINDOW_SECONDS
+    assert window == 15 * 60
+    assert cache.calls == [("add", key, 0, window), ("incr", key)] * 2
+    assert cache.values == {key: 2}
+
+
+def test_a_counter_that_expired_before_its_increment_starts_a_new_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = RecordingCache(expire_before_incr=True)
+    monkeypatch.setattr(auth_backends, "cache", cache)
+    key = FailedLogins._key("ada@example.com")
+
+    FailedLogins().record_failure("ada@example.com")
+
+    assert cache.calls[-1] == ("set", key, 1, FailedLogins.WINDOW_SECONDS)
+    assert cache.values == {key: 1}
+
+
+def test_an_email_without_failures_is_never_locked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FailedLogins, "LIMIT", 1)
+
+    FailedLogins().require_allowed("fresh@example.com")
+
+
+def test_failures_count_per_lower_cased_email() -> None:
+    """Emails differ unless they differ only in case: ß is not SS."""
+    failed = FailedLogins()
+    for _ in range(FailedLogins.LIMIT):
+        failed.record_failure("straße@example.com")
+
+    with pytest.raises(TooManyAttemptsError):
+        failed.require_allowed("STRAßE@example.com")
+    failed.require_allowed("strasse@example.com")

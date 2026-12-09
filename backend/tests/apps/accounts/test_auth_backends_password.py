@@ -46,11 +46,11 @@ def test_login_refresh_and_authenticated_profile(client: Client, user: User) -> 
     assert access["email"] == user.email
     assert refresh["type"] == "refresh"
     assert "email" not in refresh
-    assert access["exp"] - access["iat"] == 60 * getattr(
-        settings, "JWT_ACCESS_TOKEN_LIFETIME_MINUTES", 30
+    assert access["exp"] - access["iat"] == 60 * (
+        settings.JWT_ACCESS_TOKEN_LIFETIME_MINUTES
     )
-    assert refresh["exp"] - refresh["iat"] == 86400 * getattr(
-        settings, "JWT_REFRESH_TOKEN_LIFETIME_DAYS", 7
+    assert refresh["exp"] - refresh["iat"] == 86400 * (
+        settings.JWT_REFRESH_TOKEN_LIFETIME_DAYS
     )
 
     response = client.post(
@@ -204,3 +204,25 @@ def test_a_password_change_ends_existing_sessions(user: User, token_type: str) -
     assert reloaded is not None
     fresh = backend.generate_tokens(reloaded)
     assert backend.validate_access_token(fresh.access_token) == user
+
+
+def test_token_lifetimes_follow_the_settings(settings, user: User) -> None:
+    settings.JWT_ACCESS_TOKEN_LIFETIME_MINUTES = 5
+    settings.JWT_REFRESH_TOKEN_LIFETIME_DAYS = 2
+
+    tokens = DjangoJWTBackend().generate_tokens(user)
+
+    key = jwt_signing_key()
+    access = jwt.decode(tokens.access_token, key, algorithms=["HS256"])
+    refresh = jwt.decode(tokens.refresh_token, key, algorithms=["HS256"])
+    assert access["exp"] - access["iat"] == 5 * 60
+    assert refresh["exp"] - refresh["iat"] == 2 * 86400
+
+
+def test_the_signing_key_of_a_secret_key_never_changes(settings) -> None:
+    """Changing the derivation would sign every user out on the next release."""
+    settings.SECRET_KEY = "test-secret-key"
+
+    assert jwt_signing_key() == bytes.fromhex(
+        "34c903c40315bf761e4963f97b0bac7632d201c93b22c4093d6865ed5e5dabe8"
+    )

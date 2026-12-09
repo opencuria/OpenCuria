@@ -150,10 +150,10 @@ class DjangoJWTBackend(AuthBackend):
         self._failed_logins = FailedLogins()
         self._algorithm = "HS256"
         self._access_lifetime = timedelta(
-            minutes=getattr(settings, "JWT_ACCESS_TOKEN_LIFETIME_MINUTES", 30),
+            minutes=settings.JWT_ACCESS_TOKEN_LIFETIME_MINUTES
         )
         self._refresh_lifetime = timedelta(
-            days=getattr(settings, "JWT_REFRESH_TOKEN_LIFETIME_DAYS", 7),
+            days=settings.JWT_REFRESH_TOKEN_LIFETIME_DAYS
         )
 
     # -- Authenticate -------------------------------------------------
