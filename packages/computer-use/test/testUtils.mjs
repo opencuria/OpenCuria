@@ -272,7 +272,7 @@ export async function loadCreateCua() {
   return api.createCua;
 }
 
-/** @typedef {{ id: number; app: string; title: string; window_type?: string }} FakeWindow */
+/** @typedef {{ id: number; app: string; title: string; window_type?: string; focused?: boolean }} FakeWindow */
 /** @typedef {{ id: string; displayName: string; windows?: FakeWindow[] }} FakeApp */
 /** @typedef {ReturnType<typeof treeNode>} FakeNode */
 /** @typedef {Record<string, unknown>} FakeArgs */

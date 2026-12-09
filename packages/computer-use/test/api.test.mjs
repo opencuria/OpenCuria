@@ -155,3 +155,109 @@ test("rewriteDocumentation reports a failed write as a rejection", async () => {
   assert.ok(call instanceof Promise);
   await assert.rejects(call, /No active JavaScript execution/);
 });
+
+test("the inventory calls print their items once documented and return them", async () => {
+  const desktop = fake({
+    windows: [{ id: 5, app: "gedit", title: "notes.txt" }],
+    apps: [
+      {
+        id: "org.gnome.gedit.desktop",
+        displayName: "Text Editor",
+        windows: [{ id: 5, app: "gedit", title: "notes.txt" }],
+      },
+      { id: "firefox.desktop", displayName: "Firefox" },
+    ],
+  });
+  const windows = await desktop.cua.listWindows();
+  assert.deepEqual(windows, desktop.state.windows);
+  const apps = await desktop.cua.listApps();
+  assert.equal(Array.isArray(apps) ? apps.length : 0, 2);
+  assert.deepEqual(await desktop.cua.getState({ emit: false }), {});
+  // The documentation comes first and once; each listing is one state block.
+  assert.deepEqual(
+    desktop.writes.map(([name]) => name),
+    ["cua.core", "cua.state", "cua.state"],
+  );
+  assert.deepEqual(desktop.writes.slice(1), [
+    ["cua.state", "5 gedit “notes.txt”"],
+    ["cua.state", "Text Editor (org.gnome.gedit) — open: 5\nFirefox (firefox)"],
+  ]);
+});
+
+test("the inventory prints the raw reply and an empty listing as (none)", async () => {
+  const empty = fake({ windows: [] });
+  assert.deepEqual(await empty.cua.listWindows(), []);
+  assert.equal(empty.last(), "(none)");
+  const raw = fake();
+  assert.deepEqual(await raw.cua.getState(), {});
+  assert.equal(raw.last(), "{}");
+});
+
+test("waitForWindow takes the focused or newest match and says how many matched", async () => {
+  const desktop = fake({
+    windows: [
+      { id: 5, app: "Chrome", title: "A" },
+      { id: 7, app: "Chrome", title: "B" },
+    ],
+  });
+  const newest = await desktop.cua.waitForWindow({ app: "Chrome" });
+  assert.equal(newest.id, 7);
+  assert.equal(
+    desktop.last(),
+    "7 Chrome “B” (of 2 matching windows: focused or newest)",
+  );
+  desktop.state.windows = [
+    { id: 5, app: "Chrome", title: "A", focused: true },
+    { id: 7, app: "Chrome", title: "B" },
+  ];
+  const writes = desktop.writes.length;
+  const focused = await desktop.cua.waitForWindow("Chrome", { emit: false });
+  assert.equal(focused.id, 5);
+  assert.equal(desktop.writes.length, writes);
+});
+
+test("waitForWindow polls until a launched window appears, else names the query", async () => {
+  const desktop = fake({ windows: [] });
+  const waiting = desktop.cua.waitForWindow(
+    { app: "Mousepad" },
+    { timeoutMs: 5000 },
+  );
+  await desktop.cua.computer.launch_app({ app: "mousepad" });
+  assert.deepEqual(
+    desktop.calls.find(([op]) => op === "launch_app"),
+    ["launch_app", { app: "mousepad" }],
+  );
+  assert.equal((await waiting).id, 9);
+  assert.equal(desktop.last(), "9 Mousepad “Untitled - Mousepad”");
+  await assert.rejects(
+    desktop.cua.waitForWindow({ title: "Report" }, { timeoutMs: 0 }),
+    /^Error: No window matching \{title:"Report"\} appeared within 0 ms\.$/,
+  );
+});
+
+test("rewriteDocumentation writes it again only for another request", async () => {
+  const desktop = fakeDesktop();
+  /** @type {unknown} */
+  let request = "first";
+  const cua = createCua(
+    desktop.native,
+    desktop.write,
+    desktop.emitImage,
+    () => request,
+  );
+  const documented = () =>
+    desktop.writes.filter(([name]) => name === "cua.core").length;
+  await cua.rewriteDocumentation();
+  assert.equal(documented(), 1);
+  await cua.rewriteDocumentation();
+  await cua.listWindows({ emit: false });
+  assert.equal(documented(), 1);
+  request = "second";
+  await cua.rewriteDocumentation();
+  assert.equal(documented(), 2);
+  // A call without request metadata cannot be told apart: write it again.
+  request = undefined;
+  await cua.rewriteDocumentation();
+  await cua.rewriteDocumentation();
+  assert.equal(documented(), 4);
+});

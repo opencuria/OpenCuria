@@ -1,9 +1,9 @@
 {
   "package_roots": [],
   "floors": {
-    "total:branches": 61,
-    "total:functions": 65,
-    "total:lines": 58,
-    "total:statements": 58
+    "total:branches": 64,
+    "total:functions": 69,
+    "total:lines": 61,
+    "total:statements": 60
   }
 }
