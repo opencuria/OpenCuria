@@ -71,8 +71,12 @@ def guard_ruleset(bridge_prefix: str = WORKSPACE_BRIDGE_PREFIX) -> str:
 
 
 def find_nft(path: str | None = None) -> str:
-    """Return the ``nft`` executable, also searching the sbin directories."""
-    search = path if path is not None else os.environ.get("PATH", "")
+    """Return the ``nft`` executable, also searching the sbin directories.
+
+    Without ``PATH`` the search uses the system default path, as running a
+    program does; an empty one would search the working directory.
+    """
+    search = path if path is not None else os.environ.get("PATH", os.defpath)
     found = shutil.which("nft", path=os.pathsep.join([search, *_SBIN_DIRS]))
     if found is None:
         raise HostInputGuardError("nft not found; install nftables")

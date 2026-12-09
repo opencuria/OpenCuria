@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import libvirt
 import pytest
+import structlog
 
 from src.runtime.qemu import host_input_guard
 from src.runtime.qemu.host_commands import host_program, run_host_program
@@ -198,24 +199,78 @@ def test_guard_failures_propagate_without_partial_rules() -> None:
         HostInputGuard(run=rejected, locate=lambda: NFT).apply()
 
 
+def _executable(directory, name: str = "nft"):
+    directory.mkdir(exist_ok=True)
+    program = directory / name
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
+    return program
+
+
 def test_nft_is_found_in_sbin_without_it_on_path(tmp_path, monkeypatch) -> None:
     sbin = tmp_path / "sbin"
     sbin.mkdir()
     monkeypatch.setattr(host_input_guard, "_SBIN_DIRS", (str(sbin),))
-    with pytest.raises(HostInputGuardError, match="install nftables"):
+    with pytest.raises(HostInputGuardError, match=r"^nft not found; install nftables$"):
         find_nft(path=str(tmp_path))
-    nft = sbin / "nft"
-    nft.write_text("#!/bin/sh\n")
-    nft.chmod(0o755)
+    nft = _executable(sbin)
     assert find_nft(path=str(tmp_path)) == str(nft)
+
+
+def test_nft_is_searched_on_the_given_path_then_on_path(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(host_input_guard, "_SBIN_DIRS", (str(tmp_path / "sbin"),))
+    given = _executable(tmp_path / "given")
+    on_path = _executable(tmp_path / "bin")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    assert find_nft(path=str(tmp_path / "given")) == str(given)
+    assert find_nft() == str(on_path)
+
+
+def test_without_path_nft_comes_from_the_default_path_never_the_cwd(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(host_input_guard, "_SBIN_DIRS", (str(tmp_path / "sbin"),))
+    monkeypatch.setattr(os, "defpath", str(tmp_path / "bin"))
+    monkeypatch.delenv("PATH")
+    _executable(tmp_path / "work")
+    monkeypatch.chdir(tmp_path / "work")
+
+    with pytest.raises(HostInputGuardError, match=r"^nft not found; install nftables$"):
+        find_nft()
+    default = _executable(tmp_path / "bin")
+    assert find_nft() == str(default)
 
 
 def test_command_failures_carry_the_error_output(tmp_path) -> None:
     run_command(["sh", "-c", 'test "$(cat)" = rules'], "rules")
     with pytest.raises(HostInputGuardError, match="sh failed: boom"):
         run_command(["sh", "-c", "echo boom >&2; exit 3"], "")
+    with pytest.raises(HostInputGuardError, match=r"^sh failed: exit status 3$"):
+        run_command(["sh", "-c", "exit 3"], "")
     with pytest.raises(HostInputGuardError, match="failed"):
         run_command([str(tmp_path / "missing")], "")
+
+
+def test_a_hanging_command_fails_after_the_timeout(monkeypatch) -> None:
+    monkeypatch.setattr(host_input_guard, "_TIMEOUT_SECONDS", 0.2)
+
+    with pytest.raises(HostInputGuardError, match=r"^sleep failed: .*timed out"):
+        run_command(["sleep", "5"], "")
+
+
+def test_the_first_apply_is_logged_as_info_later_ones_as_debug() -> None:
+    guard = HostInputGuard(run=FakeNft(), locate=lambda: NFT)
+
+    with structlog.testing.capture_logs() as logs:
+        guard.apply()
+        guard.apply()
+        guard.apply()
+
+    assert logs == [
+        {"event": "host_input_guard_applied", "table": GUARD_TABLE, "log_level": level}
+        for level in ("info", "debug", "debug")
+    ]
 
 
 async def test_runner_start_fails_closed_without_the_guard(tmp_path) -> None:
