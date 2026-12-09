@@ -879,6 +879,57 @@ exclude_also = ["if TYPE_CHECKING:", "@overload"]
 [tool.coverage.json]
 output = "coverage.json"
 
+[tool.mutmut]
+# Mutation testing of the security-critical modules (nightly workflow
+# .github/workflows/mutation.yml): API-key scopes and authentication, the
+# Fernet and token helpers, provider account secrets, public egress, harness
+# permissions and notification encryption/VAPID, each with its own tests.
+# Equivalent mutants: mutation-equivalents.json; score floors:
+# scripts/repo_rules/mutation/backend.json. These tests need no data
+# migration, so --nomigrations builds each mutant's test database in under a
+# second instead of migrating it. mutants/ stands in for the repository root
+# (the copy is mutants/backend), so the tests find ../contracts as usual;
+# pytest-django puts the directory of the nearest manage.py on sys.path.
+# Mutants fork from a process that only collected the tests: a test run in
+# mutmut's main process leaves asgiref's executor thread behind, which a
+# forked child cannot use, so its database teardown would hang.
+mutants_dir = "mutants/backend"
+process_isolation = "forkserver"
+source_paths = ["apps", "common", "config"]
+also_copy = ["conftest.py", "manage.py", "../contracts"]
+only_mutate = [
+  "apps/accounts/api_auth.py",
+  "apps/accounts/auth_backends.py",
+  "apps/accounts/models.py",
+  "apps/accounts/services/api_keys.py",
+  "apps/credentials/services/provider_secrets.py",
+  "apps/harness/permissions/*",
+  "apps/harness/providers/egress.py",
+  "apps/notifications/encryption.py",
+  "apps/notifications/vapid.py",
+  "common/public_egress.py",
+  "common/utils.py",
+]
+pytest_add_cli_args = ["--nomigrations"]
+pytest_add_cli_args_test_selection = [
+  "tests/apps/accounts/services/test_api_keys.py",
+  "tests/apps/accounts/test_api_auth.py",
+  "tests/apps/accounts/test_api_auth_api_keys.py",
+  "tests/apps/accounts/test_api_key_management.py",
+  "tests/apps/accounts/test_auth_backends_login_limits.py",
+  "tests/apps/accounts/test_auth_backends_password.py",
+  "tests/apps/accounts/test_models.py",
+  "tests/apps/credentials/services/test_provider_secrets.py",
+  "tests/apps/harness/permissions",
+  "tests/apps/harness/providers/test_egress.py",
+  "tests/apps/harness/providers/test_egress_bodies.py",
+  "tests/apps/harness/providers/test_egress_urls.py",
+  "tests/apps/notifications/test_encryption.py",
+  "tests/apps/notifications/test_vapid.py",
+  "tests/common/test_public_egress.py",
+  "tests/common/test_utils.py",
+]
+
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.

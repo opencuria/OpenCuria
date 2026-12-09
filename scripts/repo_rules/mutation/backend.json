@@ -1,0 +1,19 @@
+{
+  "floors": {
+    "apps/accounts/api_auth.py": 100,
+    "apps/accounts/auth_backends.py": 100,
+    "apps/accounts/models.py": 100,
+    "apps/accounts/services/api_keys.py": 100,
+    "apps/credentials/services/provider_secrets.py": 100,
+    "apps/harness/permissions/evaluator.py": 100,
+    "apps/harness/permissions/repositories.py": 100,
+    "apps/harness/permissions/scopes.py": 100,
+    "apps/harness/permissions/service.py": 100,
+    "apps/harness/providers/egress.py": 100,
+    "apps/notifications/encryption.py": 100,
+    "apps/notifications/vapid.py": 100,
+    "common/public_egress.py": 100,
+    "common/utils.py": 100,
+    "total": 100
+  }
+}

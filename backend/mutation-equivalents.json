@@ -1,0 +1,261 @@
+{
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_52": {
+    "mutation": [
+      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
+      "+ str(payload.get(\"pwd\", None)), user.get_session_auth_hash()"
+    ],
+    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_54": {
+    "mutation": [
+      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
+      "+ str(payload.get(\"pwd\", )), user.get_session_auth_hash()"
+    ],
+    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_57": {
+    "mutation": [
+      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
+      "+ str(payload.get(\"pwd\", \"XXXX\")), user.get_session_auth_hash()"
+    ],
+    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
+  },
+  "apps.accounts.auth_backends.xǁFailedLoginsǁ_key__mutmut_5": {
+    "mutation": [
+      "- normalized = email.strip().lower().encode(\"utf-8\")",
+      "+ normalized = email.strip().lower().encode(\"UTF-8\")"
+    ],
+    "reason": "codec names are case-insensitive"
+  },
+  "apps.accounts.models.xǁAPIKeyǁhas_permission__mutmut_2": {
+    "mutation": [
+      "- permission.value if isinstance(permission, APIKeyPermission) else permission",
+      "+ permission.value if (isinstance(permission, APIKeyPermission)) and False else permission"
+    ],
+    "reason": "APIKeyPermission is a str enum: a member equals its value in the allowlist"
+  },
+  "apps.accounts.models.xǁUserManagerǁcreate_user__mutmut_16": {
+    "mutation": [
+      "- user.save(using=self._db)",
+      "+ user.save(using=None)"
+    ],
+    "reason": "the manager's _db is None unless db_manager() names a database, which no code does"
+  },
+  "apps.harness.permissions.evaluator.x__matches__mutmut_4": {
+    "mutation": [
+      "- if normalized == \"*\":",
+      "+ if normalized == \"XX*XX\":"
+    ],
+    "reason": "fnmatchcase matches every value with \"*\" as well; the shortcut only saves the call"
+  },
+  "apps.harness.permissions.evaluator.xǁAgentPolicyǁevaluate__mutmut_2": {
+    "mutation": [
+      "- mode: str = \"\",",
+      "+ mode: str = \"XXXX\","
+    ],
+    "reason": "every production caller passes mode=; the default serves tests, which configure no mode of that name"
+  },
+  "apps.harness.permissions.evaluator.xǁPermissionEvaluatorǁ_match_granular__mutmut_10": {
+    "mutation": [
+      "- basename = action.rsplit(\"/\", 1)[-1]",
+      "+ basename = action.rsplit(\"/\", 2)[-1]"
+    ],
+    "reason": "the last element of rsplit(\"/\") is the same with any maxsplit of at least 1 and without one"
+  },
+  "apps.harness.permissions.evaluator.xǁPermissionEvaluatorǁ_match_granular__mutmut_7": {
+    "mutation": [
+      "- basename = action.rsplit(\"/\", 1)[-1]",
+      "+ basename = action.rsplit(\"/\", )[-1]"
+    ],
+    "reason": "the last element of rsplit(\"/\") is the same with any maxsplit of at least 1 and without one"
+  },
+  "apps.harness.permissions.evaluator.xǁPermissionEvaluatorǁevaluate__mutmut_2": {
+    "mutation": [
+      "- mode: str = \"\",",
+      "+ mode: str = \"XXXX\","
+    ],
+    "reason": "every production caller passes mode=; the default serves tests, which configure no mode of that name"
+  },
+  "apps.harness.permissions.scopes.x_is_permission_scope__mutmut_4": {
+    "mutation": [
+      "- return _SCOPE_SUFFIX.search(str(value or \"\")) is not None",
+      "+ return _SCOPE_SUFFIX.search(str(value or \"XXXX\")) is not None"
+    ],
+    "reason": "'XXXX' carries no fingerprint suffix either, so the search fails as for ''"
+  },
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_31": {
+    "mutation": [
+      "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
+      "+ raw.encode(errors=\"surrogatepass\"),"
+    ],
+    "reason": "str.encode defaults to utf-8"
+  },
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_34": {
+    "mutation": [
+      "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
+      "+ raw.encode(\"UTF-8\", errors=\"surrogatepass\"),"
+    ],
+    "reason": "codec names are case-insensitive"
+  },
+  "apps.harness.permissions.scopes.x_permission_scope_matches__mutmut_10": {
+    "mutation": [
+      "- candidate = _SCOPE_SUFFIX.search(str(candidate_scope or \"\"))",
+      "+ candidate = _SCOPE_SUFFIX.search(str(candidate_scope or \"XXXX\"))"
+    ],
+    "reason": "'XXXX' carries no fingerprint suffix either, so the search fails as for ''"
+  },
+  "apps.harness.permissions.scopes.x_permission_scope_matches__mutmut_5": {
+    "mutation": [
+      "- stored = _SCOPE_SUFFIX.search(str(stored_scope or \"\"))",
+      "+ stored = _SCOPE_SUFFIX.search(str(stored_scope or \"XXXX\"))"
+    ],
+    "reason": "'XXXX' carries no fingerprint suffix either, so the search fails as for ''"
+  },
+  "apps.harness.permissions.service.xǁPermissionServiceǁ__init____mutmut_3": {
+    "mutation": [
+      "- global_rules=dict(DEFAULT_GLOBAL_RULES)",
+      "+ global_rules=None"
+    ],
+    "reason": "DEFAULT_GLOBAL_RULES is empty, and None compiles to the same empty rule list"
+  },
+  "apps.harness.permissions.service.xǁPermissionServiceǁis_allowlisted__mutmut_32": {
+    "mutation": [
+      "- if fnmatch.fnmatchcase(action, pattern) or pattern in (action, \"*\"):",
+      "+ if fnmatch.fnmatchcase(action, pattern) or pattern in (action, \"XX*XX\"):"
+    ],
+    "reason": "fnmatchcase already matches every action with the pattern \"*\""
+  },
+  "apps.harness.permissions.service.xǁPermissionServiceǁresolve__mutmut_19": {
+    "mutation": [
+      "- self.requests.mark_resolved(request, approved=False, remember=\"once\")",
+      "+ self.requests.mark_resolved(request, approved=None, remember=\"once\")"
+    ],
+    "reason": "approved is only tested for truth; None is false like False"
+  },
+  "apps.harness.providers.egress.x__any_addresses__mutmut_7": {
+    "mutation": [
+      "- results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)",
+      "+ results = socket.getaddrinfo(host, port, )"
+    ],
+    "reason": "without type= getaddrinfo adds UDP and raw entries of the same addresses, which dict.fromkeys drops"
+  },
+  "apps.harness.providers.egress.x__declared_too_large__mutmut_7": {
+    "mutation": [
+      "- return int(response.headers.get(\"content-length\", \"0\")) > limit",
+      "+ return int(response.headers.get(\"CONTENT-LENGTH\", \"0\")) > limit"
+    ],
+    "reason": "httpx headers are case-insensitive"
+  },
+  "apps.harness.providers.egress.x__declared_too_large__mutmut_8": {
+    "mutation": [
+      "- return int(response.headers.get(\"content-length\", \"0\")) > limit",
+      "+ return int(response.headers.get(\"content-length\", \"XX0XX\")) > limit"
+    ],
+    "reason": "a missing header then fails int() and returns False, as the default 0 does"
+  },
+  "apps.harness.providers.egress.x_normalize_hosts__mutmut_5": {
+    "mutation": [
+      "- str(host).strip().lower().strip(\"[]\") for host in hosts if str(host).strip()",
+      "+ str(host).strip().lower().strip(\"XX[]XX\") for host in hosts if str(host).strip()"
+    ],
+    "reason": "lower() runs first, so no host holds the X that strip would also remove"
+  },
+  "apps.harness.providers.egress.x_read_error_text__mutmut_10": {
+    "mutation": [
+      "- return body.text(limit, failed=False)",
+      "+ return body.text(limit, failed=None)"
+    ],
+    "reason": "failed is only tested for truth; None is false like False"
+  },
+  "apps.harness.providers.egress.x_read_error_text_sync__mutmut_10": {
+    "mutation": [
+      "- return body.text(limit, failed=False)",
+      "+ return body.text(limit, failed=None)"
+    ],
+    "reason": "failed is only tested for truth; None is false like False"
+  },
+  "apps.harness.providers.egress.x_resolve_endpoint__mutmut_18": {
+    "mutation": [
+      "- host = (parsed.hostname or \"\").lower()",
+      "+ host = (parsed.hostname or \"XXXX\").lower()"
+    ],
+    "reason": "validate_provider_base_url guarantees a host, so the fallback is never used"
+  },
+  "apps.harness.providers.egress.x_validate_provider_base_url__mutmut_40": {
+    "mutation": [
+      "- or (port is not None and not 1 <= port <= 65535)",
+      "+ or (port is not None and not 1 <= port <= 65536)"
+    ],
+    "reason": "urllib refuses ports above 65535 itself (ValueError, reported as an invalid port)"
+  },
+  "apps.harness.providers.egress.xǁ_ErrorBodyǁtext__mutmut_12": {
+    "mutation": [
+      "- return prefix.decode(\"utf-8\", errors=\"replace\")[:limit]",
+      "+ return prefix.decode(\"UTF-8\", errors=\"replace\")[:limit]"
+    ],
+    "reason": "codec names are case-insensitive"
+  },
+  "apps.harness.providers.egress.xǁ_ErrorBodyǁtext__mutmut_9": {
+    "mutation": [
+      "- return prefix.decode(\"utf-8\", errors=\"replace\")[:limit]",
+      "+ return prefix.decode(errors=\"replace\")[:limit]"
+    ],
+    "reason": "bytes.decode defaults to utf-8"
+  },
+  "apps.notifications.encryption.x_b64url_decode__mutmut_17": {
+    "mutation": [
+      "- return base64.urlsafe_b64decode(value + \"=\" * (-len(value) % 4))",
+      "+ return base64.urlsafe_b64decode(value + \"=\" * (+len(value) % 4))"
+    ],
+    "reason": "4n+1 lengths are refused first; for 4n+3 the decoder ignores the two surplus '=' and 4n/4n+2 pad the same"
+  },
+  "apps.notifications.encryption.x_b64url_encode__mutmut_7": {
+    "mutation": [
+      "- return base64.urlsafe_b64encode(data).rstrip(b\"=\").decode(\"ascii\")",
+      "+ return base64.urlsafe_b64encode(data).rstrip(b\"=\").decode(\"ASCII\")"
+    ],
+    "reason": "codec names are case-insensitive"
+  },
+  "apps.notifications.encryption.x_encrypt_with__mutmut_89": {
+    "mutation": [
+      "- + RECORD_SIZE.to_bytes(4, \"big\")",
+      "+ + RECORD_SIZE.to_bytes(4, )"
+    ],
+    "reason": "int.to_bytes is big-endian by default since Python 3.11, which the backend requires"
+  },
+  "apps.notifications.vapid.x_derive_identity__mutmut_17": {
+    "mutation": [
+      "- scalar = int.from_bytes(seed, \"big\") % (_P256_ORDER - 1) + 1",
+      "+ scalar = int.from_bytes(seed, ) % (_P256_ORDER - 1) + 1"
+    ],
+    "reason": "int.from_bytes is big-endian by default since Python 3.11, which the backend requires"
+  },
+  "apps.notifications.vapid.x_derive_identity__mutmut_8": {
+    "mutation": [
+      "- algorithm=hashes.SHA256(), length=48, salt=None, info=_IDENTITY_INFO",
+      "+ algorithm=hashes.SHA256(), length=48, info=_IDENTITY_INFO"
+    ],
+    "reason": "HKDF's salt defaults to None"
+  },
+  "common.public_egress.x_resolve_public_addresses__mutmut_7": {
+    "mutation": [
+      "- results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)",
+      "+ results = socket.getaddrinfo(host, port, )"
+    ],
+    "reason": "without type= getaddrinfo adds UDP and raw entries of the same addresses, which dict.fromkeys drops"
+  },
+  "common.public_egress.xǁ_AsyncPinnedHTTPTransportǁ__init____mutmut_1": {
+    "mutation": [
+      "- super().__init__(trust_env=False)",
+      "+ super().__init__(trust_env=None)"
+    ],
+    "reason": "trust_env is only tested for truth; None is false like False"
+  },
+  "common.public_egress.xǁ_PinnedHTTPTransportǁ__init____mutmut_1": {
+    "mutation": [
+      "- super().__init__(trust_env=False)",
+      "+ super().__init__(trust_env=None)"
+    ],
+    "reason": "trust_env is only tested for truth; None is false like False"
+  }
+}

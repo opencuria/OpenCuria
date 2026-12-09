@@ -15,6 +15,10 @@ pytest-randomly==5.1.0
 pytest-cov==7.1.0
 coverage==7.18.0
 
+# Mutation testing of the security-critical modules ([tool.mutmut] in
+# pyproject.toml; nightly .github/workflows/mutation.yml).
+mutmut==3.10.0
+
 # Static checks, pinned exactly: new releases change their findings.
 ruff==0.16.7
 pyright==1.1.414
