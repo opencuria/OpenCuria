@@ -42,21 +42,19 @@ export const FACETS = [
   fill: string;
 }[];
 
-/** @internal Exported for its tests. */
-export interface LatticeCell {
+interface LatticeCell {
   /** Center relative to the mark, in mark units. */
   x: number;
   y: number;
-  /** Hexagonal distance from the mark: 1 for its six neighbors. */
+  /** Hexagonal distance from the mark: 0 for the mark, 1 for its neighbors. */
   ring: number;
 }
 
 /**
  * The cubes that tile a `width` × `height` area (mark units) centered on the
- * mark, excluding the mark itself and anything beyond {@link LATTICE_RINGS}.
- * @internal Exported for its tests.
+ * mark, the mark itself included as ring 0.
  */
-export function latticeCells(width: number, height: number): LatticeCell[] {
+function latticeCells(width: number, height: number): LatticeCell[] {
   const cells: LatticeCell[] = [];
   const rows = Math.ceil(height / 2 / ROW_STEP[1]) + 1;
   for (let row = -rows; row <= rows; row++) {
@@ -69,7 +67,6 @@ export function latticeCells(width: number, height: number): LatticeCell[] {
       // Axial coordinates: the six neighbors are (±1, 0), (0, ±1), ±(1, -1).
       const ring =
         (Math.abs(column) + Math.abs(row) + Math.abs(column + row)) / 2;
-      if (ring === 0 || ring > LATTICE_RINGS) continue;
       cells.push({ x, y, ring });
     }
   }
@@ -119,6 +116,8 @@ export function stagePaths(
   const cy = height / 2;
   const rings = Array.from({ length: LATTICE_RINGS }, emptyPaths);
   for (const cell of latticeCells(width / unit, height / unit)) {
+    // The mark is drawn on its own; cubes beyond the outermost ring would be
+    // invisible.
     const ring = rings[cell.ring - 1];
     if (ring) addCube(ring, cx + cell.x * unit, cy + cell.y * unit, unit);
   }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   describeServerUrl,
-  isLocalNetworkHost,
   normalizeServerUrl,
   tryNormalizeServerUrl,
 } from "./serverConfig";
@@ -67,20 +66,22 @@ describe("normalizeServerUrl", () => {
   });
 });
 
-describe("isLocalNetworkHost", () => {
+describe("plain HTTP servers", () => {
   it.each([
     "127.0.0.1",
     "169.254.1.1",
     "172.31.255.255",
     "[fd12:3456::1]",
     "[fe80::1]",
-  ])("treats %s as local", (host) => {
-    expect(isLocalNetworkHost(host)).toBe(true);
+  ])("accepts the local host %s", (host) => {
+    expect(tryNormalizeServerUrl(`http://${host}`)?.serverUrl).toBe(
+      `http://${host}`,
+    );
   });
   it.each(["example.test", "1.1.1.1", "172.15.0.1", "[2001:db8::1]"])(
-    "treats %s as public",
+    "refuses the public host %s",
     (host) => {
-      expect(isLocalNetworkHost(host)).toBe(false);
+      expect(tryNormalizeServerUrl(`http://${host}`)).toBeNull();
     },
   );
 });

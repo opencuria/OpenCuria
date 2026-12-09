@@ -9,7 +9,7 @@ import type {
 } from "@opencuria/client/client";
 import type { AuthUser, TokenPair } from "@opencuria/client/types/account";
 import * as SecureStore from "expo-secure-store";
-import { SessionProvider, SessionScope, useSession } from "./SessionContext";
+import { SessionScope, useSession } from "./SessionContext";
 import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
@@ -164,16 +164,16 @@ function sessionRecorder() {
   return { onValue, latest };
 }
 
-/** Render a provider and wait until it finished booting. */
-async function renderBooted(root: "provider" | "scope" = "provider") {
+/**
+ * Render the first React root, which owns the session, and wait until it
+ * finished booting.
+ */
+async function renderBooted() {
   const recorder = sessionRecorder();
-  const harness = <Harness onValue={recorder.onValue} />;
   const view = render(
-    root === "provider" ? (
-      <SessionProvider>{harness}</SessionProvider>
-    ) : (
-      <SessionScope>{harness}</SessionScope>
-    ),
+    <SessionScope>
+      <Harness onValue={recorder.onValue} />
+    </SessionScope>,
   );
   await waitFor(() => {
     expect(recorder.latest().booting).toBe(false);
@@ -204,7 +204,7 @@ function emitNetwork(connected: boolean): void {
   for (const listener of mockNetwork) listener(connected);
 }
 
-describe("SessionProvider", () => {
+describe("SessionScope", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -316,9 +316,9 @@ describe("SessionProvider", () => {
     clients.push(double);
     const { onValue, latest } = sessionRecorder();
     const screen = render(
-      <SessionProvider>
+      <SessionScope>
         <Harness onValue={onValue} />
-      </SessionProvider>,
+      </SessionScope>,
     );
     await waitFor(() => {
       expect(double.me).toHaveBeenCalled();
@@ -450,7 +450,7 @@ describe("SessionProvider", () => {
     const owner = makeClient();
     const successor = makeClient();
     clients.push(owner, successor);
-    const main = await renderBooted("scope");
+    const main = await renderBooted();
     await signIn(main.latest);
     // The companion over an open app relays the owner's session: same client.
     const companion = sessionRecorder();

@@ -38,11 +38,8 @@ function symbol(value: number, shift: number): string {
   return ALPHABET.charAt((value >> shift) & 63);
 }
 
-/**
- * Encode bytes as standard padded base64.
- * @internal Exported for its tests.
- */
-export function bytesToBase64(bytes: Uint8Array): string {
+/** Encode bytes as standard padded base64. */
+function bytesToBase64(bytes: Uint8Array): string {
   let output = "";
   for (let index = 0; index < bytes.length; index += 3) {
     const rest = bytes.length - index;
@@ -90,11 +87,8 @@ function appendUtf8(bytes: number[], code: number): void {
     );
 }
 
-/**
- * UTF-8 bytes of a JavaScript string (lone surrogates become U+FFFD).
- * @internal Exported for its tests.
- */
-export function utf8Encode(text: string): Uint8Array {
+/** UTF-8 bytes of a JavaScript string (lone surrogates become U+FFFD). */
+function utf8Encode(text: string): Uint8Array {
   const bytes: number[] = [];
   for (let index = 0; index < text.length; ) {
     const [code, units] = codePointAt(text, index);

@@ -24,14 +24,10 @@ import type {
 
 /**
  * A chat that is opened is saved soon, so it is there when the network goes.
- * @internal Exported for its tests.
  */
-export const SAVE_DELAY_MS = 1_000;
-/**
- * A streaming reply is saved this often; its end is saved right away.
- * @internal Exported for its tests.
- */
-export const STREAMING_SAVE_DELAY_MS = 10_000;
+const SAVE_DELAY_MS = 1_000;
+/** A streaming reply is saved this often; its end is saved right away. */
+const STREAMING_SAVE_DELAY_MS = 10_000;
 
 /** One frozen empty list for every list of the empty snapshot. */
 const NONE: never[] = [];

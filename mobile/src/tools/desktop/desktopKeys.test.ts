@@ -5,7 +5,6 @@ import {
   KEYBOARD_SENTINEL,
   diffKeyboardInput,
   modifiersOf,
-  normalizeTypedText,
 } from "./desktopKeys";
 
 describe("hidden keyboard input", () => {
@@ -45,7 +44,9 @@ describe("hidden keyboard input", () => {
   });
 
   it("undoes smart punctuation of mobile keyboards", () => {
-    expect(normalizeTypedText("“hi” it’s — ok…")).toBe('"hi" it\'s -- ok...');
+    expect(diffKeyboardInput("“hi” it’s — ok…„‚‘", "")).toEqual([
+      { kind: "text", text: "\"hi\" it's -- ok...\"''" },
+    ]);
     expect(diffKeyboardInput("  “x", "  ")).toEqual([
       { kind: "text", text: '"x' },
     ]);

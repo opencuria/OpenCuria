@@ -74,8 +74,8 @@ const SMART_PUNCTUATION: Record<string, string> = {
   "\u2026": "...",
 };
 
-/** @internal Exported for its tests. */
-export function normalizeTypedText(text: string): string {
+/** `text` with the typographic replacements undone. */
+function normalizeTypedText(text: string): string {
   return text.replace(
     /[\u201C\u201D\u201E\u2018\u2019\u201A\u2014\u2026]/g,
     (match) => SMART_PUNCTUATION[match] ?? match,

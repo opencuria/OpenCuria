@@ -2,12 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedDraft } from "../offline/offlineStore";
 import {
   ChatDraftStore,
-  DRAFT_SAVE_DELAY_MS,
-  MAX_SAVED_DRAFTS,
-  SAVED_DRAFT_MAX_AGE_MS,
   chatDraftStore,
   retainChatDraftStore,
 } from "./chatDrafts";
+
+/** Drafts kept per account at most (chatDrafts.ts). */
+const MAX_SAVED_DRAFTS = 100;
+
+/** Age after which an unedited draft is deleted (chatDrafts.ts). */
+const SAVED_DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How often edits are written while typing (chatDrafts.ts). */
+const DRAFT_SAVE_DELAY_MS = 500;
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 

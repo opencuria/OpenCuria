@@ -3,7 +3,6 @@ import {
   applyDisplayEdit,
   composerDisplay,
   displayOffset,
-  draftOffset,
   draftSelection,
   shortFileName,
 } from "./composerDisplay";
@@ -44,17 +43,24 @@ describe("composer display", () => {
     expect(displayOffset(display, 5 + FILE.length)).toBe(12);
     expect(displayOffset(display, 10)).toBe(12);
     expect(displayOffset(display, draft.length)).toBe(16);
-    expect(draftOffset(display, 5)).toBe(5);
-    expect(draftOffset(display, 12)).toBe(5 + FILE.length);
-    expect(draftOffset(display, 16)).toBe(draft.length);
-    // A caret inside the name snaps to the nearer edge, or to the bias.
-    expect(draftOffset(display, 6)).toBe(5);
-    expect(draftOffset(display, 11)).toBe(5 + FILE.length);
-    expect(draftOffset(display, 11, "start")).toBe(5);
+    const caret = (offset: number) =>
+      draftSelection(display, { start: offset, end: offset }).start;
+    expect(caret(5)).toBe(5);
+    expect(caret(12)).toBe(5 + FILE.length);
+    expect(caret(16)).toBe(draft.length);
+    expect(caret(99)).toBe(draft.length);
+    // A caret inside the name snaps to the nearer edge.
+    expect(caret(6)).toBe(5);
+    expect(caret(11)).toBe(5 + FILE.length);
     expect(draftSelection(display, { start: 6, end: 6 })).toEqual({
       start: 5,
       end: 5,
     });
+    // A selection widens to whole mentions at both ends.
+    expect(draftSelection(display, { start: 11, end: 16 }).start).toBe(5);
+    expect(draftSelection(display, { start: 0, end: 6 }).end).toBe(
+      5 + FILE.length,
+    );
     expect(draftSelection(display, { start: 6, end: 14 })).toEqual({
       start: 5,
       end: 5 + FILE.length + 2,

@@ -12,7 +12,7 @@ import {
   MEBIBYTE,
   type WorkspaceFileLink,
 } from "@opencuria/chat-core/workspaceFiles";
-import { MediaCache, NativeMediaError } from "./media";
+import { MediaCache } from "./media";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -67,9 +67,11 @@ describe("workspace path validation", () => {
   ])("rejects unsafe path %s", async (path) => {
     const { client, link } = filesClient(3);
     const media = new MediaCache(client, "workspace-secret");
-    await expect(media.resolvePinned(path)).rejects.toBeInstanceOf(
-      NativeMediaError,
-    );
+    await expect(media.resolvePinned(path)).rejects.toMatchObject({
+      name: "NativeMediaError",
+      code: "invalid_path",
+      retryable: false,
+    });
     expect(link).not.toHaveBeenCalled();
     await media.dispose();
   });

@@ -5,7 +5,6 @@ import {
   followPointer,
   maxZoomFor,
   movePointer,
-  pointerGain,
   pointerOnScreen,
   screenToFramebuffer,
   viewerPageSize,
@@ -16,10 +15,23 @@ const fb = { width: 1920, height: 1080 };
 const box = { width: 384, height: 216 };
 
 describe("trackpad pointer", () => {
+  /** Framebuffer pixels per screen point at zoom 1 (1920 / 384). */
+  const perPoint = 5;
+  /** The acceleration a one-point stroke at `speed` gets. */
+  function gainAt(speed: number): number {
+    const stroke = { delta: { x: 1, y: 0 }, speed };
+    const moved = movePointer({ x: 960, y: 540 }, stroke, {
+      fb,
+      box,
+      zoom: 1,
+    });
+    return (moved.x - 960) / perPoint;
+  }
+
   it("accelerates fast strokes and keeps slow ones precise", () => {
-    expect(pointerGain(0)).toBeCloseTo(0.6);
-    expect(pointerGain(10)).toBeCloseTo(2.5);
-    expect(pointerGain(0.4)).toBeGreaterThan(pointerGain(0.1));
+    expect(gainAt(0)).toBeCloseTo(0.6);
+    expect(gainAt(10)).toBeCloseTo(2.5);
+    expect(gainAt(0.4)).toBeGreaterThan(gainAt(0.1));
   });
 
   it("moves in screen points, finer when zoomed, and stays on the desktop", () => {

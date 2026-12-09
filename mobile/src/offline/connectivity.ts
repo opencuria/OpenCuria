@@ -16,11 +16,8 @@ export function isUnreachable(error: unknown): boolean {
   return status === 0 || GATEWAY_FAILURES.has(status);
 }
 
-/**
- * A handover between networks (Wi-Fi to cellular) is not a lost connection.
- * @internal Exported for its tests.
- */
-export const NETWORK_LOSS_GRACE_MS = 2_000;
+/** A handover between networks (Wi-Fi to cellular) is not a lost connection. */
+const NETWORK_LOSS_GRACE_MS = 2_000;
 
 /**
  * Calls `listener` when the device gets or loses a network connection, as

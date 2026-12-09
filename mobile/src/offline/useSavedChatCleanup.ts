@@ -2,16 +2,10 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 import { offlineStore, type OfflineStore } from "./offlineStore";
 
-/**
- * The first clean-up waits until OpenCuria has settled after opening.
- * @internal Exported for its tests.
- */
-export const CLEANUP_DELAY_MS = 5_000;
-/**
- * Later clean-ups run when OpenCuria comes back, at most this often.
- * @internal Exported for its tests.
- */
-export const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** The first clean-up waits until OpenCuria has settled after opening. */
+const CLEANUP_DELAY_MS = 5_000;
+/** Later clean-ups run when OpenCuria comes back, at most this often. */
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Deletes saved chats in the background that were not opened for a week,

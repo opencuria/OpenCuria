@@ -62,11 +62,8 @@ export function clockParts(date: Date): { time: string; period: string } {
   return time && period ? { time, period } : { time: text, period: "" };
 }
 
-/**
- * "Today", "Tomorrow" or a date such as "Thursday, Nov 6".
- * @internal Exported for its tests.
- */
-export function agendaDayTitle(date: Date, now = new Date()): string {
+/** "Today", "Tomorrow" or a date such as "Thursday, Nov 6". */
+function agendaDayTitle(date: Date, now = new Date()): string {
   const offset = dayOffset(date, now);
   if (offset <= 0) return "Today";
   if (offset === 1) return "Tomorrow";

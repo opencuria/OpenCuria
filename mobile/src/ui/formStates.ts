@@ -57,11 +57,8 @@ export function loadErrorState(
   };
 }
 
-/**
- * Whether a form currently shows its centered empty state with an action.
- * @internal Exported for its tests.
- */
-export function showsEmptyAction(
+/** Whether a form currently shows its centered empty state with an action. */
+function showsEmptyAction(
   form: Pick<NativeFormProps, "sections" | "empty" | "loading">,
 ): boolean {
   return Boolean(!form.sections.length && !form.loading && form.empty?.action);

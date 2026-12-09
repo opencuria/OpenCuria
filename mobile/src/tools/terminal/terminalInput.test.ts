@@ -7,8 +7,10 @@ import {
   chunkTerminalWrite,
   encodeTerminalPaste,
   resolveModifiedTerminalInput,
-  TERMINAL_WRITE_MAX_LENGTH,
 } from "./terminalInput";
+
+/** Largest single terminal write (terminalInput.ts). */
+const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
 const byte = (code: number) => String.fromCharCode(code);
 const ESC = byte(0x1b);

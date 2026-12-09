@@ -1,10 +1,12 @@
 import { act, renderHook } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
-import {
-  CLEANUP_DELAY_MS,
-  CLEANUP_INTERVAL_MS,
-  useSavedChatCleanup,
-} from "./useSavedChatCleanup";
+import { useSavedChatCleanup } from "./useSavedChatCleanup";
+
+/** Delay of the first clean-up after opening (useSavedChatCleanup.ts). */
+const CLEANUP_DELAY_MS = 5_000;
+
+/** Least time between later clean-ups (useSavedChatCleanup.ts). */
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const SCOPE = "https://curia.test/api/v1|org|7";
 

@@ -12,13 +12,14 @@ import type {
 import type { AuthUser } from "@opencuria/client/types/account";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { createLocalFiles } from "../platform/localFiles";
-import {
-  MAX_CHAT_MEDIA_BYTES,
-  MAX_SAVED_CHATS,
-  OfflineStore,
-  type SavedTranscript,
-} from "./offlineStore";
+import { OfflineStore, type SavedTranscript } from "./offlineStore";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+
+/** Chats kept per account at most (offlineStore.ts). */
+const MAX_SAVED_CHATS = 100;
+
+/** Bytes of pictures kept per chat at most (offlineStore.ts). */
+const MAX_CHAT_MEDIA_BYTES = 64 * 1024 * 1024;
 
 const ROOT = "file:///cache/opencuria-offline";
 const SCOPE = "https://curia.test/api/v1|org-a|7";

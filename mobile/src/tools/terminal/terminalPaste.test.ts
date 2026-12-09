@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { TERMINAL_WRITE_MAX_LENGTH } from "./terminalInput";
 import { createTerminalPasteSession } from "./terminalPaste";
+
+/** Largest single terminal write (terminalInput.ts). */
+const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   availabilityMessage,
   createPushProxy,
-  proxyOrigin,
   pushAvailability,
   PushHandles,
   type ProxyRegistration,
@@ -107,10 +106,19 @@ describe("push proxy handles", () => {
 
 describe("push proxy availability", () => {
   it("compares proxy origins, not spelling", () => {
-    expect(proxyOrigin("https://PUSH.opencuria.dev/")).toBe(
-      "https://push.opencuria.dev",
-    );
-    expect(proxyOrigin("ftp://push.opencuria.dev")).toBe("");
+    expect(
+      pushAvailability(
+        { proxy_url: "https://PUSH.opencuria.dev/v1", server_key: "k" },
+        "https://push.opencuria.dev",
+      ),
+    ).toBe("available");
+    // A URL that is not http(s) has no origin and matches nothing.
+    expect(
+      pushAvailability(
+        { proxy_url: "ftp://push.opencuria.dev", server_key: "k" },
+        "ftp://push.opencuria.dev",
+      ),
+    ).toBe("mismatch");
     expect(
       pushAvailability(
         { proxy_url: "https://push.opencuria.dev", server_key: "k" },
@@ -140,6 +148,15 @@ describe("push proxy availability", () => {
       ),
     ).toBe(
       "This server sends notifications through push.example.com, but this app uses push.opencuria.dev.",
+    );
+    expect(
+      availabilityMessage(
+        "mismatch",
+        { proxy_url: "not a url", server_key: "k" },
+        "https://push.opencuria.dev",
+      ),
+    ).toBe(
+      "This server sends notifications through an unknown push service, but this app uses push.opencuria.dev.",
     );
     expect(availabilityMessage("available", null, "")).toBeNull();
   });

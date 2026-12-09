@@ -10,8 +10,8 @@
     "src/components:branches": 74,
     "src/components:functions": 89,
     "src/components:lines": 91,
-    "src/components:statements": 88,
-    "src/notifications:branches": 86,
+    "src/components:statements": 89,
+    "src/notifications:branches": 87,
     "src/notifications:functions": 93,
     "src/notifications:lines": 94,
     "src/notifications:statements": 90,
@@ -23,11 +23,11 @@
     "src/platform:functions": 88,
     "src/platform:lines": 84,
     "src/platform:statements": 82,
-    "src/scheduledTasks:branches": 80,
+    "src/scheduledTasks:branches": 82,
     "src/scheduledTasks:functions": 89,
     "src/scheduledTasks:lines": 90,
     "src/scheduledTasks:statements": 90,
-    "src/screens:branches": 97,
+    "src/screens:branches": 100,
     "src/screens:functions": 100,
     "src/screens:lines": 100,
     "src/screens:statements": 100,
@@ -65,7 +65,7 @@
     "src/workspaces:statements": 63,
     "total:branches": 76,
     "total:functions": 86,
-    "total:lines": 87,
+    "total:lines": 88,
     "total:statements": 85
   }
 }

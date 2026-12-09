@@ -70,11 +70,8 @@ const ANDROID_INTERACTIVE = Platform.OS === "android" && Platform.Version >= 30;
  */
 const EXTENDS_DISMISS_AREA = Platform.OS === "ios" && !Platform.isPad;
 
-/**
- * Scrolls the transcript to its newest message.
- * @internal Exported for its tests.
- */
-export type TranscriptScrollToEnd = () => Promise<void>;
+/** Scrolls the transcript to its newest message. */
+type TranscriptScrollToEnd = () => Promise<void>;
 
 /** One translation of the dock's movement (several add up). */
 interface DockTransform {

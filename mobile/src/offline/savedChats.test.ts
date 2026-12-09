@@ -8,8 +8,6 @@ import type { ConversationWorkspace } from "@opencuria/chat-core/conversationGro
 import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type { SavedTranscript } from "./offlineStore";
 import {
-  SAVE_DELAY_MS,
-  STREAMING_SAVE_DELAY_MS,
   SavedChatView,
   SavedChatWriter,
   groupSavedConversations,
@@ -17,6 +15,12 @@ import {
 } from "./savedChats";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { nth } from "../platform/expectations.fixtures";
+
+/** Delay before an opened chat is saved (savedChats.ts). */
+const SAVE_DELAY_MS = 1_000;
+
+/** How often a streaming reply is saved (savedChats.ts). */
+const STREAMING_SAVE_DELAY_MS = 10_000;
 
 function session(
   id: string,

@@ -23,16 +23,10 @@ import { isRecord } from "@opencuria/chat-core/records";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A saved chat is deleted when it was not opened on this device for this long. */
 const SAVED_CHAT_MAX_AGE_MS = 7 * DAY_MS;
-/**
- * Chats kept per account at most; the least recently opened go first.
- * @internal Exported for its tests.
- */
-export const MAX_SAVED_CHATS = 100;
-/**
- * Bytes of pictures kept per chat at most.
- * @internal Exported for its tests.
- */
-export const MAX_CHAT_MEDIA_BYTES = 64 * 1024 * 1024;
+/** Chats kept per account at most; the least recently opened go first. */
+const MAX_SAVED_CHATS = 100;
+/** Bytes of pictures kept per chat at most. */
+const MAX_CHAT_MEDIA_BYTES = 64 * 1024 * 1024;
 
 /** Format of the files below; others are ignored (and removed by `cleanUp`). */
 const VERSION = 1;

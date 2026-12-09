@@ -26,8 +26,14 @@ import { runOnJS } from "react-native-worklets";
 import { HiddenBottomContext } from "../../ui/chromeInset";
 import { useTheme } from "../../ui/theme";
 import { useLatest } from "../../ui/useLatest";
-
-export type SheetDetent = "half" | "full";
+import {
+  SHEET_TOP_GAP,
+  sheetGeometry,
+  sheetHiddenBottom,
+  sheetReleaseTarget,
+  type SheetDetent,
+  type SheetGeometry,
+} from "./sheetMotion";
 
 /** Critically damped, so the sheet settles without bouncing past its detent. */
 const SPRING = {
@@ -49,92 +55,16 @@ const LEAVE_SPRING = {
 };
 const OPEN_MS = 320;
 const CLOSE_MS = 240;
-/** Share of the screen the sheet takes at half height. */
-const HALF_SHARE = 0.6;
-const MIN_HALF = 360;
-/** Drag distance and speed that move the sheet to the next detent. */
-const DETENT_DISTANCE = 64;
-const DETENT_VELOCITY = 600;
-const DISMISS_DISTANCE = 120;
-const DISMISS_VELOCITY = 1100;
 const CORNER_RADIUS = Platform.OS === "ios" ? 28 : 24;
-/** Gap above the sheet at full height, below the status bar. */
-const TOP_GAP = 8;
 /** Strip above the navigation bar that holds the grabber. */
 const GRABBER_STRIP = Platform.OS === "ios" ? 12 : 16;
 /**
  * Sheet surface below the screen's edge. Pulled past full height, the sheet
  * gives a little (never into the status bar) and shows no gap beneath.
  */
-const BOTTOM_BLEED = TOP_GAP * 2;
+const BOTTOM_BLEED = SHEET_TOP_GAP * 2;
 /** Vertical travel before a drag on the header moves the sheet. */
 const DRAG_SLOP = 6;
-
-/** @internal Exported for its tests. */
-export interface SheetGeometry {
-  full: number;
-  half: number;
-}
-
-/**
- * Heights of the sheet at its two detents for a screen.
- * @internal Exported for its tests.
- */
-export function sheetGeometry(
-  windowHeight: number,
-  topInset: number,
-): SheetGeometry {
-  const full = Math.max(0, windowHeight - topInset - TOP_GAP);
-  const half = Math.round(
-    Math.min(full, Math.max(MIN_HALF, windowHeight * HALF_SHARE)),
-  );
-  return { full, half };
-}
-
-/**
- * How far the sheet's content, always laid out at full height, reaches below
- * the screen at `offset` (0 at full height). Between half and full height it
- * is the offset itself, so the composer docked to the content's bottom stays
- * on the screen's edge. Below half height the composer leaves with the sheet.
- * @internal Exported for its tests.
- */
-export function sheetHiddenBottom(
-  offset: number,
-  geometry: SheetGeometry,
-): number {
-  "worklet";
-  return Math.min(offset, geometry.full - geometry.half);
-}
-
-/**
- * Where a drag that began at `start` and was released at `offset` with
- * `velocity` (points per second, down positive) takes the sheet. A short drag
- * or flick moves it one detent; from full height a flick only reaches half
- * height, unless the sheet was already pulled below it.
- * @internal Exported for its tests.
- */
-export function sheetReleaseTarget(
-  start: number,
-  offset: number,
-  velocity: number,
-  geometry: SheetGeometry,
-): SheetDetent | "dismiss" {
-  "worklet";
-  const restHalf = geometry.full - geometry.half;
-  const fromFull = start < restHalf / 2;
-  if (
-    offset > restHalf + DISMISS_DISTANCE ||
-    (velocity > DISMISS_VELOCITY && (!fromFull || offset > restHalf))
-  )
-    return "dismiss";
-  if (fromFull)
-    return velocity > DETENT_VELOCITY || offset > DETENT_DISTANCE
-      ? "half"
-      : "full";
-  return velocity < -DETENT_VELOCITY || offset < restHalf - DETENT_DISTANCE
-    ? "full"
-    : "half";
-}
 
 export interface CompanionSheetProps {
   /** Shown, or slid away below the screen. */
@@ -285,7 +215,7 @@ function withSheetDrag(
       const next = start.get() + event.translationY;
       // A little give above full height, none past the screen's bottom.
       offset.set(
-        next < 0 ? Math.max(-TOP_GAP, next / 4) : Math.min(next, hidden),
+        next < 0 ? Math.max(-SHEET_TOP_GAP, next / 4) : Math.min(next, hidden),
       );
     })
     .onEnd((event) => {

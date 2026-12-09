@@ -1,20 +1,29 @@
 import { describe, expect, it } from "vitest";
-import {
-  FACETS,
-  LATTICE_RINGS,
-  latticeCells,
-  ringOpacity,
-  stagePaths,
-} from "./loginLattice";
+import { FACETS, LATTICE_RINGS, ringOpacity, stagePaths } from "./loginLattice";
 
-describe("latticeCells", () => {
+/**
+ * The lattice cubes a `width` × `height` stage drawn one point per mark unit
+ * shows, by ring: each cube's top face starts at its upper left corner,
+ * (-14, -9) from its center, and the mark sits at the stage's center.
+ */
+function latticeCells(width: number, height: number) {
+  return stagePaths(width, height, 1).rings.flatMap((paths, index) =>
+    [...paths.top.matchAll(/M(-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => ({
+      x: Number(x) + 14 - width / 2,
+      y: Number(y) + 9 - height / 2,
+      ring: index + 1,
+    })),
+  );
+}
+
+describe("lattice", () => {
   it("surrounds the mark with hexagonal rings of 6, 12, 18 cubes", () => {
     const cells = latticeCells(1000, 1000);
     const count = (ring: number) =>
       cells.filter((cell) => cell.ring === ring).length;
     expect(cells.some((cell) => cell.x === 0 && cell.y === 0)).toBe(false);
     expect([count(1), count(2), count(3)]).toEqual([6, 12, 18]);
-    expect(Math.max(...cells.map((cell) => cell.ring))).toBe(LATTICE_RINGS);
+    expect(count(LATTICE_RINGS)).toBe(6 * LATTICE_RINGS);
   });
 
   it("places the first ring edge to edge with the mark", () => {

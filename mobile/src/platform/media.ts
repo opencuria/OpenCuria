@@ -36,8 +36,11 @@ const PERMANENT_ERROR_CODES = new Set([
   "disposed",
 ]);
 
-/** @internal Exported for its tests. */
-export class NativeMediaError extends Error {
+/**
+ * A media failure with a stable `code`; callers read `retryable` to decide on
+ * an automatic retry.
+ */
+class NativeMediaError extends Error {
   readonly code: string;
 
   constructor(message: string, code = "media_error") {

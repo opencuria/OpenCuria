@@ -82,9 +82,8 @@ function pieceAt(
 /**
  * A shown offset in the draft. Offsets inside a mention snap to the nearer
  * edge, or to `bias` when given: the caret never sits inside a chip.
- * @internal Exported for its tests.
  */
-export function draftOffset(
+function draftOffset(
   display: ComposerDisplay,
   offset: number,
   bias?: "start" | "end",

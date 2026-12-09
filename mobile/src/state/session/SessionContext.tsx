@@ -36,9 +36,8 @@ const SessionContext = createContext<SessionContextValue | null>(null);
  * per-sign-in resource scope (`sessionResources`), authentication
  * (`sessionAuth`), the session actions (`sessionActions`) and foreground and
  * connectivity handling (`sessionConnectivity`).
- * @internal Exported for its tests.
  */
-export function SessionProvider({
+function SessionProvider({
   children,
 }: React.PropsWithChildren): React.JSX.Element {
   const { state, handles } = useSessionState();
@@ -176,7 +175,6 @@ export function SessionScope({
 
 export function useSession(): SessionContextValue {
   const value = useContext(SessionContext);
-  if (!value)
-    throw new Error("useSession must be used inside SessionProvider.");
+  if (!value) throw new Error("useSession must be used inside SessionScope.");
   return value;
 }
