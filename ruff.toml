@@ -52,8 +52,8 @@ ignore = [
   "TID251",  # fakes stand in for the owners of banned APIs (MockTransport, libvirt)
 ]
 "**/conftest.py" = [
-  "S101", "PLR2004", "PLR0913", "PLR0917", "ANN", "D", "PLC0415", "SLF001",
-  "FBT", "ARG", "S105", "S106", "TID251",
+  "S101", "PLR2004", "PLR0913", "ANN", "D", "PLC0415", "SLF001", "ARG", "S106",
+  "TID251",
 ]
 # Local stubs mirror the names of the libraries they type (socketio's
 # ConnectionError, TimeoutError, ConnectionRefusedError shadow builtins there).

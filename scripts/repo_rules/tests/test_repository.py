@@ -7,6 +7,7 @@ import pytest
 from repo_rules import (
     duplicates,
     file_size,
+    ruff_ignores,
     scope,
     shipped_runtime,
     suppressions,
@@ -66,6 +67,17 @@ def test_tracked_code_files_stay_within_the_size_budget():
 
 def test_the_computer_use_runtime_ships_one_version_every_consumer_names():
     problems = shipped_runtime.version_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_every_ruff_per_file_ignore_still_suppresses_something():
+    config = REPO_ROOT / ruff_ignores.RUFF_CONFIG
+    ignores = ruff_ignores.per_file_ignores(config.read_text(encoding="utf-8"))
+    findings = ruff_ignores.ruff_findings({c for i in ignores for c in i.codes})
+    python = [path for path in _texts() if path.endswith((".py", ".pyi"))]
+
+    problems = ruff_ignores.ignore_problems(ignores, findings, python)
 
     assert not problems, _report(problems)
 
