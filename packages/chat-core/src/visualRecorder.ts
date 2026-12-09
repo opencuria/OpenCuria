@@ -44,11 +44,8 @@ import {
 } from "./visualRecording";
 import { Subscribers } from "./subscribers";
 
-/**
- * A frame a port captured; `t_ms` counts from the recording's start.
- * @internal Exported for its tests.
- */
-export interface CapturedFrame {
+/** A frame a port captured; `t_ms` counts from the recording's start. */
+interface CapturedFrame {
   /** Identifies the pixels; the next capture compares against it. */
   id: string;
   width: number;
@@ -613,16 +610,16 @@ export class VisualRecorder {
     };
   }
 
-  // Internal API of the surfaces.
+  // The surfaces' API.
 
-  /** @internal */
+  /** Forget a surface that left the recording. */
   remove(surface: Surface): void {
     const index = this.surfaces.indexOf(surface);
     if (index >= 0) this.surfaces.splice(index, 1);
     if (this.current === surface) this.activate();
   }
 
-  /** @internal Leave the active surface's press. */
+  /** Leave the active surface's press. */
   leave(): void {
     this.sample({
       t_ms: this.now(),
@@ -633,7 +630,7 @@ export class VisualRecorder {
     });
   }
 
-  /** @internal */
+  /** Record a pointer sample of the active surface. */
   sample(sample: PointerSample): void {
     if (this.closed || this.pointersFull) return;
     const added = this.pointers.add(sample);
@@ -641,7 +638,7 @@ export class VisualRecorder {
     else if (added === "added") this.samplesSinceView += 1;
   }
 
-  /** @internal */
+  /** Record what the active surface shows. */
   view(view: Omit<RecordingView, "t_ms">): void {
     if (this.closed) return;
     const t = this.now();
@@ -672,14 +669,14 @@ export class VisualRecorder {
     );
   }
 
-  /** @internal The frame on screen at `t` with its size. */
+  /** The frame on screen at `t` with its size. */
   frameAt(t: number): ShownFrame | null {
     const frame = frameAt(this.frames, t);
     const size = frame && this.frameSizes.get(frame.path);
     return frame && size ? { frame, size } : null;
   }
 
-  /** @internal Capture the frame surface now, or join the running capture. */
+  /** Capture the frame surface now, or join the running capture. */
   captureFrame(surface: FrameSurface): Promise<void> {
     if (this.capturing) return this.capturing.run;
     if (this.closed || this.frames.length >= VISUAL_MAX_FRAMES)

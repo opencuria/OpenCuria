@@ -5,10 +5,15 @@ import {
 } from "../src/visualRecording";
 import {
   VisualRecorder,
-  type CapturedFrame,
   type FrameCapture,
   type VisualSurface,
 } from "../src/visualRecorder";
+
+/** A frame a capture port answers with (not the `unchanged` answer). */
+type CapturedFrame = Exclude<
+  Awaited<ReturnType<FrameCapture>>,
+  { unchanged: true }
+>;
 
 const ID = "8d4d1b3e-5a59-4f39-9d9c-0c3c8a1b2f10";
 const IMAGE = "/workspace/screens/login.png";

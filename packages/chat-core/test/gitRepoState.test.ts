@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { gitErrorMessage } from "../src/gitRepoState";
-import { selectedGitRepo, type GitSelectionStore } from "../src/gitSnapshot";
+import { selectedGitRepo, type GitControllerPorts } from "../src/gitSnapshot";
 import {
   memorySelection,
   setup,
@@ -64,7 +64,7 @@ describe("GitRepoState", () => {
   });
 
   it("works when the selection store fails", async () => {
-    const broken: GitSelectionStore = {
+    const broken: GitControllerPorts["selection"] = {
       load: () => Promise.reject(new Error("no storage")),
       save: () => Promise.reject(new Error("read-only")),
     };

@@ -60,11 +60,8 @@ export interface GitNotice {
   message?: string;
 }
 
-/**
- * Last selected repository path of this workspace; failures are ignored.
- * @internal Exported for its tests.
- */
-export interface GitSelectionStore {
+/** Last selected repository path of this workspace; failures are ignored. */
+interface GitSelectionStore {
   load(): Promise<string | null>;
   save(path: string): Promise<void>;
 }

@@ -1,7 +1,10 @@
 /** A GitController over a mocked transport, and the wire values it serves. */
 import { vi } from "vitest";
 import { GitController } from "../src/gitController";
-import type { GitSelectionStore, GitTransport } from "../src/gitSnapshot";
+import type { GitControllerPorts, GitTransport } from "../src/gitSnapshot";
+
+/** The repository selection port of a Git controller. */
+type GitSelectionStore = GitControllerPorts["selection"];
 import type { RawGitRepoSnapshot } from "../src/gitTypes";
 
 /** `/workspace/app` on `main`, one commit ahead, `a.ts` staged. */
