@@ -6,7 +6,6 @@ import asyncio
 import base64
 import contextlib
 import uuid
-from typing import Any
 
 import socketio
 import structlog
@@ -20,14 +19,11 @@ from .connection import Connection
 logger = structlog.get_logger(__name__)
 
 
-def _terminal_lease(lease: object) -> tuple[str, uuid.UUID] | None:
+def _terminal_lease(lease: protocol.TerminalLease) -> tuple[str, uuid.UUID] | None:
     """Return one renewed ``(terminal_id, workspace_id)``; log invalid ones."""
-    entry = json_object(lease)
     try:
-        if entry is None:
-            raise TypeError("terminal lease must be an object")
-        return str(entry["terminal_id"]), uuid.UUID(entry["workspace_id"])
-    except (KeyError, TypeError, ValueError):
+        return lease["terminal_id"], uuid.UUID(lease["workspace_id"])
+    except ValueError:
         logger.warning("terminal_renew_invalid_lease")
         return None
 
@@ -67,14 +63,26 @@ class TerminalHandlers(Connection):
 
     def _register_terminal_handlers(self) -> None:
         """Register terminal task and stream events."""
-        self._on_unchecked(protocol.TASK_START_TERMINAL)(self._on_start_terminal)
-        self._on_unchecked(protocol.TERMINAL_INPUT)(self._on_terminal_input)
-        self._on_unchecked(protocol.TERMINAL_RESIZE)(self._on_terminal_resize)
-        self._on_unchecked(protocol.TERMINAL_CLOSE)(self._on_terminal_close)
-        self._on_unchecked(protocol.TERMINAL_RENEW)(self._on_terminal_renew)
+        self._on(
+            protocol.TASK_START_TERMINAL,
+            self._on_start_terminal,
+            self._refuse_start_terminal,
+        )
+        self._on(protocol.TERMINAL_INPUT, self._on_terminal_input)
+        self._on(protocol.TERMINAL_RESIZE, self._on_terminal_resize)
+        self._on(protocol.TERMINAL_CLOSE, self._on_terminal_close)
+        self._on(protocol.TERMINAL_RENEW, self._on_terminal_renew)
 
-    async def _on_start_terminal(self, data: dict[str, Any]) -> None:
-        task_id = data.get("task_id", str(uuid.uuid4()))
+    async def _refuse_start_terminal(self, data: object, error: str) -> None:
+        """Answer an off-contract start the backend waits for with its task id."""
+        task_id = (json_object(data) or {}).get("task_id")
+        if isinstance(task_id, str):
+            await self._emit(
+                protocol.WORKSPACE_ERROR, {"task_id": task_id, "error": error}
+            )
+
+    async def _on_start_terminal(self, data: protocol.TerminalStart) -> None:
+        task_id = data["task_id"]
         workspace_id = uuid.UUID(data["workspace_id"])
         log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
         log.info("task_received", task="start_terminal")
@@ -142,10 +150,8 @@ class TerminalHandlers(Connection):
             if self._running_tasks.get(reader_key) is asyncio.current_task():
                 self._running_tasks.pop(reader_key, None)
 
-    async def _open_terminal(self, data: dict[str, Any]) -> str | None:
+    async def _open_terminal(self, terminal_id: str, workspace_id: str) -> str | None:
         """Return the addressed terminal, or report it closed to the backend."""
-        terminal_id = str(data.get("terminal_id") or "")
-        workspace_id = str(data.get("workspace_id") or "")
         try:
             owned = self._service.terminal_manager.belongs_to(
                 terminal_id, uuid.UUID(workspace_id)
@@ -157,8 +163,10 @@ class TerminalHandlers(Connection):
         await self._emit_terminal_closed(terminal_id, workspace_id, EXITED)
         return None
 
-    async def _on_terminal_input(self, data: dict[str, Any]) -> None:
-        terminal_id = await self._open_terminal(data)
+    async def _on_terminal_input(self, data: protocol.TerminalInput) -> None:
+        terminal_id = await self._open_terminal(
+            data["terminal_id"], data["workspace_id"]
+        )
         if terminal_id is None:
             return
         try:
@@ -167,19 +175,23 @@ class TerminalHandlers(Connection):
         except Exception:
             logger.exception("terminal_write_failed", terminal_id=terminal_id)
 
-    async def _on_terminal_resize(self, data: dict[str, Any]) -> None:
-        terminal_id = await self._open_terminal(data)
+    async def _on_terminal_resize(self, data: protocol.TerminalResize) -> None:
+        terminal_id = await self._open_terminal(
+            data["terminal_id"], data["workspace_id"]
+        )
         if terminal_id is None:
             return
         try:
             await self._service.terminal_manager.resize_terminal(
-                terminal_id, data.get("cols", 80), data.get("rows", 24)
+                terminal_id, data["cols"], data["rows"]
             )
         except Exception:
             logger.exception("terminal_resize_failed", terminal_id=terminal_id)
 
-    async def _on_terminal_close(self, data: dict[str, Any]) -> None:
-        terminal_id = await self._open_terminal(data)
+    async def _on_terminal_close(self, data: protocol.TerminalClose) -> None:
+        terminal_id = await self._open_terminal(
+            data["terminal_id"], data["workspace_id"]
+        )
         if terminal_id is None:
             return
         try:
@@ -187,11 +199,11 @@ class TerminalHandlers(Connection):
         except Exception:
             logger.exception("terminal_close_failed", terminal_id=terminal_id)
 
-    async def _on_terminal_renew(self, data: dict[str, Any] | None) -> None:
+    async def _on_terminal_renew(self, data: protocol.TerminalRenew) -> None:
         """Extend leases of attached terminals; report unknown ones closed."""
         leases = [
             lease
-            for lease in map(_terminal_lease, (data or {}).get("terminals", []))
+            for lease in map(_terminal_lease, data["terminals"])
             if lease is not None
         ]
         unknown = self._service.terminal_manager.renew_terminals(leases)

@@ -91,7 +91,7 @@ async def test_renewal_reports_unknown_terminals_closed(interface) -> None:
             "terminals": [
                 {"terminal_id": terminal_id, "workspace_id": str(ws)},
                 {"terminal_id": "gone", "workspace_id": str(ws)},
-                {"terminal_id": "malformed"},
+                {"terminal_id": "malformed", "workspace_id": "not-a-uuid"},
             ]
         }
     )
@@ -225,23 +225,23 @@ async def test_resize_and_close_reach_only_the_owned_terminal(interface) -> None
     terminal_id = await _start(interface, ws)
     resize = AsyncMock()
     service.terminal_manager.resize_terminal = resize
-    for event, workspace_id in (
-        ("terminal:resize", "not-a-uuid"),
-        ("terminal:close", str(uuid.uuid4())),
+    for event, payload in (
+        ("terminal:resize", {"workspace_id": "not-a-uuid", "cols": 80, "rows": 24}),
+        ("terminal:close", {"workspace_id": str(uuid.uuid4())}),
     ):
-        await _handler(interface, event)(
-            {"workspace_id": workspace_id, "terminal_id": terminal_id}
-        )
+        await _handler(interface, event)({**payload, "terminal_id": terminal_id})
     resize.assert_not_awaited()
     assert [c["reason"] for c in _emitted(interface, "terminal:closed")] == [
         "exited",
         "exited",
     ]
     assert service.terminal_manager.belongs_to(terminal_id, ws)
-    await _handler(interface, "terminal:resize")(
-        {"workspace_id": str(ws), "terminal_id": terminal_id, "cols": 100}
-    )
-    resize.assert_awaited_once_with(terminal_id, 100, 24)
+    owned = {"workspace_id": str(ws), "terminal_id": terminal_id}
+    # Off the contract (rows missing): dropped on arrival.
+    await _handler(interface, "terminal:resize")({**owned, "cols": 100})
+    resize.assert_not_awaited()
+    await _handler(interface, "terminal:resize")({**owned, "cols": 100, "rows": 30})
+    resize.assert_awaited_once_with(terminal_id, 100, 30)
 
 
 async def test_undecodable_input_is_logged_not_written(interface) -> None:
@@ -255,7 +255,10 @@ async def test_undecodable_input_is_logged_not_written(interface) -> None:
             {"workspace_id": str(ws), "terminal_id": terminal_id}
         )
     assert runtime.written == []
-    assert [e["event"] for e in logs] == ["terminal_write_failed"] * 2
+    assert [e["event"] for e in logs] == [
+        "terminal_write_failed",
+        "realtime_payload_off_contract",
+    ]
 
 
 async def test_a_close_while_disconnected_only_stops_the_pump(interface) -> None:
@@ -270,21 +273,32 @@ async def test_a_close_while_disconnected_only_stops_the_pump(interface) -> None
     interface._sio.emit.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    "lease",
-    ["terminal", {"terminal_id": "t"}, {"terminal_id": "t", "workspace_id": "nope"}],
-)
-async def test_invalid_renewal_entries_are_skipped_and_logged(interface, lease) -> None:
+async def test_a_lease_of_no_workspace_is_skipped_and_logged(interface) -> None:
     interface, service, _, ws = interface
     renew = Mock(return_value=[])
     service.terminal_manager.renew_terminals = renew
     valid = {"terminal_id": "t2", "workspace_id": str(ws)}
+    lease = {"terminal_id": "t", "workspace_id": "nope"}
     with structlog.testing.capture_logs() as logs:
         await _handler(interface, "terminal:renew")({"terminals": [lease, valid]})
-        await _handler(interface, "terminal:renew")(None)
     assert renew.call_args_list[0].args == ([("t2", ws)],)
-    assert renew.call_args_list[1].args == ([],)
     assert [e["event"] for e in logs] == ["terminal_renew_invalid_lease"]
+
+
+@pytest.mark.parametrize(
+    "renewal",
+    [None, {}, {"terminals": ["terminal"]}, {"terminals": [{"terminal_id": "t"}]}],
+)
+async def test_an_off_contract_renewal_is_dropped_on_arrival(
+    interface, renewal
+) -> None:
+    interface, service, _, _ = interface
+    renew = Mock(return_value=[])
+    service.terminal_manager.renew_terminals = renew
+    with structlog.testing.capture_logs() as logs:
+        await _handler(interface, "terminal:renew")(renewal)
+    renew.assert_not_called()
+    assert [e["event"] for e in logs] == ["realtime_payload_off_contract"]
 
 
 async def test_the_sweep_survives_failures_until_cancelled(interface) -> None:
@@ -316,3 +330,16 @@ async def test_a_failed_cleanup_is_logged_and_the_pump_untracked(interface) -> N
         await asyncio.wait_for(interface._running_tasks[f"terminal:{terminal_id}"], 1)
     assert "terminal_cleanup_failed" in [e["event"] for e in logs]
     assert interface._running_tasks == {}
+
+
+async def test_an_off_contract_start_answers_its_task_with_an_error(interface) -> None:
+    interface, _, runtime, ws = interface
+    start = _handler(interface, "task:start_terminal")
+    await start({"task_id": "task-1", "workspace_id": str(ws), "cols": "80"})
+    await start({"workspace_id": str(ws)})
+    await start(["not", "an", "object"])
+    assert runtime.events == []
+    assert _emitted(interface, "terminal:started") == []
+    (error,) = _emitted(interface, "workspace:error")
+    assert error["task_id"] == "task-1"
+    assert "cols" in str(error["error"])
