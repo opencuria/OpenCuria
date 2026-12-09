@@ -12,8 +12,8 @@ Matching rules:
 - The action string for path-scoped tools is the target path; for
   command-scoped tools (``bash``) it is the command line.
 - LAST-MATCH-WINS within one rule dict (insertion order).
-- Merge order across layers: global -> agent -> mode. ``deny``
-  in any layer beats a merged allow.
+- Merge order across layers: global -> agent -> active mode (reserved
+  keys too). ``deny`` in any layer beats a merged allow.
 - An agent's own rules are evaluated apart from the base policy and the
   stricter decision wins, so ``ask`` beats ``allow`` (see
   :class:`AgentPolicy` and :func:`combine_decisions`).
@@ -183,31 +183,35 @@ class PermissionEvaluator:
         )
 
     def evaluate_context(self, ctx: PermissionContext) -> Decision:
-        """Evaluate a full PermissionContext with reserved-key handling."""
+        """Evaluate a full PermissionContext with reserved-key handling.
+
+        Reserved keys carry no action and use the same layers as tools, so
+        the rules of an inactive mode never decide them.
+        """
+        layers = self._layers(ctx.mode)
         if ctx.doom_loop:
-            decision = self._lookup("doom_loop")
+            decision = self._merge(layers, "doom_loop", "")
             if decision is not None:
                 return decision
             return ASK
         if ctx.external_directory:
-            decision = self._lookup("external_directory")
+            decision = self._merge(layers, "external_directory", "")
             if decision is not None:
                 return decision
             # No reserved-key rule: fall through to normal tool matching
             # so bash/process denies (e.g. explore ``rm``) still apply.
-        layers = [self._global, self._agent]
-        if ctx.mode and ctx.mode in self._modes:
-            layers.append(self._modes[ctx.mode])
         decision = self._merge(layers, ctx.tool, ctx.action)
         if decision is not None:
             return decision
         log.debug("permission_default_allow", tool=ctx.tool, action=ctx.action)
         return ALLOW
 
-    def _lookup(self, key: str) -> Decision | None:
-        """Look up a reserved key, which carries no action, across all layers."""
-        layers = [self._global, self._agent, *self._modes.values()]
-        return self._merge(layers, key, "")
+    def _layers(self, mode: str) -> list[list[PermissionRule]]:
+        """Return the layers that apply in *mode*: global, agent, the mode's."""
+        layers = [self._global, self._agent]
+        if mode and mode in self._modes:
+            layers.append(self._modes[mode])
+        return layers
 
     @staticmethod
     def _merge(

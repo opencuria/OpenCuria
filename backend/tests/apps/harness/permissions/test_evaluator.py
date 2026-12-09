@@ -231,6 +231,50 @@ def test_reserved_keys_carry_no_action() -> None:
     assert external.evaluate("bash", "ls", external_directory=True) == "deny"
 
 
+@pytest.mark.parametrize("key", ["doom_loop", "external_directory"])
+def test_reserved_keys_follow_only_the_active_mode(key: str) -> None:
+    """An inactive mode's rules never decide a reserved key; the active mode's do."""
+    evaluator = PermissionEvaluator(
+        global_rules={key: "ask"},
+        mode_rules={"plan": {"*": "deny"}, "build": {key: "allow"}},
+    )
+
+    def decide(mode: str) -> str:
+        return evaluator.evaluate(
+            "bash",
+            "ls",
+            mode=mode,
+            doom_loop=key == "doom_loop",
+            external_directory=key == "external_directory",
+        )
+
+    assert decide("") == "ask"
+    assert decide("review") == "ask"
+    assert decide("build") == "allow"
+    assert decide("plan") == "deny"
+
+
+def test_an_inactive_mode_never_lifts_the_doom_loop_default() -> None:
+    evaluator = PermissionEvaluator(mode_rules={"build": {"doom_loop": "allow"}})
+
+    assert evaluator.evaluate("bash", "ls", doom_loop=True) == "ask"
+    assert evaluator.evaluate("bash", "ls", mode="plan", doom_loop=True) == "ask"
+    assert evaluator.evaluate("bash", "ls", mode="build", doom_loop=True) == "allow"
+
+
+def test_an_inactive_mode_never_lets_external_paths_skip_tool_rules() -> None:
+    evaluator = PermissionEvaluator(
+        global_rules={"bash": "deny"},
+        mode_rules={"build": {"external_directory": "allow"}},
+    )
+
+    def decide(mode: str) -> str:
+        return evaluator.evaluate("bash", "ls /srv", mode=mode, external_directory=True)
+
+    assert decide("plan") == "deny"
+    assert decide("build") == "allow"
+
+
 def test_default_allows_are_logged_with_tool_and_action() -> None:
     evaluator = PermissionEvaluator(global_rules={"read": "deny"})
 
