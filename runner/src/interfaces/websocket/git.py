@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,38 +66,7 @@ class _GitRequest:
     args: dict[str, Any]
 
 
-def _git_args(data: Mapping[str, object], operation: str) -> dict[str, Any]:
-    """Require args to be an object; absent args are empty, others rejected.
-
-    Non-dict args are rejected fail-closed rather than silently replaced
-    with ``{}``.
-    """
-    raw_args = data.get("args", {})
-    if raw_args is None:
-        return {}
-    args = json_object(raw_args)
-    if args is None:
-        raise _InvalidGitRequestError(
-            "invalid_argument",
-            f"Invalid args for git operation {operation!r}: must be an object",
-            "git_operation_invalid_args",
-        )
-    return dict(args)
-
-
-def _git_repo_path(data: Mapping[str, object], operation: str) -> str | None:
-    """Require a present repo_path to be a string (the service checks content)."""
-    repo_path = data.get("repo_path")
-    if repo_path is not None and not isinstance(repo_path, str):
-        raise _InvalidGitRequestError(
-            "invalid_argument",
-            f"Invalid repo_path for git operation {operation!r}: must be a string",
-            "git_operation_invalid_repo_path",
-        )
-    return repo_path
-
-
-def _git_workspace(data: Mapping[str, object], operation: str) -> uuid.UUID:
+def _git_workspace(raw_workspace_id: str, operation: str) -> uuid.UUID:
     """Reject unknown operations (without a task) and invalid workspace ids."""
     if operation not in GIT_OPERATIONS:
         raise _InvalidGitRequestError(
@@ -106,16 +74,14 @@ def _git_workspace(data: Mapping[str, object], operation: str) -> uuid.UUID:
             f"Unknown git operation: {operation!r}",
             "git_operation_unknown_operation",
         )
-    raw_workspace_id = data.get("workspace_id", "")
     try:
-        workspace_id = uuid.UUID(str(raw_workspace_id))
-    except (ValueError, AttributeError, TypeError):
+        return uuid.UUID(raw_workspace_id)
+    except ValueError:
         raise _InvalidGitRequestError(
             "invalid_workspace_id",
             f"Invalid workspace_id: {raw_workspace_id!r}",
             "git_operation_invalid_workspace",
         ) from None
-    return workspace_id
 
 
 class GitHandlers(Connection):
@@ -123,31 +89,40 @@ class GitHandlers(Connection):
 
     def _register_git_handlers(self) -> None:
         """Register the git operation event."""
-        self._on_unchecked(protocol.GIT_OPERATION)(self._on_git_operation)
+        self._on(
+            protocol.GIT_OPERATION, self._on_git_operation, self._refuse_git_operation
+        )
 
-    async def _on_git_operation(self, payload: object) -> None:
-        data = json_object(payload)
-        if data is None:
+    async def _refuse_git_operation(self, payload: object, error: str) -> None:
+        """Answer an off-contract request that names its request_id, else log."""
+        data = json_object(payload) or {}
+        request_id, operation = data.get("request_id"), data.get("operation")
+        if not isinstance(request_id, str) or not request_id.strip():
             # No request_id to correlate with: log only, as the
             # hardened backend would drop such a reply as well.
             logger.warning("git_operation_invalid_payload")
             return
-        request_id = data.get("request_id", "")
-        operation = data.get("operation", "")
+        workspace_id = data.get("workspace_id")
+        echo = _GitEcho(
+            workspace_id if isinstance(workspace_id, str) else "",
+            request_id,
+            operation if isinstance(operation, str) else "",
+        )
+        code = "invalid_argument" if echo.operation.strip() else "invalid_request"
+        await self._emit(protocol.GIT_OPERATION_RESULT, echo.failure(code, error))
+
+    async def _on_git_operation(self, data: protocol.GitOperation) -> None:
+        request_id, operation = data["request_id"], data["operation"]
         log = logger.bind(request_id=request_id, git_operation=operation)
         log.info("git_operation_received")
         # Trust boundary: request_id and operation are required non-empty
         # strings on EVERY result path (the backend drops replies without
         # them). A present request_id gets a structured validation error;
         # without one there is nobody to correlate with, so log only.
-        if not isinstance(request_id, str) or not request_id.strip():
+        if not request_id.strip():
             log.warning("git_operation_missing_request_id")
             return
-        echo = _GitEcho(
-            str(data.get("workspace_id", "") or ""),
-            request_id,
-            operation if isinstance(operation, str) else "",
-        )
+        echo = _GitEcho(data["workspace_id"], request_id, operation)
         if not echo.operation.strip():
             await self._emit(
                 protocol.GIT_OPERATION_RESULT,
@@ -159,10 +134,8 @@ class GitHandlers(Connection):
             log.warning("git_operation_invalid_request")
             return
         try:
-            args = _git_args(data, echo.operation)
-            repo_path = _git_repo_path(data, echo.operation)
             self._reject_duplicate(request_id)
-            workspace_id = _git_workspace(data, echo.operation)
+            workspace_id = _git_workspace(data["workspace_id"], echo.operation)
         except _InvalidGitRequestError as rejection:
             await self._emit(
                 protocol.GIT_OPERATION_RESULT,
@@ -170,9 +143,13 @@ class GitHandlers(Connection):
             )
             log.warning(rejection.log_event)
             return
-        self._start_git_task(
-            _GitRequest(workspace_id, echo.operation, repo_path, args), echo
+        request = _GitRequest(
+            workspace_id,
+            echo.operation,
+            data.get("repo_path"),
+            dict(data.get("args", {})),
         )
+        self._start_git_task(request, echo)
 
     def _reject_duplicate(self, request_id: str) -> None:
         """Refuse a request_id that is still in flight.
