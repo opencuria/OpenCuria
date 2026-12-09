@@ -13,6 +13,20 @@ xfail_strict = true
 # Every warning fails its test.
 filterwarnings = ["error"]
 
+[tool.coverage.run]
+# Branch coverage of the daemon (pytest --cov); floors per src package:
+# scripts/repo_rules/coverage/runner.json.
+branch = true
+source = ["src"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines only the type checker reads.
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.coverage.json]
+output = "coverage.json"
+
 [tool.importlinter]
 # Architecture contracts, checked with `lint-imports` (import-linter).
 root_packages = ["src", "tests"]

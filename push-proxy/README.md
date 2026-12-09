@@ -80,4 +80,7 @@ apps whose credentials it holds.
 - **Logs:** JSON on stdout without tokens, handles or payloads. Failed deliveries
   name the platform, the provider error code and the start of the server key's
   thumbprint; successful ones appear only with `LOG_LEVEL=DEBUG`.
-- **Tests:** `pip install -r requirements-dev.txt && pytest -q`.
+- **Tests:** `pip install -r requirements-dev.txt && pytest -q`. Warnings
+  fail, the order is random (`-p randomly --randomly-seed=<seed>` repeats one).
+  Coverage floors: `pytest --cov --cov-report=json`, then in `../scripts`:
+  `python3 -m repo_rules.coverage_floors push-proxy ../push-proxy/coverage.json`.

@@ -1,0 +1,32 @@
+{
+  "package_roots": [
+    ".",
+    "src",
+    "src/interfaces",
+    "src/runtime",
+    "src/services",
+    "src/services/sessions"
+  ],
+  "floors": {
+    "src": 88,
+    "src/*": 87,
+    "src/generated": 100,
+    "src/interfaces": 93,
+    "src/interfaces/*": 97,
+    "src/interfaces/websocket": 91,
+    "src/operations": 88,
+    "src/runtime": 82,
+    "src/runtime/*": 94,
+    "src/runtime/artifacts": 66,
+    "src/runtime/qemu": 86,
+    "src/services": 90,
+    "src/services/*": 96,
+    "src/services/git": 89,
+    "src/services/sessions": 87,
+    "src/services/sessions/*": 91,
+    "src/services/sessions/background": 94,
+    "src/services/sessions/desktop": 82,
+    "src/services/sessions/streams": 94,
+    "total": 88
+  }
+}
