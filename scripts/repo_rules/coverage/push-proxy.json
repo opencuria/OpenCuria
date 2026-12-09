@@ -1,0 +1,9 @@
+{
+  "package_roots": [
+    "."
+  ],
+  "floors": {
+    "push_proxy": 95,
+    "total": 95
+  }
+}

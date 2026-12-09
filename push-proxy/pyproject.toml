@@ -57,6 +57,27 @@ known_first_party = ["push_proxy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Unknown markers and settings fail, and so does an xfail test that passes.
+# pytest-randomly shuffles the order with a printed seed (-p randomly
+# --randomly-seed=<seed> repeats a run).
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+# Every warning fails its test.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+# Branch coverage of the relay (pytest --cov); floors:
+# scripts/repo_rules/coverage/push-proxy.json.
+branch = true
+source = ["push_proxy"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines only the type checker reads.
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.coverage.json]
+output = "coverage.json"
 
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose
