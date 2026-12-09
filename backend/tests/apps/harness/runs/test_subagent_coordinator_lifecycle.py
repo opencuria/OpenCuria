@@ -513,7 +513,6 @@ async def test_direct_root_abort_during_history_admission(
 async def test_cancelled_background_before_execution_entry_is_finalized(
     harness_workspace,
     monkeypatch,
-    recwarn,
     user_abort,
 ) -> None:
     """A task cancelled before its first instruction still owns durable state."""
@@ -571,8 +570,9 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
     )
     assert_settled(service, [session])
     assert service.run_registry.get_admission(key) is None
+    # A coroutine left unawaited warns when collected; filterwarnings=error
+    # turns that warning into a failure of this test.
     gc.collect()
-    assert not [w for w in recwarn if "was never awaited" in str(w.message)]
 
 
 async def test_completed_run_not_rewritten_by_cancelled_busy_emission(
