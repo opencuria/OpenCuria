@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ssl
 import threading
-from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -17,6 +16,7 @@ from typing_extensions import override
 from apps.credentials.exceptions import OAuthError
 from apps.credentials.oauth import transport
 from common import public_egress
+from tests.support.tls import self_signed_certificate
 
 
 @pytest.fixture
@@ -134,36 +134,7 @@ def test_pinned_request_uses_checked_ip_and_disables_redirects(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Exercise HTTPTransport + the real pinned backend over local TLS."""
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.x509.oid import NameOID
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mcp.test")])
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.now(UTC) - timedelta(minutes=1))
-        .not_valid_after(datetime.now(UTC) + timedelta(minutes=5))
-        .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName("mcp.test")]), critical=False
-        )
-        .sign(key, hashes.SHA256())
-    )
-    cert_file = tmp_path / "server.pem"
-    key_file = tmp_path / "server-key.pem"
-    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    key_file.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.TraditionalOpenSSL,
-            serialization.NoEncryption(),
-        )
-    )
+    cert_file, key_file = self_signed_certificate(tmp_path, "mcp.test")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
