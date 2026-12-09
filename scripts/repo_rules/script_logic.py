@@ -312,10 +312,14 @@ def _body_is_logic(code: str, start: int) -> bool:
 
 
 # Code that decides or repeats: control statements, conditional and logical
-# operators (``?`` except an optional member's ``?:``) and array iteration.
+# operators (``?`` except an optional member's ``?:``), array iteration, a
+# clamp (``Math.min``/``Math.max``) and a lookup by a computed key
+# (``TONES[kind]``; not ``list[0]``, ``obj["key"]`` or an array type ``T[]``).
 _BRANCH = re.compile(
     r"\b(?:if|else|switch|case|for|while|do|try|catch)\b|&&|\|\||\?(?!:)"
     r"|\.(?:map|flatMap|filter|reduce|forEach|some|every|find|findIndex|sort)\("
+    r"|\bMath\.(?:min|max)\("
+    r"|[\w$)\]]\[(?!\s*(?:\d|['\"`]|\]))"
 )
 
 

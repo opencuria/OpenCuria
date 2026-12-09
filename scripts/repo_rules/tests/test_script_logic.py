@@ -49,9 +49,12 @@ def test_types_constants_and_trivial_functions_hold_no_logic(source):
         "export const deep = (item?: { name: string }) => item?.name;\n",
         "export const names = (items: Item[]) => items.map((item) => item.name);\n",
         "export function last(items: number[]) {\n  for (const x of items) use(x);\n}\n",
+        "export const width = (w: number) => Math.min(Math.max(w, 10), 99);\n",
+        "export const tone = (kind: Kind) => TONES[kind];\n",
+        "export const pick = (theme: Theme, at: number) => theme.ramps()[at];\n",
     ],
 )
-def test_conditions_loops_and_iteration_branch(source):
+def test_conditions_loops_iteration_clamps_and_lookups_branch(source):
     assert script_branches(source)
 
 
@@ -65,6 +68,12 @@ def test_conditions_loops_and_iteration_branch(source):
         ),
         "export type Pick = A extends B ? C : D;\nexport const x = () => ({ a: 1 });\n",
         "// if (a) b();\nexport const text = 'a ? b : c && d';\n",
+        (
+            "export const first = (items: number[]) => items[0];\n"
+            "export const ink = (theme: Theme) => theme['text'];\n"
+            "export const keyed = (key: string) => ({ [key]: 1 });\n"
+            "export const [a, b] = PAIR;\n"
+        ),
     ],
 )
 def test_values_defaults_types_and_literals_do_not_branch(source):
