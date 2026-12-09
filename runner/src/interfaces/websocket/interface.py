@@ -239,13 +239,17 @@ class WebSocketInterface(
 
         # Register command entry points once, before delivery. The executor owns
         # admission/effects/results; Socket.IO owns only inbound/outbound delivery.
+        # An off-contract command or identity is logged and gets no answer: the
+        # backend treats it like a lost delivery and inspects the operation.
         for event in COMMANDS:
-            self._on_unchecked(event)(partial(self._dispatch, event))
-        self._on_unchecked(protocol.OPERATION_ACK)(self._operations.acknowledge)
-        self._on_unchecked(protocol.OPERATION_INSPECT)(self._operations.inspect)
-        self._on_unchecked(protocol.OPERATION_SEAL)(self._operations.seal)
-        self._on_unchecked(protocol.OPERATION_INSPECT_REQUEST)(
-            self._operations.inspect_request
+            self._on(event, partial(self._dispatch, event))
+        operations = self._operations
+        self._on(protocol.OPERATION_ACK, lambda ack: operations.acknowledge(dict(ack)))
+        self._on(protocol.OPERATION_INSPECT, lambda ask: operations.inspect(dict(ask)))
+        self._on(protocol.OPERATION_SEAL, lambda seal: operations.seal(dict(seal)))
+        self._on(
+            protocol.OPERATION_INSPECT_REQUEST,
+            lambda ask: operations.inspect_request(dict(ask)),
         )
         self._on(protocol.INVENTORY_REFRESH, self._on_inventory_refresh)
 
@@ -268,8 +272,10 @@ class WebSocketInterface(
         self._register_file_handlers()
         self._register_git_handlers()
 
-    async def _dispatch(self, event: str, data: object) -> dict[str, Any] | None:
-        return await self._operations.execute(event, data)
+    async def _dispatch(
+        self, event: str, data: protocol.LifecycleCommand
+    ) -> dict[str, Any] | None:
+        return await self._operations.execute(event, dict(data))
 
     async def _on_inventory_refresh(self, _request: protocol.InventoryRefresh) -> None:
         await self._send_inventory()

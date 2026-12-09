@@ -12,7 +12,6 @@ it never reads or writes workspace files or imports workspace orchestration.
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -39,13 +38,6 @@ class ReadMetadata(TypedDict):
     size: NotRequired[int]
     truncated: NotRequired[bool]
     mime_type: NotRequired[str]
-
-
-def _as_int(value: object) -> int:
-    """Convert a wire number like ``int()``; reject other types with TypeError."""
-    if isinstance(value, (int, float, str, bytes, bytearray)):
-        return int(value)
-    raise TypeError(f"expected a number, got {type(value).__name__}")
 
 
 def normalize_base64(payload: str) -> str:
@@ -97,13 +89,13 @@ class UploadTarget:
 
 @dataclass(frozen=True)
 class UploadChunk:
-    """One announced chunk of an upload, as the backend sent it (unvalidated)."""
+    """One announced chunk of an upload (its JSON types checked on arrival)."""
 
     workspace_id: str
     path: str
-    index: object
-    total_chunks: object
-    content: object
+    index: int
+    total_chunks: int
+    content: str
 
 
 @dataclass
@@ -124,12 +116,8 @@ class UploadTransfers:
         self._uploads: dict[tuple[UploadKind, str], _PendingUpload] = {}
 
     @staticmethod
-    def parse_total_chunks(raw: object) -> int:
-        """Parse and bound a start announcement using the upload chunk cap."""
-        try:
-            total = _as_int(raw)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid total_chunks for transfer") from exc
+    def parse_total_chunks(total: int) -> int:
+        """Bound a start announcement by the upload chunk cap."""
         if total < 0 or total > MAX_UPLOAD_CHUNKS_PER_TRANSFER:
             raise ValueError("invalid total_chunks for transfer")
         return total
@@ -174,7 +162,7 @@ class UploadTransfers:
             raise ValueError("unknown upload transfer")
         self._check_target(upload, chunk.workspace_id, chunk.path, label="upload")
         index_n = self._chunk_index(upload, chunk)
-        clean = normalize_base64(str(chunk.content or ""))
+        clean = normalize_base64(chunk.content)
         if not clean:
             raise ValueError(f"empty chunk {index_n}")
         if len(clean) > CHUNK_B64_SIZE:
@@ -194,7 +182,7 @@ class UploadTransfers:
         *,
         workspace_id: str,
         path: str,
-        announcement: Mapping[str, object],
+        announced: int | None,
     ) -> tuple[UploadTarget, str]:
         """Consume a complete upload, preserving namespace-specific wire errors."""
         key = (kind, request_id)
@@ -203,12 +191,7 @@ class UploadTransfers:
         if upload is None:
             raise ValueError(f"unknown {label} transfer")
         self._check_target(upload, workspace_id, path, label=label)
-        announced = announcement.get("total_chunks", upload.total_chunks)
-        try:
-            announced_n = _as_int(announced)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"invalid total_chunks for {label}") from exc
-        if announced_n != upload.total_chunks:
+        if announced is not None and announced != upload.total_chunks:
             raise ValueError(f"total_chunks mismatch for {label}")
         self._uploads.pop(key)
         total = upload.total_chunks
@@ -222,11 +205,7 @@ class UploadTransfers:
     @staticmethod
     def _chunk_index(upload: _PendingUpload, chunk: UploadChunk) -> int:
         """Return the chunk's index once it is new and within the transfer."""
-        try:
-            index_n = _as_int(chunk.index)
-            total_n = _as_int(chunk.total_chunks)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid chunk index/total") from exc
+        index_n, total_n = chunk.index, chunk.total_chunks
         if total_n != upload.total_chunks:
             raise ValueError("total_chunks mismatch for upload")
         if index_n < 0 or index_n >= total_n:

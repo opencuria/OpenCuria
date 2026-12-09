@@ -294,3 +294,28 @@ async def test_observed_workspaces_announce_each_live_desktop(tmp_path: Path) ->
     assert emitted[0][1]["workspaces"] == workspaces
     assert emitted[0][1]["workspace_states_observed"] is True
     assert emitted[1][1] == {"workspace_id": "with-desktop", **desktop}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"attempt": 1, "target": "t", "runner_id": "r", "task_id": "k"},
+        {"operation_id": "o", "attempt": "1", "target": "t", "runner_id": "r"},
+        ["task:stop_workspace"],
+    ],
+)
+async def test_an_off_contract_command_or_identity_is_neither_run_nor_answered(
+    tmp_path: Path, command: object
+) -> None:
+    """The backend treats the missing answer like a lost delivery and inspects."""
+    interface = make_interface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
+    interface._operations.execute = execute = AsyncMock()
+    interface._operations.inspect = inspect = AsyncMock()
+    handlers = interface._sio.handlers["/"]
+
+    assert await handlers["task:stop_workspace"](command) is None
+    assert await handlers["operation:inspect"](command) is None
+    execute.assert_not_awaited()
+    inspect.assert_not_awaited()

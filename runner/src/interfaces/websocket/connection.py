@@ -28,10 +28,6 @@ logger = structlog.get_logger(__name__)
 
 P = TypeVar("P")
 A = TypeVar("A")
-#: A handler of a backend event; Socket.IO passes the payload (and answers
-#: calls with the return value).
-Handler = Callable[..., Awaitable[object]]
-H = TypeVar("H", bound=Handler)
 
 #: Largest Socket.IO message (one WebSocket frame) between runner and backend
 #: in either direction, from the realtime contract; larger payloads travel as
@@ -179,22 +175,9 @@ class Connection(Interface):
         ack: object = await self._sio.call(event, payload, timeout=ack_timeout)
         return ack
 
-    def _on_unchecked(
-        self,
-        event: protocol.BackendToRunnerEvent[Any]
-        | protocol.BackendToRunnerCall[Any, Any],
-    ) -> Callable[[H], H]:
-        """Register a handler that parses the raw payload itself (being migrated)."""
-
-        def register(handler: H) -> H:
-            self._sio.on(event, handler)
-            return handler
-
-        return register
-
     def _on(
         self,
-        event: protocol.BackendToRunnerEvent[P],
+        event: protocol.BackendToRunnerEvent[P] | protocol.BackendToRunnerCall[P, Any],
         handler: Callable[[P], Awaitable[object]],
         refuse: Callable[[object, str], Awaitable[object]] | None = None,
     ) -> None:
@@ -202,7 +185,8 @@ class Connection(Interface):
 
         An off-contract payload is logged (field names only) and dropped, or
         answered by *refuse* (raw payload, reason) where the backend waits for
-        a correlated reply.
+        a correlated reply. A call registered here answers with whatever the
+        handler returns (``_on_call`` holds the answer to the ack type).
         """
 
         async def receive(data: object) -> object:

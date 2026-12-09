@@ -88,6 +88,7 @@ async def test_operation_result_echoes_the_request(transport) -> None:
             "invalid_workspace_id",
         ),
         ({"operation": None}, "invalid_request"),
+        ({"operation": " "}, "invalid_request"),
         ({"operation": "rm -rf"}, "unknown_operation"),
         ({"args": ["history_limit", 2]}, "invalid_argument"),
         ({"repo_path": {"path": "/workspace/repo"}}, "invalid_argument"),

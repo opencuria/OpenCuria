@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
 
 import structlog
 
@@ -64,12 +62,9 @@ class _FileEcho:
         }
 
 
-def _file_mode(announcement: Mapping[str, Any]) -> int:
+def _file_mode(announcement: protocol.HarnessWriteFileStart) -> int:
     """Return the upload's permission mode (default 0o644), at most 0o777."""
-    try:
-        mode = int(announcement.get("mode", 0o644))
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid file mode: {announcement.get('mode')!r}") from exc
+    mode = announcement.get("mode", 0o644)
     if mode < 0 or mode > 0o777:
         raise ValueError(f"Invalid file mode: {mode!r}")
     return mode
@@ -287,7 +282,7 @@ class FileHandlers(Connection):
                 echo.request_id,
                 workspace_id=str(workspace_id),
                 path=echo.path,
-                announcement=data,
+                announced=data.get("total_chunks"),
             )
             await self._service.files.write_file_content(
                 workspace_id,

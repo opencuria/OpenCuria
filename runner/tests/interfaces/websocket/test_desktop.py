@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from typing_extensions import override
 
@@ -657,3 +657,21 @@ async def test_off_contract_desktop_requests_get_their_answers() -> None:
     assert opened["ok"] is False
     assert "subprotocols" in opened["error"]
     assert proxy.method_calls == []
+
+
+async def test_a_clipboard_write_answers_its_outcome() -> None:
+    service = FakeWorkspaceService()
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    write = interface._sio.handlers["/"]["desktop:clipboard_write"]
+    ws = str(uuid.uuid4())
+    clipboard = AsyncMock(side_effect=[None, RuntimeError("no display")])
+
+    with patch.object(
+        service.desktop, "write_desktop_clipboard", clipboard, create=True
+    ):
+        assert await write({"workspace_id": ws, "text": "hi"}) == {"ok": True}
+        assert await write({"workspace_id": ws, "text": "hi"}) == {
+            "ok": False,
+            "error": "no display",
+        }
+    clipboard.assert_awaited_with(uuid.UUID(ws), "hi")

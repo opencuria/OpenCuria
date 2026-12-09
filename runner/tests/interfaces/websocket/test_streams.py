@@ -263,6 +263,10 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         assert not mismatch["ok"]
+        empty = await handlers["workspace:stream_input"](
+            {"connection_id": "i1", "workspace_id": str(ws_id), "data": ""}
+        )
+        assert empty["error"] == "data must be non-empty base64"
         oversize = base64.b64encode(b"x" * (1024 * 1024 + 1)).decode()
         too_big = await handlers["workspace:stream_input"](
             {

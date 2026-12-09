@@ -274,11 +274,38 @@ async def test_a_write_keeps_its_mode(mode, expected) -> None:
 
 async def test_chunks_and_finishes_without_a_request_id_are_dropped() -> None:
     _, emit, handlers = _rig()
+    chunk = {"path": "/workspace/a", "index": 0, "total_chunks": 1, "content": "aGk="}
+    blank = harness_payload(WORKSPACE, "", path="/workspace/a")
     with structlog.testing.capture_logs() as logs:
         await handlers["harness:write_file_chunk"]({"workspace_id": str(WORKSPACE)})
         await handlers["harness:write_file_finish"]({"workspace_id": str(WORKSPACE)})
+        await handlers["harness:write_file_chunk"]({**blank, **chunk})
+        await handlers["harness:write_file_finish"](blank)
     emit.assert_not_awaited()
-    assert [e["event"] for e in logs] == ["realtime_payload_off_contract"] * 2
+    assert [e["event"] for e in logs] == [
+        "realtime_payload_off_contract",
+        "realtime_payload_off_contract",
+        "harness_write_file_chunk_missing_request_id",
+        "harness_write_file_finish_missing_request_id",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("event", "reply"),
+    [
+        ("harness:write_file_start", "harness:write_file_result"),
+        ("harness:list", "harness:list_result"),
+        ("files:list", "files:list_result"),
+    ],
+)
+async def test_off_contract_file_requests_answer_their_request(event, reply) -> None:
+    service, emit, handlers = _rig()
+    await handlers[event](harness_payload(WORKSPACE, "q1", path=["/workspace"]))
+    [answer] = _results(emit, reply)
+    assert (answer["workspace_id"], answer["request_id"]) == (str(WORKSPACE), "q1")
+    assert "path" in answer["error"]
+    assert answer.get("entries", []) == []
+    assert service.write_calls == []
 
 
 async def test_a_failed_chunk_aborts_the_upload() -> None:

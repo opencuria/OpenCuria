@@ -669,3 +669,29 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert result["error"] == "Runtime artifact provisioning failed"
         assert "PRIVATE" not in str(result)
         self.emit.assert_awaited_once_with("workspace:artifact_ensure_result", result)
+
+    async def test_requests_it_cannot_correlate_or_run_answer_an_error(self):
+        request = {
+            "workspace_id": self.workspace_id,
+            "artifact_id": "claude-agent",
+            "version": "2.1.321",
+        }
+
+        async def idle() -> None:
+            await asyncio.Event().wait()
+
+        active = asyncio.create_task(idle())
+        self.interface._running_tasks["harness:busy"] = active
+
+        blank = await self.handler({**request, "request_id": "  "})
+        busy = await self.handler({**request, "request_id": "busy"})
+        foreign = await self.handler(
+            {**request, "request_id": "r3", "workspace_id": "not-a-uuid"}
+        )
+        active.cancel()
+
+        assert blank["error"] == "request_id is required"
+        assert busy["error"] == "request_id is already active"
+        assert "badly formed" in foreign["error"]
+        assert not any(result["ok"] for result in (blank, busy, foreign))
+        self.service.runtime_artifacts.ensure_runtime_artifact.assert_not_awaited()
