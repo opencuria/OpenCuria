@@ -62,7 +62,8 @@ async def main():
  server=await asyncio.start_unix_server(accept,path,limit=8388608)
  emit({"ready":path})
  try:
-  while line:=await asyncio.to_thread(sys.stdin.buffer.readline,8388609):
+  loop=asyncio.get_running_loop()
+  while line:=await loop.run_in_executor(None,sys.stdin.buffer.readline,8388609):
    if len(line)>8388608:raise ValueError("oversized response")
    reply=json.loads(line)
    future=pending.get(reply["id"])
