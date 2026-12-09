@@ -6,7 +6,7 @@
     "apps/runners"
   ],
   "floors": {
-    "apps": 92,
+    "apps": 93,
     "apps/accounts": 97,
     "apps/credentials": 92,
     "apps/harness": 92,
@@ -25,11 +25,11 @@
     "apps/harness/media": 93,
     "apps/harness/models": 99,
     "apps/harness/native": 94,
-    "apps/harness/permissions": 98,
+    "apps/harness/permissions": 100,
     "apps/harness/prompts": 92,
     "apps/harness/provider_accounts": 91,
     "apps/harness/provider_turns": 89,
-    "apps/harness/providers": 90,
+    "apps/harness/providers": 91,
     "apps/harness/repositories": 97,
     "apps/harness/runs": 94,
     "apps/harness/scheduled_messages": 90,
