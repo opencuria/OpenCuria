@@ -16,13 +16,8 @@ const virtualPrefix = '\0opencuria:monaco-worker:'
  * workerManager modules. Our environment supplies every worker, so remove
  * those unused fallbacks before Vite discovers and bundles a second copy of
  * the compiler worker. Other modules stay untouched (`undefined`).
- *
- * @internal Exported for its tests; the plugin's transform hook.
  */
-export function stripWorkerFallbacks(
-  code: string,
-  id: string,
-): { code: string; map: null } | undefined {
+function stripWorkerFallbacks(code: string, id: string): { code: string; map: null } | undefined {
   if (
     !id.includes('/monaco-editor/esm/vs/languages/features/') ||
     !id.endsWith('/workerManager.js')
@@ -39,8 +34,9 @@ export function stripWorkerFallbacks(
  * Monaco workers duplicate part of the editor graph and include a large
  * TypeScript compiler. Bundle them directly with esbuild so Rollup does not
  * retain those ASTs alongside the application. Workers remain self-contained.
+ * The plugin's type keeps its plain transform hook (`stripWorkerFallbacks`).
  */
-export function monacoWorkers(): Plugin {
+export function monacoWorkers() {
   let production = false
   const compiledWorkers = new Map<string, Promise<Uint8Array>>()
   return {
@@ -92,5 +88,5 @@ export function monacoWorkers(): Plugin {
         }
       }`
     },
-  }
+  } satisfies Plugin
 }

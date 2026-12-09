@@ -2,9 +2,11 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { stripWorkerFallbacks as transform } from './monacoWorkers'
+import { monacoWorkers } from './monacoWorkers'
 
 const require = createRequire(import.meta.url)
+/** The plugin's transform hook, which strips Monaco's worker fallbacks. */
+const { transform } = monacoWorkers()
 
 describe('Monaco worker fallback bundling', () => {
   it.each(['typescript', 'json', 'css', 'html'])(
