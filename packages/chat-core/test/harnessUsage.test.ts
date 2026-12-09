@@ -5,7 +5,6 @@ import type { ProviderModel } from "../src/harnessModels";
 import {
   formatMessageHoverLine,
   formatTokenCount,
-  resolveMessageContextTokens,
   resolveMessageUsage,
   resolveSessionUsedTokens,
 } from "../src/harnessUsage";
@@ -126,9 +125,9 @@ describe("formatMessageHoverLine", () => {
   });
 });
 
-describe("resolveMessageContextTokens", () => {
+describe("resolveSessionUsedTokens", () => {
   it("prefers the last step-finish part over message totals", () => {
-    const tokens = resolveMessageContextTokens(
+    const tokens = resolveSessionUsedTokens([
       makeMessage({
         tokens: { prompt: 900, completion: 100 },
         parts: [
@@ -142,8 +141,8 @@ describe("resolveMessageContextTokens", () => {
           }),
         ],
       }),
-    );
-    expect(tokens).toEqual({ prompt: 30, completion: 5, used: 35 });
+    ]);
+    expect(tokens).toEqual({ promptTokens: 30, completionTokens: 5, used: 35 });
   });
 
   it("uses the last compact timeline step, not accumulated message totals", () => {
@@ -188,13 +187,13 @@ describe("resolveMessageContextTokens", () => {
       "invalid",
       { prompt_tokens: NaN, completion_tokens: Infinity },
     ]) {
-      const usage = resolveMessageContextTokens(
+      const usage = resolveSessionUsedTokens([
         makeMessage({
           tokens: { prompt: 900, completion: 100 },
           parts: [makePart({ display: { tokens } })],
         }),
-      );
-      expect(usage).toEqual({ prompt: 0, completion: 0, used: 0 });
+      ]);
+      expect(usage).toEqual({ promptTokens: 0, completionTokens: 0, used: 0 });
     }
   });
 });
@@ -261,7 +260,7 @@ describe("runtime context", () => {
     "keeps the existing token fallback for malformed context: %s",
     (context) => {
       expect(
-        resolveMessageContextTokens(
+        resolveSessionUsedTokens([
           makeMessage({
             parts: [
               makePart({
@@ -272,8 +271,8 @@ describe("runtime context", () => {
               }),
             ],
           }),
-        ),
-      ).toEqual({ prompt: 40, completion: 10, used: 50 });
+        ]),
+      ).toEqual({ promptTokens: 40, completionTokens: 10, used: 50 });
     },
   );
 });

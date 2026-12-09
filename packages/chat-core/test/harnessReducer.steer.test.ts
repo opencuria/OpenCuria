@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessMessage, HarnessPart } from "../src/harness";
-import {
-  applyPartDelta,
-  hasDeliveredSteer,
-  steerPartId,
-} from "../src/harnessReducer";
+import { applyPartDelta, hasDeliveredSteer } from "../src/harnessReducer";
 import { mergeBusyFetchedMessages } from "../src/harnessSnapshots";
 import { itemAt } from "../src/lists";
 
@@ -97,7 +93,6 @@ describe("shared harness steering", () => {
       meta: { steer_id: "steer-1" },
       position: 2,
     });
-    expect(steerPartId(steer)).toBe("steer-1");
     expect(hasDeliveredSteer(messages, "steer-1")).toBe(true);
     expect(hasDeliveredSteer(messages, "missing")).toBe(false);
 
@@ -137,5 +132,21 @@ describe("shared harness steering", () => {
       output: "Use pnpm",
       meta: { steer_id: "steer-1" },
     });
+  });
+});
+
+describe("hasDeliveredSteer", () => {
+  it("reads the id of steer parts only, live or from a timeline", () => {
+    const message = (part: HarnessPart): HarnessMessage => ({
+      id: "m",
+      session_id: "session-1",
+      role: "assistant",
+      content: "",
+      parts: [part],
+    });
+    const timeline = makePart("steer", { display: { steer_id: "steer-2" } });
+    const text = makePart("text", { meta: { steer_id: "steer-3" } });
+    expect(hasDeliveredSteer([message(timeline)], "steer-2")).toBe(true);
+    expect(hasDeliveredSteer([message(text)], "steer-3")).toBe(false);
   });
 });

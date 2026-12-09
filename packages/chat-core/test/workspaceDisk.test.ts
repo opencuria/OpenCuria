@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  diskUsagePercent,
+  describeDiskUsage,
   isDiskUsageStale,
   usageLevel,
 } from "../src/workspaceDisk";
@@ -24,8 +24,8 @@ function usage(
 describe("workspaceDisk", () => {
   it("measures usable space like df, so reserved blocks count as unavailable", () => {
     // 19 GiB filesystem with 1 GiB root reserve: 9 used + 9 free → 50 %.
-    expect(diskUsagePercent(usage(9, 9, 19))).toBe(50);
-    expect(diskUsagePercent(usage(0, 0, 0))).toBe(0);
+    expect(describeDiskUsage(usage(9, 9, 19)).percent).toBe(50);
+    expect(describeDiskUsage(usage(0, 0, 0)).percent).toBe(0);
   });
 
   it("escalates from ok to warning at 90 % and to critical at 97 %", () => {

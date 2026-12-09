@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { insertStashCommits, stashCommitNode } from "../src/gitStash";
+import { insertStashCommits } from "../src/gitStash";
 import type { GitCommit, GitStashInfo } from "../src/gitTypes";
 import { present } from "./testUtils";
 
@@ -30,20 +30,6 @@ function makeStash(
   };
 }
 
-describe("stashCommitNode", () => {
-  it("builds a single-parent synthetic row", () => {
-    const node = stashCommitNode(makeStash("stash@{0}", "wip1", "base"));
-    expect(node.hash).toBe("wip1");
-    expect(node.parents).toEqual(["base"]);
-    expect(node.stash?.selector).toBe("stash@{0}");
-  });
-
-  it("handles a missing base with no parents", () => {
-    const node = stashCommitNode(makeStash("stash@{0}", "wip1", null));
-    expect(node.parents).toEqual([]);
-  });
-});
-
 describe("insertStashCommits", () => {
   it("splices one row per stash directly above its base", () => {
     const commits = [makeCommit("tip", ["base"]), makeCommit("base", [])];
@@ -51,7 +37,22 @@ describe("insertStashCommits", () => {
       makeStash("stash@{0}", "wip1", "base"),
     ]);
     expect(out.map((c) => c.hash)).toEqual(["tip", "wip1", "base"]);
-    expect(present(out[1]).parents).toEqual(["base"]);
+    const row = present(out[1]);
+    expect(row.parents).toEqual(["base"]);
+    expect(row.stash?.selector).toBe("stash@{0}");
+    expect([row.message, row.committer, row.body]).toEqual([
+      "WIP on main: base base",
+      "Test Author",
+      "",
+    ]);
+  });
+
+  it("skips a stash without a base", () => {
+    const commits = [makeCommit("base", [])];
+    const out = insertStashCommits(commits, [
+      makeStash("stash@{0}", "wip1", null),
+    ]);
+    expect(out.map((c) => c.hash)).toEqual(["base"]);
   });
 
   it("stacks several stashes on the same base newest-first", () => {

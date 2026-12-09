@@ -21,11 +21,8 @@
 
 import type { GitCommit, GitStashInfo } from "./gitTypes";
 
-/**
- * Build the synthetic single-parent row for one stash entry.
- * @internal Exported for its tests.
- */
-export function stashCommitNode(stash: GitStashInfo): GitCommit {
+/** Build the synthetic row of one stash entry, a child of its base commit. */
+function stashCommitNode(stash: GitStashInfo, baseHash: string): GitCommit {
   return {
     hash: stash.hash,
     message: stash.message,
@@ -37,7 +34,7 @@ export function stashCommitNode(stash: GitStashInfo): GitCommit {
     committer: stash.author,
     committerEmail: stash.authorEmail,
     committerDate: stash.timestamp,
-    parents: stash.baseHash ? [stash.baseHash] : [],
+    parents: [baseHash],
     body: "",
     stash: { ...stash },
   };
@@ -79,7 +76,10 @@ function stashPlacements(
   indexByHash: Map<string, number>,
 ): { index: number; node: GitCommit }[] {
   return stashes.flatMap((stash) => {
-    const index = stash.baseHash ? indexByHash.get(stash.baseHash) : undefined;
-    return index === undefined ? [] : [{ index, node: stashCommitNode(stash) }];
+    const base = stash.baseHash;
+    const index = base ? indexByHash.get(base) : undefined;
+    return base && index !== undefined
+      ? [{ index, node: stashCommitNode(stash, base) }]
+      : [];
   });
 }

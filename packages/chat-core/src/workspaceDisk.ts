@@ -33,11 +33,8 @@ export function usageLevel(percent: number): UsageLevel {
   return "ok";
 }
 
-/**
- * Share of usable space in use (0–100); reserved blocks count as unavailable.
- * @internal Exported for its tests.
- */
-export function diskUsagePercent(usage: WorkspaceDiskUsageInput): number {
+/** Share of usable space in use (0–100); reserved blocks count as unavailable. */
+function diskUsagePercent(usage: WorkspaceDiskUsageInput): number {
   const capacity = usage.used_bytes + usage.free_bytes;
   if (capacity <= 0) return 0;
   return Math.min(100, Math.max(0, (usage.used_bytes / capacity) * 100));

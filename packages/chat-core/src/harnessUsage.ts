@@ -81,13 +81,8 @@ function tokensFromStepFinish(part: HarnessPart): {
   return tokensFromRecord(isRecord(tokens) ? tokens : undefined);
 }
 
-/**
- * Current runtime context, falling back to the last completed model step.
- * @internal Exported for its tests.
- */
-export function resolveMessageContextTokens(
-  message: HarnessMessage,
-): ContextTokens {
+/** Current runtime context, falling back to the last completed model step. */
+function resolveMessageContextTokens(message: HarnessMessage): ContextTokens {
   for (const part of [...message.parts].reverse()) {
     const context = stepContextTokens(part);
     if (context) return context;
