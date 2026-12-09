@@ -9,7 +9,7 @@ from typing import Any
 
 from Xlib import X, error
 
-from common import BoundWindow, DriverError
+from common import BoundWindow, DriverError, without_prefix, without_suffix
 
 
 class WindowMixin:
@@ -101,9 +101,9 @@ class WindowMixin:
         modal = self.connection.intern_atom("_NET_WM_STATE_MODAL")
         types = self._property(window, "_NET_WM_WINDOW_TYPE")
         window_type = (
-            self.connection.get_atom_name(int(types[0]))
-            .removeprefix("_NET_WM_WINDOW_TYPE_")
-            .lower()
+            without_prefix(
+                self.connection.get_atom_name(int(types[0])), "_NET_WM_WINDOW_TYPE_"
+            ).lower()
             if types is not None and len(types)
             else "normal"
         )
@@ -133,7 +133,7 @@ class WindowMixin:
             app_id = desktop.get_id()
             classes = {
                 name.casefold(),
-                app_id.removesuffix(".desktop").casefold(),
+                without_suffix(app_id, ".desktop").casefold(),
                 (desktop.get_startup_wm_class() or "").casefold(),
                 # The program name too, unless options start another mode of it
                 # ("xfce4-panel --preferences" is not the panel window).

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import functools
 import re
 import sys
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import structlog
 
@@ -137,6 +140,26 @@ class DriverError(Exception):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(message)
+
+
+async def in_thread(function: Callable[..., Any], *args: Any) -> Any:
+    """Run a blocking call in the default executor with the caller's context.
+
+    ``asyncio.to_thread`` does the same from Python 3.9 on; guests may run 3.8.
+    """
+    loop = asyncio.get_running_loop()
+    call = functools.partial(contextvars.copy_context().run, function, *args)
+    return await loop.run_in_executor(None, call)
+
+
+def without_prefix(text: str, prefix: str) -> str:
+    """``text.removeprefix(prefix)``, which needs Python 3.9."""
+    return text[len(prefix) :] if prefix and text.startswith(prefix) else text
+
+
+def without_suffix(text: str, suffix: str) -> str:
+    """``text.removesuffix(suffix)``, which needs Python 3.9."""
+    return text[: -len(suffix)] if suffix and text.endswith(suffix) else text
 
 
 def _clean(value: Any, *, multiline: bool = False) -> str:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import threading
 import unittest
 
 from driver_fixtures import bits, native
@@ -75,3 +78,29 @@ class ReplyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InThreadTests(unittest.TestCase):
+    def test_blocking_calls_run_off_the_loop_with_the_callers_context(self):
+        bound = contextvars.ContextVar("bound")
+
+        def call(value):
+            return value, bound.get(), threading.get_ident()
+
+        async def main():
+            bound.set("request")
+            return threading.get_ident(), await common.in_thread(call, 7)
+
+        loop_thread, (value, seen, call_thread) = asyncio.run(main())
+        self.assertEqual((value, seen), (7, "request"))
+        self.assertNotEqual(call_thread, loop_thread)
+
+
+class AffixTests(unittest.TestCase):
+    def test_affixes_are_removed_once_and_only_where_present(self):
+        self.assertEqual(common.without_prefix("_NET_A_B", "_NET_"), "A_B")
+        self.assertEqual(common.without_prefix("A_NET_", "_NET_"), "A_NET_")
+        self.assertEqual(common.without_prefix("abc", ""), "abc")
+        self.assertEqual(common.without_suffix("a.desktop", ".desktop"), "a")
+        self.assertEqual(common.without_suffix(".desktop.x", ".desktop"), ".desktop.x")
+        self.assertEqual(common.without_suffix("abc", ""), "abc")

@@ -15,7 +15,15 @@ from Xlib import X, display
 
 from actions import ActionMixin
 from atspi import AtspiBus
-from common import ACTION, MAX_INPUT_TEXT, BoundWindow, DriverError, _has, log
+from common import (
+    ACTION,
+    MAX_INPUT_TEXT,
+    BoundWindow,
+    DriverError,
+    _has,
+    in_thread,
+    log,
+)
 from context import ContextMixin
 from elements import ElementMixin
 from files import FileMixin
@@ -487,7 +495,7 @@ class LinuxDriver(
                 )
             else:
                 x, y = self._point(bound, args)
-            result = await asyncio.to_thread(self._drop_files, bound, x, y, paths)
+            result = await in_thread(self._drop_files, bound, x, y, paths)
             self._mark()
             return result
         else:

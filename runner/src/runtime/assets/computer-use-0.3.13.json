@@ -1,26 +1,26 @@
 {
-  "sha256": "465a0bb7552ad922a2d26bec8bee713fa97a78d98effe85b1404fbc39c7b8205",
-  "size": 291624,
+  "sha256": "c481d2d776b1679e048b8180dded6646a113d8ac77c2604ce9b073f1b87d241a",
+  "size": 291983,
   "manifest": {
-    "version": "0.3.12",
+    "version": "0.3.13",
     "protocol_version": 1,
     "files": {
-      "server.js": "6b8b1f0e531208930cf1dee48eb4ca8adc2d0bb2bec1eb8adc82e71123e2fb39",
+      "server.js": "bf96fbdae92568acde2b459e9911a7f6819d057c1e8b5927f4a3f367c28d9cf7",
       "worker.js": "e49174bc5a21254da38acde532993b271e6a2f4180e110938d69fb15a3787dc1",
       "actions.py": "cbe9510e578abbe29efa214c924ca6b2cad655829906ec49c557780cb34090d3",
       "atspi.py": "826e77e9d3f733553d40463d984b4fc7521351fffc19cc7fc929a149d5e7b022",
-      "common.py": "bc9b99086dc37437d2d3f7ebcdf2a672cf7ab4037dba7e3c53ba2717a393c4f6",
+      "common.py": "6bed9a7cc2a21b627b8af14c3b926e4f7b08246e8053b80c44b6b6fc1c5d1e94",
       "context.py": "09d24c5e65c5fea56948d63373ef88589c65a8d205130ebd070139d6f9f6026c",
-      "driver.py": "e7cfb7bb35a4ed533ce58f6b44666f7e4fad0dc028f49de64d3bcf03d728f8a1",
+      "driver.py": "9e0b4d3786146147b4b57f14b8513c1acc0beae24d55193724c03b979ce60c2c",
       "elements.py": "2a330e132ef76df26ff69b867bcd8f77e04a923239195351e3ab05b3d82a5e20",
       "files.py": "652317b55bdc67a7da52867c431c1827cf4a65ba5871312cd8956b460d41afb8",
       "input_events.py": "ffa2016232db4908c41be136ff150c365742685de69c42857d4371816408ef16",
-      "linux.py": "98f4054260516cf5871c0dbaa71ebcb1d0f3e29b242801c9e24f4893d8201ac7",
+      "linux.py": "bc998c5056a4e760b82e104c2c22811dd2dcc4a827dab2e3946e91f82d7c1bad",
       "observation.py": "dad83257a6ce7f32f1e41d1a77e26f6d895f53025cf5489e5069f656f6559965",
       "popups.py": "c3d6dd7a749b3f7417f65b11f4442e074814493ac48ba4e881b5cf33916be8fb",
       "presentation.py": "5ef33290f37f66434e8340c76d57313d5d24e2813a1124f8d47cf6762194387d",
       "tree.py": "6fe3678733340880d18b1dddcf7395f005cc90695e95db225bd4afcfa8562434",
-      "windows.py": "bb9c3bf411eecd5031cbe1c15cc7b9a8589c4ef6b124e4efa603d8cb874fceda",
+      "windows.py": "7c000cc0deabd314d7044a5f2e7f02f7ef299ac7d279f9e9e69eaf95444ac31d",
       "NOTICES.txt": "bda1bc679fd5e7ba24b060fee06026d5ce2e8a376aaa3ce6ba73719685534661"
     }
   }

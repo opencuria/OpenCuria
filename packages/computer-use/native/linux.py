@@ -16,7 +16,7 @@ import signal
 import sys
 from typing import Any
 
-from common import MAX_LINE, DriverError, log
+from common import MAX_LINE, DriverError, in_thread, log
 from driver import LinuxDriver
 
 
@@ -74,7 +74,7 @@ async def main() -> None:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         pump = asyncio.create_task(driver.pump_events())
         while True:
-            line = await asyncio.to_thread(sys.stdin.buffer.readline, MAX_LINE + 1)
+            line = await in_thread(sys.stdin.buffer.readline, MAX_LINE + 1)
             if not line:
                 break
             identifier: Any = None
