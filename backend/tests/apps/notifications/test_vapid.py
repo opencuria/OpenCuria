@@ -4,6 +4,7 @@ import time
 
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.vapid import TOKEN_LIFETIME, derive_identity
@@ -15,10 +16,26 @@ pytestmark = pytest.mark.usefixtures("push_settings")
 
 def test_identity_is_stable_for_a_secret_key():
     """Changing the derivation would make every device register again."""
-    assert derive_identity("opencuria-vapid-test-secret").public_key == (
+    identity = derive_identity("opencuria-vapid-test-secret")
+
+    assert identity.public_key == (
         "BPcP9jqeeuYB0AXopZ1uKVmChtJAxos9XMAJYvj4xqxQTP4HMfNEKjvmzubMUbD4A0XSfjSZ"
         "YAE8fM3ha55PrZY"
     )
+    token = identity.authorization(PROXY_URL)[0].split("t=", 1)[1].split(",")[0]
+    public_key = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP256R1(), unb64url(identity.public_key)
+    )
+    assert jwt.decode(token, public_key, algorithms=["ES256"], audience=PROXY_URL)
+
+
+def test_tokens_expire_relative_to_the_given_time_or_now():
+    identity = get_push_settings().identity
+
+    assert identity.authorization(PROXY_URL, 1_000_000)[1] == 1_000_000 + TOKEN_LIFETIME
+    before = int(time.time())
+    expires = identity.authorization(PROXY_URL)[1]
+    assert before + TOKEN_LIFETIME <= expires <= int(time.time()) + TOKEN_LIFETIME
 
 
 def test_identity_follows_the_secret_key(settings):
