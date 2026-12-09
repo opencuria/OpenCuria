@@ -118,12 +118,24 @@ async def test_admission_waits_for_a_running_lifecycle_and_rejects_stale_work(
 
 
 async def test_coordinated_callers_skip_the_boundary_they_already_hold(registry):
+    """Inside the lifecycle it holds, only a coordinated caller is admitted at once."""
     fence = CaptureFence(registry)
-    async with (
-        registry.lifecycle(WORKSPACE),
-        fence.interaction(WORKSPACE, coordinated=True),
-    ):
-        fence.check_current(WORKSPACE)
+    entered: list[bool] = []
+
+    async def coordinated() -> None:
+        async with fence.interaction(WORKSPACE, coordinated=True):
+            fence.check_current(WORKSPACE)
+            entered.append(True)
+
+    async with registry.lifecycle(WORKSPACE):
+        # Waiting for the boundary here would wait for this lifecycle forever.
+        await asyncio.wait_for(coordinated(), 1)
+        assert entered == [True]
+        queued = asyncio.create_task(_admit(fence, WORKSPACE))
+        await asyncio.sleep(0)
+        assert not queued.done()
+    with pytest.raises(RuntimeError, match="lifecycle changed while waiting"):
+        await asyncio.wait_for(queued, 1)
 
 
 async def test_a_lifecycle_cleanup_inside_admitted_work_is_not_stale(registry):
