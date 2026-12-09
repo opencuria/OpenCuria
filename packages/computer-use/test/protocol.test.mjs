@@ -1,11 +1,36 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { loadSource } from "./testUtils.mjs";
 
 /** @type {typeof import("../src/protocol.js")} */
 const protocol = await loadSource(
   new URL("../src/protocol.ts", import.meta.url),
 );
+
+/**
+ * A JSON file of the repository, relative to this package.
+ * @param {string} file
+ * @returns {Promise<unknown>}
+ */
+async function json(file) {
+  return JSON.parse(await readFile(new URL(file, import.meta.url), "utf8"));
+}
+
+test("the runner ships this version's runtime, built from these sources", async () => {
+  // `npm test` builds dist/ first; installed runtimes reject changed bytes,
+  // so a source change ships under a new version (README).
+  const built = await json("../dist/manifest.json");
+  const shipped = await json(
+    `../../../runner/src/runtime/assets/computer-use-${protocol.VERSION}.json`,
+  );
+  assert.deepEqual(
+    Reflect.get(Object(shipped), "manifest"),
+    built,
+    "Bump the version, run build.mjs and pack.py, and delete the old asset",
+  );
+  assert.equal(Reflect.get(Object(built), "version"), protocol.VERSION);
+});
 
 test("tells JSON objects and run contexts apart", () => {
   assert.equal(protocol.isRecord({}), true);

@@ -8,6 +8,7 @@ from repo_rules import (
     duplicates,
     file_size,
     scope,
+    shipped_runtime,
     suppressions,
     test_layout,
     test_layout_ts,
@@ -59,6 +60,12 @@ def test_tracked_code_files_stay_within_the_size_budget():
     }
 
     problems = file_size.check_sizes(sizes)
+
+    assert not problems, _report(problems)
+
+
+def test_the_computer_use_runtime_ships_one_version_every_consumer_names():
+    problems = shipped_runtime.version_problems(_texts())
 
     assert not problems, _report(problems)
 
