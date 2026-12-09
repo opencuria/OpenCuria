@@ -84,3 +84,4 @@ apps whose credentials it holds.
   fail, the order is random (`-p randomly --randomly-seed=<seed>` repeats one).
   Coverage floors: `pytest --cov --cov-report=json`, then in `../scripts`:
   `python3 -m repo_rules.coverage_floors push-proxy ../push-proxy/coverage.json`.
+- **Mutation tests:** `mutmut run && (cd ../scripts && python3 -m repo_rules.mutation_floors push-proxy ../push-proxy)`.

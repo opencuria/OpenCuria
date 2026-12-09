@@ -83,7 +83,8 @@ output = "coverage.json"
 # Mutation testing of the security-critical modules (nightly workflow
 # .github/workflows/mutation.yml): handle sealing, VAPID verification, rate
 # limits and the base64url/key helpers they share, each with its own tests.
-# Score floors and documented equivalent mutants: scripts/repo_rules/mutation/.
+# Equivalent mutants: mutation-equivalents.json; score floors:
+# scripts/repo_rules/mutation/push-proxy.json.
 source_paths = ["push_proxy"]
 only_mutate = [
   "push_proxy/encoding.py",
