@@ -93,8 +93,10 @@ From the repository root:
 npm run type-check
 npm run test:mobile        # Vitest (*.test.ts), Jest iOS and Android (*.android.test.tsx)
 npm run export -w mobile    # JS bundle for both platforms, not a signed build
-# Push decryption (Kotlin), after `npm run prebuild -w mobile -- --platform android`:
-(cd mobile/android && ./gradlew :opencuria-push:testDebugUnitTest)
+# Native modules, after `npm run prebuild -w mobile -- --platform android`: CI
+# compiles every modules/<name>/android and runs its JVM tests (src/test), e.g.
+(cd mobile/android && ./gradlew -PreactNativeArchitectures=x86_64 \
+  :opencuria-push:assembleDebug :opencuria-push:testDebugUnitTest)
 ```
 
 ## TestFlight

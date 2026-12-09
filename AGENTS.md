@@ -77,16 +77,37 @@ tests lie next to their module as `<Name>[.<aspect>].test.ts(x)` (packages:
 Python tests mirror the sources under `<project>/tests/` as
 `tests/<path>/test_<module>[_<aspect>].py` (backend: `tests/apps/<app>/...`),
 tests of a whole project go to `<project>/tests/project/`.
-Run the checks relevant to your change:
+CI (`.github/workflows/ci.yml`) runs every gate with these commands; run the ones
+relevant to your change:
 
 ```bash
-cd backend && .venv/bin/pytest -q
-cd runner && .venv/bin/pytest -q
-cd push-proxy && .venv/bin/pytest -q
-npm run type-check
-npm run test
-npm run test:coverage          # coverage floors: scripts/repo_rules/coverage/
+# in backend/, runner/ and push-proxy/ (<p>: the directory)
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/pyright --pythonpath .venv/bin/python
+.venv/bin/lint-imports
+.venv/bin/vulture
+.venv/bin/deptry .
+.venv/bin/python manage.py makemigrations --check --dry-run   # backend
+.venv/bin/python -m pytest -n 2 --cov --cov-report=json
+(cd ../scripts && python3 -m repo_rules.coverage_floors <p> ../<p>/coverage.json)
+# at the repository root
+push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
+push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+npm run lint                   # ESLint and Prettier
+npm run type-check             # tsc/vue-tsc: every workspace and tsconfig.node.json
+npm run lint:deps
+npm run lint:dead
+npm run lint:dupes
+npm run test:coverage          # every TypeScript suite and its coverage floors
+(cd backend && .venv/bin/python manage.py export_openapi --check) && npm run check:openapi
+backend/.venv/bin/python scripts/contracts/realtime.py --check
+(cd push-proxy && .venv/bin/python -m push_proxy.contract --check)
+node mobile/scripts/sync-app-runtime.mjs --check
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace
+npm audit --package-lock-only --audit-level=critical
+python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1
+npm run test:mutation          # nightly, like each Python project's README command
+# PostgreSQL-only backend tests: backend/README.md; Android native modules: mobile/README.md
 ```
 
 Install npm dependencies with `npm ci` at the repository root only. Fresh clone:

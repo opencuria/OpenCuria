@@ -1,0 +1,39 @@
+# Python 3.12 and <project>/.venv with the project's requirements-dev.txt (its
+# pinned test, lint and type-check tools), the layout ./scripts/setup-dev.sh
+# creates locally, so CI and local runs use the same `.venv/bin/...` commands.
+
+name: Python project
+description: Create <project>/.venv from the project's requirements-dev.txt.
+inputs:
+  project:
+    description: Project directory (backend, runner or push-proxy).
+    required: true
+  system-packages:
+    description: Space-separated apt packages to install first.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      if: inputs.system-packages != ''
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.system-packages }}
+      run: |
+        read -ra packages <<<"${PACKAGES}"
+        sudo apt-get update
+        sudo apt-get install -y "${packages[@]}"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: |
+          ${{ inputs.project }}/requirements*.txt
+          ${{ inputs.project }}/constraints.txt
+    - name: Install the dev requirements into ${{ inputs.project }}/.venv
+      shell: bash
+      working-directory: ${{ github.workspace }}/${{ inputs.project }}
+      run: |
+        python -m venv .venv
+        .venv/bin/python -m pip install -r requirements-dev.txt

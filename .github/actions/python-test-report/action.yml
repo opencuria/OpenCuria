@@ -1,0 +1,25 @@
+# Failing pytest nodes as GitHub annotations, and the JUnit report as an
+# artifact. Use with `if: always()` after a pytest step that wrote
+# <project>/test-results.xml.
+
+name: Python test report
+description: Annotate failures from <project>/test-results.xml and keep the file.
+inputs:
+  project:
+    description: Project directory the tests ran in.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Annotate Python test failures
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        REPORT: ${{ inputs.project }}/test-results.xml
+      run: python3 scripts/report_python_tests.py "${REPORT}"
+    - name: Preserve the Python test report
+      uses: actions/upload-artifact@v4
+      with:
+        name: python-${{ github.job }}-results
+        path: ${{ inputs.project }}/test-results.xml
+        if-no-files-found: ignore

@@ -1,6 +1,11 @@
-# Run tests and build/push deployable Docker images to GHCR: main as latest, dev as
-# dev, release tags (v*) as the tag name for `install.sh --version <tag>`, each also
-# as the short commit SHA. Other branches build nothing.
+# Run every gate and build/push deployable Docker images to GHCR: main as latest,
+# dev as dev, release tags (v*) as the tag name for `install.sh --version <tag>`,
+# each also as the short commit SHA. Other branches build nothing.
+#
+# The gate commands are the local ones (AGENTS.md "Verify"): Python tools run from
+# each project's .venv (requirements-dev.txt pins them), TypeScript tools from the
+# root npm workspace (package-lock.json pins them). Composite actions in
+# .github/actions/ set both up.
 
 name: CI
 
@@ -13,6 +18,9 @@ on:
       - "v*"
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 # One run per branch at a time; a newer push replaces the waiting one, so bursts
 # of pushes build once. Pull requests cancel their outdated runs.
@@ -30,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install system dependencies
+        # pip-audit installs the runner's requirements (libvirt-python) to resolve them.
         run: |
           sudo apt-get update
           sudo apt-get install -y libvirt-dev
@@ -45,31 +54,117 @@ jobs:
             runner/requirements*.txt
             push-proxy/requirements*.txt
       - name: Install Python audit tool
-        run: python -m pip install pip-audit
+        run: python -m pip install pip-audit==2.10.1
+      # Runtime and dev requirements: CI and developers install the dev tools too.
       - name: Audit backend Python dependencies
-        run: python scripts/check_python_critical_vulns.py backend/requirements.txt
+        run: >-
+          python scripts/check_python_critical_vulns.py
+          backend/requirements.txt backend/requirements-dev.txt
       - name: Audit runner Python dependencies
-        run: python scripts/check_python_critical_vulns.py runner/requirements.txt
+        run: >-
+          python scripts/check_python_critical_vulns.py
+          runner/requirements.txt runner/requirements-dev.txt
       - name: Audit push proxy Python dependencies
-        run: python scripts/check_python_critical_vulns.py push-proxy/requirements.txt
+        run: >-
+          python scripts/check_python_critical_vulns.py
+          push-proxy/requirements.txt push-proxy/requirements-dev.txt
       - name: Audit Node workspace dependencies
         run: npm audit --package-lock-only --audit-level=critical
 
   lint-python:
-    name: Lint Python
+    name: Lint Python (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: backend
+          - project: runner
+            system-packages: libvirt-dev
+          - project: push-proxy
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/python-project
+        with:
+          project: ${{ matrix.project }}
+          system-packages: ${{ matrix.system-packages }}
+      - name: Ruff
+        run: .venv/bin/ruff check .
+      - name: Ruff format
+        run: .venv/bin/ruff format --check .
+      - name: Pyright
+        run: .venv/bin/pyright --pythonpath .venv/bin/python
+      - name: Import contracts (import-linter)
+        run: .venv/bin/lint-imports
+      - name: Dead code (vulture)
+        run: .venv/bin/vulture
+      - name: Dependencies (deptry)
+        run: .venv/bin/deptry .
+      - name: Migrations match the models
+        if: matrix.project == 'backend'
+        run: .venv/bin/python manage.py makemigrations --check --dry-run
+
+  lint-typescript:
+    name: Lint TypeScript
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/node-workspace
+      - name: ESLint (every workspace and the root) and Prettier
+        run: npm run lint
+      - name: Type-check (every workspace and the root tsconfig.node.json)
+        run: npm run type-check
+      - name: Dependency rules (dependency-cruiser)
+        run: npm run lint:deps
+      - name: Unused files, exports and dependencies (knip)
+        run: npm run lint:dead
+      - name: Duplicated code in every language (jscpd)
+        run: npm run lint:dupes
+
+  repository-rules:
+    name: Repository rules and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # scripts/ has no requirements of its own: the push proxy's dev tools (the
+      # smallest venv) bring pytest and the pinned Ruff.
+      - uses: ./.github/actions/python-project
         with:
-          python-version: "3.12"
-      # Pinned: new Ruff releases change rules and formatting.
-      - name: Install Ruff
-        run: python -m pip install ruff==0.16.7
-      - name: Lint and check formatting
-        run: |
-          ruff check backend runner push-proxy
-          ruff format --check backend runner push-proxy
+          project: push-proxy
+      - name: Ruff over scripts/
+        run: push-proxy/.venv/bin/ruff check scripts
+      - name: Ruff format over scripts/
+        run: push-proxy/.venv/bin/ruff format --check scripts
+      - name: Repository rules (sizes, words, suppressions, test layout, floors)
+        run: push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+
+  contracts:
+    name: Contract drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/python-project
+        with:
+          project: backend
+      - uses: ./.github/actions/python-project
+        with:
+          project: push-proxy
+      - uses: ./.github/actions/node-workspace
+      - name: OpenAPI document matches the API
+        working-directory: backend
+        run: .venv/bin/python manage.py export_openapi --check
+      - name: Client REST types match the OpenAPI document
+        run: npm run check:openapi
+      - name: Realtime modules match contracts/realtime (backend, runner, clients)
+        run: backend/.venv/bin/python scripts/contracts/realtime.py --check
+      - name: Push proxy contract matches its models
+        working-directory: push-proxy
+        run: .venv/bin/python -m push_proxy.contract --check
+      - name: Mobile app runtime spec matches the host modules
+        run: node mobile/scripts/sync-app-runtime.mjs --check
 
   test-backend:
     name: Test backend
@@ -79,28 +174,81 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # The coverage floors count on every optional test dependency: an isolated
+      # redis-server (runner reply relay), ffmpeg (thumbnails), Node (viewer
+      # bridge), the pinned Codex runtime and the Claude CLI of claude-agent-sdk.
+      - uses: ./.github/actions/python-project
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
-      - name: Install dependencies
+          project: backend
+          system-packages: redis-server ffmpeg
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the pinned Codex test runtime
+        run: python3 ../scripts/fetch-codex-test-runtime.py
+      - name: Run tests with branch coverage
+        # Random order: `-p randomly --randomly-seed=<seed>` (header) reproduces it.
+        run: >-
+          .venv/bin/python -m pytest -n 2 -r fEs --junitxml=test-results.xml
+          --cov --cov-report=json --cov-report=term:skip-covered
+      - name: Check the coverage floors
+        working-directory: scripts
+        run: python3 -m repo_rules.coverage_floors backend ../backend/coverage.json
+      - uses: ./.github/actions/python-test-report
+        if: always()
+        with:
+          project: backend
+
+  test-backend-postgresql:
+    name: Test backend (PostgreSQL-only tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: opencuria
+          POSTGRES_PASSWORD: opencuria
+          POSTGRES_DB: opencuria
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opencuria" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: opencuria
+      DB_PASSWORD: opencuria
+      DB_NAME: opencuria
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/python-project
+        with:
+          project: backend
+      - name: Run the PostgreSQL-only tests
+        # They skip on SQLite, so the main test job never runs them.
+        run: >-
+          .venv/bin/python -m pytest -n 2 -r fEs --junitxml=test-results.xml
+          --ds=tests.support.settings_postgresql
+          tests/apps/scheduled_tasks/repositories/test_tasks_postgres_concurrency.py
+          tests/apps/runners/repositories/test_locking_postgres_concurrency.py
+          tests/apps/runners/repositories/test_workspaces.py
+          tests/apps/runners/services/test_disposition.py
+          tests/apps/harness/repositories/test_messages_fork_copy.py
+          tests/apps/credentials/oauth/test_repositories.py
+      - name: Every test reached PostgreSQL
         run: |
-          python -m venv .venv
-          .venv/bin/python -m pip install -r requirements-dev.txt
-      - name: Install pinned Codex test runtime
-        run: python ../scripts/fetch-codex-test-runtime.py
-      - name: Run tests
-        run: .venv/bin/pytest -q --junitxml=test-results.xml
-      - name: Annotate Python test failures
+          if grep -q "<skipped" test-results.xml; then
+            echo "::error::A PostgreSQL-only test skipped; see the -r fEs summary."
+            exit 1
+          fi
+      - uses: ./.github/actions/python-test-report
         if: always()
-        run: python ../scripts/report_python_tests.py test-results.xml
-      - name: Preserve Python test report
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: python-${{ github.job }}-results
-          path: backend/test-results.xml
+          project: backend
 
   test-runner:
     name: Test runner
@@ -110,31 +258,25 @@ jobs:
         working-directory: runner
     steps:
       - uses: actions/checkout@v4
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libvirt-dev qemu-utils x11-utils
+      # genisoimage/isoinfo: libvirt test-driver image builds (qemu floors).
+      - uses: ./.github/actions/python-project
+        with:
+          project: runner
+          system-packages: libvirt-dev qemu-utils x11-utils genisoimage
       - name: Provide guest workspace root
         # File-service tests run real guest commands against /workspace.
         run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspace
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: runner/requirements*.txt
-      - name: Install dependencies
-        run: pip install -r requirements-dev.txt
-      - name: Run tests
-        run: pytest -q --junitxml=test-results.xml
-      - name: Annotate Python test failures
+      - name: Run tests with branch coverage
+        run: >-
+          .venv/bin/python -m pytest -n 2 -r fEs --junitxml=test-results.xml
+          --cov --cov-report=json --cov-report=term:skip-covered
+      - name: Check the coverage floors
+        working-directory: scripts
+        run: python3 -m repo_rules.coverage_floors runner ../runner/coverage.json
+      - uses: ./.github/actions/python-test-report
         if: always()
-        run: python ../scripts/report_python_tests.py test-results.xml
-      - name: Preserve Python test report
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: python-${{ github.job }}-results
-          path: runner/test-results.xml
+          project: runner
 
   test-push-proxy:
     name: Test push proxy
@@ -144,97 +286,89 @@ jobs:
         working-directory: push-proxy
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/python-project
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: push-proxy/requirements*.txt
-      - name: Install dependencies
-        run: pip install -r requirements-dev.txt
-      - name: Run tests
-        run: pytest -q --junitxml=test-results.xml
-      - name: Annotate Python test failures
+          project: push-proxy
+      - name: Run tests with branch coverage
+        run: >-
+          .venv/bin/python -m pytest -n 2 -r fEs --junitxml=test-results.xml
+          --cov --cov-report=json --cov-report=term:skip-covered
+      - name: Check the coverage floors
+        working-directory: scripts
+        run: python3 -m repo_rules.coverage_floors push-proxy ../push-proxy/coverage.json
+      - uses: ./.github/actions/python-test-report
         if: always()
-        run: python ../scripts/report_python_tests.py test-results.xml
-      - name: Preserve Python test report
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: python-${{ github.job }}-results
-          path: push-proxy/test-results.xml
+          project: push-proxy
+
+  test-packages:
+    name: Test shared packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/node-workspace
+      - name: Run tests with coverage
+        run: >-
+          npm run test:coverage
+          -w packages/chat-core -w packages/client -w packages/computer-use
+      - name: Check the coverage floors
+        run: npm run check:coverage -- chat-core client computer-use
 
   test-webapp:
     name: Test webapp
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: webapp
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        working-directory: .
-        run: npm ci
+      - uses: ./.github/actions/node-workspace
       - name: Run tests with coverage
-        run: npm run test:coverage
+        run: npm run test:coverage -w webapp
       - name: Check the coverage floors
-        working-directory: .
         run: npm run check:coverage -- webapp
-      - name: Run type-check
-        run: npm run type-check
 
   test-mobile:
-    name: Test mobile and shared packages
+    name: Test mobile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run test:coverage -w packages/chat-core -w packages/client -w packages/computer-use
-      - run: npm run type-check -w mobile
-      - run: npx tsc --noEmit -p tsconfig.node.json
-      - run: npx tsc -p packages/client/tsconfig.json
-      - run: npm run type-check -w packages/computer-use
-      - run: npm run test:coverage -w mobile
-      - run: npm run check:coverage -- chat-core client computer-use mobile-logic mobile-ui
-      - run: npm run export -w mobile
+      - uses: ./.github/actions/node-workspace
+      - name: Run tests with coverage (Vitest logic, Jest UI)
+        run: npm run test:coverage -w mobile
+      - name: Check the coverage floors
+        run: npm run check:coverage -- mobile-logic mobile-ui
+      - name: Bundle the app
+        run: npm run export -w mobile
 
   test-mobile-android:
-    name: Test mobile native modules (Android JVM)
+    name: Test mobile native modules (Android)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
+      - uses: ./.github/actions/node-workspace
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - run: npm ci
       - name: Generate the Android project
         working-directory: mobile
         env:
           APP_VARIANT: development
           CI: "1"
         run: npx expo prebuild --platform android --no-install
-      - name: Run the native modules' JVM unit tests
+      - name: Compile every local native module and run their JVM unit tests
         working-directory: mobile/android
-        run: >-
-          ./gradlew --console=plain
-          :opencuria-app-runtime:testDebugUnitTest
-          :opencuria-push:testDebugUnitTest
-          :opencuria-terminal:testDebugUnitTest
+        # Every mobile/modules/<name>/android, tests where it has src/test; one ABI
+        # is enough to compile the modules' C++.
+        run: |
+          tasks=()
+          for module in ../modules/*/android; do
+            name="$(basename "$(dirname "${module}")")"
+            tasks+=(":${name}:assembleDebug")
+            if [[ -d "${module}/src/test" ]]; then
+              tasks+=(":${name}:testDebugUnitTest")
+            fi
+          done
+          ./gradlew --console=plain -PreactNativeArchitectures=x86_64 "${tasks[@]}"
 
   test-installer:
     name: Test installer
@@ -256,9 +390,14 @@ jobs:
       [
         security-audit,
         lint-python,
+        lint-typescript,
+        repository-rules,
+        contracts,
         test-backend,
+        test-backend-postgresql,
         test-runner,
         test-push-proxy,
+        test-packages,
         test-webapp,
         test-mobile,
         test-mobile-android,

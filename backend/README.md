@@ -46,7 +46,8 @@ checked by `tests/config/test_openapi.py`; after changing an endpoint or schema 
 repository root for the client types.
 
 PostgreSQL-only concurrency tests skip on SQLite; with `DB_*` naming a disposable
-PostgreSQL server, `--ds=tests.support.settings_postgresql` runs them there.
+PostgreSQL server, `--ds=tests.support.settings_postgresql` runs them there (the
+files: job `test-backend-postgresql` in `../.github/workflows/ci.yml`).
 Codex engine tests against the pinned runtime (Linux, from the repository root)
 skip without its artifacts:
 
