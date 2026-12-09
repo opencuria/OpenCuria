@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import structlog
 
 from apps.harness.permissions.evaluator import PermissionEvaluator, combine_decisions
 
@@ -50,10 +51,14 @@ def test_granular_patterns_last_match_wins() -> None:
 
 def test_invalid_decision_rejected() -> None:
     """Unknown decision strings raise ValueError."""
-    with pytest.raises(ValueError, match="Invalid permission"):
+    with pytest.raises(
+        ValueError, match=r"^Invalid permission 'sometimes' in rule 'bash'$"
+    ):
         PermissionEvaluator(global_rules={"bash": "sometimes"})
-    with pytest.raises(ValueError, match="Invalid permission"):
-        PermissionEvaluator(global_rules={"bash": {"*": "maybe"}})
+    with pytest.raises(
+        ValueError, match=r"^Invalid permission 'maybe' in rule 'bash/src/\*'$"
+    ):
+        PermissionEvaluator(global_rules={"bash": {"src/*": "maybe"}})
 
 
 def test_mode_merge_global_agent_mode() -> None:
@@ -171,3 +176,73 @@ def test_has_rules_reports_any_configured_layer(
 ) -> None:
     """Engines without per-call policy hooks ask whether any rule layer exists."""
     assert evaluator.has_rules is expected
+
+
+def test_a_rule_for_another_tool_never_ends_the_search() -> None:
+    evaluator = PermissionEvaluator(global_rules={"read": "deny", "bash": "ask"})
+
+    assert evaluator.evaluate("bash", "ls") == "ask"
+
+
+def test_granular_rules_without_a_matching_pattern_fall_through() -> None:
+    evaluator = PermissionEvaluator(global_rules={"edit": {"src/*": "deny"}})
+
+    assert evaluator.evaluate("edit", "docs/readme.md") == "allow"
+    assert evaluator.evaluate("edit", "src/main.py") == "deny"
+
+
+@pytest.mark.parametrize(
+    ("action", "decision"),
+    [
+        ("/workspace/.env", "deny"),
+        ("/workspace/app/.env", "deny"),
+        (".env", "deny"),
+        ("/workspace/.env.example", "allow"),
+        ("/workspace/.env/notes", "allow"),
+        # A directory has no basename: the empty rule pattern matches nothing.
+        ("/workspace/dir/", "allow"),
+    ],
+)
+def test_granular_patterns_also_match_the_basename(action: str, decision: str) -> None:
+    """``.env`` names the file anywhere, as in OpenCode."""
+    evaluator = PermissionEvaluator(global_rules={"read": {".env": "deny", "": "deny"}})
+
+    assert evaluator.evaluate("read", action) == decision
+
+
+def test_a_call_without_an_action_is_the_empty_action() -> None:
+    evaluator = PermissionEvaluator(global_rules={"bash": {"*": "allow", "?*": "ask"}})
+
+    assert evaluator.evaluate("bash") == "allow"
+    assert evaluator.evaluate("bash", "") == "allow"
+    assert evaluator.evaluate("bash", "ls") == "ask"
+    policy = evaluator.for_agent(None)
+    assert policy.evaluate("bash") == "allow"
+    assert policy.evaluate("bash", "ls") == "ask"
+
+
+def test_reserved_keys_carry_no_action() -> None:
+    """Granular reserved-key rules see the empty action only."""
+    rules = {"*": "deny", "?*": "allow"}
+    doom = PermissionEvaluator(global_rules={"doom_loop": rules})
+    external = PermissionEvaluator(global_rules={"external_directory": rules})
+
+    assert doom.evaluate("bash", "ls", doom_loop=True) == "deny"
+    assert external.evaluate("bash", "ls", external_directory=True) == "deny"
+
+
+def test_default_allows_are_logged_with_tool_and_action() -> None:
+    evaluator = PermissionEvaluator(global_rules={"read": "deny"})
+
+    with structlog.testing.capture_logs() as logs:
+        evaluator.evaluate("bash", "ls")
+        evaluator.evaluate("read", "x")
+
+    assert logs == [
+        {
+            "event": "permission_default_allow",
+            "tool": "bash",
+            "action": "ls",
+            "log_level": "debug",
+        }
+    ]

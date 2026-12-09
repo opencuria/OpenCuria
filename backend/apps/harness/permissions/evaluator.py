@@ -55,15 +55,6 @@ class PermissionRule:
 
     tool_pattern: str
     decision: Decision | dict[str, Decision]
-    order: int
-
-
-@dataclass
-class Evaluation:
-    """Outcome of evaluating one tool invocation."""
-
-    decision: Decision
-    layer: str | None = None
 
 
 @dataclass
@@ -109,9 +100,9 @@ def _is_granular(rule: object) -> TypeIs[dict[str, Any]]:
 
 
 def compile_rules(rules: dict[str, Any] | None) -> list[PermissionRule]:
-    """Compile a raw rule dict into ordered PermissionRule entries."""
+    """Compile a raw rule dict into PermissionRule entries, in its order."""
     compiled: list[PermissionRule] = []
-    for order, (tool_pattern, raw) in enumerate((rules or {}).items()):
+    for tool_pattern, raw in (rules or {}).items():
         if _is_granular(raw):
             granular: dict[str, Decision] = {
                 pattern: _validate_decision(
@@ -119,13 +110,12 @@ def compile_rules(rules: dict[str, Any] | None) -> list[PermissionRule]:
                 )
                 for pattern, decision in raw.items()
             }
-            compiled.append(PermissionRule(tool_pattern, granular, order))
+            compiled.append(PermissionRule(tool_pattern, granular))
         else:
             compiled.append(
                 PermissionRule(
                     tool_pattern,
                     _validate_decision(raw, where=f"rule '{tool_pattern}'"),
-                    order,
                 )
             )
     return compiled
@@ -184,7 +174,7 @@ class PermissionEvaluator:
             external_directory=external_directory,
             doom_loop=doom_loop,
         )
-        return self.evaluate_context(ctx).decision
+        return self.evaluate_context(ctx)
 
     def for_agent(self, agent_rules: dict[str, Any] | None) -> AgentPolicy:
         """Return this policy merged with an agent's own permission rules."""
@@ -192,59 +182,53 @@ class PermissionEvaluator:
             base=self, agent=PermissionEvaluator(agent_rules=agent_rules)
         )
 
-    def evaluate_context(self, ctx: PermissionContext) -> Evaluation:
+    def evaluate_context(self, ctx: PermissionContext) -> Decision:
         """Evaluate a full PermissionContext with reserved-key handling."""
         if ctx.doom_loop:
-            decision = self._lookup("doom_loop", "")
+            decision = self._lookup("doom_loop")
             if decision is not None:
                 return decision
-            return Evaluation(decision=ASK)
+            return ASK
         if ctx.external_directory:
-            decision = self._lookup("external_directory", "")
+            decision = self._lookup("external_directory")
             if decision is not None:
                 return decision
             # No reserved-key rule: fall through to normal tool matching
             # so bash/process denies (e.g. explore ``rm``) still apply.
-        layers: list[tuple[str, list[PermissionRule]]] = [
-            ("global", self._global),
-            ("agent", self._agent),
-        ]
+        layers = [self._global, self._agent]
         if ctx.mode and ctx.mode in self._modes:
-            layers.append((f"mode:{ctx.mode}", self._modes[ctx.mode]))
-        merged: Evaluation | None = None
-        for layer_name, rules in layers:
-            found = self._match_layer(rules, ctx.tool, ctx.action, layer_name)
-            if found is not None:
-                if found.decision == DENY:
-                    return found
-                merged = found
-        if merged is not None:
-            return merged
+            layers.append(self._modes[ctx.mode])
+        decision = self._merge(layers, ctx.tool, ctx.action)
+        if decision is not None:
+            return decision
         log.debug("permission_default_allow", tool=ctx.tool, action=ctx.action)
-        return Evaluation(decision=ALLOW)
+        return ALLOW
 
-    def _lookup(self, key: str, action: str) -> Evaluation | None:
-        """Look up a reserved key across all layers."""
-        merged: Evaluation | None = None
-        layers: list[tuple[str, list[PermissionRule]]] = [
-            ("global", self._global),
-            ("agent", self._agent),
-            *((f"mode:{mode}", rules) for mode, rules in self._modes.items()),
-        ]
-        for layer_name, rules in layers:
-            found = self._match_layer(rules, key, action, layer_name)
+    def _lookup(self, key: str) -> Decision | None:
+        """Look up a reserved key, which carries no action, across all layers."""
+        layers = [self._global, self._agent, *self._modes.values()]
+        return self._merge(layers, key, "")
+
+    @staticmethod
+    def _merge(
+        layers: list[list[PermissionRule]], tool: str, action: str
+    ) -> Decision | None:
+        """Return the last layer's match; a ``deny`` of any layer wins at once."""
+        merged: Decision | None = None
+        for rules in layers:
+            found = PermissionEvaluator._match_layer(rules, tool, action)
+            if found == DENY:
+                return found
             if found is not None:
-                if found.decision == DENY:
-                    return found
                 merged = found
         return merged
 
     @staticmethod
     def _match_layer(
-        rules: list[PermissionRule], tool: str, action: str, layer: str
-    ) -> Evaluation | None:
+        rules: list[PermissionRule], tool: str, action: str
+    ) -> Decision | None:
         """Apply last-match-wins within one compiled rule layer."""
-        matched: Evaluation | None = None
+        matched: Decision | None = None
         for rule in rules:
             if not _matches(rule.tool_pattern, tool):
                 # A bare "*" rule also applies when no tool-specific
@@ -252,11 +236,10 @@ class PermissionEvaluator:
                 continue
             if isinstance(rule.decision, dict):
                 granular = PermissionEvaluator._match_granular(rule.decision, action)
-                if granular is None:
-                    continue
-                matched = Evaluation(decision=granular, layer=layer)
+                if granular is not None:
+                    matched = granular
             else:
-                matched = Evaluation(decision=rule.decision, layer=layer)
+                matched = rule.decision
         return matched
 
     @staticmethod
