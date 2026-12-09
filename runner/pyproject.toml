@@ -233,6 +233,7 @@ layers = [
   "guest_exec",
   "ssh",
   "disks | inventory | network",
+  "guest_isolation",
   "host",
   "host_input_guard | windows_media",
   "downloads | guest_os | host_commands | network_filter | storage",
@@ -293,18 +294,21 @@ known-first-party = ["src", "tests"]
 
 [tool.mutmut]
 # Mutation testing of the security-critical modules (nightly workflow
-# .github/workflows/mutation.yml): the guests' egress filter and the host
-# input guard, each with its own tests. Run mutmut through
-# ../scripts/repo_rules/mutmut_launcher.py (README): mutmut takes the package
-# `src` for a source folder, the launcher keeps its module names.
+# .github/workflows/mutation.yml): the guests' egress filter, the host input
+# guard and the guest isolation that asserts both, each with its own tests.
+# Run mutmut through ../scripts/repo_rules/mutmut_launcher.py (README): mutmut
+# takes the package `src` for a source folder, the launcher keeps its module
+# names.
 # Equivalent mutants: mutation-equivalents.json; score floors:
 # scripts/repo_rules/mutation/runner.json.
 source_paths = ["src"]
 only_mutate = [
+  "src/runtime/qemu/guest_isolation.py",
   "src/runtime/qemu/host_input_guard.py",
   "src/runtime/qemu/network_filter.py",
 ]
 pytest_add_cli_args_test_selection = [
+  "tests/runtime/qemu/test_guest_isolation.py",
   "tests/runtime/qemu/test_host_input_guard.py",
   "tests/runtime/qemu/test_network_filter.py",
 ]

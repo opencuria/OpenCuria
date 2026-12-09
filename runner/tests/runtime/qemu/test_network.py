@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import ipaddress
 import uuid
+from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import libvirt
 import pytest
 
-from src.runtime.qemu import network as qemu_network
+from src.runtime.qemu import guest_isolation
+from src.runtime.qemu.network import QemuNetwork
 from src.runtime.qemu.network_filter import WORKSPACE_POOL
-from src.runtime.qemu.runtime import QemuRuntime
-from tests.support.qemu import (
-    make_runtime,
-)
 
 
 @pytest.mark.parametrize(
@@ -40,13 +38,13 @@ async def test_subnet_allocation_fails_closed_on_incomplete_network_observation(
         network.XMLDesc.side_effect = libvirt.libvirtError("unavailable")
     elif failure == "host":
         monkeypatch.setattr(
-            qemu_network,
+            guest_isolation,
             "run_host_program",
             MagicMock(side_effect=OSError("unavailable")),
         )
     elif failure == "malformed-host":
         monkeypatch.setattr(
-            qemu_network,
+            guest_isolation,
             "run_host_program",
             MagicMock(return_value=SimpleNamespace(stdout="malformed")),
         )
@@ -62,7 +60,7 @@ def _host(*interfaces: str) -> list[ipaddress.IPv4Interface]:
 
 
 @pytest.fixture
-def networks(builder):
+def networks(builder) -> Iterator[tuple[QemuNetwork, list[str]]]:
     """The builder runtime on a fixed host; removes the networks a test made."""
     builder._host_ipv4_interfaces = lambda: _host("192.168.1.10/24")
     made: list[str] = []
@@ -145,20 +143,6 @@ def test_reserved_networks_combine_host_and_libvirt_ipv4_networks(builder):
     assert ipaddress.IPv4Network("192.168.122.0/24") in reserved
 
 
-def test_host_interfaces_come_from_ip_addr_show(monkeypatch):
-    output = (
-        "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
-        "2: eth0    inet 10.0.0.7/20 brd 10.0.15.255 scope global eth0\n"
-    )
-    monkeypatch.setattr(
-        qemu_network,
-        "run_host_program",
-        lambda argv, timeout: SimpleNamespace(stdout=output),
-    )
-
-    assert QemuRuntime._host_ipv4_interfaces() == _host("127.0.0.1/8", "10.0.0.7/20")
-
-
 async def test_an_existing_domain_blocks_a_new_network(networks):
     runtime, made = networks
     instance_id = _instance(made)
@@ -189,28 +173,3 @@ async def test_destroying_a_network_removes_it_and_tolerates_absence(networks):
     assert network.name not in names
     with pytest.raises(RuntimeError, match="Cannot determine VM IP"):
         runtime.get_guest_ip(instance_id, "ws")
-
-
-def test_the_egress_filter_is_redefined_only_when_its_rules_change(tmp_path):
-    runtime = make_runtime(tmp_path)
-    hosts = ["192.0.2.10/24"]
-    runtime._host_ipv4_interfaces = lambda: _host(*hosts)
-
-    runtime._sync_workspace_filter()
-    runtime._sync_workspace_filter()
-    assert runtime.conn.nwfilterDefineXML.call_count == 1
-
-    hosts.append("198.51.100.7/24")
-    runtime._sync_workspace_filter()
-    assert runtime.conn.nwfilterDefineXML.call_count == 2
-    assert "198.51.100.7" in runtime.conn.nwfilterDefineXML.call_args.args[0]
-
-
-async def test_no_guest_starts_without_the_host_input_guard(tmp_path):
-    runtime = make_runtime(tmp_path)
-    runtime._host_ipv4_interfaces = lambda: _host("192.0.2.10/24")
-    runtime.guard.apply.side_effect = RuntimeError("nft unavailable")
-
-    with pytest.raises(RuntimeError, match="nft unavailable"):
-        await runtime.prepare_host()
-    runtime.conn.nwfilterDefineXML.assert_called_once()
