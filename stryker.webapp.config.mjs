@@ -1,0 +1,22 @@
+import { strykerConfig } from "./stryker.shared.mjs";
+
+// The webapp's browser storage (the only owner of localStorage and
+// sessionStorage), the signed-in session kept in it, and the sanitizer of the
+// HTML rendered from untrusted markdown (the only v-html content).
+export default strykerConfig({
+  name: "webapp",
+  vitestConfig: "webapp/vitest.config.ts",
+  mutate: [
+    "webapp/src/lib/browserStorage.ts",
+    "webapp/src/lib/storedSession.ts",
+    "webapp/src/lib/markdownHtml.ts",
+  ],
+  tests: [
+    "webapp/src/lib/browserStorage{,.*}.test.ts",
+    "webapp/src/lib/storedSession{,.*}.test.ts",
+    "webapp/src/lib/markdownHtml{,.*}.test.ts",
+  ],
+  sandbox: ["webapp"],
+  exclude: ["/webapp/dist", "/webapp/coverage"],
+  floor: 65,
+});

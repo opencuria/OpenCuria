@@ -5,6 +5,8 @@ import vue from '@vitejs/plugin-vue'
 import { sharedTest } from '../vitest.shared'
 
 export default defineConfig({
+  // The config's directory, also when another directory runs it (Stryker).
+  root: fileURLToPath(new URL('.', import.meta.url)),
   plugins: [vue()],
   resolve: {
     alias: {

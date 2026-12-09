@@ -18,6 +18,7 @@
     "test": "npm run test:computer-use && npm run test:shared && npm run test:mobile && npm test -w webapp",
     "test:computer-use": "npm test -w packages/computer-use",
     "test:coverage": "npm run test:coverage --workspaces && npm run check:coverage",
+    "test:mutation": "stryker run stryker.client.config.mjs && stryker run stryker.webapp.config.mjs && stryker run stryker.mobile.config.mjs",
     "format": "prettier --write --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "lint": "npm run lint --workspaces && eslint --max-warnings 0 . && npm run format:check",
@@ -35,6 +36,8 @@
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/js": "9.39.5",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^24.19.4",
     "dependency-cruiser": "18.9.0",
     "eslint": "9.39.5",

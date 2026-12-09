@@ -17,6 +17,11 @@ __pycache__/
 .coverage.*
 coverage.json
 
+# mutmut working copies of the sources and tests (mutmut run)
+/backend/mutants/
+/push-proxy/mutants/
+/runner/mutants/
+
 # Node
 node_modules/
 dist/
@@ -38,3 +43,6 @@ dist/
 
 # Push proxy provider keys (mounted read-only into its container).
 /push-proxy/secrets/
+# Stryker sandboxes and mutation reports (npm run test:mutation)
+/.stryker-tmp/
+/reports/
