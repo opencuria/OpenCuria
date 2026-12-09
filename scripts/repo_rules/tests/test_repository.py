@@ -6,6 +6,7 @@ import pytest
 
 from repo_rules import (
     duplicates,
+    eslint_owners,
     file_size,
     ruff_ignores,
     scope,
@@ -79,6 +80,20 @@ def test_every_ruff_per_file_ignore_still_suppresses_something():
 
     problems = ruff_ignores.ignore_problems(ignores, findings, python)
 
+    assert not problems, _report(problems)
+
+
+def test_every_eslint_owner_exemption_names_files_that_use_it():
+    found = [
+        exemption
+        for path, text in _texts().items()
+        if text is not None and path.endswith(eslint_owners.CONFIG_NAME)
+        for exemption in eslint_owners.exemptions(path, text)
+    ]
+
+    problems = eslint_owners.exemption_problems(found, _texts())
+
+    assert len(found) >= 6
     assert not problems, _report(problems)
 
 
