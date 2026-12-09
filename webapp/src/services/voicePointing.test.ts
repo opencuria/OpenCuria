@@ -293,9 +293,12 @@ describe('voice pointing', () => {
     await rejected
   })
 
-  // Ten minutes are 13,000 fake timers, 8,400 viewer messages through jsdom
-  // (each checks its origin with a URL parse) and 1,200 captures: 2.5-3 s of
-  // CPU on an idle machine, so the default 5 s budget fails under load.
+  // Ten minutes at the recorder's limits: a pointer move per 100 ms sample
+  // (the recorder drops samples that did not move, so fewer moves would leave
+  // the pointer cap unchecked), a click per second and 1,200 captures. jsdom
+  // checks each of the 8,400 viewer messages' origin with a URL parse and
+  // computes each capture's style in JavaScript: 2.5-3 s of CPU on an idle
+  // machine, so the default 5 s budget fails under load.
   it('records ten minutes of changing desktop content, movement and clicks within the limits', async () => {
     const { iframe, send } = viewer()
     send.mockImplementation((data) => {
