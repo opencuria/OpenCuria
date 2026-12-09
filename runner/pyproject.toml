@@ -4,6 +4,14 @@ python_files = ["test_*.py"]
 python_classes = ["Test*", "*Tests"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Unknown markers and settings fail, and so does an xfail test that passes.
+# pytest-randomly shuffles the order with a printed seed (-p randomly
+# --randomly-seed=<seed> repeats a run).
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+# Every warning fails its test.
+filterwarnings = ["error"]
 
 [tool.importlinter]
 # Architecture contracts, checked with `lint-imports` (import-linter).
