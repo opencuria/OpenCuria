@@ -18,5 +18,5 @@ export default strykerConfig({
   ],
   sandbox: ["webapp"],
   exclude: ["/webapp/dist", "/webapp/coverage"],
-  floor: 65,
+  floor: 95,
 });

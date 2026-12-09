@@ -13,8 +13,8 @@ import DOMPurify, { type Config } from 'dompurify'
 
 const LANGUAGE_CLASS = /^language-[\w#+.-]+$/
 
+// DOMPurify's own list keeps `data:` URLs for media (img, audio, video, ...).
 const CONFIG: Config = {
-  ADD_DATA_URI_TAGS: ['img'],
   ALLOWED_URI_REGEXP: /^(?:(?:https?|ftp|mailto|tel|file|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
   ALLOW_DATA_ATTR: false,
   FORBID_TAGS: ['style', 'form', 'dialog'],

@@ -16,7 +16,7 @@ describe('sanitizeMarkdownHtml', () => {
       [
         '## Title',
         '',
-        'See [docs](https://example.com) and ![chart](data:image/png;base64,iVBORw0KGgo=).',
+        'See [docs](https://example.com), [old docs](http://example.com/v1) and ![chart](data:image/png;base64,iVBORw0KGgo=).',
         '',
         '- [x] done',
         '',
@@ -31,7 +31,10 @@ describe('sanitizeMarkdownHtml', () => {
     )
 
     expect(root.querySelector('h2')?.textContent).toBe('Title')
-    expect(root.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
+    expect(Array.from(root.querySelectorAll('a'), (link) => link.getAttribute('href'))).toEqual([
+      'https://example.com',
+      'http://example.com/v1',
+    ])
     expect(root.querySelector('img')?.getAttribute('src')).toBe(
       'data:image/png;base64,iVBORw0KGgo=',
     )
@@ -51,7 +54,7 @@ describe('sanitizeMarkdownHtml', () => {
         '<form action="https://evil.example/collect" method="post">',
         '<input type="password" name="password"><button>Sign in</button>',
         '</form></div>',
-        '<button popovertarget="fake">Details</button>',
+        '<button popovertarget="fake" popovertargetaction="show">Details</button>',
         '<div id="fake" popover>Session expired</div>',
         '<dialog open>Approve?</dialog>',
         '<pre><code class="language-js fixed inset-0">x</code></pre>',
@@ -62,10 +65,24 @@ describe('sanitizeMarkdownHtml', () => {
     expect(root.querySelector('[style]')).toBeNull()
     expect(root.querySelector('form')).toBeNull()
     expect(root.querySelector('dialog')).toBeNull()
-    expect(root.querySelector('[popover], [popovertarget]')).toBeNull()
+    expect(root.querySelector('[popover], [popovertarget], [popovertargetaction]')).toBeNull()
     expect(root.querySelector('div[class]')).toBeNull()
     expect(root.querySelector('code')?.className).toBe('language-js')
     expect(root.textContent).toContain('Approve?')
+  })
+
+  it('keeps only well-formed language classes, space-separated', () => {
+    const root = render(
+      [
+        '<pre><code class="language-js language-ts">a</code></pre>',
+        '<pre><code class="hidden-language-js language-ts:inset-0">b</code></pre>',
+      ].join('\n'),
+    )
+
+    expect(Array.from(root.querySelectorAll('code'), (code) => code.className)).toEqual([
+      'language-js language-ts',
+      '',
+    ])
   })
 
   it('drops scripts, script URLs, data links and app data hooks', () => {
