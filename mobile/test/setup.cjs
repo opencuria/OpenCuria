@@ -112,10 +112,16 @@ jest.mock("expo-video", () => ({
 }
 
 // A test fails when it writes to console.error or console.warn; the failure
-// carries the output. A test that expects such output gives the method its
-// own implementation (`jest.spyOn(console, "warn").mockImplementation(...)`)
-// and asserts the calls. Every test starts guarded again; output after a
-// test's check fails the next test, output after the last one the file.
+// carries the output. The guard puts plain functions, not spies, in place of
+// the two methods, so `jest.restoreAllMocks()` cannot take it away: a spy on
+// console wraps the guard, and restoring it hands the calls back to the guard.
+// A test that expects output gives the method its own implementation
+// (`jest.spyOn(console, "warn").mockImplementation(...)`) and asserts the
+// calls. Every test starts guarded, and each test's check puts the guard
+// back, so output after a check fails the next test, output after the last
+// one the file. A test fails when it replaced a method with anything but a
+// spy, or left a spy without an implementation: Jest's mockReset and
+// resetAllMocks drop a spy's call-through, so it would swallow the output.
 // Testing Library's automatic cleanup (registered when it is first required)
 // runs before the check, so the warnings of an unmount count for the test
 // that rendered.
@@ -123,19 +129,37 @@ require("@testing-library/react-native");
 {
   const { format } = require("node:util");
   const written = [];
+  const guardOf =
+    (method) =>
+    (...data) => {
+      written.push(`console.${method}: ${format(...data)}`);
+    };
+  const guards = { error: guardOf("error"), warn: guardOf("warn") };
   const guard = () => {
-    for (const method of ["error", "warn"])
-      jest
-        .spyOn(console, method)
-        .mockClear()
-        .mockImplementation((...data) => {
-          written.push(`console.${method}: ${format(...data)}`);
-        });
+    Object.assign(console, guards);
   };
+  const removed = () =>
+    Object.entries(guards).flatMap(([method, own]) => {
+      const current = Reflect.get(console, method);
+      if (current === own) return [];
+      if (!jest.isMockFunction(current))
+        return [`console.${method} replaced by something other than a spy`];
+      if (current.getMockImplementation() === undefined)
+        return [`console.${method} is a spy without an implementation`];
+      return [];
+    });
   const check = (when) => {
-    if (written.length === 0) return;
+    const lost = removed();
     const found = written.splice(0);
-    throw new Error(`Unexpected console output ${when}:\n${found.join("\n")}`);
+    guard();
+    if (lost.length > 0)
+      throw new Error(
+        `A test removed the console guard ${when}: ${lost.join(", ")}`,
+      );
+    if (found.length > 0)
+      throw new Error(
+        `Unexpected console output ${when}:\n${found.join("\n")}`,
+      );
   };
   guard();
   beforeEach(() => {
