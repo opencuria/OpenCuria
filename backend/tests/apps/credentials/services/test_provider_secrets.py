@@ -94,6 +94,7 @@ def test_secrets_are_stored_encrypted_and_never_attachable(
     assert credential.service.credential_type == "provider_secret"
     assert credential.service.slug == "provider-account-openrouter"
     assert (credential.user_id, credential.organization_id) == (user.id, None)
+    assert credential.created_by_id == user.id
     assert CredentialRepository.get_by_id(credential.id) is None
     assert CredentialServiceRepository.get_by_id(credential.service_id) is None
     assert secrets.get_provider_secret(credential.id, account.binding) == SECRET
@@ -166,8 +167,11 @@ def test_reads_require_the_exact_live_binding(
     account = _account(secrets, organization, user)
     wrong = change(account.binding)
 
-    with pytest.raises(NotFoundError):
+    with pytest.raises(NotFoundError) as raised:
         secrets.get_provider_secret(account.credential_id, wrong)
+
+    assert raised.value.message == f"Credential '{account.credential_id}' not found"
+    assert raised.value.resource == "Credential"
 
 
 def test_secrets_of_deleted_accounts_are_unreadable(
@@ -259,6 +263,19 @@ def test_reassigning_moves_the_secret_with_its_account(
     assert not secrets.reassign_provider_secret(
         account.credential_id, account.binding, user_id=user.id
     )
+
+
+def test_reassigning_a_shared_secret_makes_it_private_to_the_user(
+    secrets: ProviderSecretService, organization: Organization, user: User
+) -> None:
+    account = _account(secrets, organization, None)
+
+    assert secrets.reassign_provider_secret(
+        account.credential_id, account.binding, user_id=user.id
+    )
+
+    credential = Credential.objects.get(id=account.credential_id)
+    assert (credential.user_id, credential.organization_id) == (user.id, None)
 
 
 def test_a_binding_must_match_the_accounts_current_scope(
