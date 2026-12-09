@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterator
 from datetime import timedelta
 
 import jwt
@@ -10,7 +12,11 @@ from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 
-from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
+from apps.accounts.auth_backends import (
+    DjangoJWTBackend,
+    get_auth_backend,
+    jwt_signing_key,
+)
 from apps.accounts.models import User
 from apps.accounts.repositories import UserRepository
 from common.exceptions import AuthenticationError
@@ -226,3 +232,47 @@ def test_the_signing_key_of_a_secret_key_never_changes(settings) -> None:
     assert jwt_signing_key() == bytes.fromhex(
         "34c903c40315bf761e4963f97b0bac7632d201c93b22c4093d6865ed5e5dabe8"
     )
+
+
+def test_without_a_configured_backend_the_jwt_backend_is_used(settings) -> None:
+    del settings.AUTH_BACKEND_CLASS
+    get_auth_backend.cache_clear()
+    try:
+        assert type(get_auth_backend()) is DjangoJWTBackend
+    finally:
+        get_auth_backend.cache_clear()
+
+
+class _ConfiguredBackend(DjangoJWTBackend):
+    """A backend an operator names in AUTH_BACKEND_CLASS."""
+
+
+def test_the_configured_backend_class_is_used(settings) -> None:
+    settings.AUTH_BACKEND_CLASS = f"{__name__}.{_ConfiguredBackend.__name__}"
+    get_auth_backend.cache_clear()
+    try:
+        assert type(get_auth_backend()) is _ConfiguredBackend
+    finally:
+        get_auth_backend.cache_clear()
+
+
+@pytest.fixture
+def server_time_zone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run the server five and a half hours east of UTC (POSIX TZ syntax)."""
+    monkeypatch.setenv("TZ", "IST-05:30")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("server_time_zone")
+def test_token_times_are_utc_whatever_the_server_time_zone(user: User) -> None:
+    before = int(time.time())
+    tokens = DjangoJWTBackend().generate_tokens(user)
+    after = int(time.time())
+
+    key = jwt_signing_key()
+    for token in (tokens.access_token, tokens.refresh_token):
+        claims = jwt.decode(token, key, algorithms=["HS256"])
+        assert before <= claims["iat"] <= after
