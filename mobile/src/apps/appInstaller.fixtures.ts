@@ -8,8 +8,7 @@ import type { AppManifest } from "@opencuria/client/types/apps";
 import type { AppFileSystem } from "./appStorage";
 import { nth, present } from "../platform/expectations.fixtures";
 
-const md5 = (text: string) =>
-  createHash("md5").update(text).digest("hex");
+const md5 = (text: string) => createHash("md5").update(text).digest("hex");
 export const ROOT = "file:///docs/opencuria-apps";
 
 /**
