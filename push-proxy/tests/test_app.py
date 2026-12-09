@@ -13,6 +13,14 @@ from push_proxy import app as app_module
 from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, PushProxy, create_app
 from push_proxy.config import load_settings
 
+from .app_fixtures import (
+    EMPTY_OBJECT,
+    handle_for,
+    push,
+    raw_post,
+    register,
+    response_status,
+)
 from .conftest import (
     ANDROID_APP,
     APNS_TOKEN,
@@ -23,34 +31,6 @@ from .conftest import (
     ciphertext,
     write_handle_keys,
 )
-
-
-def register(client, backend, headers=None, **overrides):
-    body = {
-        "platform": "ios",
-        "app_id": IOS_APP,
-        "environment": "production",
-        "kind": "alert",
-        "token": APNS_TOKEN,
-        "server_key": backend.server_key,
-        **overrides,
-    }
-    return client.post("/v1/registrations", json=body, headers=headers)
-
-
-def handle_for(client, backend, **overrides) -> str:
-    response = register(client, backend, **overrides)
-    assert response.status_code == 201, response.text
-    return response.json()["handle"]
-
-
-def push(client, backend, handle, authorization=None, **overrides):
-    body = {"handle": handle, "type": "alert", "payload": ciphertext(), **overrides}
-    return client.post(
-        "/v1/push",
-        json=body,
-        headers={"authorization": authorization or backend.authorization()},
-    )
 
 
 def test_health(client):
@@ -172,65 +152,28 @@ def test_registrations_are_also_limited_per_network(env, network, backend):
         assert register(client, backend, other).status_code == 201
 
 
-def _raw_post(app, path: str, *, stall: bool):
-    """A POST straight to the ASGI app; a stalled client never sends its body.
-
-    Returns the coroutine function that runs it and the list of sent messages.
-    """
-    sent: list[dict[str, object]] = []
-
-    async def receive() -> dict[str, object]:
-        if stall:
-            await asyncio.Event().wait()
-        return {"type": "http.request", "body": b"{}", "more_body": False}
-
-    async def send(message: dict[str, object]) -> None:
-        sent.append(message)
-
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "root_path": "",
-        "query_string": b"",
-        "headers": [(b"content-length", b"4000")],
-        "client": ("203.0.113.9", 4711),
-        "server": ("push.example.test", 80),
-    }
-
-    async def run() -> None:
-        await app(scope, receive, send)
-
-    return run, sent
-
-
 def test_stalled_bodies_time_out_and_cannot_hold_connections(settings, monkeypatch):
     monkeypatch.setattr(app_module, "BODY_SECONDS", 0.2)
     app = create_app(settings)
     proxy = app.state.proxy = PushProxy(settings, apns=None, fcm=None)
     proxy.client_requests.limit = 1
 
-    def status(sent: list[dict[str, object]]) -> int:
-        code = next(m["status"] for m in sent if m["type"] == "http.response.start")
-        assert isinstance(code, int)
-        return code
-
     async def scenario() -> tuple[int, int, int]:
-        stalled, stalled_sent = _raw_post(app, "/v1/registrations", stall=True)
+        stalled, stalled_sent = raw_post(app, "/v1/registrations", [])
         task = asyncio.create_task(stalled())
         await asyncio.sleep(0.05)
         # The stalled request holds the client's only in-flight slot.
-        second, second_sent = _raw_post(app, "/v1/push", stall=False)
+        second, second_sent = raw_post(app, "/v1/push", [EMPTY_OBJECT])
         await second()
         await task
         # Its slot is free again once it timed out.
-        third, third_sent = _raw_post(app, "/v1/registrations", stall=False)
+        third, third_sent = raw_post(app, "/v1/registrations", [EMPTY_OBJECT])
         await third()
-        return status(stalled_sent), status(second_sent), status(third_sent)
+        return (
+            response_status(stalled_sent),
+            response_status(second_sent),
+            response_status(third_sent),
+        )
 
     assert asyncio.run(scenario()) == (408, 429, 400)
     assert proxy.client_requests._active == {}

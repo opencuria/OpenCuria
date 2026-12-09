@@ -189,20 +189,22 @@ class PushProxy:
         address and network, so one party can neither hold the proxy's
         connections nor queue unbounded work.
         """
-        keys = (client_key(client), network_key(client))
-        slots = (self.client_requests, self.network_requests)
+        address, network = client_key(client), network_key(client)
+        slots = ((self.client_requests, address), (self.network_requests, network))
+        buckets = {
+            "registration": (
+                (self.registrations, address),
+                (self.registration_networks, network),
+            ),
+            "push": ((self.push_clients, address), (self.push_networks, network)),
+        }[endpoint]
         taken: list[tuple[ConcurrencyLimiter, str]] = []
         try:
-            for slot, key in zip(slots, keys, strict=True):
+            for slot, key in slots:
                 if not slot.acquire(key):
                     raise ApiError("rate_limited", retry_after=1)
                 taken.append((slot, key))
-            buckets = (
-                (self.registrations, self.registration_networks)
-                if endpoint == "registration"
-                else (self.push_clients, self.push_networks)
-            )
-            for bucket, key in zip(buckets, keys, strict=True):
+            for bucket, key in buckets:
                 retry_after = bucket.acquire(key)
                 if retry_after:
                     raise ApiError("rate_limited", retry_after=retry_after)
@@ -354,39 +356,24 @@ def payload_budget(message_type: MessageType) -> int:
     """Return the longest ciphertext of *message_type* every provider accepts.
 
     The provider templates frame the ciphertext with a fixed text; dates count
-    at their largest value. Part of the contract document (``contract.py``).
+    at their largest value (the alert template has none). Part of the contract
+    document (``contract.py``).
     """
-    activity = message_type != "alert"
     framed = PushIn.model_construct(
         type=message_type,
         payload="",
-        ttl=0,
-        collapse_id=None,
-        timestamp=MAX_EPOCH if activity else None,
-        stale_date=MAX_EPOCH if activity else None,
+        timestamp=MAX_EPOCH,
+        stale_date=MAX_EPOCH,
         dismissal_date=MAX_EPOCH if message_type == "activity_end" else None,
-        urgent=False,
     )
-    destination = Destination(
-        platform="ios",
-        app_id="",
-        environment="production",
-        kind="activity" if activity else "alert",
-        token="",
-        server="",
-    )
-    frame = len(_apns_notification(destination, framed, 0).payload)
-    budget = APNS_PAYLOAD_LIMIT - frame
-    if not activity:  # FCM carries alerts only
+    budget = APNS_PAYLOAD_LIMIT - len(_apns_payload(framed))
+    if message_type == "alert":  # FCM carries alerts only
         budget = min(budget, FCM_DATA_LIMIT - len(_fcm_data_json({"enc": ""})))
     return min(budget, PAYLOAD_LIMIT)
 
 
-def _apns_notification(
-    destination: Destination, message: PushIn, now: int
-) -> ApnsNotification:
-    """Build the APNs request from a fixed template around the ciphertext."""
-    expiration = now + message.ttl if message.ttl else 0
+def _apns_payload(message: PushIn) -> bytes:
+    """Return the APNs payload: a fixed template around the ciphertext."""
     if message.type == "alert":
         body: dict[str, object] = {
             "aps": {
@@ -396,16 +383,7 @@ def _apns_notification(
             },
             "enc": message.payload,
         }
-        return ApnsNotification(
-            token=destination.token,
-            environment=destination.environment,
-            topic=destination.app_id,
-            push_type="alert",
-            priority=10,
-            expiration=expiration,
-            payload=json.dumps(body, separators=(",", ":")).encode(),
-            collapse_id=message.collapse_id,
-        )
+        return json.dumps(body, separators=(",", ":")).encode()
     aps: dict[str, object] = {
         "timestamp": message.timestamp,
         "event": "end" if message.type == "activity_end" else "update",
@@ -415,6 +393,25 @@ def _apns_notification(
         aps["stale-date"] = message.stale_date
     if message.dismissal_date is not None:
         aps["dismissal-date"] = message.dismissal_date
+    return json.dumps({"aps": aps}, separators=(",", ":")).encode()
+
+
+def _apns_notification(
+    destination: Destination, message: PushIn, now: int
+) -> ApnsNotification:
+    """Build the APNs request around the payload of ``_apns_payload``."""
+    expiration = now + message.ttl if message.ttl else 0
+    if message.type == "alert":
+        return ApnsNotification(
+            token=destination.token,
+            environment=destination.environment,
+            topic=destination.app_id,
+            push_type="alert",
+            priority=10,
+            expiration=expiration,
+            payload=_apns_payload(message),
+            collapse_id=message.collapse_id,
+        )
     return ApnsNotification(
         token=destination.token,
         environment=destination.environment,
@@ -424,7 +421,7 @@ def _apns_notification(
         # updates must not be throttled.
         priority=10 if message.type == "activity_end" or message.urgent else 5,
         expiration=expiration,
-        payload=json.dumps({"aps": aps}, separators=(",", ":")).encode(),
+        payload=_apns_payload(message),
         collapse_id=LIVE_ACTIVITY_COLLAPSE_ID,
     )
 
