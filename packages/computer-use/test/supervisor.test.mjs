@@ -133,8 +133,38 @@ test("an exception keeps the state and the output; a timeout resets the state", 
   assert.equal(text(thrown), "before\nboom");
   assert.equal(text(await run("nodeRepl.write(kept)")), "1");
   const loop = await run("while (true) {}", { timeout: 100 });
-  assert.equal(failure(loop)?.code, "TIMEOUT");
+  // The worker's report and the supervisor's timer race: both end alike.
+  assert.deepEqual(failure(loop), { code: "TIMEOUT", effect: "unknown" });
+  assert.match(text(loop), /JavaScript timed out; state was reset/);
   assert.equal(text(await run("nodeRepl.write(typeof kept)")), "undefined");
+});
+
+test("an error whose message speaks of a timeout or termination keeps the state", async () => {
+  const { run } = await supervisor();
+  for (const message of [
+    "JavaScript execution timed out",
+    "execution was terminated",
+  ]) {
+    const thrown = await run(
+      `var kept = 1; throw new Error(${JSON.stringify(message)});`,
+    );
+    assert.deepEqual(failure(thrown), {
+      code: "JAVASCRIPT_ERROR",
+      effect: "possible",
+    });
+    assert.equal(text(thrown), message);
+    assert.equal(text(await run("nodeRepl.write(kept)")), "1");
+  }
+});
+
+test("a promise the code leaves rejected is reported and keeps the state", async () => {
+  const { run } = await supervisor();
+  const left = await run(
+    "var kept = 1; Promise.reject(new Error('boom')); await new Promise((resolve) => setTimeout(resolve, 50));",
+  );
+  assert.equal(failure(left), undefined);
+  assert.match(text(left), /^Uncaught \(in promise\) Error: boom$/m);
+  assert.equal(text(await run("nodeRepl.write(kept)")), "1");
 });
 
 test("an abort cancels the running call and resets the state; an aborted call never runs", async () => {

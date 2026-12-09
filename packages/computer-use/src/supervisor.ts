@@ -18,6 +18,7 @@ import {
 } from "./protocol.js";
 
 type NativeEvent = Extract<WorkerEvent, { type: "native" }>;
+type DoneEvent = Extract<WorkerEvent, { type: "done" }>;
 
 /** A validated `js` call. */
 interface Call {
@@ -63,12 +64,21 @@ function parseCode(
   return { code, timeout };
 }
 
-function doneError(error: string | undefined): CuaError | undefined {
-  if (!error) return undefined;
-  const timedOut = /execution.*(terminated|timed out)/i.test(error);
+function timeoutError(): CuaError {
   return new CuaError(
-    timedOut ? "TIMEOUT" : "JAVASCRIPT_ERROR",
-    error.slice(0, 2000),
+    "TIMEOUT",
+    "JavaScript timed out; state was reset and effects may already have occurred",
+    "unknown",
+  );
+}
+
+/** How a finished call failed: the worker says whether V8 timed it out. */
+function doneError(event: DoneEvent): CuaError | undefined {
+  if (event.timedOut) return timeoutError();
+  if (!event.error) return undefined;
+  return new CuaError(
+    "JAVASCRIPT_ERROR",
+    event.error.slice(0, 2000),
     "possible",
   );
 }
@@ -183,7 +193,7 @@ export class Supervisor {
     if (!active || event.id !== active.id) return;
     if (event.type === "content")
       this.content(active, event.content, event.name);
-    else if (event.type === "done") active.finish(doneError(event.error));
+    else if (event.type === "done") active.finish(doneError(event));
     else this.forward(active, event);
   }
 
@@ -318,13 +328,7 @@ export class Supervisor {
         );
       };
       const timer = setTimeout(() => {
-        active.finish(
-          new CuaError(
-            "TIMEOUT",
-            "JavaScript timed out; state was reset and effects may already have occurred",
-            "unknown",
-          ),
-        );
+        active.finish(timeoutError());
       }, call.timeout);
       this.active = active;
       if (call.notice)

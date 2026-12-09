@@ -14,6 +14,7 @@ import { WORKER } from "./testUtils.mjs";
  * @property {Extract<WorkerEvent, { type: "content" }>[]} content
  * @property {NativeEvent[]} native
  * @property {string | undefined} error
+ * @property {boolean} timedOut
  */
 
 const CONTEXT = { session_id: "s", turn_id: "t" };
@@ -69,7 +70,7 @@ function worker() {
       context: { ...CONTEXT, request_meta: options.meta },
     });
     /** @type {Run} */
-    const run = { content: [], native: [], error: undefined };
+    const run = { content: [], native: [], error: undefined, timedOut: false };
     for (let seen = 0; ; ) {
       const event = events[seen];
       if (!event) {
@@ -78,7 +79,8 @@ function worker() {
       }
       seen += 1;
       if (event.id !== id) continue;
-      if (event.type === "done") return { ...run, error: event.error };
+      if (event.type === "done")
+        return { ...run, error: event.error, timedOut: event.timedOut };
       if (event.type === "content") run.content.push(event);
       else forward(run, event, answer);
     }
@@ -254,11 +256,55 @@ test(
     const { execute } = worker();
     const run = await execute("while (true) {}", { timeout: 100 });
     assert.equal(run.error, "JavaScript execution timed out");
+    assert.equal(run.timedOut, true);
     assert.deepEqual(texts(await execute("nodeRepl.write('next')")), [
       ["", "next"],
     ]);
   },
 );
+
+test("an error whose message speaks of a timeout is no timeout", async () => {
+  const { execute } = worker();
+  const thrown = await execute(
+    "throw new Error('JavaScript execution timed out')",
+  );
+  assert.equal(thrown.error, "JavaScript execution timed out");
+  assert.equal(thrown.timedOut, false);
+  const done = await execute("nodeRepl.write('done')");
+  assert.equal(done.timedOut, false);
+});
+
+test("a promise the code leaves rejected is reported on the call's output; the state stays", async () => {
+  const { execute } = worker();
+  const run = await execute(
+    [
+      "var kept = 1;",
+      "console.log('before');",
+      "Promise.reject(new TypeError('late'));",
+      "Promise.reject(42);",
+      "await new Promise((resolve) => setTimeout(resolve, 50));",
+      "nodeRepl.write('after');",
+    ].join("\n"),
+  );
+  assert.equal(run.error, undefined);
+  assert.deepEqual(texts(run), [
+    ["", "before"],
+    ["", "\nUncaught (in promise) TypeError: late\n"],
+    ["", "Uncaught (in promise) 42\n"],
+    ["", "after"],
+  ]);
+  assert.deepEqual(texts(await execute("nodeRepl.write(kept)")), [["", "1"]]);
+});
+
+test("a promise rejected between calls neither ends the worker nor reaches a call", async () => {
+  const { child, execute } = worker();
+  await execute(
+    "var kept = 2; setTimeout(() => { Promise.reject(new Error('between')); }, 20);",
+  );
+  await sleep(200);
+  assert.equal(child.exitCode, null);
+  assert.deepEqual(texts(await execute("nodeRepl.write(kept)")), [["", "2"]]);
+});
 
 test("emitImage takes data URLs, file URLs, bytes and typed bytes, and checks the type", async () => {
   const folder = await tmpFolder();

@@ -4,7 +4,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import contract from "./contract.json" with { type: "json" };
 
-export const VERSION = "0.3.11";
+export const VERSION = "0.3.12";
 export const MAX_CODE_BYTES = 64 * 1024;
 export const MAX_TEXT_BYTES = 64 * 1024;
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -58,7 +58,13 @@ export type WorkerEvent =
       content: ContentBlock;
       name?: string | undefined;
     }
-  | { type: "done"; id: string | undefined; error?: string | undefined };
+  | {
+      type: "done";
+      id: string | undefined;
+      error?: string | undefined;
+      /** V8 ended the call at its timeout (never inferred from a message). */
+      timedOut: boolean;
+    };
 
 export class CuaError extends Error {
   constructor(

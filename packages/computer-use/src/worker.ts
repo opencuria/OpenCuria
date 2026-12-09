@@ -218,7 +218,7 @@ function isExceptionDetails(
 /**
  * Why an evaluation failed: its exception, else the inspector's error. V8
  * ends an evaluation past its timeout with a bare inspector error ("Internal
- * error"); the supervisor needs to know that it timed out.
+ * error"); the done event tells the supervisor that it timed out.
  */
 function failureOf(
   error: Error | null,
@@ -230,7 +230,11 @@ function failureOf(
   return error && timedOut ? "JavaScript execution timed out" : error?.message;
 }
 
-function finish(objectGroup: string, error: string | undefined): void {
+function finish(
+  objectGroup: string,
+  error: string | undefined,
+  timedOut: boolean,
+): void {
   let failure = error;
   if (pending.size && !failure)
     failure = "Await every CUA operation before js returns.";
@@ -241,7 +245,7 @@ function finish(objectGroup: string, error: string | undefined): void {
   pending.clear();
   session.post("Runtime.releaseObjectGroup", { objectGroup });
   session.post("Runtime.discardConsoleEntries");
-  send({ type: "done", id, error: failure });
+  send({ type: "done", id, error: failure, timedOut });
 }
 
 function run(request: WorkerRequest): void {
@@ -261,8 +265,9 @@ function run(request: WorkerRequest): void {
       // replMode and timeout are V8 options the Node typings lack, so the
       // untyped overload answers; the reply is narrowed below.
       (error, result) => {
-        const timedOut = performance.now() - startedAt >= request.timeout;
-        finish(request.id, failureOf(error, result, timedOut));
+        const timedOut =
+          error !== null && performance.now() - startedAt >= request.timeout;
+        finish(request.id, failureOf(error, result, timedOut), timedOut);
       },
     );
   });
@@ -278,6 +283,30 @@ process.on("message", (message: SupervisorMessage) => {
     return;
   }
   if (!current) run(message);
+});
+
+/**
+ * A promise the agent's code leaves rejected (an unawaited call that fails)
+ * is reported on the running call's output, as Node's REPL reports it; it
+ * does not end the worker, so the session's state stays. Between calls there
+ * is no output to report it on.
+ */
+process.on("unhandledRejection", (reason: unknown) => {
+  if (!current) return;
+  const prefix = pendingConsoleNewline ? "\n" : "";
+  pendingConsoleNewline = false;
+  const description =
+    reason instanceof Error
+      ? `${reason.name}: ${reason.message}`
+      : inspect(reason);
+  send({
+    type: "content",
+    id: current.id,
+    content: {
+      type: "text",
+      text: `${prefix}Uncaught (in promise) ${description}\n`,
+    },
+  });
 });
 
 process.on("disconnect", () => process.exit(0));

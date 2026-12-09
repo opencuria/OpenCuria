@@ -1,12 +1,12 @@
 {
-  "sha256": "886b197b7791bfd4fdd5c5c1d5ec42ddfb105b1b34f37fbfc7b5ac447fd356ef",
-  "size": 291502,
+  "sha256": "465a0bb7552ad922a2d26bec8bee713fa97a78d98effe85b1404fbc39c7b8205",
+  "size": 291624,
   "manifest": {
-    "version": "0.3.11",
+    "version": "0.3.12",
     "protocol_version": 1,
     "files": {
-      "server.js": "7988f9e9fb1556d868c8d59e0cd24ccf25773b2ebc5fd729ec0010107d3a366c",
-      "worker.js": "fb75ae66d320a062bdce9da970f8ba51712b4d9f12b67661d787f151f3ec5893",
+      "server.js": "6b8b1f0e531208930cf1dee48eb4ca8adc2d0bb2bec1eb8adc82e71123e2fb39",
+      "worker.js": "e49174bc5a21254da38acde532993b271e6a2f4180e110938d69fb15a3787dc1",
       "actions.py": "cbe9510e578abbe29efa214c924ca6b2cad655829906ec49c557780cb34090d3",
       "atspi.py": "826e77e9d3f733553d40463d984b4fc7521351fffc19cc7fc929a149d5e7b022",
       "common.py": "bc9b99086dc37437d2d3f7ebcdf2a672cf7ab4037dba7e3c53ba2717a393c4f6",
