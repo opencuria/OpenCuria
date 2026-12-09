@@ -123,6 +123,24 @@ describe("API verbs", () => {
       ["PUT", "/notifications/devices/device-1/activity/"],
     ]);
   });
+
+  it("resolves a 204 answer with no data", async () => {
+    const fetch = fetchStub(() =>
+      Promise.resolve(new Response(null, { status: 204 })),
+    );
+    const { api } = apiSession(fetch);
+
+    await expect(
+      api.delete("/workspaces/{workspace_id}/", {
+        path: { workspace_id: "ws-1" },
+      }),
+    ).resolves.toBeUndefined();
+    await expect(api.getWithStatus("/skills/")).resolves.toStrictEqual({
+      ok: true,
+      status: 204,
+      data: undefined,
+    });
+  });
 });
 
 describe("API request cancellation", () => {

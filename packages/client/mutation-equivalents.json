@@ -151,13 +151,6 @@
     ],
     "reason": "json() of a 204's empty body throws and the catch gives undefined data as well"
   },
-  "src/api.ts:627:14 ObjectLiteral: {}": {
-    "mutation": [
-      "- return { ok: response.ok, status: response.status, data: undefined as T };",
-      "+ return {};"
-    ],
-    "reason": "json() of a 204's empty body throws and the catch gives undefined data as well"
-  },
   "src/api.ts:632:13 BlockStatement: {}": {
     "mutation": [
       "- } catch {",
