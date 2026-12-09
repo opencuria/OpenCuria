@@ -72,3 +72,37 @@ def test_sealed_destinations_missing_a_field_open_to_nothing():
     }
 
     assert HandleSealer([key]).open(_sealed(key, fields)) is None
+
+
+#: A handle sealed by an earlier release: backends store handles, so the
+#: canonical plaintext (sorted keys, compact JSON) and the layout must never
+#: change, or every registered device would get a new handle.
+GOLDEN_KEY = bytes(range(64))
+GOLDEN_HANDLE = (
+    "ARuX-rrZ5Tkd_oldMTZB67DYtumy6TM6-D8JJUOi0AuiL-5Zlivy9dQi11mDWjvMj45iHmmb0ArS8Q"
+    "HZJM8XZAVG_4CgX6dryNcrjvoTQsHy3C0N6f2hEg25X6CHWWvWruz6Idh0g82vUIiQ1RVKfey0Op7A"
+    "4k79khrtd7lkJNOlw3uL24KyzSzTrnQsfVJ7FQ6Cxp3Rb-Z8bJFJ7eh5nsqYRltFf_IAwmedXl5Ior"
+    "MwO_YcInL0SWtjyrk2QJlxZwKHfLNSvR8mtTJ8AOg"
+)
+
+
+def test_handles_stay_stable_across_releases():
+    sealer = HandleSealer([GOLDEN_KEY])
+
+    assert sealer.seal(DESTINATION) == GOLDEN_HANDLE
+    assert sealer.open(GOLDEN_HANDLE) == DESTINATION
+
+
+def test_rotated_keys_still_open_the_handles_they_sealed():
+    old, new = os.urandom(64), os.urandom(64)
+    handle = HandleSealer([old]).seal(DESTINATION)
+    rotated = HandleSealer([new, old])
+
+    assert rotated.open(handle) == DESTINATION
+    assert rotated.seal(DESTINATION) == HandleSealer([new]).seal(DESTINATION)
+    assert HandleSealer([new]).open(handle) is None
+
+
+def test_a_sealer_needs_a_key():
+    with pytest.raises(ValueError, match=r"^At least one handle key is required$"):
+        HandleSealer([])

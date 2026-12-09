@@ -115,3 +115,74 @@ def test_vapid_expiry_window_allows_a_minute_of_clock_skew():
     for expires in (int(now) - 120, int(now) + 24 * 3600 + 120):
         with pytest.raises(VapidError):
             authenticate(header(expires), PUBLIC_URL, now)
+
+
+def _signed(backend: Backend, **claims: object) -> str:
+    token = jwt.encode(
+        {"aud": PUBLIC_URL, **claims}, backend.private_key, algorithm="ES256"
+    )
+    return f"vapid t={token}, k={backend.server_key}"
+
+
+def test_vapid_expiry_bounds_are_inclusive():
+    backend = Backend()
+    now = float(int(time.time()))
+    oldest, latest = int(now) - 60, int(now) + 24 * 3600 + 60
+
+    assert authenticate(_signed(backend, exp=oldest), PUBLIC_URL, now)
+    assert authenticate(_signed(backend, exp=latest), PUBLIC_URL, now)
+    for expires in (oldest - 1, latest + 1):
+        with pytest.raises(VapidError) as error:
+            authenticate(_signed(backend, exp=expires), PUBLIC_URL, now)
+        assert str(error.value) == "VAPID token expired or valid for too long"
+
+
+def test_vapid_expiry_follows_the_given_clock_not_the_wall_clock():
+    backend = Backend()
+    then = 1_000_000.0
+
+    assert authenticate(_signed(backend, exp=int(then) + 3600), PUBLIC_URL, then)
+    with pytest.raises(VapidError):
+        authenticate(_signed(backend, exp=int(then) + 3600), PUBLIC_URL)
+
+
+def test_vapid_tolerates_a_backend_clock_up_to_a_minute_ahead():
+    backend = Backend()
+    ahead = int(time.time()) + 30
+    expires = int(time.time()) + 3600
+
+    assert authenticate(_signed(backend, exp=expires, iat=ahead), PUBLIC_URL)
+    assert authenticate(_signed(backend, exp=expires, nbf=ahead), PUBLIC_URL)
+    with pytest.raises(VapidError):
+        authenticate(_signed(backend, exp=expires, nbf=ahead + 120), PUBLIC_URL)
+
+
+def test_vapid_errors_name_what_is_wrong():
+    backend = Backend()
+    valid = _signed(backend, exp=int(time.time()) + 60)
+    token = valid.removeprefix("vapid t=").partition(",")[0]
+    raw_key = b64url_decode(backend.server_key)
+    compressed = b64url_encode(bytes([2 + raw_key[-1] % 2]) + raw_key[1:33])
+    cases = {
+        None: "Missing VAPID authorization",
+        "": "Missing VAPID authorization",
+        "vapid " + "x" * 2043: "Malformed VAPID authorization",
+        # Exactly the longest header is still parsed.
+        "Bearer " + "x" * 2041: "Use the vapid authorization scheme",
+        f"Bearer {token}": "Use the vapid authorization scheme",
+        f"vapid t={token}": "VAPID authorization needs t and k",
+        f"vapid t={token}, k={backend.server_key}, t={token}": (
+            "Malformed VAPID authorization"
+        ),
+        f"vapid t={token}; k={backend.server_key}": "Malformed VAPID authorization",
+        f"vapid t={token}, k={compressed}": "Invalid VAPID key",
+        f"vapid t={token}x, k={backend.server_key}": "Invalid VAPID token",
+        _signed(backend, exp=float(int(time.time()) + 60)): "Invalid VAPID expiry",
+        _signed(backend, exp=int(time.time()) - 3600): (
+            "VAPID token expired or valid for too long"
+        ),
+    }
+    for header, message in cases.items():
+        with pytest.raises(VapidError) as error:
+            authenticate(header, PUBLIC_URL)
+        assert str(error.value) == message, header
