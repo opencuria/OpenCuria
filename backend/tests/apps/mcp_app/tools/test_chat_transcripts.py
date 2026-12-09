@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,6 +16,7 @@ from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSes
 from apps.harness.services import HarnessService
 from apps.mcp_app import resolve
 from apps.mcp_app.errors import ToolError
+from apps.mcp_app.tools import chat_transcripts
 from apps.mcp_app.tools.chat_transcripts import (
     TranscriptPage,
     chat_state,
@@ -275,8 +278,58 @@ def test_a_chat_without_answers_replies_with_nothing(world):
     assert reply_since(session.id, 0)["reply"] == []
 
 
-async def test_waiting_zero_seconds_returns_at_once():
-    await wait_for_chat(uuid.uuid4(), 0)
+class _Clock:
+    """Monotonic clock that advances one second per reading."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        self.now += 1.0
+        return self.now
+
+
+def _poll_states(monkeypatch, states: list[str]) -> list[str]:
+    """Answer each busy check with the next state; return the states read."""
+    remaining = iter(states)
+    seen: list[str] = []
+
+    def state(_session, _pending) -> str:
+        seen.append(next(remaining))
+        return seen[-1]
+
+    monkeypatch.setattr(chat_transcripts, "chat_state", state)
+    monkeypatch.setattr(
+        chat_transcripts.ConversationService, "get_session", lambda _self, _id: None
+    )
+    monkeypatch.setattr(chat_transcripts, "pending_inputs", lambda _session: [])
+    monkeypatch.setattr(chat_transcripts, "_POLL_SECONDS", 0)
+    monkeypatch.setattr(
+        chat_transcripts, "time", SimpleNamespace(monotonic=_Clock().monotonic)
+    )
+    return seen
+
+
+async def test_waiting_zero_seconds_returns_at_once_without_reading_the_chat(
+    monkeypatch,
+):
+    seen = _poll_states(monkeypatch, [])
+    await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 0), 5)
+    assert seen == []
+
+
+async def test_waiting_polls_a_running_chat_until_the_deadline(monkeypatch):
+    seen = _poll_states(monkeypatch, ["running"] * 10)
+    # The deadline is the first reading (1) + 3 s; readings 2 and 3 poll again.
+    await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 3), 5)
+    assert seen == ["running"] * 3
+
+
+@pytest.mark.parametrize("settled", ["idle", "waiting_for_input"])
+async def test_waiting_returns_once_the_chat_settles(monkeypatch, settled):
+    seen = _poll_states(monkeypatch, ["running", "running", settled])
+    await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 60), 5)
+    assert seen == ["running", "running", settled]
 
 
 # -- Step details ---------------------------------------------------------
