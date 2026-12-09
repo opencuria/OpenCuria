@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import uuid
 
 import pytest
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -20,6 +22,10 @@ from apps.harness.services import HarnessService
 
 def _service() -> PermissionService:
     return PermissionService(evaluator=PermissionEvaluator(global_rules={"*": "ask"}))
+
+
+#: A permission answer that does not arrive by then never will; fail, never hang.
+ANSWER_TIMEOUT = 10
 
 
 async def _pending_request(
@@ -92,7 +98,7 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
     await service.interactions.resolve_permission(
         session=session, request_id=request.id, response="always"
     )
-    assert await first == "once"
+    assert await asyncio.wait_for(first, ANSWER_TIMEOUT) == "once"
 
     second = asyncio.create_task(ask(actions[1], "sensitive-2"))
     request = await _pending_request(
@@ -103,9 +109,12 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
     await service.interactions.resolve_permission(
         session=session, request_id=request.id, response="once"
     )
-    assert await second == "once"
+    assert await asyncio.wait_for(second, ANSWER_TIMEOUT) == "once"
 
-    assert await ask(actions[0], "sensitive-3") == "once"
+    # Covered by the "always" grant: answered without a new request.
+    assert await asyncio.wait_for(ask(actions[0], "sensitive-3"), ANSWER_TIMEOUT) == (
+        "once"
+    )
     assert (
         await sync_to_async(
             PermissionRequest.objects.filter(session_id=session.id).count
@@ -171,17 +180,15 @@ async def test_shared_on_permission_skips_persisted_allowlist(
         pattern="/workspace/docs/*.md",
     )
 
-    assert (
-        await service.interactions.request_permission(
-            session,
-            assistant,
-            tool="read",
-            action="/workspace/docs/guide.md",
-            title="Read guide",
-            call_id="call-shared",
-        )
-        == "once"
+    answer = service.interactions.request_permission(
+        session,
+        assistant,
+        tool="read",
+        action="/workspace/docs/guide.md",
+        title="Read guide",
+        call_id="call-shared",
     )
+    assert await asyncio.wait_for(answer, ANSWER_TIMEOUT) == "once"
     assert not PermissionRequest.objects.filter(session_id=session.id).exists()
 
     permissions.evaluator = PermissionEvaluator(global_rules={"read": "deny"})
@@ -267,8 +274,21 @@ def test_resolve_permission(
 ) -> None:
     """Resolve once/always/reject and persist grants only for always."""
     service = _service()
-    result = service.resolve(pending_request.id, response)
+    with structlog.testing.capture_logs() as logs:
+        result = service.resolve(pending_request.id, response)
     pending_request.refresh_from_db()
+
+    request_id = str(pending_request.id)
+    assert logs == [
+        {"event": "permission_rejected", "request_id": request_id, "log_level": "info"}
+        if response == "reject"
+        else {
+            "event": "permission_approved",
+            "request_id": request_id,
+            "remember": remember,
+            "log_level": "info",
+        }
+    ]
 
     assert result.request_id == pending_request.id
     assert result.decision == decision
@@ -307,6 +327,55 @@ def test_allowlist_scope_and_action_matching(
         (uuid.uuid4(), "edit", "/workspace/src/main.py", workspace_id),
     ]:
         assert not service.is_allowlisted(org, tool, action, workspace)
+
+
+def test_grants_for_every_tool_apply_within_their_scope(
+    pending_request: PermissionRequest,
+) -> None:
+    """A "*" grant covers every tool of its organization and workspace."""
+    service = _service()
+    org_id, workspace_id = (
+        pending_request.organization_id,
+        pending_request.workspace_id,
+    )
+    service.allowlist.add(
+        organization_id=org_id, workspace_id=workspace_id, tool="*", pattern="ls *"
+    )
+
+    assert service.is_allowlisted(org_id, "bash", "ls -la", workspace_id)
+    assert not service.is_allowlisted(org_id, "bash", "rm -rf /", workspace_id)
+    assert not service.is_allowlisted(org_id, "bash", "ls -la", None)
+    assert not service.is_allowlisted(uuid.uuid4(), "bash", "ls -la", workspace_id)
+
+
+def test_scoped_grants_never_match_as_globs(
+    pending_request: PermissionRequest,
+) -> None:
+    """A fingerprint's brackets are no character class for plain actions."""
+    service = _service()
+    org_id, workspace_id = (
+        pending_request.organization_id,
+        pending_request.workspace_id,
+    )
+    scope = permission_scope("curl x secret", "curl x")
+    service.allowlist.add(
+        organization_id=org_id, workspace_id=workspace_id, tool="bash", pattern=scope
+    )
+    service.allowlist.add(
+        organization_id=org_id, workspace_id=workspace_id, tool="*", pattern="pwd"
+    )
+
+    assert fnmatch.fnmatchcase("curl x a", scope)
+    assert not service.is_allowlisted(org_id, "bash", "curl x a", workspace_id)
+    assert service.is_allowlisted(org_id, "bash", "pwd", workspace_id)
+    assert service.is_allowlisted(org_id, "bash", scope, workspace_id)
+
+
+def test_the_default_evaluator_has_no_rules() -> None:
+    evaluator = PermissionService().evaluator
+
+    assert isinstance(evaluator, PermissionEvaluator)
+    assert not evaluator.has_rules
 
 
 def test_resolve_invalid_missing_and_resolved_requests(

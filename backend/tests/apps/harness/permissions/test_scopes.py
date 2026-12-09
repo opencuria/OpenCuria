@@ -63,3 +63,60 @@ async def test_permission_logs_show_the_display_action_only(auto_approve: bool) 
     scope = permission_scope(LONG_ACTION, LONG_ACTION)
     assert logged == [permission_display_action(scope)] * len(logged)
     assert not any("action-scope" in action for action in logged)
+
+
+def test_a_scope_of_a_secret_key_never_changes(settings) -> None:
+    """Stored "always" grants must keep matching after an upgrade."""
+    settings.SECRET_KEY = "test-secret-key"
+
+    assert permission_scope(
+        "curl --token secret-1 https://x", "curl --token [redacted] https://x"
+    ) == (
+        "curl --token [redacted] https://x [action-scope:v1:"
+        "7a43786170271e1a27b3911f7e532722eda1b3a9c6a8afd0bf69c1abc7ec2db7]"
+    )
+
+
+@pytest.mark.parametrize(
+    "display",
+    [
+        "",
+        "ls -la",
+        "x" * MAX_PERMISSION_PATTERN_LENGTH,
+        "echo [redacted] later",
+    ],
+)
+def test_plain_displayed_actions_stay_unscoped(display: str) -> None:
+    assert permission_scope(display, display) == display
+    assert not is_permission_scope(display)
+
+
+@pytest.mark.parametrize(
+    "display",
+    [
+        "x" * (MAX_PERMISSION_PATTERN_LENGTH + 1),
+        "curl --token [redacted]",
+        "echo [action-scope:v1:planted",
+    ],
+)
+def test_long_redacted_or_marker_bearing_actions_are_fingerprinted(
+    display: str,
+) -> None:
+    scope = permission_scope(display, display)
+
+    assert is_permission_scope(scope)
+    assert len(scope) <= MAX_PERMISSION_PATTERN_LENGTH
+    assert display.startswith(permission_display_action(scope))
+
+
+def test_actions_that_are_not_valid_utf8_still_get_a_scope() -> None:
+    """Lone surrogates (undecodable bytes of a command) are hashed as they are."""
+    scope = permission_scope("cat \udcff", "cat ?")
+
+    assert is_permission_scope(scope)
+    assert scope != permission_scope("cat \udcfe", "cat ?")
+
+
+@pytest.mark.parametrize("value", ["", "ls -la", "a [action-scope:v1:not-hex]"])
+def test_values_without_a_fingerprint_display_as_they_are(value: str) -> None:
+    assert permission_display_action(value) == value

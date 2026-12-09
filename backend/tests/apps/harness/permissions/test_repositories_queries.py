@@ -81,3 +81,92 @@ def test_resolved_request_leaves_pending_reads(
     settled = PermissionRequestRepository.get_by_id(first.id)
     assert settled is not None
     assert settled.status == ("approved" if approved else "rejected")
+
+
+def test_created_requests_keep_their_call_message_and_title() -> None:
+    message_id, session_id = uuid.uuid4(), uuid.uuid4()
+    full = PermissionRequestRepository.create(
+        organization_id=uuid.uuid4(),
+        session_id=session_id,
+        tool="bash",
+        pattern="ls",
+        message_id=message_id,
+        call_id="call-1",
+        title="List files",
+    )
+    bare = PermissionRequestRepository.create(
+        organization_id=uuid.uuid4(), session_id=session_id, tool="bash", pattern="pwd"
+    )
+
+    stored = PermissionRequest.objects.get(id=full.id)
+    assert (stored.message_id, stored.call_id, stored.title) == (
+        message_id,
+        "call-1",
+        "List files",
+    )
+    assert (bare.message_id, bare.call_id, bare.title) == (None, "", "")
+
+
+def test_get_pending_returns_the_requested_pending_row_only(
+    pending_requests: list[PermissionRequest],
+) -> None:
+    pending = [row for row in pending_requests if row.status == "pending"]
+
+    for row in pending:
+        found = PermissionRequestRepository.get_pending(row.id)
+        assert found is not None
+        assert found.id == row.id
+    assert PermissionRequestRepository.get_pending(pending_requests[1].id) is None
+    assert PermissionRequestRepository.get_pending(uuid.uuid4()) is None
+
+
+def test_pending_session_ids_name_sessions_with_open_requests(
+    pending_requests: list[PermissionRequest],
+) -> None:
+    first, _, other, *_ = pending_requests
+    resolved_only = uuid.uuid4()
+    PermissionRequest.objects.create(
+        organization_id=uuid.uuid4(),
+        session_id=resolved_only,
+        tool="bash",
+        pattern="done",
+        status="approved",
+    )
+
+    assert PermissionRequestRepository.pending_session_ids(
+        [first.session_id, resolved_only]
+    ) == {first.session_id}
+    assert PermissionRequestRepository.pending_session_ids(
+        [first.session_id, other.session_id]
+    ) == {first.session_id, other.session_id}
+    assert PermissionRequestRepository.pending_session_ids([]) == set()
+
+
+def test_resolving_keeps_fields_changed_meanwhile(
+    pending_requests: list[PermissionRequest],
+) -> None:
+    """Only the resolution is written, never the rest of a stale row."""
+    first = pending_requests[0]
+    PermissionRequest.objects.filter(pk=first.pk).update(title="Renamed meanwhile")
+
+    PermissionRequestRepository.mark_resolved(first, approved=True, remember="always")
+
+    stored = PermissionRequest.objects.get(pk=first.pk)
+    assert (stored.title, stored.status, stored.remember) == (
+        "Renamed meanwhile",
+        "approved",
+        "always",
+    )
+    assert stored.resolved_at is not None
+
+
+def test_pending_reads_of_some_sessions_leave_other_sessions_out(
+    pending_requests: list[PermissionRequest],
+) -> None:
+    first, _, other, *_ = pending_requests
+
+    listed = PermissionRequestRepository.list_pending_for_sessions([first.session_id])
+
+    assert listed
+    assert other.id not in {row.id for row in listed}
+    assert PermissionRequestRepository.list_pending_for_sessions([]) == []
