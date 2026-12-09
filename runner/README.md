@@ -97,5 +97,5 @@ an order. Branch coverage has a floor per `src` package
 .venv/bin/pytest -n 2 -p no:cacheprovider
 .venv/bin/pytest -n 2 --cov --cov-report=json  # then, in ../scripts:
 python3 -m repo_rules.coverage_floors runner ../runner/coverage.json
-.venv/bin/python -m tests.support.mutation run && (cd ../scripts && python3 -m repo_rules.mutation_floors runner ../runner)
+PYTHONPATH=../scripts .venv/bin/python -m repo_rules.mutmut_launcher run && (cd ../scripts && python3 -m repo_rules.mutation_floors runner ../runner)
 ```

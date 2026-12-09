@@ -35,6 +35,11 @@ An entry fails the check when its mutant no longer exists, was killed, or now
 changes something else (mutmut numbers the mutants of a function anew when the
 function changes), so the list cannot outlive what it documents.
 
+A score only covers what mutmut mutated: the check also fails for code with
+logic in a mutated module that mutmut never mutates (``repo_rules.mutation_skips``;
+run mutmut through ``repo_rules.mutmut_launcher``, which mutates decorated
+functions too).
+
 Usage, from ``scripts/``: ``python3 -m repo_rules.mutation_floors <project>
 <project directory> [--mutants-dir <dir below it>] [--update]``.
 """
@@ -50,6 +55,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from repo_rules import mutation_skips
 from repo_rules.coverage_floors import integer_floors
 
 FLOORS_DIR = Path(__file__).resolve().parent / "mutation"
@@ -337,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         write_floors(floors_path, floors)
     found = [
         *run_problems(run),
+        *mutation_skips.problems(Path(arguments.directory), run.codes),
         *equivalent_problems(run, equivalents, mutants),
         *floor_problems(measured, floors),
     ]

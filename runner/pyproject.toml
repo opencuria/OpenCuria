@@ -294,9 +294,9 @@ known-first-party = ["src", "tests"]
 [tool.mutmut]
 # Mutation testing of the security-critical modules (nightly workflow
 # .github/workflows/mutation.yml): the guests' egress filter and the host
-# input guard, each with its own tests. Run mutmut as
-# `python -m tests.support.mutation run`: mutmut takes the package `src` for
-# a source folder, tests/support/mutation.py keeps its module names.
+# input guard, each with its own tests. Run mutmut through
+# ../scripts/repo_rules/mutmut_launcher.py (README): mutmut takes the package
+# `src` for a source folder, the launcher keeps its module names.
 # Equivalent mutants: mutation-equivalents.json; score floors:
 # scripts/repo_rules/mutation/runner.json.
 source_paths = ["src"]

@@ -82,17 +82,26 @@ output = "coverage.json"
 [tool.mutmut]
 # Mutation testing of the security-critical modules (nightly workflow
 # .github/workflows/mutation.yml): handle sealing, VAPID verification, rate
-# limits and the base64url/key helpers they share, each with its own tests.
+# limits, the base64url/key helpers they share and the app that applies them
+# (admission, sender and handle checks, provider templates), each with its own
+# tests. Run mutmut through ../scripts/repo_rules/mutmut_launcher.py (README).
 # Equivalent mutants: mutation-equivalents.json; score floors:
-# scripts/repo_rules/mutation/push-proxy.json.
+# scripts/repo_rules/mutation/push-proxy.json. mutants/ stands in for the
+# repository root (the copy is mutants/push-proxy), so the contract tests find
+# ../contracts as usual.
+mutants_dir = "mutants/push-proxy"
 source_paths = ["push_proxy"]
+also_copy = ["../contracts"]
 only_mutate = [
+  "push_proxy/app.py",
   "push_proxy/encoding.py",
   "push_proxy/handles.py",
   "push_proxy/ratelimit.py",
   "push_proxy/vapid.py",
 ]
 pytest_add_cli_args_test_selection = [
+  "tests/test_app.py",
+  "tests/test_contract.py",
   "tests/test_encoding.py",
   "tests/test_handles.py",
   "tests/test_ratelimit.py",

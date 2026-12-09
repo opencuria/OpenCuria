@@ -35,7 +35,7 @@ floor per app and per harness/runners package (`../scripts/repo_rules/coverage/b
 .venv/bin/pytest -p xdist -n 2 -p no:cacheprovider
 .venv/bin/pytest -p xdist -n 2 --cov --cov-report=json  # then, in ../scripts:
 python3 -m repo_rules.coverage_floors backend ../backend/coverage.json
-.venv/bin/mutmut run && (cd ../scripts && python3 -m repo_rules.mutation_floors backend ../backend --mutants-dir mutants/backend)
+PYTHONPATH=../scripts .venv/bin/python -m repo_rules.mutmut_launcher run && (cd ../scripts && python3 -m repo_rules.mutation_floors backend ../backend --mutants-dir mutants/backend)
 .venv/bin/ruff check .
 .venv/bin/pyright --pythonpath .venv/bin/python
 ```

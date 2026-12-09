@@ -41,7 +41,10 @@ jobs:
   # Python: mutmut ([tool.mutmut] in each pyproject.toml) mutates the
   # security-critical modules and runs their own tests; surviving mutants must
   # be listed in <project>/mutation-equivalents.json, and the score floors are
-  # scripts/repo_rules/mutation/<project>.json.
+  # scripts/repo_rules/mutation/<project>.json. scripts/repo_rules/
+  # mutmut_launcher.py runs mutmut so that it also mutates decorated functions
+  # (@override, @contextmanager, ...) and the runner's package `src`; the floor
+  # check fails on code with logic that mutmut left out.
   mutation-backend:
     name: Mutation tests (backend, mutmut)
     runs-on: ubuntu-latest
@@ -61,7 +64,9 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-dev.txt
       - name: Run mutmut
-        run: .venv/bin/mutmut run
+        env:
+          PYTHONPATH: ../scripts
+        run: .venv/bin/python -m repo_rules.mutmut_launcher run
       - name: Check the mutation score floors
         working-directory: scripts
         # bash with pipefail, so the check's exit status survives tee.
@@ -71,7 +76,9 @@ jobs:
           --mutants-dir mutants/backend | tee ../backend/mutation-floors.txt
       - name: List the mutants that were not killed
         if: always()
-        run: .venv/bin/mutmut results > mutation-results.txt
+        env:
+          PYTHONPATH: ../scripts
+        run: .venv/bin/python -m repo_rules.mutmut_launcher results > mutation-results.txt
       - name: Upload the mutation reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -102,10 +109,10 @@ jobs:
           cache-dependency-path: runner/requirements*.txt
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-      # mutmut takes the runner's package `src` for a source folder; this
-      # launcher runs it with the real module names.
       - name: Run mutmut
-        run: python -m tests.support.mutation run
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher run
       - name: Check the mutation score floors
         working-directory: scripts
         # bash with pipefail, so the check's exit status survives tee.
@@ -115,7 +122,9 @@ jobs:
           | tee ../runner/mutation-floors.txt
       - name: List the mutants that were not killed
         if: always()
-        run: python -m tests.support.mutation results > mutation-results.txt
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher results > mutation-results.txt
       - name: Upload the mutation reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -143,17 +152,21 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Run mutmut
-        run: mutmut run
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher run
       - name: Check the mutation score floors
         working-directory: scripts
         # bash with pipefail, so the check's exit status survives tee.
         shell: bash
         run: >-
           python3 -m repo_rules.mutation_floors push-proxy ../push-proxy
-          | tee ../push-proxy/mutation-floors.txt
+          --mutants-dir mutants/push-proxy | tee ../push-proxy/mutation-floors.txt
       - name: List the mutants that were not killed
         if: always()
-        run: mutmut results > mutation-results.txt
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher results > mutation-results.txt
       - name: Upload the mutation reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -162,4 +175,4 @@ jobs:
           path: |
             push-proxy/mutation-floors.txt
             push-proxy/mutation-results.txt
-            push-proxy/mutants/**/*.meta
+            push-proxy/mutants/push-proxy/**/*.meta

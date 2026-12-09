@@ -63,6 +63,15 @@ def write_mutants(
     return mutants
 
 
+def write_source(
+    project: Path, source: str = "def limit(value):\n    return min(value, 10)\n"
+) -> None:
+    """Write the original module the mutants of ``write_mutants`` come from."""
+    path = project / "pkg" / "mod.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+
 def write_equivalents(root: Path, entries: dict[str, object]) -> Path:
     path = root / mutation_floors.EQUIVALENTS_FILE
     path.write_text(json.dumps(entries), encoding="utf-8")
@@ -289,6 +298,7 @@ def floors_dir(tmp_path, monkeypatch):
 
 def test_main_passes_when_every_survivor_is_documented(tmp_path, floors_dir, capsys):
     project = tmp_path / "project"
+    write_source(project)
     write_mutants(project, {ONE: 0, TWO: 1})
     write_equivalents(project, {ONE: {"mutation": list(ELEVEN), "reason": "r"}})
     write_floors(floors_dir / "p.json", {"total": 100, "pkg/mod.py": 100})
@@ -301,6 +311,7 @@ def test_main_passes_when_every_survivor_is_documented(tmp_path, floors_dir, cap
 
 def test_main_fails_on_an_undocumented_survivor(tmp_path, floors_dir, capsys):
     project = tmp_path / "project"
+    write_source(project)
     write_mutants(project, {ONE: 0, TWO: 1})
     write_floors(floors_dir / "p.json", {"total": 100, "pkg/mod.py": 100})
 
@@ -315,6 +326,7 @@ def test_main_fails_on_an_undocumented_survivor(tmp_path, floors_dir, capsys):
 
 def test_main_update_writes_missing_floors(tmp_path, floors_dir, capsys):
     project = tmp_path / "project"
+    write_source(project)
     write_mutants(project, {ONE: 0, TWO: 1})
     write_floors(floors_dir / "p.json", {})
 
@@ -337,9 +349,26 @@ def test_main_reports_a_run_without_mutants(tmp_path, floors_dir, capsys):
 
 def test_main_reads_the_results_of_another_mutants_dir(tmp_path, floors_dir, capsys):
     project = tmp_path / "project"
+    write_source(project)
     write_mutants(project / "mutants", {ONE: 1, TWO: 1})
     write_floors(floors_dir / "p.json", {"total": 100, "pkg/mod.py": 100})
 
     arguments = ["p", str(project), "--mutants-dir", "mutants/mutants"]
     assert mutation_floors.main(arguments) == 0
     assert capsys.readouterr().out.endswith("2 groups, 0 problems\n")
+
+
+def test_main_fails_on_code_mutmut_never_mutated(tmp_path, floors_dir, capsys):
+    project = tmp_path / "project"
+    write_source(project, "@app.route\ndef limit(value):\n    return min(value, 10)\n")
+    write_mutants(project, {ONE: 1, TWO: 1})
+    write_floors(floors_dir / "p.json", {"total": 100, "pkg/mod.py": 100})
+
+    assert mutation_floors.main(["p", str(project)]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        (
+            "mutation p pkg/mod.py:2 limit: mutmut never mutates it "
+            "(decorated with @app.route)"
+        ),
+        "mutation p: score 100.00%, 0 equivalent, 2 groups, 1 problems",
+    ]
