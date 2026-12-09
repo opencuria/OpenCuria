@@ -2,7 +2,9 @@
   "extends": ["expo/tsconfig.base", "../tsconfig.strictest.json"],
   "compilerOptions": {
     "noEmit": true,
-    "types": ["react", "react-native"]
+    // expo/types (process.env, require): what the generated, git-ignored
+    // expo-env.d.ts references, so a fresh clone type-checks the same.
+    "types": ["react", "react-native", "expo/types"]
   },
   "include": [
     "index.ts",
