@@ -1,6 +1,9 @@
 /** Session handles over plain values, shared by the session hook tests. */
 import type { SetStateAction } from "react";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import type {
+  CreateClientOptions,
+  OpenCuriaClient,
+} from "@opencuria/client/client";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { NativeAuthSession } from "../../platform/storage";
 import type { SessionHandles } from "./sessionState";
@@ -125,4 +128,15 @@ export function secureStoreModule() {
 
 export function clientModule() {
   return { createClient: jest.fn() };
+}
+
+/** The real `createClient`, for client doubles of tests that mock it. */
+export function realCreateClient(
+  options: CreateClientOptions,
+): OpenCuriaClient {
+  return jest
+    .requireActual<
+      typeof import("@opencuria/client/client")
+    >("@opencuria/client/client")
+    .createClient(options);
 }

@@ -229,7 +229,7 @@ describe("ChatSync", () => {
           order: 0,
         },
       ],
-    } as never);
+    });
     const controller: ChatSync = new ChatController(client);
 
     const opening = controller.openWorkspace("workspace-a", "root");

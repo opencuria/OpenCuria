@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
+import type { CredentialService } from '@opencuria/chat-core/plugins'
 import type { Credential } from '@opencuria/client/types/credentials'
 import { Dialog } from '@/components/ui/dialog'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
@@ -9,7 +10,7 @@ import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 const credentials = vi.hoisted(() => ({
   credentials: [] as Credential[],
-  services: [] as never[],
+  services: [] as CredentialService[],
   loading: false,
   error: null as string | null,
   fetchCredentials: vi.fn(),

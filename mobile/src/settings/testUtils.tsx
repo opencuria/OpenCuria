@@ -4,7 +4,11 @@ import { render, renderHook } from "@testing-library/react-native";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import type {
+  CreateClientOptions,
+  OpenCuriaClient,
+} from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { ResourceStore } from "./resources";
@@ -34,19 +38,15 @@ export const testUser: AuthUser = {
   organizations: [testOrganization],
 };
 
-type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends (...args: never[]) => unknown
-    ? T[K]
-    : T[K] extends object
-      ? DeepPartial<T[K]>
-      : T[K];
-};
-
-/** A client whose namespaces only contain the given (mocked) methods. */
+/**
+ * A client whose given (mocked) methods answer; any other request fails. A
+ * test that mocks `createClient` passes the real one as `create`.
+ */
 export function mockClient(
-  overrides: DeepPartial<OpenCuriaClient>,
+  overrides: Parameters<typeof buildClient>[0],
+  create?: (options: CreateClientOptions) => OpenCuriaClient,
 ): OpenCuriaClient {
-  return overrides as unknown as OpenCuriaClient;
+  return buildClient(overrides, create);
 }
 
 export interface RenderSettingsOptions {

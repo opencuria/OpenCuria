@@ -1,6 +1,6 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspaceSetupGuide } from "./WorkspaceSetupGuide";
 
@@ -23,7 +23,7 @@ function mockClient({
   runnerStatus = "online",
   built = false,
 }: { runnerStatus?: string; built?: boolean } = {}) {
-  return {
+  return buildClient({
     runners: {
       list: jest
         .fn()
@@ -48,7 +48,7 @@ function mockClient({
           : [],
       ),
     },
-  } as unknown as OpenCuriaClient;
+  });
 }
 
 function renderGuide(

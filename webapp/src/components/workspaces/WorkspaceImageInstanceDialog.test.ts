@@ -3,6 +3,8 @@ import { beforeEach, it, expect, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspaceImageInstanceDialog from './WorkspaceImageInstanceDialog.vue'
 import type { CapturedImage } from '@opencuria/client/types/images'
+import { buildCapturedImage, buildImageInstance } from '@opencuria/client/types/images.fixtures'
+import { buildImageVersionRef, buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const api = vi.hoisted(() => ({
   createImageInstance: vi.fn(),
@@ -47,7 +49,7 @@ it('captures a running QEMU workspace as a new image and retains failure errors'
   api.createImageInstance.mockResolvedValue(false)
   const w = mount(WorkspaceImageInstanceDialog, {
     props: {
-      workspace: { id: 'w', name: 'Running', status: 'running' } as never,
+      workspace: buildWorkspace({ id: 'w', name: 'Running', status: 'running' }),
       open: true,
     },
     global: { stubs },
@@ -71,24 +73,24 @@ it('captures a running QEMU workspace as a new image and retains failure errors'
 it('preselects the next version of the image the workspace is based on', async () => {
   api.createImageInstance.mockResolvedValue(true)
   lines.value = [
-    {
+    buildCapturedImage({
       id: 'line-1',
       name: 'Node dev',
       status: 'active',
       runner_id: 'r',
       runner_online: true,
-      versions: [{ id: 'v2', version: 2, status: 'ready' }],
-    } as never,
+      versions: [buildImageInstance({ id: 'v2', version: 2, status: 'ready' })],
+    }),
   ]
   const w = mount(WorkspaceImageInstanceDialog, {
     props: {
-      workspace: {
+      workspace: buildWorkspace({
         id: 'w',
         name: 'Running',
         status: 'running',
         runner_id: 'r',
-        base_image: { line_kind: 'captured', line_id: 'line-1' },
-      } as never,
+        base_image: buildImageVersionRef({ line_kind: 'captured', line_id: 'line-1' }),
+      }),
       open: true,
     },
     global: { stubs },

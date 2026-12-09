@@ -7,10 +7,7 @@ type Schemas = components["schemas"];
 /** Last observed filesystem usage inside a workspace (`/workspace`). */
 export type WorkspaceDiskUsage = Schemas["WorkspaceDiskUsageOut"];
 
-/**
- * The image version a workspace is (or is being) based on.
- * @internal Production code reads it through `Workspace`; tests build it.
- */
+/** The image version a workspace is (or is being) based on. */
 export type ImageVersionRef = Schemas["ImageVersionRefOut"];
 
 /** Workspace as returned by `GET /workspaces/`. */

@@ -16,6 +16,7 @@ import {
 import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 
 beforeEach(resetMainScreenMocks);
 
@@ -34,7 +35,7 @@ describe("steering and send later", () => {
     await actAsync(() => {
       publishSnapshot({
         activeSessionId: "session-a",
-        activeSession: {
+        activeSession: buildHarnessSession({
           id: "session-a",
           workspace_id: runningWorkspace.id,
           title: "Release notes",
@@ -44,7 +45,7 @@ describe("steering and send later", () => {
           mode: "build",
           status,
           skill_ids: [],
-        } as never,
+        }),
         busy: status === "busy",
       });
     });

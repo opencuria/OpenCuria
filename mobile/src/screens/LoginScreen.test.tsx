@@ -9,6 +9,7 @@ import { ThemeProvider } from "../ui/theme";
 import { LoginScreen } from "./LoginScreen";
 import { LoginStage } from "./LoginStage";
 import { useSession } from "../state/session/SessionContext";
+import { buildSessionValue } from "../state/session/sessionValue.fixtures";
 
 type Fixtures = typeof import("../ui/testing.fixtures");
 
@@ -38,12 +39,7 @@ const mockStage = jest.mocked(LoginStage);
 const login = jest.fn().mockResolvedValue(undefined);
 
 function mockSession(error: string | null = null) {
-  mockUseSession.mockReturnValue({
-    login,
-    error,
-    clearError: jest.fn(),
-    booting: false,
-  } as never);
+  mockUseSession.mockReturnValue(buildSessionValue({ login, error }));
 }
 
 function renderLogin() {

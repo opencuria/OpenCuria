@@ -3,6 +3,7 @@
  * scheduled task tests; times are on the test machine's clock.
  */
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
@@ -158,9 +159,19 @@ export function mockClient(tasks = [deps, nightly, flaky]) {
   };
 }
 
-/** The double where the code under test takes a client. */
+const builtClients = new WeakMap<
+  ReturnType<typeof mockClient>,
+  OpenCuriaClient
+>();
+
+/**
+ * The double where the code under test takes a client; tests keep the mocks.
+ * One typed client per mock set, so a test can compare it and a rerender keeps it.
+ */
 export function asClient(
   client: ReturnType<typeof mockClient>,
 ): OpenCuriaClient {
-  return client as unknown as OpenCuriaClient;
+  const built = builtClients.get(client) ?? buildClient(client);
+  builtClients.set(client, built);
+  return built;
 }

@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
 import { isRecord } from "@opencuria/chat-core/records";
 import { Alert } from "react-native";
 import { State } from "react-native-gesture-handler";
@@ -180,14 +180,14 @@ it("opens an explorer file in the same viewer and returns to the file tree", asy
   const readBytes = jest
     .fn()
     .mockResolvedValue(textBytes("const answer = 42;"));
-  const client = {
+  const client = buildClient({
     files: {
       listFiles: jest.fn().mockResolvedValue({
         entries: [{ path: "/workspace/index.ts", type: "file" }],
       }),
       readBytes,
     },
-  } as unknown as OpenCuriaClient;
+  });
   render(
     <ThemeProvider>
       <FilesPanel

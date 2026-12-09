@@ -2,7 +2,11 @@
  * Complete workspace REST values for tests;
  * each test overrides what it checks.
  */
-import type { Workspace, WorkspaceUpdateResult } from "./workspaces";
+import type {
+  ImageVersionRef,
+  Workspace,
+  WorkspaceUpdateResult,
+} from "./workspaces";
 
 const AT = "2026-01-01T00:00:00Z";
 
@@ -69,6 +73,25 @@ export function buildWorkspaceUpdateResult(
     intervention_required: false,
     lifecycle_diagnostic: "",
     updated_at: AT,
+    ...overrides,
+  };
+}
+
+/** @internal Test fixture. */
+export function buildImageVersionRef(
+  overrides: Partial<ImageVersionRef> = {},
+): ImageVersionRef {
+  return {
+    id: "v1",
+    line_kind: "captured",
+    line_id: "line",
+    name: "Node dev",
+    version: 1,
+    message: "",
+    status: "ready",
+    latest_id: "v1",
+    latest_version: 1,
+    update_available: false,
     ...overrides,
   };
 }

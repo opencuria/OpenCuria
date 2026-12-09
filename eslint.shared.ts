@@ -160,13 +160,34 @@ const ENUM_SELECTOR = {
   message: "Use a union of literals or an `as const` object instead of `enum`.",
 };
 
+/**
+ * Type assertions that switch the checker off instead of narrowing a value
+ * (`as any` is no-explicit-any's): build a typed value, a typed test double or
+ * narrow the input instead.
+ */
+const TYPE_ESCAPE_SELECTORS = [
+  {
+    selector:
+      "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']",
+    message:
+      "No `as unknown as T`: build a value of the type (a typed test double) or narrow it.",
+  },
+  {
+    selector:
+      "TSAsExpression[typeAnnotation.type='TSNeverKeyword'], TSAsExpression[typeAnnotation.type='TSArrayType'][typeAnnotation.elementType.type='TSNeverKeyword']",
+    message:
+      "No `as never`: build a value of the expected type (a typed test double).",
+  },
+];
+
 interface SyntaxBan {
   selector: string;
   message: string;
 }
 
 /**
- * Bans re-exports and enums; only shadcn-vue library folders may re-export.
+ * Bans re-exports, enums and type-checker escapes (`as unknown as`, `as never`);
+ * only shadcn-vue library folders may re-export.
  * `extra` adds bans of a workspace (e.g. syntax Hermes rejects).
  */
 export function restrictedSyntax(
@@ -175,6 +196,7 @@ export function restrictedSyntax(
   const selectors = [
     ...(options.allowReExports ? [] : RE_EXPORT_SELECTORS),
     ENUM_SELECTOR,
+    ...TYPE_ESCAPE_SELECTORS,
     ...(options.extra ?? []),
   ];
   return { "no-restricted-syntax": ["error", ...selectors] };

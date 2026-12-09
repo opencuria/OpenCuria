@@ -4,10 +4,14 @@
  * emits.
  */
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
+import type { Workspace } from "@opencuria/client/types/workspaces";
+import type { DesktopStatus } from "@opencuria/chat-core/desktopViewer";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 type Handler = (event: Record<string, unknown>) => void;
 
-function heldStatus(revision: number) {
+function heldStatus(revision: number): DesktopStatus {
   return {
     active: true,
     proxy_url: "/ws/desktop/ws/",
@@ -16,6 +20,8 @@ function heldStatus(revision: number) {
     viewer_lease_state: "held",
     revision,
     epoch: "epoch",
+    holder_count: 1,
+    mcp_active: false,
   };
 }
 
@@ -43,18 +49,19 @@ export function fakeClient() {
       (
         _workspaceId: string,
         proxy: string,
-        intent: { intent_revision: number },
+        intent?: { intent_revision: number },
       ) =>
         Promise.resolve(
-          `https://curia.test${proxy}?intent_revision=${String(intent.intent_revision)}`,
+          `https://curia.test${proxy}?intent_revision=${String(intent?.intent_revision)}`,
         ),
     ),
   };
   const workspaces = {
-    get: jest.fn<
-      Promise<{ desktop_width: number; desktop_height: number }>,
-      [string, AbortSignal?]
-    >(() => Promise.resolve({ desktop_width: 1280, desktop_height: 720 })),
+    get: jest.fn<Promise<Workspace>, [string, AbortSignal?]>(() =>
+      Promise.resolve(
+        buildWorkspace({ desktop_width: 1280, desktop_height: 720 }),
+      ),
+    ),
   };
   const realtime = {
     subscribeWorkspace: jest.fn(() => () => undefined),
@@ -66,11 +73,11 @@ export function fakeClient() {
     }),
     onReconnect: jest.fn(() => () => undefined),
   };
-  const client = {
+  const client: OpenCuriaClient = buildClient({
     desktop,
     workspaces,
     realtime,
-  } as unknown as OpenCuriaClient;
+  });
   const emit = (event: string, data: Record<string, unknown>) =>
     handlers.get(event)?.forEach((handler) => {
       handler(data);

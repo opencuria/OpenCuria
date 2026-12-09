@@ -201,8 +201,8 @@ describe("offline", () => {
       publishSnapshot({
         workspaceId: runningWorkspace.id,
         activeSessionId: "saved-chat",
-        activeSession: savedSession as never,
-        sessions: [savedSession] as never[],
+        activeSession: savedSession,
+        sessions: [savedSession],
         messages: [
           {
             id: "live-message",
@@ -211,7 +211,7 @@ describe("offline", () => {
             content: "Live answer",
             parts: [],
           },
-        ] as never[],
+        ],
       });
     });
     await waitFor(

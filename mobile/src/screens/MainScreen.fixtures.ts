@@ -10,6 +10,13 @@ import { useSession } from "../state/session/SessionContext";
 import type { NotificationState } from "../notifications/controller";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
+import { buildSessionValue } from "../state/session/sessionValue.fixtures";
+import {
+  EMPTY_CHAT,
+  type ChatControllerSnapshot,
+} from "../state/chat/chatSnapshot";
 
 type Fixtures = typeof import("../ui/testing.fixtures");
 
@@ -100,21 +107,7 @@ interface TranscriptProps {
 export const mockTranscript: { props?: TranscriptProps | undefined } = {};
 
 const listeners = new Set<() => void>();
-let snapshot = {
-  sessions: [] as never[],
-  messages: [] as never[],
-  todos: [] as never[],
-  permissions: [] as never[],
-  questions: [] as never[],
-  activeSessionId: null as string | null,
-  activeSession: null,
-  activeSessionLineage: [] as never[],
-  workspaceId: null as string | null,
-  loading: false,
-  error: null as string | null,
-  connected: true,
-  busy: false,
-};
+let snapshot: ChatControllerSnapshot = { ...EMPTY_CHAT, connected: true };
 export const mockController = {
   subscribe: jest.fn((listener: () => void) => {
     listeners.add(listener);
@@ -501,7 +494,7 @@ export function transcriptMedia(): NonNullable<
 }
 
 /** Replaces fields of the chat snapshot and notifies its subscribers. */
-export function publishSnapshot(patch: Partial<typeof snapshot>): void {
+export function publishSnapshot(patch: Partial<ChatControllerSnapshot>): void {
   snapshot = { ...snapshot, ...patch };
   listeners.forEach((listener) => {
     listener();
@@ -524,21 +517,7 @@ export function resetMainScreenMocks(): void {
   mockSavedAccount.saveChat.mockResolvedValue(undefined);
   mockSavedAccount.saveMedia.mockResolvedValue(undefined);
   mockSavedAccount.media.mockResolvedValue(null);
-  snapshot = {
-    sessions: [],
-    messages: [],
-    todos: [],
-    permissions: [],
-    questions: [],
-    activeSessionId: null,
-    activeSession: null,
-    activeSessionLineage: [],
-    workspaceId: null,
-    loading: false,
-    error: null,
-    connected: true,
-    busy: false,
-  };
+  snapshot = { ...EMPTY_CHAT, connected: true };
   mockController.newChat.mockImplementation((workspaceId: string) => {
     snapshot = {
       ...snapshot,
@@ -555,18 +534,29 @@ export function resetMainScreenMocks(): void {
   mockController.send.mockResolvedValue({ mode: "build" });
 }
 
+/** One typed client per mock set: the screen keys its effects on the client. */
+const builtClients = new WeakMap<
+  ReturnType<typeof mockClient>,
+  OpenCuriaClient
+>();
+
+function typedClient(client: ReturnType<typeof mockClient>): OpenCuriaClient {
+  const built = builtClients.get(client) ?? buildClient(client);
+  builtClients.set(client, built);
+  return built;
+}
+
 export function sessionValue(
   client: ReturnType<typeof mockClient>,
 ): ReturnType<typeof useSession> {
-  return {
-    booting: false,
+  return buildSessionValue({
     session: {
       serverUrl: "https://curia.example",
       accessToken: "a",
       refreshToken: "r",
       organizationId: "org-a",
     },
-    client: client as never,
+    client: typedClient(client),
     user: {
       id: 1,
       email: "user@example.test",
@@ -574,20 +564,5 @@ export function sessionValue(
       last_name: "",
       organizations: [],
     },
-    organizations: [],
-    error: null,
-    sessionExpired: false,
-    offline: false,
-    reconnecting: false,
-    login: jest.fn(),
-    retry: jest.fn(),
-    signOut: jest.fn(),
-    selectOrganization: jest.fn(),
-    clearError: jest.fn(),
-    registerResource: jest.fn(() => jest.fn()),
-    registerForegroundRefresh: jest.fn(() => jest.fn()),
-    registerSignOutCleanup: jest.fn(() => jest.fn()),
-    createOrganization: jest.fn(),
-    signingIn: false,
-  };
+  });
 }

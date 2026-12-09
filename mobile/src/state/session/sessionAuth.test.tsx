@@ -12,6 +12,7 @@ import {
   orgA,
   orgB,
   profile,
+  realCreateClient,
   sessionHandles,
   signedIn,
 } from "./session.fixtures";
@@ -61,10 +62,10 @@ function mocksOf(client: OpenCuriaClient) {
 function profileClient(): OpenCuriaClient {
   const me = jest.fn(() => Promise.resolve(profile));
   const refresh = jest.fn(() => Promise.resolve(true));
-  const client = mockClient({
-    auth: { me },
-    api: { refreshAccessToken: refresh },
-  });
+  const client = mockClient(
+    { auth: { me }, api: { refreshAccessToken: refresh } },
+    realCreateClient,
+  );
   doubles.set(client, { me, refresh });
   return client;
 }

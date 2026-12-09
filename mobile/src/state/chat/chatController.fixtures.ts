@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
 import type {
   HarnessMessage,
   HarnessPermissionRequest,
@@ -183,8 +184,20 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
     markRead: vi.fn(() => Promise.resolve()),
     markUnread: vi.fn(() => Promise.resolve()),
     dismissNotice: vi.fn(() => Promise.resolve()),
-    resolvePermission: vi.fn(() => Promise.resolve({ decision: "once" })),
-    resolveQuestion: vi.fn(() => Promise.resolve({ status: "answered" })),
+    resolvePermission: vi.fn<HarnessApi["resolvePermission"]>((_id, request) =>
+      Promise.resolve({
+        request_id: request.request_id,
+        decision: "once",
+        remember: "",
+      }),
+    ),
+    resolveQuestion: vi.fn<HarnessApi["resolveQuestion"]>((_id, requestId) =>
+      Promise.resolve({
+        request_id: requestId,
+        resumed: true,
+        status: "answered",
+      }),
+    ),
     steer: vi.fn((_id: string, prompt: string) =>
       Promise.resolve({
         id: `steer-${prompt}`,
@@ -219,15 +232,20 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
 export function makeClient(initialSessions: HarnessSession[] = []) {
   const realtime = new FakeRealtime();
   const rows = new Map(initialSessions.map((item) => [item.id, item]));
-  return {
-    // A partial client: the controller uses only these two parts.
-    client: {
-      harness: harnessDoubles(rows),
-      realtime,
-    } as unknown as OpenCuriaClient,
-    realtime,
-    rows,
-  };
+  const client: OpenCuriaClient = buildClient({
+    harness: harnessDoubles(rows),
+    // What the controller reads of the realtime client; tests drive `realtime`.
+    realtime: {
+      get isConnected() {
+        return realtime.isConnected;
+      },
+      on: (event: string, callback: (payload: never) => void) =>
+        realtime.on(event, callback),
+      subscribeWorkspace: realtime.subscribeWorkspace,
+      onReconnect: realtime.onReconnect,
+    },
+  });
+  return { client, realtime, rows };
 }
 
 /** Opens workspace-a and its chat "root" (the opening steps of ChatSync). */

@@ -1,9 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
-import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
 import type { Workspace } from '@opencuria/client/types/workspaces'
-import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { buildImageVersionRef, buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(() => Promise.resolve(true)) }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
@@ -41,21 +40,7 @@ const stubs = {
   },
 }
 
-function ref(patch: Partial<ImageVersionRef> = {}): ImageVersionRef {
-  return {
-    id: 'v1',
-    line_kind: 'captured',
-    line_id: 'line',
-    name: 'Node dev',
-    version: 1,
-    message: '',
-    status: 'ready',
-    latest_id: 'v1',
-    latest_version: 1,
-    update_available: false,
-    ...patch,
-  }
-}
+const ref = buildImageVersionRef
 
 function workspace(patch: Partial<Workspace> = {}): Workspace {
   return buildWorkspace({
@@ -115,7 +100,7 @@ describe('WorkspaceRecreateDialog', () => {
 
   it('retries a failed reset on its pending target version', async () => {
     const w = render(
-      workspace({ status: 'failed' as never, pending_base_image: ref({ id: 'v2', version: 2 }) }),
+      workspace({ status: 'failed', pending_base_image: ref({ id: 'v2', version: 2 }) }),
     )
     expect(w.text()).toContain('Reset to v2 (current)')
     await w.get('[data-testid="recreate-confirm"]').trigger('click')

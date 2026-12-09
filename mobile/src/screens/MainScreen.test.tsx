@@ -18,10 +18,24 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import type {
+  HarnessConversation,
+  HarnessMessage,
+} from "@opencuria/chat-core/harness";
 import { actAsync, prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
+
+/** A finished assistant reply in the open chat. */
+function reply(content: string): HarnessMessage {
+  return {
+    id: content,
+    session_id: "old-chat",
+    role: "assistant",
+    content,
+    parts: [],
+  };
+}
 
 beforeEach(resetMainScreenMocks);
 
@@ -320,7 +334,7 @@ it("hides the previous chat during navigation and preserves the new transcript w
   act(() => {
     publishSnapshot({
       activeSessionId: "old-chat",
-      messages: [{ content: "Previous reply" }] as never[],
+      messages: [reply("Previous reply")],
     });
   });
   expect(screen.getByTestId("transcript-state")).toHaveTextContent(
@@ -349,7 +363,7 @@ it("hides the previous chat during navigation and preserves the new transcript w
   expect(screen.getByTestId("transcript-state")).toBe(transcript);
   await actAsync(() => {
     publishSnapshot({
-      messages: [{ content: "Next reply" }] as never[],
+      messages: [reply("Next reply")],
       loading: false,
     });
     finishNavigation();

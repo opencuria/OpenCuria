@@ -80,9 +80,9 @@ describe("drafts", () => {
         );
         publishSnapshot({
           workspaceId,
-          sessions: [idleChat, claudeChat] as never[],
+          sessions: [idleChat, claudeChat],
           activeSessionId: active?.id ?? null,
-          activeSession: (active ?? null) as never,
+          activeSession: active ?? null,
         });
         return Promise.resolve();
       },
@@ -172,9 +172,9 @@ describe("drafts", () => {
         new Promise((resolve) => {
           created = () => {
             publishSnapshot({
-              sessions: [idleChat] as never[],
+              sessions: [idleChat],
               activeSessionId: idleChat.id,
-              activeSession: idleChat as never,
+              activeSession: idleChat,
             });
             resolve({ mode: "build" });
           };

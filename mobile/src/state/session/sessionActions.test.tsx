@@ -11,6 +11,7 @@ import {
   orgA,
   orgB,
   profile,
+  realCreateClient,
   sessionHandles,
   signedIn,
 } from "./session.fixtures";
@@ -77,12 +78,15 @@ function clientMocks(options: CreateClientOptions) {
 
 function fakeClient(options: CreateClientOptions): OpenCuriaClient {
   const mocks = clientMocks(options);
-  const client = mockClient({
-    auth: { me: mocks.me, login: mocks.login },
-    api: { refreshAccessToken: mocks.refresh },
-    realtime: { connect: mocks.connect },
-    organizations: { create: mocks.create },
-  });
+  const client = mockClient(
+    {
+      auth: { me: mocks.me, login: mocks.login },
+      api: { refreshAccessToken: mocks.refresh },
+      realtime: { connect: mocks.connect },
+      organizations: { create: mocks.create },
+    },
+    realCreateClient,
+  );
   made.push({ client, options, mocks });
   return client;
 }

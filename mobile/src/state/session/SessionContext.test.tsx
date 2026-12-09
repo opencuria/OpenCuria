@@ -1,6 +1,8 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react-native";
 import { createClient } from "@opencuria/client/client";
+import { buildClient } from "@opencuria/client/client.fixtures";
+import { realCreateClient } from "./session.fixtures";
 import type {
   CreateClientOptions,
   OpenCuriaClient,
@@ -89,20 +91,22 @@ function makeClient(
     .mockResolvedValue(false);
   const connect = jest.fn<undefined, []>();
   const dispose = jest.fn<undefined, []>();
-  const client = {
-    auth: { login, me },
-    api: { refreshAccessToken },
-    realtime: {
-      connect,
-      setActive: jest.fn(),
-      dispose,
-      on: jest.fn(() => jest.fn()),
-      isConnected: false,
+  const client = buildClient(
+    {
+      auth: { login, me },
+      api: { refreshAccessToken },
+      realtime: {
+        connect,
+        setActive: jest.fn(),
+        dispose,
+        on: jest.fn(() => jest.fn()),
+        isConnected: false,
+      },
     },
-  };
+    realCreateClient,
+  );
   return {
-    // A partial client: the session uses only these parts.
-    client: client as unknown as OpenCuriaClient,
+    client,
     login,
     me,
     refreshAccessToken,
