@@ -176,6 +176,11 @@ def load_floors(path: Path) -> Floors:
     if not all(isinstance(root, str) for root in root_list):
         message = f"{path}: package_roots must name directories"
         raise TypeError(message)
+    return Floors(tuple(cast("list[str]", root_list)), integer_floors(floors, path))
+
+
+def integer_floors(floors: Mapping[str, object], path: Path) -> dict[str, int]:
+    """Return the floors of a floors file; each must be an integer."""
     values = {
         group: floor
         for group, floor in floors.items()
@@ -184,7 +189,7 @@ def load_floors(path: Path) -> Floors:
     if len(values) != len(floors):
         message = f"{path}: every floor must be an integer"
         raise TypeError(message)
-    return Floors(tuple(cast("list[str]", root_list)), values)
+    return values
 
 
 def write_floors(path: Path, floors: Floors) -> None:

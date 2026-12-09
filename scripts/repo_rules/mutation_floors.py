@@ -50,6 +50,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from repo_rules.coverage_floors import integer_floors
+
 FLOORS_DIR = Path(__file__).resolve().parent / "mutation"
 EQUIVALENTS_FILE = "mutation-equivalents.json"
 MUTANTS_DIR = "mutants"
@@ -305,15 +307,7 @@ def load_floors(path: Path) -> dict[str, int]:
     floors = _mapping(
         _mapping(_read_json(path), str(path)).get("floors"), f"{path} floors"
     )
-    values = {
-        group: floor
-        for group, floor in floors.items()
-        if isinstance(floor, int) and not isinstance(floor, bool)
-    }
-    if len(values) != len(floors):
-        message = f"{path}: every floor must be an integer"
-        raise TypeError(message)
-    return values
+    return integer_floors(floors, path)
 
 
 def write_floors(path: Path, floors: Mapping[str, int]) -> None:
