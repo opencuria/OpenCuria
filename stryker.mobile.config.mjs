@@ -62,5 +62,5 @@ export default strykerConfig({
     "/mobile/modules/*/android/src/main/jniLibs",
     "/mobile/modules/*/android/src/main/assets",
   ],
-  floor: 65,
+  floor: 96,
 });

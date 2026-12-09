@@ -13,7 +13,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const target = resolve(mobileRoot, "../backend/apps/mobile_apps/runtime.json");
 const require = createRequire(join(mobileRoot, "package.json"));
 
 /**
@@ -40,12 +39,14 @@ export const PRIVATE = [
  */
 
 /**
- * Installed directory of a dependency, as Node would resolve it.
+ * Installed directory of a dependency, as Node would resolve it from mobile:
+ * the first of `bases` (node_modules folders) that holds its package.json.
  * @param {string} name
+ * @param {readonly string[]} [bases]
  * @returns {string}
  */
-export function packageDir(name) {
-  for (const base of require.resolve.paths(name) ?? []) {
+export function packageDir(name, bases = require.resolve.paths(name) ?? []) {
+  for (const base of bases) {
     const dir = join(base, name);
     if (existsSync(join(dir, "package.json"))) return dir;
   }
@@ -59,22 +60,24 @@ function hasNativeCode(dir) {
   );
 }
 
-/** @returns {AppRuntime} */
-export function computeAppRuntime() {
-  const manifest = JSON.parse(
-    readFileSync(join(mobileRoot, "package.json"), "utf8"),
-  );
+/**
+ * The runtime of an app with `dependencies`, installed where `dirOf` finds
+ * them: React, React Native and every other dependency with native code
+ * that is not host-only.
+ * @param {Record<string, string>} dependencies
+ * @param {(name: string) => string} dirOf
+ * @returns {AppRuntime}
+ */
+export function appRuntimeOf(dependencies, dirOf) {
   /** @type {(name: string) => string} */
   const version = (name) =>
-    JSON.parse(readFileSync(join(packageDir(name), "package.json"), "utf8"))
-      .version;
+    JSON.parse(readFileSync(join(dirOf(name), "package.json"), "utf8")).version;
   /** @type {Record<string, string>} */
   const packages = {};
-  for (const name of Object.keys(manifest.dependencies).sort()) {
+  for (const name of Object.keys(dependencies).sort()) {
     if (PRIVATE.some((pattern) => pattern.test(name))) continue;
-    const dir = packageDir(name);
     const core = name === "react" || name === "react-native";
-    if (core || hasNativeCode(dir)) packages[name] = version(name);
+    if (core || hasNativeCode(dirOf(name))) packages[name] = version(name);
   }
   const sdk = version("expo").split(".")[0];
   return {
@@ -82,6 +85,14 @@ export function computeAppRuntime() {
     react_native_version: version("react-native"),
     packages,
   };
+}
+
+/** @returns {AppRuntime} */
+export function computeAppRuntime() {
+  const manifest = JSON.parse(
+    readFileSync(join(mobileRoot, "package.json"), "utf8"),
+  );
+  return appRuntimeOf(manifest.dependencies, (name) => packageDir(name));
 }
 
 /**
@@ -93,6 +104,10 @@ export function serializeAppRuntime(runtime) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const target = resolve(
+    mobileRoot,
+    "../backend/apps/mobile_apps/runtime.json",
+  );
   const next = serializeAppRuntime(computeAppRuntime());
   const current = existsSync(target) ? readFileSync(target, "utf8") : "";
   if (process.argv.includes("--check")) {

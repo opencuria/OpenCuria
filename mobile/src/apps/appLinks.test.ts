@@ -14,9 +14,13 @@ describe("app links", () => {
 
   it.each([
     "opencuria:///?app=../../escape",
+    "opencuria:///?app=abc/../../escape",
+    `opencuria:///?app=${"a".repeat(65)}`,
     "opencuria:///?app=",
     "opencuria://host/?app=abc",
     "opencuria:///apps/abc",
+    "opencuria:///apps?app=abc",
+    "other:///?app=abc",
     "https://curia.example/?app=abc",
     "opencuria:///",
     "not a url",
