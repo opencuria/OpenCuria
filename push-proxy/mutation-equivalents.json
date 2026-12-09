@@ -1,4 +1,123 @@
 {
+  "push_proxy.app.x__client__mutmut_10": {
+    "mutation": [
+      "- request.client.host if request.client else \"\",",
+      "+ request.client.host if request.client else \"XXXX\","
+    ],
+    "reason": "without a peer address the limits key on a constant either way: neither '' nor 'XXXX' is an IP address, so client_address, client_key and network_key return it unchanged"
+  },
+  "push_proxy.app.x__client__mutmut_13": {
+    "mutation": [
+      "- request.headers.getlist(\"x-forwarded-for\"),",
+      "+ request.headers.getlist(\"X-FORWARDED-FOR\"),"
+    ],
+    "reason": "Starlette request headers are case-insensitive"
+  },
+  "push_proxy.app.x__fcm_data_json__mutmut_5": {
+    "mutation": [
+      "- return json.dumps(data, separators=(\",\", \":\"))",
+      "+ return json.dumps(data, separators=(\"XX,XX\", \":\"))"
+    ],
+    "reason": "the FCM data object has one key, so no item separator appears"
+  },
+  "push_proxy.app.x__hash__mutmut_2": {
+    "mutation": [
+      "- return hashlib.sha256(value.encode()).hexdigest()[:32]",
+      "+ return hashlib.sha256(value.encode()).hexdigest()[:33]"
+    ],
+    "reason": "the hash only keys the proxy's own handle limiter and unregistered set, which compare it with itself: any fixed prefix length works"
+  },
+  "push_proxy.app.x__push__mutmut_20": {
+    "mutation": [
+      "- await proxy.push(body, request.headers.get(\"authorization\"))",
+      "+ await proxy.push(body, request.headers.get(\"AUTHORIZATION\"))"
+    ],
+    "reason": "Starlette request headers are case-insensitive"
+  },
+  "push_proxy.app.x__read_body__mutmut_4": {
+    "mutation": [
+      "- declared = request.headers.get(\"content-length\")",
+      "+ declared = request.headers.get(\"CONTENT-LENGTH\")"
+    ],
+    "reason": "Starlette request headers are case-insensitive"
+  },
+  "push_proxy.app.x__validation_detail__mutmut_12": {
+    "mutation": [
+      "- location = \".\".join(str(part) for part in first[\"loc\"]) or \"body\"",
+      "+ location = \"XX.XX\".join(str(part) for part in first[\"loc\"]) or \"body\""
+    ],
+    "reason": "RegistrationIn and PushIn are flat: a location has at most one part, so no separator appears"
+  },
+  "push_proxy.app.x__validation_detail__mutmut_4": {
+    "mutation": [
+      "- first = error.errors(include_input=False, include_url=False)[0]",
+      "+ first = error.errors(include_url=False)[0]"
+    ],
+    "reason": "the detail takes only loc and msg of the error: the input and url fields are dropped either way"
+  },
+  "push_proxy.app.x__validation_detail__mutmut_5": {
+    "mutation": [
+      "- first = error.errors(include_input=False, include_url=False)[0]",
+      "+ first = error.errors(include_input=False, )[0]"
+    ],
+    "reason": "the detail takes only loc and msg of the error: the input and url fields are dropped either way"
+  },
+  "push_proxy.app.x__validation_detail__mutmut_6": {
+    "mutation": [
+      "- first = error.errors(include_input=False, include_url=False)[0]",
+      "+ first = error.errors(include_input=True, include_url=False)[0]"
+    ],
+    "reason": "the detail takes only loc and msg of the error: the input and url fields are dropped either way"
+  },
+  "push_proxy.app.x__validation_detail__mutmut_7": {
+    "mutation": [
+      "- first = error.errors(include_input=False, include_url=False)[0]",
+      "+ first = error.errors(include_input=False, include_url=True)[0]"
+    ],
+    "reason": "the detail takes only loc and msg of the error: the input and url fields are dropped either way"
+  },
+  "push_proxy.app.x_create_app__mutmut_34": {
+    "mutation": [
+      "- Route(\"/healthz\", _endpoint(_health), methods=[\"GET\"]),",
+      "+ Route(\"/healthz\", _endpoint(_health), methods=None),"
+    ],
+    "reason": "Starlette routes a function endpoint without methods to GET only"
+  },
+  "push_proxy.app.x_create_app__mutmut_37": {
+    "mutation": [
+      "- Route(\"/healthz\", _endpoint(_health), methods=[\"GET\"]),",
+      "+ Route(\"/healthz\", _endpoint(_health), ),"
+    ],
+    "reason": "Starlette routes a function endpoint without methods to GET only"
+  },
+  "push_proxy.app.x_create_app__mutmut_42": {
+    "mutation": [
+      "- Route(\"/healthz\", _endpoint(_health), methods=[\"GET\"]),",
+      "+ Route(\"/healthz\", _endpoint(_health), methods=[\"get\"]),"
+    ],
+    "reason": "Starlette upper-cases route methods"
+  },
+  "push_proxy.app.x_create_app__mutmut_53": {
+    "mutation": [
+      "- Route(\"/v1/registrations\", _endpoint(_register), methods=[\"POST\"]),",
+      "+ Route(\"/v1/registrations\", _endpoint(_register), methods=[\"post\"]),"
+    ],
+    "reason": "Starlette upper-cases route methods"
+  },
+  "push_proxy.app.x_create_app__mutmut_64": {
+    "mutation": [
+      "- Route(\"/v1/push\", _endpoint(_push), methods=[\"POST\"]),",
+      "+ Route(\"/v1/push\", _endpoint(_push), methods=[\"post\"]),"
+    ],
+    "reason": "Starlette upper-cases route methods"
+  },
+  "push_proxy.app.xǁApiErrorǁresponse__mutmut_14": {
+    "mutation": [
+      "- headers = {\"retry-after\": str(self.retry_after)} if self.retry_after else None",
+      "+ headers = {\"RETRY-AFTER\": str(self.retry_after)} if self.retry_after else None"
+    ],
+    "reason": "Starlette lower-cases response header names"
+  },
   "push_proxy.encoding.x_b64url_decode__mutmut_17": {
     "mutation": [
       "- return base64.urlsafe_b64decode(value + \"=\" * (-len(value) % 4))",

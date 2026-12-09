@@ -101,6 +101,9 @@ only_mutate = [
 ]
 pytest_add_cli_args_test_selection = [
   "tests/test_app.py",
+  "tests/test_app_bodies.py",
+  "tests/test_app_delivery.py",
+  "tests/test_app_limits.py",
   "tests/test_contract.py",
   "tests/test_encoding.py",
   "tests/test_handles.py",
