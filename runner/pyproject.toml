@@ -291,6 +291,24 @@ target-version = "py310"
 [tool.ruff.lint.isort]
 known-first-party = ["src", "tests"]
 
+[tool.mutmut]
+# Mutation testing of the security-critical modules (nightly workflow
+# .github/workflows/mutation.yml): the guests' egress filter and the host
+# input guard, each with its own tests. Run mutmut as
+# `python -m tests.support.mutation run`: mutmut takes the package `src` for
+# a source folder, tests/support/mutation.py keeps its module names.
+# Equivalent mutants: mutation-equivalents.json; score floors:
+# scripts/repo_rules/mutation/runner.json.
+source_paths = ["src"]
+only_mutate = [
+  "src/runtime/qemu/host_input_guard.py",
+  "src/runtime/qemu/network_filter.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/runtime/qemu/test_host_input_guard.py",
+  "tests/runtime/qemu/test_network_filter.py",
+]
+
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.

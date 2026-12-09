@@ -1,0 +1,79 @@
+{
+  "src.runtime.qemu.host_input_guard.xǁHostInputGuardǁ__init____mutmut_4": {
+    "mutation": [
+      "- self._applied = False",
+      "+ self._applied = None"
+    ],
+    "reason": "_applied is only tested for truth; None is false like False"
+  },
+  "src.runtime.qemu.network_filter.x__attr__mutmut_12": {
+    "mutation": [
+      "- return \"'\" + escape(str(value), {\"'\": \"&apos;\", '\"': \"&quot;\"}) + \"'\"",
+      "+ return \"'\" + escape(str(value), {\"'\": \"&apos;\", 'XX\"XX': \"&quot;\"}) + \"'\""
+    ],
+    "reason": "attribute values are single-quoted, so a raw '\"' parses to the same value as &quot;"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_109": {
+    "mutation": [
+      "- _rule(\"drop\", 210, dstipaddr=address)",
+      "+ _rule(\"drop\", 211, dstipaddr=address)"
+    ],
+    "reason": "rule priorities only order this chain's rules: the host drops at 211 stay between the pool drop (205) and the allowed networks (300)"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_119": {
+    "mutation": [
+      "- rules.extend(_rule(\"return\", 300, **_network(n)) for n in policy.allowed_networks)",
+      "+ rules.extend(_rule(\"return\", 301, **_network(n)) for n in policy.allowed_networks)"
+    ],
+    "reason": "rule priorities only order this chain's rules: the allowed networks at 301 stay between the host drops (210) and the blocked ones (400)"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_129": {
+    "mutation": [
+      "- rules.extend(_rule(\"drop\", 400, **_network(n)) for n in BLOCKED_NETWORKS)",
+      "+ rules.extend(_rule(\"drop\", 401, **_network(n)) for n in BLOCKED_NETWORKS)"
+    ],
+    "reason": "rule priorities only order this chain's rules: the blocked networks at 401 stay last"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_15": {
+    "mutation": [
+      "- _rule(\"return\", 100, protocol=\"udp\", srcportstart=68, dstportstart=67),",
+      "+ _rule(\"return\", 101, protocol=\"udp\", srcportstart=68, dstportstart=67),"
+    ],
+    "reason": "rule priorities only order this chain's rules: DHCP at 101 still comes before DNS (110)"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_32": {
+    "mutation": [
+      "- _rule(\"return\", 110, protocol=\"udp\", dstipaddr=\"$GATEWAY\", dstportstart=53),",
+      "+ _rule(\"return\", 111, protocol=\"udp\", dstipaddr=\"$GATEWAY\", dstportstart=53),"
+    ],
+    "reason": "rule priorities only order this chain's rules: UDP DNS at 111 now follows TCP DNS (110), another protocol; both precede 120"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_50": {
+    "mutation": [
+      "- _rule(\"return\", 110, protocol=\"tcp\", dstipaddr=\"$GATEWAY\", dstportstart=53),",
+      "+ _rule(\"return\", 111, protocol=\"tcp\", dstipaddr=\"$GATEWAY\", dstportstart=53),"
+    ],
+    "reason": "rule priorities only order this chain's rules: TCP DNS at 111 now follows UDP DNS (110), another protocol; both precede 120"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_73": {
+    "mutation": [
+      "- 120,",
+      "+ 121,"
+    ],
+    "reason": "rule priorities only order this chain's rules: the replies at 121 stay between DNS (110) and the gateway drop (200)"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_87": {
+    "mutation": [
+      "- rules.append(_rule(\"drop\", 200, dstipaddr=\"$GATEWAY\"))",
+      "+ rules.append(_rule(\"drop\", 201, dstipaddr=\"$GATEWAY\"))"
+    ],
+    "reason": "rule priorities only order this chain's rules: the gateway drop at 201 stays between the replies (120) and the pool drop (205)"
+  },
+  "src.runtime.qemu.network_filter.x_workspace_filter_xml__mutmut_98": {
+    "mutation": [
+      "- rules.append(_rule(\"drop\", 205, **_network(WORKSPACE_POOL)))",
+      "+ rules.append(_rule(\"drop\", 206, **_network(WORKSPACE_POOL)))"
+    ],
+    "reason": "rule priorities only order this chain's rules: the pool drop at 206 stays between the gateway drop (200) and the host drops (210)"
+  }
+}

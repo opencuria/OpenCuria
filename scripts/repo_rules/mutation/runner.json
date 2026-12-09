@@ -1,0 +1,7 @@
+{
+  "floors": {
+    "src/runtime/qemu/host_input_guard.py": 100,
+    "src/runtime/qemu/network_filter.py": 100,
+    "total": 100
+  }
+}
