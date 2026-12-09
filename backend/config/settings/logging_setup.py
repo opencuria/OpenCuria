@@ -26,6 +26,10 @@ LogFormat = Literal["json", "console"]
 ROOT_LOGGER = "root"
 #: HTTP client internals log URLs and headers; they only report warnings.
 QUIET_LOGGERS = ("httpx", "httpcore", "hpack", "h2")
+#: Servers install their own text handlers before Django starts (uvicorn's
+#: default ``LOGGING_CONFIG``, ``runserver``); their records go to the root
+#: handler like every other record, never below ``INFO``.
+SERVER_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "django.server")
 
 
 def _shared_processors() -> list[Processor]:
@@ -81,13 +85,14 @@ def logger_levels(level: str) -> dict[str, str]:
     """Return the level of the root logger and of the loggers with a floor.
 
     Every logger reports from *level* on (``DJANGO_LOG_LEVEL``). Django's own
-    loggers never report below ``INFO``, the HTTP client loggers never below
-    ``WARNING``.
+    loggers and the server loggers never report below ``INFO``, the HTTP
+    client loggers never below ``WARNING``.
     """
     root = _level_name(level)
     return {
         ROOT_LOGGER: root,
         "django": _at_least(root, "INFO"),
+        **{name: _at_least(root, "INFO") for name in SERVER_LOGGERS},
         **{name: _at_least(root, "WARNING") for name in QUIET_LOGGERS},
     }
 
@@ -96,7 +101,7 @@ def logging_settings(level: str, log_format: LogFormat) -> dict[str, object]:
     """Return the ``LOGGING`` dictionary for *level* and *log_format*.
 
     The root logger owns the only handler; named loggers set a level and
-    propagate to it.
+    propagate to it. ``dictConfig`` removes the handlers a named logger had.
     """
     levels = logger_levels(level)
     root_level = levels.pop(ROOT_LOGGER)
@@ -110,7 +115,9 @@ def logging_settings(level: str, log_format: LogFormat) -> dict[str, object]:
             "console": {"class": "logging.StreamHandler", "formatter": "structlog"},
         },
         "root": {"handlers": ["console"], "level": root_level},
-        "loggers": {name: {"level": named} for name, named in levels.items()},
+        "loggers": {
+            name: {"level": named, "propagate": True} for name, named in levels.items()
+        },
     }
 
 

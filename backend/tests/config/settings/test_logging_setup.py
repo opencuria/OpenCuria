@@ -9,7 +9,12 @@ import pytest
 from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
-from config.settings.logging_setup import QUIET_LOGGERS, ROOT_LOGGER, logger_levels
+from config.settings.logging_setup import (
+    QUIET_LOGGERS,
+    ROOT_LOGGER,
+    SERVER_LOGGERS,
+    logger_levels,
+)
 from tests.config.interpreter_fixtures import run_python
 
 #: Held only by a local variable of the failing frame in the probe.
@@ -54,9 +59,28 @@ logging.getLogger("django.request").error("probe_django_error", exc_info=True)
 """
 
 
-def _probe(env: dict[str, str], **extra: str) -> str:
-    """Run the probe in a fresh interpreter; return what it logged."""
-    result = run_python(PROBE, PROBE_SECRET=LOCAL_SECRET, **env, **extra)
+#: Starts like ``entrypoint.sh``: uvicorn installs its own text handlers when
+#: it reads its configuration, then imports the application (Django setup).
+SERVER_PROBE = """
+import logging
+
+import django
+import uvicorn
+
+uvicorn.Config("config.asgi:application")
+django.setup()
+logging.getLogger("uvicorn.error").info("probe_uvicorn_started")
+logging.getLogger("uvicorn.error").debug("probe_uvicorn_debug")
+logging.getLogger("uvicorn.access").info(
+    '%s - "%s %s HTTP/%s" %d', "10.0.0.1:5000", "GET", "/api/v1/health/", "1.1", 200
+)
+"""
+ACCESS_LINE = '10.0.0.1:5000 - "GET /api/v1/health/ HTTP/1.1" 200'
+
+
+def _probe(env: dict[str, str], code: str = PROBE, **extra: str) -> str:
+    """Run *code* in a fresh interpreter; return what it logged."""
+    result = run_python(code, PROBE_SECRET=LOCAL_SECRET, **env, **extra)
     assert result.returncode == 0, result.stderr
     assert not result.stdout
     return result.stderr
@@ -94,6 +118,33 @@ def test_production_filters_by_the_configured_level() -> None:
     assert set(at_error) == {"probe_failure", "probe_django_error"}
 
 
+def test_production_renders_the_server_logs_as_json_lines() -> None:
+    events = _json_events(_probe(PRODUCTION_ENV, SERVER_PROBE))
+
+    assert events["probe_uvicorn_started"]["logger"] == "uvicorn.error"
+    assert events[ACCESS_LINE]["logger"] == "uvicorn.access"
+    assert events[ACCESS_LINE]["level"] == "info"
+    assert "probe_uvicorn_debug" not in events
+
+
+def test_production_filters_the_server_logs_by_the_configured_level() -> None:
+    at_warning = _probe(PRODUCTION_ENV, SERVER_PROBE, DJANGO_LOG_LEVEL="WARNING")
+
+    assert not at_warning
+
+
+def test_development_renders_the_server_logs_like_every_other_line() -> None:
+    output = _probe(DEVELOPMENT_ENV, SERVER_PROBE)
+
+    started, access = output.splitlines()
+    assert "probe_uvicorn_started" in started
+    assert "uvicorn.error" in started
+    assert ACCESS_LINE in access
+    assert "uvicorn.access" in access
+    # uvicorn's own formatter starts its lines with the padded level name.
+    assert "INFO:" not in output
+
+
 def test_development_logs_console_lines_without_frame_locals() -> None:
     output = _probe(DEVELOPMENT_ENV)
 
@@ -120,6 +171,7 @@ def test_named_loggers_never_report_below_their_floor(
     assert logger_levels(level) == {
         ROOT_LOGGER: root,
         "django": django,
+        **dict.fromkeys(SERVER_LOGGERS, django),
         **dict.fromkeys(QUIET_LOGGERS, http_clients),
     }
 
