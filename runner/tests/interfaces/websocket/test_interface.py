@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -239,3 +240,57 @@ async def test_stop_wakes_startup_backoff_without_waiting_for_backend(tmp_path):
         interface._sio.connect.assert_awaited_once()
     finally:
         interface._operations.journal.close()
+
+
+async def test_cancelling_delivery_during_a_replay_ends_the_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    interface = make_interface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
+    replaying = asyncio.Event()
+
+    async def replay(*, recover: bool) -> None:
+        assert recover is False
+        replaying.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(interface._operations, "replay", replay)
+    monkeypatch.setattr(interface._sio, "connected", True)
+    delivery = asyncio.create_task(interface._delivery_loop())
+    await asyncio.wait_for(replaying.wait(), 5)
+
+    delivery.cancel()
+    # The loop stops instead of carrying the cancellation into its next tick.
+    assert await asyncio.wait_for(delivery, 5) is None
+
+
+async def test_observed_workspaces_announce_each_live_desktop(tmp_path: Path) -> None:
+    """The observed heartbeat comes first, then one process event per desktop."""
+    interface = make_interface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
+    emit = AsyncMock()
+    interface._sio.emit = emit
+    desktop = {
+        "port": 6901,
+        "guest_ip": "172.22.0.2",
+        "viewer": True,
+        "computer_use": False,
+        "mcp": False,
+        "holder_count": 1,
+        "generation": 3,
+        "epoch": interface._desktop_epoch,
+    }
+    workspaces: list[dict[str, Any]] = [
+        {"workspace_id": "with-desktop", "status": "running", "desktop": desktop},
+        {"workspace_id": "without-desktop", "status": "stopped", "desktop": None},
+    ]
+
+    await interface._report_observed_workspaces(workspaces)
+
+    emitted = [call.args for call in emit.await_args_list]
+    assert [event for event, _ in emitted] == ["runner:heartbeat", "desktop:process"]
+    assert emitted[0][1]["workspaces"] == workspaces
+    assert emitted[0][1]["workspace_states_observed"] is True
+    assert emitted[1][1] == {"workspace_id": "with-desktop", **desktop}
