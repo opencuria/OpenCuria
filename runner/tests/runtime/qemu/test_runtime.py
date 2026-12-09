@@ -331,22 +331,25 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         """A guest path with quotes cannot inject shell commands."""
         runtime = object.__new__(QemuRuntime)
         ssh = MagicMock()
-        ssh.run = AsyncMock()
-        process = MagicMock()
-        process.wait = AsyncMock()
-        ssh.create_process = AsyncMock(return_value=process)
+        mkdir, extract = MagicMock(), MagicMock()
+        mkdir.wait = AsyncMock()
+        extract.wait = AsyncMock()
+        ssh.create_process = AsyncMock(side_effect=[mkdir, extract])
         runtime._get_ssh = AsyncMock(return_value=ssh)
         path = guest_temp_path("with'quote")
 
         await runtime.put_archive("instance-1", path, b"archive")
 
-        ssh.run.assert_awaited_once_with("mkdir -p '/tmp/with'\"'\"'quote'", check=True)
-        assert (
-            ssh.create_process.await_args.args[0]
-            == "tar xf - -C '/tmp/with'\"'\"'quote'"
-        )
-        process.stdin.write.assert_called_once_with(b"archive")
-        process.wait.assert_awaited_once()
+        commands = [call.args[0] for call in ssh.create_process.await_args_list]
+        assert commands == [
+            "mkdir -p '/tmp/with'\"'\"'quote'",
+            "tar xf - -C '/tmp/with'\"'\"'quote'",
+        ]
+        mkdir.wait.assert_awaited_once_with(check=True)
+        extract.stdin.write.assert_called_once_with(b"archive")
+        extract.wait.assert_awaited_once()
+        mkdir.close.assert_called_once_with()
+        extract.close.assert_called_once_with()
 
 
 class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):

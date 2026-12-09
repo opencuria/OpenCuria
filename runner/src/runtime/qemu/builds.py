@@ -29,6 +29,7 @@ from .guest_os import LINUX, GuestOS, guest_for_distro
 from .host import wait_shut_off
 from .lifecycle import GuestLaunch
 from .publication import QemuPublication
+from .ssh import open_channel
 from .storage import drain_cancellation, storage_mutation, workspace_mutation
 from .windows_install import QemuWindowsInstall
 
@@ -46,15 +47,19 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
     ) -> None:
         """Run an SSH command and stream combined output line-by-line."""
         ssh = await self._get_ssh(instance_id)
-        process = await ssh.create_process(
-            await self._guest_command(instance_id, command),
-            stdin=asyncssh.DEVNULL,
-            stderr=asyncssh.STDOUT,
+        guest_command = await self._guest_command(instance_id, command)
+        process = await open_channel(
+            ssh.create_process(
+                guest_command, stdin=asyncssh.DEVNULL, stderr=asyncssh.STDOUT
+            )
         )
-        async for line in process.stdout:
-            if progress_callback is not None:
-                await progress_callback(line.rstrip("\n"))
-        await process.wait_closed()
+        try:
+            async for line in process.stdout:
+                if progress_callback is not None:
+                    await progress_callback(line.rstrip("\n"))
+            await process.wait_closed()
+        finally:
+            process.close()
         exit_code = self._require_exit_status(process)
         if exit_code != 0:
             raise OperationError(

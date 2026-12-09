@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
+from typing import Protocol, TypeVar
 
 import asyncssh
 import structlog
@@ -21,6 +23,38 @@ _SSH_KEEPALIVE_COUNT_MAX = 5
 _SSH_CLOSE_TIMEOUT = 2.0
 #: Transport failures after which a guest may still become reachable.
 _TRANSPORT_ERRORS = (OSError, asyncssh.Error, asyncio.TimeoutError)
+
+
+class _Channel(Protocol):
+    """What owns an opened SSH channel (a process or a session)."""
+
+    def close(self) -> None:
+        """Close the channel."""
+
+
+_Opened = TypeVar("_Opened", bound=_Channel)
+
+
+async def open_channel(opening: Awaitable[_Opened]) -> _Opened:
+    """Await an SSH channel being opened; a cancelled caller still closes it.
+
+    AsyncSSH leaves a channel open when the coroutine opening it is cancelled
+    after the guest accepted it (its open confirmation or exec reply is on the
+    way), so the guest command would run on with nobody reading it. The
+    opening finishes in its own task, which closes the channel if the caller
+    is gone by then.
+    """
+    task = asyncio.ensure_future(opening)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+
+        def close_once_open(done: asyncio.Future[_Opened]) -> None:
+            if not done.cancelled() and done.exception() is None:
+                done.result().close()
+
+        task.add_done_callback(close_once_open)
+        raise
 
 
 def _transient_transport_failure(exc: RuntimeError) -> bool:
@@ -297,7 +331,18 @@ class QemuSSH(QemuNetwork):
     ) -> asyncssh.SSHCompletedProcess:
         """Run the guest's read-only first-boot status command."""
         ssh = await self._get_ssh(instance_id)
-        return await ssh.run(guest.first_boot_probe(), check=False)
+        return await self._run_guest(ssh, guest.first_boot_probe(), check=False)
+
+    @staticmethod
+    async def _run_guest(
+        ssh: asyncssh.SSHClientConnection, command: str, *, check: bool
+    ) -> asyncssh.SSHCompletedProcess:
+        """Run a guest command to completion; a cancelled caller closes it."""
+        process = await open_channel(ssh.create_process(command))
+        try:
+            return await process.wait(check=check)
+        finally:
+            process.close()
 
     async def _get_ssh(self, instance_id: str) -> asyncssh.SSHClientConnection:
         """Reuse open transports; only reconnect after an observed disconnect.

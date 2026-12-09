@@ -21,9 +21,12 @@ from typing_extensions import override
 
 from src.runtime.base import CommandOutputLimitError, ProcessHandle
 from src.runtime.managed_process import ProcessLaunch
+from src.runtime.qemu import guest_exec as qemu_guest_exec
 from src.runtime.qemu import ssh as qemu_ssh
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.waiting import eventually
+
+guest_exec_read_bounded = qemu_guest_exec._read_bounded
 
 # Preserve the real connector before the fixture patches only the runtime's
 # connect call to route it to the ephemeral server.
@@ -35,6 +38,9 @@ class _ServerControl:
 
     def __init__(self) -> None:
         self.max_sessions: int | None = None
+        # While set and not released, session requests wait here (counted).
+        self.session_gate: asyncio.Event | None = None
+        self.held_sessions = 0
         self.active_sessions = 0
         self.closed_sessions = 0
         self.refused_sessions = 0
@@ -186,6 +192,10 @@ class _LocalSSHServer(asyncssh.SSHServer):
 
     async def session_requested(self):
         control = self._control
+        if control.session_gate is not None:
+            control.held_sessions += 1
+            control.notify()
+            await control.session_gate.wait()
         if (
             control.max_sessions is not None
             and control.active_sessions >= control.max_sessions
@@ -216,6 +226,7 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
     def exec_requested(self, command: str) -> bool:
         self._command = command
         self._control.commands.append(command)
+        self._control.notify()
         return True
 
     def session_started(self) -> None:
@@ -537,18 +548,79 @@ async def test_endless_guest_output_closes_the_channel_at_the_limit(
     assert (exit_code, output) == (0, "once-token-ran\n")
 
 
-async def test_deadline_closes_a_hanging_guest_command(ssh_harness) -> None:
-    """Cancelling the caller ends the guest command instead of leaking it."""
-    runtime, control = ssh_harness
+async def _warmed_up(runtime: QemuRuntime, control: _ServerControl) -> int:
+    """Open the shared transport; return the closed session count."""
     await runtime.exec_command_wait("vm", ["warm-up"], max_output=4096)
     await control.wait_for(lambda: control.active_sessions == 0)
-    closed = control.closed_sessions
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(
-            runtime.exec_command_wait("vm", ["hang-forever"], max_output=4096), 0.2
-        )
+    return control.closed_sessions
+
+
+def _hang(runtime: QemuRuntime) -> asyncio.Task[tuple[int, str]]:
+    return asyncio.create_task(
+        runtime.exec_command_wait("vm", ["hang-forever"], max_output=4096)
+    )
+
+
+async def _cancel(caller: asyncio.Task[tuple[int, str]]) -> None:
+    """The caller's deadline passes: cancel it as asyncio.wait_for does."""
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+
+async def test_deadline_closes_a_hanging_guest_command(
+    ssh_harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the caller ends the guest command instead of leaking it."""
+    runtime, control = ssh_harness
+    closed = await _warmed_up(runtime, control)
+    reading = asyncio.Event()
+
+    async def read_bounded(process, max_output: int) -> tuple[bytes, bytes]:
+        reading.set()
+        return await guest_exec_read_bounded(process, max_output)
+
+    monkeypatch.setattr(qemu_guest_exec, "_read_bounded", read_bounded)
+    caller = _hang(runtime)
+    await asyncio.wait_for(reading.wait(), timeout=5)
+
+    await _cancel(caller)
     await control.wait_for(lambda: control.closed_sessions == closed + 1)
     assert control.active_sessions == 0
+
+
+async def test_a_deadline_while_the_guest_accepts_the_command_closes_its_channel(
+    ssh_harness,
+) -> None:
+    """AsyncSSH keeps a channel open whose opener is cancelled before the reply."""
+    runtime, control = ssh_harness
+    closed = await _warmed_up(runtime, control)
+    caller = _hang(runtime)
+    # The guest accepted the command; its reply is still on the way.
+    await control.wait_for(
+        lambda: any("hang-forever" in command for command in control.commands)
+    )
+
+    await _cancel(caller)
+    await control.wait_for(lambda: control.closed_sessions == closed + 1)
+    assert control.active_sessions == 0
+
+
+async def test_a_deadline_while_the_channel_opens_closes_it_once_open(
+    ssh_harness,
+) -> None:
+    runtime, control = ssh_harness
+    closed = await _warmed_up(runtime, control)
+    control.session_gate = asyncio.Event()
+    caller = _hang(runtime)
+    await control.wait_for(lambda: control.held_sessions == 1)
+
+    await _cancel(caller)
+    # The guest opens the channel only now, after the caller is gone.
+    control.session_gate.set()
+    await control.wait_for(lambda: control.closed_sessions == closed + 1)
+    assert control.active_sessions == 0
+    assert any("hang-forever" in command for command in control.commands)
 
 
 async def test_output_within_the_limit_is_returned(ssh_harness) -> None:

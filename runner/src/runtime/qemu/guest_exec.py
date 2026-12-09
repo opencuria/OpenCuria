@@ -36,7 +36,7 @@ from src.runtime.stream_wrapper import (
 )
 
 from .guest_os import LINUX, WINDOWS
-from .ssh import QemuSSH
+from .ssh import QemuSSH, open_channel
 
 logger = structlog.get_logger(__name__)
 
@@ -119,7 +119,7 @@ class QemuGuestExec(QemuSSH):
             instance_id,
             self._build_shell_command(command.argv, command.workdir, command.env),
         )
-        process = await ssh.create_process(cmd_str, encoding=None)
+        process = await open_channel(ssh.create_process(cmd_str, encoding=None))
         try:
             process.stdin.write_eof()
             stdout, stderr = await _read_bounded(process, command.max_output)
@@ -144,12 +144,10 @@ class QemuGuestExec(QemuSSH):
         Output is bounded like :meth:`exec_command_wait`.
         """
         ssh = await self._get_ssh(instance_id)
-        process = await ssh.create_process(
-            await self._guest_command(
-                instance_id, self._build_shell_command(command, workdir)
-            ),
-            encoding=None,
+        guest_command = await self._guest_command(
+            instance_id, self._build_shell_command(command, workdir)
         )
+        process = await open_channel(ssh.create_process(guest_command, encoding=None))
         try:
             process.stdin.write(data)
             process.stdin.write_eof()
@@ -188,8 +186,8 @@ class QemuGuestExec(QemuSSH):
         path = guest_temp_path(f"opencuria-cmd-{uuid.uuid4().hex}.sh")
         ssh = await self._get_ssh(instance_id)
         uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
-        upload = await ssh.create_process(
-            f"bash <(printf %s {uploader}|base64 -d)", encoding=None
+        upload = await open_channel(
+            ssh.create_process(f"bash <(printf %s {uploader}|base64 -d)", encoding=None)
         )
         try:
             upload.stdin.write(f'#!/bin/bash\nrm -f "$0"\n{script}'.encode())
@@ -254,12 +252,14 @@ class QemuGuestExec(QemuSSH):
                 instance_id,
                 f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n',
             )
-        process = await ssh.create_process(
-            cmd_str,
-            term_type="xterm-256color",
-            term_size=(launch.cols, launch.rows),
-            term_modes=_TERMINAL_MODES,
-            encoding=None,  # binary mode
+        process = await open_channel(
+            ssh.create_process(
+                cmd_str,
+                term_type="xterm-256color",
+                term_size=(launch.cols, launch.rows),
+                term_modes=_TERMINAL_MODES,
+                encoding=None,  # binary mode
+            )
         )
 
         return PtyHandle(
@@ -351,10 +351,12 @@ class QemuGuestExec(QemuSSH):
         try:
             ssh = await self._get_ssh(instance_id)
             kill_cmd = self._build_stream_kill_command(pidfile)
-            proc = await ssh.create_process(
-                await self._guest_command(instance_id, kill_cmd)
-            )
-            await proc.wait_closed()
+            guest_command = await self._guest_command(instance_id, kill_cmd)
+            proc = await open_channel(ssh.create_process(guest_command))
+            try:
+                await proc.wait_closed()
+            finally:
+                proc.close()
         except Exception:
             # Best effort: the caller closes the channel either way.
             logger.warning("qemu_stream_kill_failed", exc_info=True)
@@ -395,12 +397,14 @@ class QemuGuestExec(QemuSSH):
         # Same quoting discipline as _build_shell_command: every argv
         # word is single-quoted so user values stay opaque to the shell.
         cmd_str = await self._guest_command(instance_id, shell_quote_argv(argv))
-        process: GuestProcess = await ssh.create_process(
-            cmd_str,
-            stdin=asyncssh.PIPE,
-            stdout=asyncssh.PIPE,
-            stderr=asyncssh.PIPE,
-            encoding=None,  # binary mode: bytes on all three streams
+        process: GuestProcess = await open_channel(
+            ssh.create_process(
+                cmd_str,
+                stdin=asyncssh.PIPE,
+                stdout=asyncssh.PIPE,
+                stderr=asyncssh.PIPE,
+                encoding=None,  # binary mode: bytes on all three streams
+            )
         )
         if launch.process_profile is not None:
             try:
@@ -578,17 +582,20 @@ class QemuGuestExec(QemuSSH):
         ssh = await self._get_ssh(instance_id)
         quoted_path = shlex.quote(path)
         # Ensure target directory exists
-        await ssh.run(
+        await self._run_guest(
+            ssh,
             await self._guest_command(instance_id, f"mkdir -p {quoted_path}"),
             check=True,
         )
         # Upload and extract via stdin pipe
         # encoding=None is required to write raw bytes (binary mode)
-        process = await ssh.create_process(
-            await self._guest_command(instance_id, f"tar xf - -C {quoted_path}"),
-            stdin=asyncssh.PIPE,
-            encoding=None,
+        extract = await self._guest_command(instance_id, f"tar xf - -C {quoted_path}")
+        process = await open_channel(
+            ssh.create_process(extract, stdin=asyncssh.PIPE, encoding=None)
         )
-        process.stdin.write(data)
-        process.stdin.write_eof()
-        await process.wait()
+        try:
+            process.stdin.write(data)
+            process.stdin.write_eof()
+            await process.wait()
+        finally:
+            process.close()

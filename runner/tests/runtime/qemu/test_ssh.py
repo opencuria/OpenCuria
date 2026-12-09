@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,7 @@ import asyncssh
 import pytest
 
 from src.runtime.qemu.runtime import QemuRuntime
+from src.runtime.qemu.ssh import open_channel
 
 
 @pytest.fixture
@@ -275,3 +277,49 @@ def test_refused_channels_and_lost_connections_are_transport_failures(runtime):
             stderr="",
         )
     )
+
+
+async def test_an_opened_channel_is_returned_to_its_caller() -> None:
+    channel = MagicMock()
+
+    assert await open_channel(AsyncMock(return_value=channel)()) is channel
+    channel.close.assert_not_called()
+
+
+async def test_a_failed_opening_raises_to_its_caller() -> None:
+    with pytest.raises(asyncssh.ChannelOpenError):
+        await open_channel(
+            AsyncMock(side_effect=asyncssh.ChannelOpenError(4, "refused"))()
+        )
+
+
+async def test_a_channel_opened_after_its_caller_was_cancelled_is_closed() -> None:
+    opened = asyncio.get_running_loop().create_future()
+    caller = asyncio.create_task(open_channel(opened))
+    await asyncio.sleep(0)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    channel = MagicMock()
+    opened.set_result(channel)
+    await asyncio.sleep(0)
+    channel.close.assert_called_once_with()
+
+
+async def test_a_failed_opening_after_its_caller_was_cancelled_is_dropped() -> None:
+    loop = asyncio.get_running_loop()
+    reported: list[dict[str, object]] = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    opened = loop.create_future()
+    caller = asyncio.create_task(open_channel(opened))
+    await asyncio.sleep(0)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    opened.set_exception(asyncssh.ChannelOpenError(4, "refused"))
+    del opened
+    await asyncio.sleep(0)
+    gc.collect()
+    assert reported == []

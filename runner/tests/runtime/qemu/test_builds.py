@@ -6,7 +6,7 @@ import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 import pytest
@@ -200,16 +200,32 @@ def test_build_budget_rejects_non_positive_values():
             RunnerSettings.model_validate({field: 0})
 
 
+class _ProbeSSH:
+    """Guest SSH whose commands complete with *outcome*'s results in turn."""
+
+    def __init__(self, outcome: AsyncMock) -> None:
+        self._outcome = outcome
+        self.commands: list[str] = []
+        self.opened: list[SimpleNamespace] = []
+
+    async def create_process(self, command: str) -> SimpleNamespace:
+        self.commands.append(command)
+        completed = await self._outcome()
+        process = SimpleNamespace(
+            wait=AsyncMock(return_value=completed), close=MagicMock()
+        )
+        self.opened.append(process)
+        return process
+
+
 async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
     tmp_path, monkeypatch
 ):
-    from types import SimpleNamespace
-
     from src.runtime.qemu import ssh as qemu_ssh
 
     r = make_runtime(tmp_path)
-    ssh = SimpleNamespace(
-        run=AsyncMock(
+    ssh = _ProbeSSH(
+        AsyncMock(
             side_effect=[
                 SimpleNamespace(exit_status=0, stdout='{"status":"running"}'),
                 OSError("cloud-init restarted SSH"),
@@ -220,11 +236,12 @@ async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
     r._get_ssh = AsyncMock(return_value=ssh)
     monkeypatch.setattr(qemu_ssh.asyncio, "sleep", AsyncMock())
     await r._wait_for_cloud_init("build")
-    assert ssh.run.await_count == 3
-    assert all(
-        call.args == ("cloud-init status --format=json",)
-        for call in ssh.run.await_args_list
-    )
+    assert ssh.commands == ["cloud-init status --format=json"] * 3
+    # Each probe that opened waited without check and closed its channel.
+    assert len(ssh.opened) == 2
+    for process in ssh.opened:
+        process.wait.assert_awaited_once_with(check=False)
+        process.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -241,7 +258,7 @@ async def test_cloud_init_rejects_failed_unknown_and_invalid_completion(
     tmp_path, status
 ):
     r = make_runtime(tmp_path)
-    ssh = SimpleNamespace(run=AsyncMock(return_value=status))
+    ssh = _ProbeSSH(AsyncMock(return_value=status))
     r._get_ssh = AsyncMock(return_value=ssh)
     with pytest.raises(RuntimeError, match="cloud-init"):
         await r._wait_for_cloud_init("build")
@@ -254,8 +271,8 @@ async def test_cloud_init_wait_is_bounded_and_failed_build_never_runs_script(bui
     from src.runtime.qemu.runtime import QemuRuntime
 
     r._wait_for_cloud_init = QemuRuntime._wait_for_cloud_init.__get__(r)
-    ssh = SimpleNamespace(
-        run=AsyncMock(
+    ssh = _ProbeSSH(
+        AsyncMock(
             return_value=SimpleNamespace(exit_status=0, stdout='{"status":"running"}')
         )
     )

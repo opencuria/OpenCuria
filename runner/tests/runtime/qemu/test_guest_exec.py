@@ -198,10 +198,12 @@ async def test_exec_command_wait_preserves_known_exit_status(exit_status: int) -
 async def test_stream_ssh_process_rejects_unknown_exit_without_replaying(
     unknown_status: int | Exception | None,
 ) -> None:
+    close = MagicMock()
     process = _ExitStatus(
         unknown_status,
         stdout=_Lines("output\n"),
         wait_closed=AsyncMock(),
+        close=close,
     )
     ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
     runtime = _runtime_with_ssh(ssh)
@@ -211,6 +213,7 @@ async def test_stream_ssh_process_rejects_unknown_exit_without_replaying(
 
     _ssh_opened(runtime).assert_awaited_once_with("vm")
     ssh.create_process.assert_awaited_once()
+    close.assert_called_once_with()
 
 
 async def test_stream_ssh_process_keeps_nonzero_runtime_error() -> None:
@@ -218,6 +221,7 @@ async def test_stream_ssh_process_keeps_nonzero_runtime_error() -> None:
         stdout=_Lines("output\n"),
         wait_closed=AsyncMock(),
         exit_status=17,
+        close=MagicMock(),
     )
     ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
     runtime = _runtime_with_ssh(ssh)
@@ -226,3 +230,4 @@ async def test_stream_ssh_process_keeps_nonzero_runtime_error() -> None:
         await runtime._stream_ssh_process("vm", "false", None)
 
     ssh.create_process.assert_awaited_once()
+    process.close.assert_called_once_with()
