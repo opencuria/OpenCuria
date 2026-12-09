@@ -92,12 +92,9 @@ function normalizeBaseUrl(value: string): string {
 
 function safeApiPath(path: string): string {
   // API methods intentionally accept paths relative to the configured API root.
-  // Never allow caller-provided absolute/protocol-relative URLs to receive auth.
-  if (
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    /^[a-z][a-z\d+.-]*:/i.test(path)
-  ) {
+  // Never allow caller-provided absolute/protocol-relative URLs to receive auth:
+  // a path starts with exactly one slash, so it names no scheme and no host.
+  if (!path.startsWith("/") || path.startsWith("//")) {
     throw new ApiRequestError(
       0,
       "API path must be a same-origin absolute path",
@@ -405,7 +402,7 @@ export class ApiClient {
     options: UntypedCallOptions = {},
   ): Promise<unknown> {
     return this.request(
-      this.spec(method.toUpperCase(), apiUrl(path, options), options),
+      this.spec(method, apiUrl(path, options), options),
       options.signal,
       options.timeoutMs,
     );

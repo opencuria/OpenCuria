@@ -1,7 +1,9 @@
-import { expect, vi } from "vitest";
+import { expect, vi, type Mock } from "vitest";
 import { isRecord } from "@opencuria/chat-core/records";
+import { ApiClient, type ApiClientOptions } from "../src/api";
 import { createClient } from "../src/client";
 import type { RealtimeSocket, SocketFactory } from "../src/realtime";
+import type { TokenPair } from "../src/types/account";
 
 /** Shared fakes for the @opencuria/client tests. */
 
@@ -245,4 +247,72 @@ export function hangingFetch() {
         });
       }),
   );
+}
+
+/** Whether a fetch call asked for a token refresh. */
+export function isRefresh(input: RequestInfo | URL): boolean {
+  return requestUrl(input).endsWith("/auth/refresh/");
+}
+
+/** How many token refreshes a fetch stub was asked for. */
+export function refreshCount(fetch: Mock<typeof globalThis.fetch>): number {
+  return fetch.mock.calls.filter(([input]) => isRefresh(input)).length;
+}
+
+/** The `Authorization` header a fetch call sent. */
+export function bearerOf(init?: RequestInit): string | null {
+  return new Headers(init?.headers).get("Authorization");
+}
+
+/** The refresh endpoint's answer with a token pair. */
+export function tokenAnswer(
+  access = "new-access",
+  refresh = "new-refresh",
+): Response {
+  return jsonResponse({ access_token: access, refresh_token: refresh });
+}
+
+/** A protected resource: `body` for `Bearer <token>`, 401 for anything else. */
+export function protectedAnswer(
+  init: RequestInit | undefined,
+  token = "new-access",
+  body: unknown = { ok: true },
+): Response {
+  return bearerOf(init) === `Bearer ${token}`
+    ? jsonResponse(body)
+    : jsonResponse({ detail: "expired" }, 401);
+}
+
+/**
+ * An ApiClient over a signed-in session (`old-access`/`old-refresh`, org-a)
+ * whose tokens, organization and API base a test changes in `session`.
+ */
+export function apiSession(
+  fetch: typeof globalThis.fetch,
+  options: Partial<ApiClientOptions> = {},
+) {
+  const session = {
+    apiBaseUrl: "https://api.example/api/v1",
+    access: "old-access" as string | null,
+    refresh: "old-refresh" as string | null,
+    organization: "org-a" as string | null,
+  };
+  const setTokens = vi.fn((tokens: TokenPair): Promise<void> | void => {
+    session.access = tokens.access_token;
+    session.refresh = tokens.refresh_token;
+  });
+  const onAuthenticationExpired = vi.fn();
+  const api = new ApiClient({
+    get apiBaseUrl() {
+      return session.apiBaseUrl;
+    },
+    getAccessToken: () => session.access,
+    getRefreshToken: () => session.refresh,
+    setTokens,
+    getOrganizationId: () => session.organization,
+    onAuthenticationExpired,
+    fetch,
+    ...options,
+  });
+  return { api, session, setTokens, onAuthenticationExpired };
 }

@@ -10,5 +10,5 @@ export default strykerConfig({
   tests: ["packages/client/test/api{,.*}.test.ts"],
   sandbox: ["packages/tsconfig.base.json", "packages/client"],
   exclude: ["/packages/client/coverage"],
-  floor: 59,
+  floor: 93,
 });
