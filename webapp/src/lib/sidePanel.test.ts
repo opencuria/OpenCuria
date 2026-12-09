@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
-  DEFAULT_PANEL_TAB,
   DEFAULT_PANEL_WIDTH,
   MAX_PANEL_VIEWPORT_FRACTION,
   MIN_PANEL_WIDTH,
@@ -10,6 +9,9 @@ import {
   loadPanelWidth,
 } from './sidePanel'
 import { writeStored, STORED } from '@/lib/browserStorage'
+
+/** The side panel tab a workspace opens with (sidePanel.ts). */
+const DEFAULT_PANEL_TAB = 'terminal'
 
 describe('sidePanel', () => {
   beforeEach(() => {

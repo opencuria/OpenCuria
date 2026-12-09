@@ -3,12 +3,15 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 
-import HarnessMentionImages, { type MentionFileToken } from './HarnessMentionImages.vue'
+import HarnessMentionImages from './HarnessMentionImages.vue'
 import ImageLightbox from './ImageLightbox.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.fixtures'
 import { FakeResizeObserver } from '@/components/observers.fixtures'
 import { nth } from '@/components/queries.fixtures'
+
+/** A token the strip shows, as its props declare it. */
+type MentionFileToken = InstanceType<typeof HarnessMentionImages>['$props']['tokens'][number]
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 

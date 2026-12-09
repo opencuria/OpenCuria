@@ -64,8 +64,7 @@ export type SchedulePatch = Pick<ScheduledTask, 'recurrence' | 'weekdays' | 'loc
  */
 export type CalendarDay = Date
 
-/** @internal Exported for its tests. */
-export function calendarDay(year: number, month: number, day: number): CalendarDay {
+function calendarDay(year: number, month: number, day: number): CalendarDay {
   return new Date(Date.UTC(year, month - 1, day))
 }
 

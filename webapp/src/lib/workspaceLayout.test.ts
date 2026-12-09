@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { STORED, readStored, writeStored } from './browserStorage'
 import {
   MIN_NAVIGATION_WIDTH,
-  MIN_WORKSPACE_CONTENT_WIDTH,
   loadChatSide,
   loadSidebarWidth,
   maxSidebarWidth,
   saveLayoutPreference,
 } from './workspaceLayout'
+
+/** The narrowest workspace content the side panels leave (workspaceLayout.ts). */
+const MIN_WORKSPACE_CONTENT_WIDTH = 400
 
 afterEach(() => {
   vi.restoreAllMocks()

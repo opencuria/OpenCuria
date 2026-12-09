@@ -1,7 +1,6 @@
 import { STORED, readStored, writeStored, type StoredKey } from '@/lib/browserStorage'
 
-/** @internal Exported for its tests. */
-export const MIN_WORKSPACE_CONTENT_WIDTH = 400
+const MIN_WORKSPACE_CONTENT_WIDTH = 400
 export const MIN_NAVIGATION_WIDTH = 240
 export const MIN_LEFT_CHAT_WIDTH = 280
 export const DEFAULT_NAVIGATION_WIDTH = 256

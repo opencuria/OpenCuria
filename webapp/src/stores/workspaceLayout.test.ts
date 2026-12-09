@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { useWorkspaceLayoutStore } from './workspaceLayout'
-import { DEFAULT_NAVIGATION_WIDTH, MIN_WORKSPACE_CONTENT_WIDTH } from '@/lib/workspaceLayout'
+import { DEFAULT_NAVIGATION_WIDTH } from '@/lib/workspaceLayout'
 import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
 import { readStored, writeStored, STORED } from '@/lib/browserStorage'
+
+/** The narrowest workspace content the side panels leave (workspaceLayout.ts). */
+const MIN_WORKSPACE_CONTENT_WIDTH = 400
 
 async function setViewport(width: number): Promise<void> {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })

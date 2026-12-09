@@ -4,10 +4,12 @@ import {
   getActiveWorkspaceDraftId,
   readWorkspaceDraft,
   saveWorkspaceDraft,
-  WORKSPACE_DRAFT_TTL_MS,
 } from './workspaceDraft'
 import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 import { present } from '@/components/queries.fixtures'
+
+/** How long an unsent workspace draft is kept (workspaceDraft.ts). */
+const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
 
 const draftKey = (id: string) => storedFamilyKey(STORED_FAMILIES.workspaceDraft, id)
 

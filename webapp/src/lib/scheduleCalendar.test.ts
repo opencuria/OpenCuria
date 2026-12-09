@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildCalendarBlocks,
-  calendarDay,
   calendarOccurrences,
   canReschedule,
   rescheduleTask,
@@ -18,7 +17,8 @@ import { present } from '@/components/queries.fixtures'
 // Instants use the local zone; calendar dates always use midnight UTC.
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const local = (day: number, hour: number, minute = 0): Date => new Date(2026, 5, day, hour, minute)
-const MONDAY = calendarDay(2026, 6, 15)
+/** Calendar days are 00:00 UTC of their date. */
+const MONDAY = new Date(Date.UTC(2026, 5, 15))
 const RANGE_START = local(15, 0)
 const RANGE_END = local(22, 0)
 

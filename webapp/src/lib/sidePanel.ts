@@ -13,8 +13,7 @@ function isPanelTab(value: unknown): value is SidePanelTab {
   return SIDE_PANEL_TABS.some((tab) => tab === value)
 }
 
-/** @internal Exported for its tests. */
-export const DEFAULT_PANEL_TAB: SidePanelTab = 'terminal'
+const DEFAULT_PANEL_TAB: SidePanelTab = 'terminal'
 
 /**
  * Clamp a side-panel width between the minimum and 3/5 of the viewport.

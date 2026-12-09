@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ComposerToken } from '@opencuria/chat-core/composerTokens'
-import { findTokenMatches, refreshMentionBadgeTones, renderMentionBadges } from './markdownMentions'
+import { refreshMentionBadgeTones, renderMentionBadges } from './markdownMentions'
 
 const image: ComposerToken = {
   kind: 'file',
@@ -18,18 +18,24 @@ function rendered(html: string): HTMLElement {
   return root
 }
 
+/** The badges prose renders for `text`, in order, as `kind:label`. */
+function badges(text: string, tokens: ComposerToken[]): string[] {
+  const root = rendered(`<p>${text}</p>`)
+  renderMentionBadges(root, tokens, false)
+  return [...root.querySelectorAll('[data-mention-badge]')].map(
+    (badge) => `${badge.getAttribute('data-mention-badge') ?? ''}:${badge.textContent}`,
+  )
+}
+
 describe('markdown mentions', () => {
   it('matches whole tokens only, left to right', () => {
     const text = `see ${image.raw}, (${agent.raw}) and x${agent.raw}`
-    expect(findTokenMatches(text, [agent, image]).map((match) => match.token.kind)).toEqual([
-      'file',
-      'agent',
-    ])
+    expect(badges(text, [agent, image])).toEqual(['file:a.png', 'agent:@agent:plan'])
   })
 
   it('prefers the longer token where two start at the same place', () => {
     const short: ComposerToken = { ...agent, raw: '@agent:pl', name: 'pl' }
-    expect(findTokenMatches(`${agent.raw} `, [short, agent])).toEqual([{ index: 0, token: agent }])
+    expect(badges(`${agent.raw} `, [short, agent])).toEqual(['agent:@agent:plan'])
   })
 
   it('renders badges in prose, skips code, and reports rendered images', () => {

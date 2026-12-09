@@ -100,9 +100,8 @@ function endsToken(after: string): boolean {
 /**
  * Whole-word occurrences of the tokens in `text`, left to right and without
  * overlaps (the longer token wins at the same position).
- * @internal Exported for its tests.
  */
-export function findTokenMatches(text: string, tokens: ComposerToken[]): TokenMatch[] {
+function findTokenMatches(text: string, tokens: ComposerToken[]): TokenMatch[] {
   const matches: TokenMatch[] = []
   for (const token of tokens) {
     const raw = token.raw

@@ -10,8 +10,7 @@ import {
 import { createSecureUuid } from './secureUuid'
 import { isRecord } from '@opencuria/chat-core/records'
 
-/** @internal Exported for its tests. */
-export const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
+const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
 const DRAFTS = STORED_FAMILIES.workspaceDraft
 
 export interface WorkspaceDraftFields {

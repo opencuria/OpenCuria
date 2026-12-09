@@ -28,8 +28,7 @@ import WorkspaceMedia from './WorkspaceMedia.vue'
 import { classifyWorkspaceFile } from '@opencuria/chat-core/workspaceFileRefs'
 import { workspaceRelativePath } from '@opencuria/chat-core/harnessMentions'
 
-/** @internal Exported for its tests. */
-export interface MentionFileToken {
+interface MentionFileToken {
   kind: string
   path: string
   raw?: string
