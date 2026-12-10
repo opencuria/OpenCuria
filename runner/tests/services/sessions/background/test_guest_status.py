@@ -14,7 +14,7 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.background.guest import BackgroundProcess
+from src.services.sessions.background.guest import BackgroundLaunch, BackgroundProcess
 from tests.support.local_runtime import LocalShellRuntime
 
 
@@ -240,3 +240,16 @@ async def test_replacement_during_probe_keeps_snapshot_without_overwriting_winne
         service.background._background_processes[workspace_id][winner.process_id]
         is winner
     )
+
+
+def test_a_launch_repr_never_shows_its_environment():
+    launch = BackgroundLaunch(
+        "p",
+        "make",
+        "/var/log/p",
+        "/var/log/p.exit",
+        env={"GITHUB_TOKEN": "repr-secret"},
+    )
+
+    assert "repr-secret" not in repr(launch)
+    assert "make" in repr(launch)

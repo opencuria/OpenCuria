@@ -67,9 +67,12 @@ class CredentialFile(TypedDict):
 class WorkspaceCredentials:
     """Credential material persisted in a workspace until a controlled stop."""
 
-    env_vars: dict[str, str] = field(default_factory=dict[str, str])
-    files: list[CredentialFile] = field(default_factory=list[CredentialFile])
-    ssh_keys: list[str] = field(default_factory=list[str])
+    # Secret material: never part of a repr (a log line or an f-string).
+    env_vars: dict[str, str] = field(default_factory=dict[str, str], repr=False)
+    files: list[CredentialFile] = field(
+        default_factory=list[CredentialFile], repr=False
+    )
+    ssh_keys: list[str] = field(default_factory=list[str], repr=False)
 
     @property
     def empty(self) -> bool:
@@ -91,7 +94,9 @@ class WorkspaceSetup:
     """How to size and provision a new workspace."""
 
     resources: QemuResources = field(default_factory=QemuResources)
-    credentials: WorkspaceCredentials = field(default_factory=WorkspaceCredentials)
+    credentials: WorkspaceCredentials = field(
+        default_factory=WorkspaceCredentials, repr=False
+    )
     #: Guest OS the control plane expects; the image manifest is authoritative.
     guest_os: str | None = None
 

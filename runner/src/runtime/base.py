@@ -118,7 +118,8 @@ class GuestCommand:
     #: Output bytes after which the command's channel closes.
     max_output: int
     workdir: str | None = None
-    env: dict[str, str] | None = None
+    #: May carry credentials: never part of a repr.
+    env: dict[str, str] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,8 @@ class PtyLaunch:
     cols: int = 80
     rows: int = 24
     workdir: str | None = None
-    env: dict[str, str] | None = None
+    #: May carry credentials: never part of a repr.
+    env: dict[str, str] | None = field(default=None, repr=False)
     #: argv of the terminal program; a login shell when ``None``.
     command: list[str] | None = None
 

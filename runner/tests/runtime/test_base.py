@@ -15,6 +15,7 @@ from src.runtime.base import (
     CommandOutputLimitError,
     GuestCommand,
     ProcessHandle,
+    PtyLaunch,
     RuntimeBackend,
     WorkspaceConfig,
     base64_output_limit,
@@ -156,3 +157,14 @@ async def test_unsupported_operations_fail_closed_without_guest_effects() -> Non
             await operation()
     assert runtime.commands == []
     assert len(operations) == 12
+
+
+def test_launch_reprs_never_show_their_environment():
+    env = {"ANTHROPIC_API_KEY": "sk-ant-repr-secret"}
+
+    for launch in (
+        GuestCommand(["true"], max_output=1, env=env),
+        PtyLaunch(env=env),
+    ):
+        assert "sk-ant-repr-secret" not in repr(launch)
+        assert launch.env == env

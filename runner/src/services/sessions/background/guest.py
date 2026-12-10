@@ -67,7 +67,8 @@ class BackgroundLaunch:
     log_path: str
     exit_path: str
     workdir: str = "/workspace"
-    env: dict[str, str] | None = None
+    #: May carry credentials: never part of a repr.
+    env: dict[str, str] | None = field(default=None, repr=False)
     name: str = ""
 
 

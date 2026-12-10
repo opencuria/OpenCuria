@@ -13,6 +13,7 @@ from src.models import (
     WorkspaceCreation,
     WorkspaceCredentials,
     WorkspaceInfo,
+    WorkspaceSetup,
 )
 
 WORKSPACE = uuid.UUID(int=61)
@@ -70,3 +71,15 @@ def test_a_new_desktop_session_is_an_unknown_incarnation_without_holders():
     assert (session.display, session.port) == (":1", 6901)
     assert (session.generation, session.holder_count) == (0, 0)
     assert (session.viewer_held, session.mcp_active) == (False, False)
+
+
+def test_credential_reprs_never_show_the_material():
+    credentials = WorkspaceCredentials(
+        env_vars={"TOKEN": "repr-secret-env"},
+        files=[{**FILE, "content": "repr-secret-file"}],
+        ssh_keys=["repr-secret-key"],
+    )
+
+    for value in (credentials, WorkspaceSetup(credentials=credentials)):
+        assert "repr-secret" not in repr(value)
+    assert not credentials.empty

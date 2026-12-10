@@ -764,3 +764,10 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     for proc in processes:
         assert await asyncio.wait_for(proc.wait(), 5) != 0
     assert not await store.list_unfinished(str(workspace))
+
+
+def test_a_launch_repr_never_shows_the_agent_credentials():
+    launch = ProcessLaunch(["claude"], env={"CLAUDE_CODE_OAUTH_TOKEN": "repr-secret"})
+
+    assert "repr-secret" not in repr(launch)
+    assert "claude" in repr(launch)

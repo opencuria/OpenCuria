@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
@@ -57,7 +57,8 @@ class ProcessLaunch:
 
     command: list[str]
     workdir: str | None = None
-    env: dict[str, str] | None = None
+    #: Carries the agent's authentication variables: never part of a repr.
+    env: dict[str, str] | None = field(default=None, repr=False)
     control_path: str | None = None
     expected_token: dict[str, str] | None = None
     process_profile: ProcessProfile | None = None
@@ -80,6 +81,8 @@ import fcntl, json, os, re, shutil, signal, subprocess, sys, time
     + f"""
 WINDOWS_AGENT_PATH = {WINDOWS_AGENT_PATH!r}
 WINDOWS_SYSTEM_ENV = {WINDOWS_SYSTEM_ENV!r}
+AGENT_PATH = {ISOLATED_AGENT_PATH!r}
+CODEX_PATH = {ISOLATED_CODEX_PATH!r}
 """
     + r"""
 path, action = sys.argv[1:3]
@@ -229,9 +232,7 @@ if action == 'start':
                 try: os.lstat(current)
                 except OSError: sys.exit(125)
                 if os.path.islink(current) or not os.path.isdir(current): sys.exit(125)
-        expected_path = '/usr/local/bin:/usr/bin:/bin'
-        if profile == 'codex':
-            expected_path = '/opt/opencuria/runtimes/codex-agent/0.166.0/codex-path:' + expected_path
+        expected_path = CODEX_PATH if profile == 'codex' else AGENT_PATH
         if isolated.get('path') != expected_path: sys.exit(125)
         try: os.mkdir(home, 0o700)
         except FileExistsError: pass
