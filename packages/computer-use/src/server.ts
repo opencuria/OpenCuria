@@ -5,7 +5,7 @@ import {
   ListToolsRequestSchema,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
-import { Supervisor } from "./supervisor.js";
+import { createSupervisor } from "./supervisor.js";
 import {
   CuaError,
   TOOLS,
@@ -22,7 +22,7 @@ type ToolHandler = (
   signal: AbortSignal,
 ) => Promise<CallToolResult>;
 
-const supervisor = new Supervisor();
+const supervisor = createSupervisor();
 
 /** The backend's run context of a call; standalone runs name theirs in the environment. */
 function runtimeContext(

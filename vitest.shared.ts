@@ -28,6 +28,11 @@ interface SharedTestOptions {
   /** Source globs whose coverage counts (relative to the Vitest root). */
   measured: string[];
   /**
+   * Measured sources the tests run only in child processes, which the test
+   * process's V8 coverage cannot see; each with the reason.
+   */
+  unmeasured?: Readonly<Record<string, string>>;
+  /**
    * Count every measured file (the default) or only the files the tests
    * load: a workspace whose sources two runners test measures per runner,
    * and `npm run check:coverage` asks them to load every module with logic
@@ -53,7 +58,11 @@ export function sharedTest(options: SharedTestOptions) {
       experimentalAstAwareRemapping: true,
       all: options.allMeasured ?? true,
       include: options.measured,
-      exclude: [...coverageConfigDefaults.exclude, ...NOT_MEASURED],
+      exclude: [
+        ...coverageConfigDefaults.exclude,
+        ...NOT_MEASURED,
+        ...Object.keys(options.unmeasured ?? {}),
+      ],
       reporter: ["text-summary", "json-summary"],
       reportsDirectory: options.reports ?? "coverage",
     },
@@ -66,6 +75,8 @@ interface PackageTestOptions {
   /** Tests that start processes run one process per file. */
   pool?: "forks";
   testTimeout?: number;
+  /** Sources only child processes of the tests run, with the reason. */
+  unmeasured?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -74,12 +85,12 @@ interface PackageTestOptions {
  */
 export function packageConfig(
   configUrl: string,
-  options: PackageTestOptions,
+  { unmeasured = {}, ...options }: PackageTestOptions,
 ): ViteUserConfig {
   return {
     root: fileURLToPath(new URL(".", configUrl)),
     test: {
-      ...sharedTest({ measured: ["src/**"] }),
+      ...sharedTest({ measured: ["src/**"], unmeasured }),
       environment: "node",
       ...options,
     },

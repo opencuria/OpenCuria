@@ -21,11 +21,11 @@ const WAIT = "await new Promise((resolve) => setTimeout(resolve, 5000));";
 async function supervisor() {
   const folder = await runtimeFolder();
   /** @type {typeof import("../src/supervisor.js")} */
-  const { Supervisor } = await loadSourceIn(
+  const { createSupervisor } = await loadSourceIn(
     folder,
     new URL("../src/supervisor.ts", import.meta.url),
   );
-  const runtime = new Supervisor();
+  const runtime = createSupervisor();
   onTestFinished(() => runtime.end());
   /**
    * Run code in a context of the test session.
@@ -110,6 +110,17 @@ test("a run needs a session and turn identity and keeps its first session", asyn
     context: { turn_id: "turn-2" },
   });
   assert.equal(text(next), "next");
+});
+
+test("the worker runs with only PATH and HOME and a 256 MB heap", async () => {
+  const { run } = await supervisor();
+  const result = await run(
+    "nodeRepl.write(JSON.stringify({ env: process.env, flags: process.execArgv }))",
+  );
+  assert.deepEqual(JSON.parse(text(result)), {
+    env: { PATH: "/usr/bin:/bin", HOME: process.env["HOME"] },
+    flags: ["--max-old-space-size=256"],
+  });
 });
 
 test("keeps state between calls and passes what the worker prints itself", async () => {
