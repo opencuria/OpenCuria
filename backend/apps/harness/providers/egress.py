@@ -1,4 +1,12 @@
-"""Outbound HTTP of the provider adapters; the only module that creates clients.
+"""The harness's one owner of egress HTTP clients (TID251 owner).
+
+Harness code that reaches a public host gets its client here: the provider
+adapters through the factories below, other harness code such as the
+``webfetch`` tool through :func:`pinned_client` (a pinned, redirect-free
+client for already checked addresses; nothing provider-specific). The only
+other client builders in the harness are the MCP transports in
+``mcp_client`` (their own owners: OAuth-bound public servers and the
+workspace network).
 
 OpenRouter and OpenAI-compatible accounts carry a ``base_url`` that members
 choose, so the backend reaches it like any untrusted URL: http(s) only,
