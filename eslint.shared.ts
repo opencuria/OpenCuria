@@ -186,6 +186,18 @@ interface SyntaxBan {
 }
 
 /**
+ * The script bans a Vue template expression can break as well: the core rules
+ * see only `<script>`, eslint-plugin-vue's `vue/*` twins see the template.
+ * Templates may call `console` (a Vue template global) and hold TypeScript
+ * (`tsSyntaxInTemplates`); the other banned globals are no template globals,
+ * so vue-tsc rejects them there.
+ */
+export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
+  "vue/no-console": "error",
+  "vue/no-restricted-syntax": ["error", ...TYPE_ESCAPE_SELECTORS],
+};
+
+/**
  * Bans re-exports, enums and type-checker escapes (`as unknown as`, `as never`);
  * only shadcn-vue library folders may re-export.
  * `extra` adds bans of a workspace (e.g. syntax Hermes rejects).

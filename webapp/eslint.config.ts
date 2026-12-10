@@ -10,6 +10,7 @@ import {
   TYPE_SCRIPT_PRESETS,
   TYPE_SCRIPT_RULES,
   VUE_BUDGETS,
+  VUE_TEMPLATE_BANS,
   architectureRules,
   baseConfigs,
   formattingOff,
@@ -52,7 +53,7 @@ export default defineConfigWithVueTs(
   {
     name: 'app/vue',
     files: ['**/*.vue'],
-    rules: { ...VUE_BUDGETS, 'vue/no-v-html': 'error' },
+    rules: { ...VUE_BUDGETS, ...VUE_TEMPLATE_BANS, 'vue/no-v-html': 'error' },
   },
 
   {
