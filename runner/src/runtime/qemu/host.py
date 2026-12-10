@@ -32,7 +32,7 @@ from .guest_os import (
     guest_for,
     validate_guest_os,
 )
-from .host_commands import host_program, run_host_program
+from .host_commands import host_program, run_host_program, run_tool_status
 from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
 from .storage import ensure_directory, restrict_tree, sha256_digest
@@ -536,17 +536,10 @@ class QemuHost(RuntimeBackend):
         return path.absolute()
 
     async def _image_info(self, path: Path) -> JsonObject:
-        proc = await asyncio.create_subprocess_exec(
-            "qemu-img",
-            "info",
-            "--force-share",
-            "--output=json",
-            str(path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        returncode, output = await run_tool_status(
+            ["qemu-img", "info", "--force-share", "--output=json", str(path)]
         )
-        output, _ = await proc.communicate()
-        if proc.returncode:
+        if returncode:
             raise RuntimeError("Image inspection failed")
         info = json.loads(output)
         if not is_json_object(info):

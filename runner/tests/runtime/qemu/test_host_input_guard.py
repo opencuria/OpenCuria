@@ -340,3 +340,18 @@ def test_nft_applies_the_ruleset_once_in_a_private_namespace(tmp_path) -> None:
     assert result.stdout.count(f"table {TABLE}") == 1
     assert result.stdout.count("ct state established,related accept") == 1
     assert result.stdout.count(f'iifname "{WORKSPACE_BRIDGE_PREFIX}*" jump guest') == 1
+
+
+def test_an_empty_path_entry_never_finds_nft_in_the_working_directory(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(host_input_guard, "_SBIN_DIRS", (str(tmp_path / "sbin"),))
+    _executable(tmp_path / "work")
+    monkeypatch.chdir(tmp_path / "work")
+
+    for search in ("", f"{tmp_path / 'bin'}{os.pathsep}", f".{os.pathsep}"):
+        monkeypatch.setenv("PATH", search)
+        with pytest.raises(HostInputGuardError, match=r"^nft not found"):
+            find_nft()
+    sbin = _executable(tmp_path / "sbin")
+    assert find_nft() == str(sbin)

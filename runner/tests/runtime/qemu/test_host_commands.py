@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import stat
 import subprocess
@@ -10,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from src.runtime.qemu.host_commands import host_program, run_host_program, run_tool
+from src.runtime.qemu import host_commands
+from src.runtime.qemu.host_commands import (
+    host_program,
+    run_host_program,
+    run_tool,
+    run_tool_status,
+)
 
 PYTHON = sys.executable
 
@@ -99,3 +106,80 @@ async def test_a_failing_tool_raises_its_failure_with_stderr():
         )
 
     assert str(failed.value) == "qemu-img convert failed: no space"
+
+
+@pytest.mark.parametrize("entries", [["{bin}", ""], ["", "{bin}"], ["{bin}", "."]])
+def test_empty_and_relative_path_entries_never_find_the_working_directory(
+    tmp_path, monkeypatch, entries
+):
+    work = tmp_path / "work"
+    work.mkdir()
+    _program(work, "qemu-img")
+    monkeypatch.chdir(work)
+    search = os.pathsep.join(entry.format(bin=tmp_path / "bin") for entry in entries)
+
+    with pytest.raises(FileNotFoundError):
+        host_program("qemu-img", search_path=search)
+    monkeypatch.setenv("PATH", search)
+    with pytest.raises(FileNotFoundError):
+        host_program("qemu-img")
+    installed = _program(_folder(tmp_path / "bin"), "qemu-img")
+    assert host_program("qemu-img", search_path=search) == str(installed)
+
+
+def test_a_relative_program_name_is_never_returned(tmp_path, monkeypatch):
+    _program(tmp_path, "qemu-img")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        host_program("./qemu-img", search_path=str(tmp_path))
+
+
+def _folder(path: Path) -> Path:
+    path.mkdir()
+    return path
+
+
+#: Calls that start a process; only host_commands may make them in runtime/qemu.
+_PROCESS_STARTS = {
+    ("asyncio", "create_subprocess_exec"),
+    ("asyncio", "create_subprocess_shell"),
+    *(
+        ("subprocess", name)
+        for name in ("run", "Popen", "call", "check_call", "check_output")
+    ),
+    *(("os", name) for name in ("system", "popen", "execv", "execvp", "spawnv")),
+}
+
+
+def _process_starts(source: Path) -> list[str]:
+    tree = ast.parse(source.read_text(), filename=str(source))
+    return [
+        f"{source.name}:{node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and (node.func.value.id, node.func.attr) in _PROCESS_STARTS
+    ]
+
+
+def test_host_commands_is_the_only_qemu_module_that_starts_a_process():
+    package = Path(host_commands.__file__).parent
+    owner = Path(host_commands.__file__)
+
+    starts = {
+        source.name: _process_starts(source)
+        for source in sorted(package.glob("*.py"))
+        if _process_starts(source)
+    }
+
+    assert list(starts) == [owner.name]
+
+
+async def test_an_async_tool_reports_its_status_and_output():
+    status, output = await run_tool_status(
+        [PYTHON, "-c", "import sys; print('info'); sys.exit(3)"]
+    )
+
+    assert (status, output) == (3, b"info\n")

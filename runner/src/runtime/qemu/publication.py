@@ -15,6 +15,7 @@ from src.runtime.json_values import JsonObject, is_json_object
 from src.runtime.recovery import RecoveryConflictError
 
 from .guest_os import guest_for
+from .host_commands import run_tool_status
 from .lifecycle import QemuLifecycle
 from .storage import IMAGE_FILE_MODE, sha256_digest, storage_mutation
 
@@ -255,14 +256,8 @@ class _Publication:
 
 async def _qemu_img(*args: str) -> int | None:
     """Run ``qemu-img`` with *args*; return its exit status."""
-    proc = await asyncio.create_subprocess_exec(
-        "qemu-img",
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await proc.communicate()
-    return proc.returncode
+    returncode, _ = await run_tool_status(["qemu-img", *args])
+    return returncode
 
 
 class QemuPublication(QemuLifecycle):
