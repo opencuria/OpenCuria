@@ -27,6 +27,7 @@ from apps.workspace_files.services.transfers import (
     read_all,
 )
 from common.exceptions import ConflictError
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class ScriptedStream(WorkspaceByteStream):
@@ -317,10 +318,11 @@ async def test_eof_before_a_newline_gives_the_partial_header():
 
 
 async def test_refused_opens_map_to_http_refusals():
-    offline = streams_over(ScriptedAccessor(RunnerOfflineError("offline")))
-    with pytest.raises(FileAccessError) as caught:
+    offline = streams_over(ScriptedAccessor(RunnerOfflineError(f"offline {SECRET}")))
+    with rendered_logs() as logs, pytest.raises(FileAccessError) as caught:
         await offline.open("ws", ["cat"])
     assert caught.value.code == "runner_offline"
+    logs.assert_secret_safe("workspace_file_stream_refused", error="RunnerOfflineError")
     lookup = streams_over(WorkspaceNotFoundError("gone"))
     with pytest.raises(FileAccessError) as caught:
         await lookup.accessor("ws")

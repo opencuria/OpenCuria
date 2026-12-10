@@ -102,7 +102,7 @@ class ScheduledTaskScheduler:
             try:
                 held = self._lease is not None and await self._lease.renew()
             except Exception:
-                log.exception("scheduled_task_lease_renewal_failed")
+                log.exception("scheduled_task_lease_renewal_failed", secret_safe=True)
                 held = False
             if not held:
                 log.critical("scheduled_task_lease_lost")
@@ -166,11 +166,15 @@ class ScheduledTaskScheduler:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("scheduled_task_scheduler_iteration_failed")
+                log.exception(
+                    "scheduled_task_scheduler_iteration_failed", secret_safe=True
+                )
             try:
                 await self.messages.dispatch_due(on_claim=self._supervise_message)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("scheduled_message_scheduler_iteration_failed")
+                log.exception(
+                    "scheduled_message_scheduler_iteration_failed", secret_safe=True
+                )
             await asyncio.sleep(self.interval)

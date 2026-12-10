@@ -93,12 +93,12 @@ class CodexAppServer:
                 await asyncio.wait_for(self.stream.aclose(), 15)
         except Exception as exc:
             # Teardown boundary: the relays still close; the caller decides.
-            log.warning("codex_process_close_failed", exc_info=True)
+            log.warning("codex_process_close_failed", exc_info=True, secret_safe=True)
             error = exc
         for bridge in reversed(self.bridges):
             try:
                 await bridge.close()
             except Exception as exc:
-                log.warning("codex_relay_close_failed", exc_info=True)
+                log.warning("codex_relay_close_failed", exc_info=True, secret_safe=True)
                 error = error or exc
         return error

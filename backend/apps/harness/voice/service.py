@@ -385,17 +385,18 @@ class VoiceService:
             cleaned = await self._clean(
                 organization_id, user_id, cleanup_model, effort, segments
             )
-        except _CLEANUP_FAILURES as exc:
+        except _CLEANUP_FAILURES:
             # Preserve speech when the optional editing stage fails; never silently
             # present the verbatim transcript as successfully cleaned dictation.
-            # Only the error type is logged: provider errors may quote the input.
+            # Provider errors may quote the input: secret_safe keeps types and frames.
             log.warning(
                 "voice_cleanup_failed",
                 organization_id=str(organization_id),
                 user_id=user_id,
                 speech_model=speech_model,
                 cleanup_model=cleanup_model,
-                error_type=type(exc).__name__,
+                exc_info=True,
+                secret_safe=True,
             )
             return transcript.model_copy(
                 update={

@@ -417,7 +417,11 @@ class DeletionProgressRepository:
                 DeletionProgressRepository.advance(identity)
             except Exception:
                 # Loop boundary: one broken request must not stall the others.
-                log.exception("deletion_advance_failed", request_id=str(identity))
+                log.exception(
+                    "deletion_advance_failed",
+                    request_id=str(identity),
+                    secret_safe=True,
+                )
 
     @staticmethod
     def advance(identity: uuid.UUID) -> None:

@@ -220,7 +220,7 @@ async def _disconnect(sid: str) -> None:
     try:
         await get_runner_service().terminal_sessions.release_frontend_terminals(sid)
     except Exception:
-        logger.exception("frontend_terminal_release_failed", sid=sid)
+        logger.exception("frontend_terminal_release_failed", sid=sid, secret_safe=True)
     logger.info("frontend_disconnected", sid=sid)
 
 

@@ -22,6 +22,7 @@ from apps.credentials.oauth import tokens
 from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 from common.utils import decrypt_value, encrypt_value
 from tests.apps.credentials.oauth_fixtures import create_registration
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 @pytest.mark.django_db
@@ -637,7 +638,10 @@ async def _first_request(auth: McpOAuthHTTPAuth, url: str) -> httpx.Request:
 
 @pytest.mark.parametrize(
     ("resolved", "message"),
-    [(None, "requires reconnect"), (RuntimeError("db down"), "lookup failed")],
+    [
+        (None, "requires reconnect"),
+        (RuntimeError(f"db down {SECRET}"), "lookup failed"),
+    ],
 )
 def test_requests_without_a_token_fail_as_unauthorized(
     monkeypatch, resolved: Any, message: str
@@ -652,10 +656,15 @@ def test_requests_without_a_token_fail_as_unauthorized(
     monkeypatch.setattr(tokens, "resolve_access_token", resolve)
     auth = McpOAuthHTTPAuth(uuid.uuid4(), uuid.uuid4(), "https://mcp.example/mcp")
 
-    with pytest.raises(McpOAuthUnauthorizedError, match=message) as raised:
+    with (
+        rendered_logs() as logs,
+        pytest.raises(McpOAuthUnauthorizedError, match=message) as raised,
+    ):
         asyncio.run(_first_request(auth, "https://mcp.example/mcp"))
 
     assert "db down" not in str(raised.value)
+    if resolved is not None:
+        logs.assert_secret_safe("mcp_oauth_token_lookup_failed")
 
 
 def test_a_rejected_token_marks_the_credential_for_reconnect(monkeypatch) -> None:

@@ -90,13 +90,14 @@ class NotificationDelivery(NotificationStores):
         except (ValueError, InvalidToken):
             # Malformed stored keys or a message larger than its padded size.
             result = DeliveryResult("failed", "invalid_destination")
-        except Exception as exc:  # noqa: BLE001 -- job boundary: any failure retries the job
-            # Never log handles, keys or plaintext (an exception text may hold
-            # them); the delivery ID and the exception type are enough.
-            log.error(  # noqa: TRY400 -- no traceback: its text may carry plaintext
+        except Exception:
+            # Job boundary: any failure retries the job. Never log handles,
+            # keys or plaintext (an exception text may hold them): secret_safe
+            # keeps the exception's types and frames only.
+            log.exception(
                 "mobile_push_delivery_failed",
                 delivery_id=str(job.id),
-                error_type=type(exc).__name__,
+                secret_safe=True,
             )
             result = DeliveryResult("retry", "delivery_failed")
         await self._settle(job, result, expires_at)

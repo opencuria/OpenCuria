@@ -163,7 +163,12 @@ class HarnessRunner(NativeProviderSteps):
             await self._emit(event)
         except Exception:
             # Event delivery is best effort; the turn goes on.
-            log.warning("emit_failed", event_type=event.get("type"), exc_info=True)
+            log.warning(
+                "emit_failed",
+                event_type=event.get("type"),
+                exc_info=True,
+                secret_safe=True,
+            )
 
     async def _run_step_tools(
         self, turn: NativeTurn, calls: list[PendingToolCall], step: int

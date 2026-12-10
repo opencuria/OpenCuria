@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 
 from apps.harness.engines.claude.sdk_server import DynamicSdkServer
 from apps.harness.engines.claude.servers import SERVER_NAME
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 SCHEMA = {
     "type": "object",
@@ -97,11 +98,16 @@ async def test_handler_errors_and_failures_become_error_results() -> None:
     server = DynamicSdkServer()
     error_answer = {"content": [{"type": "text", "text": "denied"}], "is_error": True}
     server.set_tools(
-        [_tool("denied", error_answer), _tool("broken", RuntimeError("disk gone"))]
+        [
+            _tool("denied", error_answer),
+            _tool("broken", RuntimeError(f"disk gone: {SECRET}")),
+        ]
     )
     denied = await server._run("denied", {"path": "a"})
     assert denied.isError is True
     assert denied.content[0].model_dump()["text"] == "denied"
-    broken = await server._run("broken", {"path": "a"})
+    with rendered_logs() as logs:
+        broken = await server._run("broken", {"path": "a"})
     assert broken.isError is True
-    assert broken.content[0].model_dump()["text"] == "disk gone"
+    assert broken.content[0].model_dump()["text"] == f"disk gone: {SECRET}"
+    logs.assert_secret_safe("claude_sdk_tool_failed")

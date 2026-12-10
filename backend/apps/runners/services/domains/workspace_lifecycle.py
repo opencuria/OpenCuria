@@ -342,7 +342,9 @@ class WorkspaceLifecycleService:
                 workspace, resolved=resolved, wait=True
             )
         except Exception:
-            logger.exception("credential_sync_failed", workspace_id=workspace_id)
+            logger.exception(
+                "credential_sync_failed", workspace_id=workspace_id, secret_safe=True
+            )
             workspace = await self._reload(workspace_id)
             workspace.credentials_present = acknowledged
             return WorkspaceUpdate(

@@ -167,9 +167,11 @@ class RunAdmission:
                 if self.ports.user_abort_requested(prepared.session):
                     self.ports.cancel_owned_task(key)
                 else:
-                    log.exception("harness_run_admitted_with_caller_error")
+                    log.exception(
+                        "harness_run_admitted_with_caller_error", secret_safe=True
+                    )
                 raise
-            log.exception("harness_run_admitted_with_caller_error")
+            log.exception("harness_run_admitted_with_caller_error", secret_safe=True)
             return admission.require_assistant()
         else:
             return assistant
@@ -667,4 +669,5 @@ class _Admission:
                 "harness_run_attempt_finalize_failed",
                 session_id=self.key,
                 exc_info=True,
+                secret_safe=True,
             )

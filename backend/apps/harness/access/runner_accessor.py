@@ -257,7 +257,12 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
         except Exception:
             # Cleanup boundary (runs in ``finally``): the runner times out
             # abandoned requests on its own.
-            log.info("harness_cancel_failed", request_id=request_id, exc_info=True)
+            log.info(
+                "harness_cancel_failed",
+                request_id=request_id,
+                exc_info=True,
+                secret_safe=True,
+            )
 
     async def _await_result(
         self,

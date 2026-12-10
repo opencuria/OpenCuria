@@ -15,6 +15,7 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.transport import ClaudeWorkspaceTransport
 from apps.harness.tools import default_tool_registry
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class Client(ClaudeSDKClient):
@@ -139,6 +140,46 @@ async def test_a_cancelled_release_is_retried_once(monkeypatch) -> None:
     assert await engine._close_run_process(None, None, lease, run_error) is (
         retry_failure
     )
+
+
+async def test_cleanup_failures_are_logged_without_their_text(monkeypatch) -> None:
+    log: list[str] = []
+    engine = _engine(log, monkeypatch)
+
+    async def notify(lease: DesktopLease, phase: str) -> None:
+        raise RuntimeError(f"owner notice for {phase} quoted {SECRET}")
+
+    with rendered_logs() as logs:
+        await engine._close_run_process(
+            Client(log, RuntimeError(f"pipe broken: {SECRET}")),
+            Transport(log, RuntimeError(f"transport: {SECRET}")),
+            None,
+            None,
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await engine._close_run_process(
+                Client(log, asyncio.CancelledError()),
+                Transport(log, RuntimeError(f"transport: {SECRET}")),
+                None,
+                None,
+            )
+        monkeypatch.setattr(engine, "_notify_owner", notify)
+        await engine._close_run_process(
+            None, None, Lease(log, RuntimeError(f"lease: {SECRET}")), None
+        )
+        await engine._close_run_process(
+            None,
+            None,
+            Lease(log, asyncio.CancelledError(), RuntimeError(f"retry: {SECRET}")),
+            RuntimeError("run failed"),
+        )
+
+    logs.assert_secret_safe("claude_client_disconnect_failed")
+    assert len(logs.events("claude_transport_close_failed")) == 2
+    logs.assert_secret_safe("claude_transport_close_failed")
+    assert len(logs.events("claude_agent_lease_close_failed")) == 2
+    logs.assert_secret_safe("claude_agent_lease_close_failed")
+    logs.assert_secret_safe("claude_agent_lease_notify_failed")
 
 
 async def test_a_cancelled_release_without_a_run_error_propagates(

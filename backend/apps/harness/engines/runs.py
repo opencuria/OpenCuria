@@ -252,7 +252,9 @@ class HarnessRunService:
             )
         except Exception:
             # Keep the durable closing row so a later admission retries.
-            log.warning("harness_run_lease_release_failed", exc_info=True)
+            log.warning(
+                "harness_run_lease_release_failed", exc_info=True, secret_safe=True
+            )
             raise ConflictError(_CLEANUP_PENDING) from None
         if not result.get("ok") or result.get("lease_state") not in {
             "released",
@@ -285,7 +287,11 @@ class HarnessRunService:
                 continue
             except Exception:
                 # An offline runner/accessor must not starve unrelated attempts.
-                log.exception("harness_run_recovery_deferred", run_id=str(row.id))
+                log.exception(
+                    "harness_run_recovery_deferred",
+                    run_id=str(row.id),
+                    secret_safe=True,
+                )
                 continue
             recovered += 1
             if on_recovered is not None:
@@ -295,6 +301,8 @@ class HarnessRunService:
                         await result
                 except Exception:
                     log.exception(
-                        "harness_recovery_notification_failed", run_id=str(row.id)
+                        "harness_recovery_notification_failed",
+                        run_id=str(row.id),
+                        secret_safe=True,
                     )
         return recovered

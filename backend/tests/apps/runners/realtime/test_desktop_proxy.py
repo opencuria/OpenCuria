@@ -29,6 +29,7 @@ from apps.runners.services.desktop_tickets import (
     read_desktop_cookie,
 )
 from tests.apps.runners.factories import create_member, create_user
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 @pytest.fixture(autouse=True)
@@ -290,6 +291,20 @@ async def test_proxy_refuses_workspace_bytes_other_than_the_pinned_file(
     assert events.status == 502
     assert events.body == b"Bad Gateway"
     assert kasmvnc_client._VERIFIED == {}
+
+
+async def test_a_failed_file_fetch_answers_502_and_logs_no_text(
+    monkeypatch, pinned_client
+):
+    _authorize(monkeypatch)
+    sio = _runner_sio(monkeypatch, None)
+    sio.call.side_effect = OSError(f"runner answered {SECRET}")
+
+    with rendered_logs() as logs:
+        events = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
+
+    assert events.status == 502
+    logs.assert_secret_safe("desktop_http_proxy_failed", error="OSError")
 
 
 @pytest.mark.parametrize(

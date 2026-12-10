@@ -139,11 +139,11 @@ class _LineFramer:
 
 
 async def _quietly(operation: Awaitable[None]) -> None:
-    """Await a best-effort close step; a failure is logged by type only."""
+    """Await a best-effort close step; a failure is logged without its text."""
     try:
         await operation
-    except _STREAM_FAILURES as exc:
-        logger.debug("mcp_stdio_close_step_failed", error=type(exc).__name__)
+    except _STREAM_FAILURES:
+        logger.debug("mcp_stdio_close_step_failed", exc_info=True, secret_safe=True)
 
 
 class _StdioPumps:
@@ -187,7 +187,10 @@ class _StdioPumps:
                 # Teardown boundary: a pump bug must not mask the session's
                 # own outcome; transport failures never get here.
                 logger.warning(
-                    "mcp_stdio_pumps_failed", server=self.desc, exc_info=True
+                    "mcp_stdio_pumps_failed",
+                    server=self.desc,
+                    exc_info=True,
+                    secret_safe=True,
                 )
         # As in the SDK's stdio_client, every end of both memory streams
         # closes, also the session's ends and those of a pump that never ran.
@@ -300,8 +303,8 @@ class _StdioPumps:
                 async for session_message in self._write_rx:
                     if not await self._write_frame(session_message):
                         break
-        except _STREAM_FAILURES as exc:
-            logger.warning("mcp_stdio_write_failed", error=type(exc).__name__)
+        except _STREAM_FAILURES:
+            logger.warning("mcp_stdio_write_failed", exc_info=True, secret_safe=True)
         finally:
             await _quietly(self.stream.send_eof())
 

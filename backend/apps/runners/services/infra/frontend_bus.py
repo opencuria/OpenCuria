@@ -119,6 +119,7 @@ class FrontendBusService:
                 "frontend_forward_failed",
                 event_name=str(event),
                 workspace_id=workspace_id,
+                secret_safe=True,
             )
 
     def forward_runner_status_to_frontend(
@@ -198,7 +199,9 @@ class FrontendBusService:
             )
         except Exception:
             logger.exception(
-                "workspace_operation_forward_failed", workspace_id=workspace_id
+                "workspace_operation_forward_failed",
+                workspace_id=workspace_id,
+                secret_safe=True,
             )
 
     def forward_workspace_status(

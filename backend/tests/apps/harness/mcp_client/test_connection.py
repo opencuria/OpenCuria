@@ -22,6 +22,7 @@ from tests.apps.harness.mcp_client.mcp_fixtures import (
     ScriptedProcess,
     stdio_connection,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 LIFECYCLE_POLICY: dict[str, object] = {
     "internal_tools": ["turn_ended"],
@@ -355,13 +356,15 @@ async def test_the_turn_ends_once_per_run_and_interrupts_once_per_operation() ->
 
 async def test_an_unconfirmed_turn_end_marks_the_connection_unhealthy() -> None:
     async with _opened() as (connection, peer):
+        # The server's error text quotes the turn it was told about.
+        connection.begin_run({"session_id": "chat", "turn_id": f"turn-{SECRET}"})
         peer.error_tools.add("turn_ended")
 
-        with capture_logs() as logs:
+        with rendered_logs() as logs:
             await connection.notify_turn_ended()
 
         assert connection.healthy is False
-        assert [log["event"] for log in logs] == ["mcp_lifecycle_unconfirmed"]
+        logs.assert_secret_safe("mcp_lifecycle_unconfirmed", error="ToolError")
 
 
 async def test_servers_without_a_lifecycle_tool_get_no_turn_events() -> None:
@@ -413,7 +416,11 @@ RECORDING = "/workspace/.opencuria/computeruse/run-1/session.mp4"
 
 @pytest.mark.parametrize(
     ("answer", "kept"),
-    [({"ok": True}, RECORDING), ({"ok": False}, ""), (TimeoutError("slow"), "")],
+    [
+        ({"ok": True}, RECORDING),
+        ({"ok": False}, ""),
+        (TimeoutError(f"slow {SECRET}"), ""),
+    ],
 )
 async def test_finish_stops_the_recording_once_and_keeps_a_confirmed_path(
     answer, kept
@@ -427,7 +434,7 @@ async def test_finish_stops_the_recording_once_and_keeps_a_confirmed_path(
     connection.desktop_lease = lease
     connection._recording_path = RECORDING
     try:
-        with capture_logs() as logs:
+        with rendered_logs() as logs:
             await connection.finish()
             await connection.finish()
     finally:
@@ -437,6 +444,6 @@ async def test_finish_stops_the_recording_once_and_keeps_a_confirmed_path(
     assert accessor.actions == [("record_stop", {"run_id": "run-1", **lease.owner})]
     assert connection.recording_path == kept
     failed = isinstance(answer, Exception)
-    assert [log["event"] for log in logs] == (
-        ["mcp_recording_close_failed"] if failed else []
-    )
+    assert len(logs.events("mcp_recording_close_failed")) == (1 if failed else 0)
+    if failed:
+        logs.assert_secret_safe("mcp_recording_close_failed", error="TimeoutError")

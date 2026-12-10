@@ -339,6 +339,7 @@ class TerminalSessionsService:
                     "terminal_detached_close_failed",
                     terminal_id=terminal_id,
                     exc_info=True,
+                    secret_safe=True,
                 )
 
     async def renew_terminal_leases(self, runner: Runner) -> None:

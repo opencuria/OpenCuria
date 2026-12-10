@@ -113,7 +113,9 @@ def _begin(
     except Exception:
         # Interactive boundary: an unexpected failure is a refused start, and
         # its details stay in the server log.
-        log.exception("mcp_oauth_start_failed", service_id=str(service_id))
+        log.exception(
+            "mcp_oauth_start_failed", service_id=str(service_id), secret_safe=True
+        )
         detail = (
             "OAuth connection could not be started"
             if credential_id is None
@@ -214,7 +216,7 @@ def callback(request: HttpRequest) -> HttpResponse:
     except Exception:
         # Public callback boundary: every failure redirects with an error and
         # its details stay in the server log.
-        log.warning("mcp_oauth_callback_failed", exc_info=True)
+        log.warning("mcp_oauth_callback_failed", exc_info=True, secret_safe=True)
         outcome = "error"
     params = {"oauth_result": outcome}
     if credential_id and outcome == "connected":

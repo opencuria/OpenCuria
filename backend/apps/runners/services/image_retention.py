@@ -128,13 +128,18 @@ class ImageRetentionService:
                 requested += ImageRetentionService.apply(line, org_id)
             except Exception:
                 logger.exception(
-                    "image_retention_failed", line_kind=line.kind, line_id=str(line.id)
+                    "image_retention_failed",
+                    line_kind=line.kind,
+                    line_id=str(line.id),
+                    secret_safe=True,
                 )
         for line in RetentionRepository.pending_lines():
             try:
                 requested += ImageRetentionService.heal(line)
             except Exception:
-                logger.exception("image_line_heal_failed", line_id=str(line.id))
+                logger.exception(
+                    "image_line_heal_failed", line_id=str(line.id), secret_safe=True
+                )
         for line_id in RetentionRepository.finalizable_line_ids():
             ImageLineRepository.finalize_captured(line_id)
         return requested

@@ -58,6 +58,13 @@ class CodexProtocolError(RuntimeError):
     """A transport failure, not evidence that an upstream action was rejected."""
 
 
+class CodexRefusedRequestError(RuntimeError):
+    """A server request the host refuses on purpose (stale, or not allowed).
+
+    Routine model behaviour: answered with a denial and not logged.
+    """
+
+
 class CodexEventBufferError(CodexProtocolError):
     """A bounded notification queue could not retain the next event."""
 
@@ -213,14 +220,26 @@ class CodexProtocol:
                 await self.send({"id": key, "result": result})
             except asyncio.CancelledError:
                 raise
+            except CodexRefusedRequestError:
+                await self.send({"id": key, "error": _DENIED})
             except Exception:
                 # Task boundary: any host-side failure becomes a denial.
-                log.warning("codex_server_request_failed", method=method, exc_info=True)
+                log.warning(
+                    "codex_server_request_failed",
+                    method=method,
+                    exc_info=True,
+                    secret_safe=True,
+                )
                 await self.send({"id": key, "error": _DENIED})
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.warning("codex_server_response_failed", method=method, exc_info=True)
+            log.warning(
+                "codex_server_response_failed",
+                method=method,
+                exc_info=True,
+                secret_safe=True,
+            )
             self._fail(CodexProtocolError("Codex server response failed"))
         finally:
             self.handlers.pop(key, None)
@@ -285,7 +304,7 @@ class CodexProtocol:
             self._fail(exc)
         except Exception:
             # Task boundary: any reader failure fails every pending request.
-            log.warning("codex_stream_read_failed", exc_info=True)
+            log.warning("codex_stream_read_failed", exc_info=True, secret_safe=True)
             self._fail(
                 CodexProtocolError("Codex stream failed or contained invalid NDJSON")
             )
@@ -299,7 +318,7 @@ class CodexProtocol:
                 await self.stream.send_eof()
                 await self.stream.wait_closed()
         except Exception:
-            log.info("codex_stream_flush_failed", exc_info=True)
+            log.info("codex_stream_flush_failed", exc_info=True, secret_safe=True)
         self._fail(CodexProtocolError("Codex protocol closed"))
         self.reader.cancel()
         tasks = [self.reader, *self.handlers.values()]

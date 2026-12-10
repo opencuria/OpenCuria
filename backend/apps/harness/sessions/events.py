@@ -74,6 +74,7 @@ class ConversationEvents:
                 "harness_frontend_emit_failed",
                 event_name=FRONTEND_EVENT_CONVERSATIONS_CHANGED,
                 exc_info=True,
+                secret_safe=True,
             )
 
     def emit_sync(self, workspace_id: uuid.UUID | str) -> None:
@@ -123,4 +124,5 @@ class ConversationEvents:
                     session_id=str(session_id),
                     receiver=getattr(receiver, "__qualname__", repr(receiver)),
                     exc_info=result,
+                    secret_safe=True,
                 )

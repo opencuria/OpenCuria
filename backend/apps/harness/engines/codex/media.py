@@ -225,5 +225,5 @@ async def image_attachments(
         return await _workspace_image(str(raw_path), accessor, authorize_read)
     except Exception:
         # A missing preview must not fail an already executed tool.
-        log.info("codex_image_preview_unavailable", exc_info=True)
+        log.info("codex_image_preview_unavailable", exc_info=True, secret_safe=True)
         return []

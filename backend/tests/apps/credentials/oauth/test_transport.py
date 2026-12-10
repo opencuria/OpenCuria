@@ -16,6 +16,7 @@ from typing_extensions import override
 from apps.credentials.exceptions import OAuthError
 from apps.credentials.oauth import transport
 from common import public_egress
+from tests.support.rendered_logs import SECRET, rendered_logs
 from tests.support.tls import self_signed_certificate
 
 
@@ -106,11 +107,15 @@ def test_response_limit_and_resource_cleanup(
 def test_network_errors_are_sanitized_and_client_is_closed(
     http_boundary: MagicMock,
 ) -> None:
-    http_boundary.side_effect = RuntimeError("secret transport detail")
-    with pytest.raises(OAuthError, match=r"^OAuth endpoint request failed$") as error:
+    http_boundary.side_effect = RuntimeError(f"secret transport detail {SECRET}")
+    with (
+        rendered_logs() as logs,
+        pytest.raises(OAuthError, match=r"^OAuth endpoint request failed$") as error,
+    ):
         transport.request("GET", "https://auth.example/metadata")
     assert error.value.__suppress_context__
     assert http_boundary.client.is_closed
+    logs.assert_secret_safe("mcp_oauth_request_failed")
 
 
 @pytest.mark.parametrize(

@@ -39,6 +39,7 @@ from .protocol import (
     CodexEventBufferError,
     CodexProtocol,
     CodexProtocolError,
+    CodexRefusedRequestError,
     CodexRPCError,
     Message,
 )
@@ -230,7 +231,7 @@ class CodexEngine:
                 params, child, thread_id=self.thread_id, turn_id=self.turn_id
             )
         ):
-            raise RuntimeError("Stale Codex server request rejected")
+            raise CodexRefusedRequestError("Stale Codex server request rejected")
         if method == "item/tool/call":
             return await self._call_managed_tool(params, child)
         if method == "mcpServer/elicitation/request":
@@ -239,7 +240,9 @@ class CodexEngine:
             return {"decision": "decline"}
         # Built-in user questions cannot represent OpenCuria's persistent gates.
         # Only the managed question tool is advertised/accepted.
-        raise RuntimeError("Use an authorized OpenCuria managed tool instead")
+        raise CodexRefusedRequestError(
+            "Use an authorized OpenCuria managed tool instead"
+        )
 
     async def _refreshed_tokens(self, params: Message) -> Message:
         """Answer a token refresh for exactly the bound ChatGPT account."""
@@ -640,7 +643,7 @@ class CodexEngine:
                     await self._notification(await rpc.event())
         except Exception:
             # Best effort while stopping: cleanup still fences the process tree.
-            log.info("codex_interrupt_unconfirmed", exc_info=True)
+            log.info("codex_interrupt_unconfirmed", exc_info=True, secret_safe=True)
 
     async def _cleanup(self, launch: TurnLaunch, process: TurnProcess) -> None:
         """Fence process death before taking and publishing a checkpoint."""
@@ -698,7 +701,9 @@ class CodexEngine:
             await asyncio.wait_for(self._owner(lease, phase), 5)
         except Exception as exc:
             # Teardown boundary: release continues; the run reports the error.
-            log.warning("codex_owner_phase_failed", phase=phase, exc_info=True)
+            log.warning(
+                "codex_owner_phase_failed", phase=phase, exc_info=True, secret_safe=True
+            )
             return exc
         return None
 

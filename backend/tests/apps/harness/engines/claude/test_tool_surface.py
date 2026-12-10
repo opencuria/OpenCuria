@@ -15,7 +15,10 @@ from claude_agent_sdk import (
 from pydantic import BaseModel
 
 from apps.harness.agents.definitions import get_agent
+from apps.harness.engines.claude import tool_surface
 from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.sdk_server import DynamicSdkServer
+from apps.harness.engines.claude.servers import SERVER_NAME
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import (
     Tool,
@@ -26,6 +29,8 @@ from apps.harness.tools.base import (
 )
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET as LOGGED_SECRET
+from tests.support.rendered_logs import rendered_logs
 
 SECRET = "fixture-secret-token"
 
@@ -145,10 +150,29 @@ async def test_plugin_changes_need_an_active_client(monkeypatch) -> None:
     assert await engine._apply_plugin_changes("opencuria") == "Plugins changed: x"
 
     async def broken() -> object:
-        raise RuntimeError("plugin service down")
+        raise RuntimeError(f"plugin service down: {LOGGED_SECRET}")
 
     engine._options = replace(engine._options, refresh_plugins=broken)
-    assert await engine._apply_plugin_changes("opencuria") == ""
+    with rendered_logs() as logs:
+        assert await engine._apply_plugin_changes("opencuria") == ""
+    logs.assert_secret_safe("claude_plugin_refresh_failed")
+
+
+async def test_a_failed_plugin_publish_keeps_the_run_and_logs_no_text(
+    monkeypatch,
+) -> None:
+    engine, _ = _engine()
+    engine._client = ClaudeSDKClient()
+    engine._sdk_server = DynamicSdkServer(SERVER_NAME)
+
+    async def refuse(client: ClaudeSDKClient, servers: object) -> None:
+        raise RuntimeError(f"CLI control request quoted {LOGGED_SECRET}")
+
+    monkeypatch.setattr(tool_surface, "add_sdk_server", lambda *args: None)
+    monkeypatch.setattr(tool_surface, "set_mcp_servers", refuse)
+    with rendered_logs() as logs:
+        await engine._publish_plugin_tools("opencuria")
+    logs.assert_secret_safe("claude_plugin_tools_publish_failed")
 
 
 async def test_counted_handlers_track_calls_and_append_notes(monkeypatch) -> None:
@@ -258,6 +282,22 @@ async def test_failures_become_error_results(answer, text) -> None:
     assert result["is_error"] is True
     assert _text(result) == text
     assert SECRET not in str(result)
+
+
+async def test_only_unexpected_tool_failures_are_logged_without_text() -> None:
+    engine, _ = _engine(NoteTool(RuntimeError(f"db {LOGGED_SECRET}")))
+    _approve(engine, "c1")
+    with rendered_logs() as logs:
+        await engine._run_mcp_tool(NoteTool.name, {"text": "hi"})
+    logs.assert_secret_safe("claude_tool_execution_failed")
+
+    engine, _ = _engine(NoteTool(ToolError(f"exit 2: {LOGGED_SECRET}")))
+    _approve(engine, "c2")
+    with rendered_logs() as logs:
+        result = await engine._run_mcp_tool(NoteTool.name, {"text": "hi"})
+    assert result["is_error"] is True
+    assert not logs.events("claude_tool_execution_failed")
+    assert LOGGED_SECRET not in logs.text
 
 
 async def test_results_without_content_say_completed() -> None:

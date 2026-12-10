@@ -300,6 +300,7 @@ class RunFinalization:
                 reason=reason,
                 error=str(exc),
                 exc_info=exc,
+                secret_safe=True,
             )
         if cancelled:
             raise asyncio.CancelledError()

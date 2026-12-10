@@ -302,7 +302,7 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
             )
         except Exception:
             # Compaction is best effort: the turn continues on full history.
-            log.warning("compaction_failed", exc_info=True)
+            log.warning("compaction_failed", exc_info=True, secret_safe=True)
             return messages
         summary = (result.output or "").strip()
         if not summary:

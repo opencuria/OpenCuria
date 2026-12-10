@@ -11,6 +11,7 @@ from repo_rules import (
     internal_tags,
     ruff_ignores,
     scope,
+    secret_safe_logs,
     shipped_runtime,
     suppressions,
     test_layout,
@@ -100,6 +101,12 @@ def test_every_eslint_owner_exemption_names_files_that_use_it():
 
 def test_production_ts_modules_keep_no_exports_for_their_tests():
     problems = internal_tags.tag_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_backend_logs_exceptions_without_their_text():
+    problems = secret_safe_logs.log_problems(_texts())
 
     assert not problems, _report(problems)
 

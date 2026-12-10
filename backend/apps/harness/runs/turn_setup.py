@@ -209,6 +209,11 @@ async def close_mcp(
         return False
     except Exception:
         # Cleanup boundary: the run still settles when a server will not close.
-        log.warning("mcp_runtime_close_failed", session_id=session_id, exc_info=True)
+        log.warning(
+            "mcp_runtime_close_failed",
+            session_id=session_id,
+            exc_info=True,
+            secret_safe=True,
+        )
         return False
     return True

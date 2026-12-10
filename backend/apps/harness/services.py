@@ -607,7 +607,12 @@ class HarnessService:
                 return
             await realtime.emit_to_frontend(event, data, workspace_id)
         except Exception:  # pragma: no cover -- forwarding is best-effort
-            log.warning("harness_frontend_emit_failed", event_name=event, exc_info=True)
+            log.warning(
+                "harness_frontend_emit_failed",
+                event_name=event,
+                exc_info=True,
+                secret_safe=True,
+            )
 
     async def run_subagent_tool(
         self,

@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from django.utils import timezone
-from structlog.testing import capture_logs
 from typing_extensions import override
 
 from apps.harness.models.interactions import QuestionRequest
@@ -18,6 +17,7 @@ from apps.notifications.services import worker as worker_module
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.outbox import NotificationOutbox
 from apps.notifications.services.worker import NotificationWorker
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 #: The real sleep, kept before a test replaces the loop's pauses.
 _real_sleep = asyncio.sleep
@@ -81,21 +81,18 @@ async def test_the_loop_repairs_beats_and_delivers(fast_sleep: list[float]) -> N
 async def test_a_failing_iteration_is_logged_without_its_text(
     fast_sleep: list[float],
 ) -> None:
-    """Errors may carry plaintext: only the type is logged; the loop goes on."""
+    """Errors may carry plaintext: types and frames only; the loop goes on."""
     outbox = Mock(repair=AsyncMock(), record_heartbeat=AsyncMock())
-    delivery = _Delivery([ValueError("push for alice: hello secret"), True])
+    delivery = _Delivery([ValueError(f"push for alice: {SECRET}"), True])
     worker = NotificationWorker(outbox=outbox, delivery=delivery)
 
-    with capture_logs() as logs:
+    with rendered_logs() as logs:
         await _run_until(lambda: delivery.calls >= 2, worker)
 
-    [failure] = [
-        log
-        for log in logs
-        if log["event"] == "mobile_notification_worker_iteration_failed"
-    ]
-    assert failure["error_type"] == "ValueError"
-    assert "secret" not in repr(failure)
+    logs.assert_secret_safe(
+        "mobile_notification_worker_iteration_failed", error="ValueError"
+    )
+    assert "alice" not in logs.text
     assert 5 in fast_sleep
 
 

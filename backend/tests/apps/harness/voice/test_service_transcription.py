@@ -18,6 +18,7 @@ from apps.harness.voice.schemas import (
 )
 from apps.harness.voice.service import VoiceService, _transcript_segments
 from tests.apps.harness.voice.voice_fixtures import ScriptedVoiceProvider
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 async def test_cleanup_has_no_tools_and_edits_complete_dictation(monkeypatch) -> None:
@@ -86,17 +87,21 @@ async def test_cleanup_failure_keeps_transcript(monkeypatch) -> None:
     monkeypatch.setattr(service, "_cleanup_model", lambda *args: ("small", ""))
     monkeypatch.setattr(service, "_speech_model", lambda *args: "openrouter/test")
     monkeypatch.setattr(
-        service, "_clean", AsyncMock(side_effect=RuntimeError("outage"))
+        service,
+        "_clean",
+        AsyncMock(side_effect=RuntimeError(f"outage, input was {SECRET}")),
     )
-    response = await service.transcribe(
-        uuid.uuid4(),
-        1,
-        VoiceTranscribeIn(
-            audio_base64=base64.b64encode(b"audio").decode(),
-            mime_type="audio/webm",
-            duration_ms=1000,
-        ),
-    )
+    with rendered_logs() as logs:
+        response = await service.transcribe(
+            uuid.uuid4(),
+            1,
+            VoiceTranscribeIn(
+                audio_base64=base64.b64encode(b"audio").decode(),
+                mime_type="audio/webm",
+                duration_ms=1000,
+            ),
+        )
+    logs.assert_secret_safe("voice_cleanup_failed")
     assert response.text == "original"
     assert response.speech_model == "openrouter/test"
     assert response.cleanup_model == "small"

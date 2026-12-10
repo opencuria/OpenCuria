@@ -496,6 +496,6 @@ class RunExecution:
                     status_code=getattr(exc, "status_code", None),
                 )
             elif not revoked:
-                log.exception("harness_run_failed", session_id=key)
+                log.exception("harness_run_failed", session_id=key, secret_safe=True)
         finally:
             await run.teardown()

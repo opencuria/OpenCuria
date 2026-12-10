@@ -104,6 +104,7 @@ class DesktopLease:
                     "desktop_lease_compensation_failed",
                     lease_id=self.lease_id,
                     exc_info=True,
+                    secret_safe=True,
                 )
             raise
 
@@ -172,7 +173,10 @@ class DesktopLease:
             # Task boundary: any renewal failure ends the lease's health.
             self.healthy = False
             log.warning(
-                "desktop_lease_renew_failed", lease_id=self.lease_id, exc_info=True
+                "desktop_lease_renew_failed",
+                lease_id=self.lease_id,
+                exc_info=True,
+                secret_safe=True,
             )
             if self._on_failure is not None:
                 self._on_failure()

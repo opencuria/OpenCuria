@@ -85,7 +85,7 @@ class HarnessRecoveryWorker:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("harness_recovery_iteration_failed")
+                log.exception("harness_recovery_iteration_failed", secret_safe=True)
             await asyncio.sleep(self.interval)
 
     async def _publish_recovered(self, run_id: uuid.UUID) -> None:

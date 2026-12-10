@@ -21,6 +21,9 @@ from apps.harness.services import HarnessService
 from tests.apps.harness.engines.claude.bridge_fixtures import permission_decision
 from tests.apps.harness.support.fakes import FakeAccessor
 
+#: A credential an engine error quotes; it must never be stored or logged.
+LEAKED_TOKEN = "do-not-persist-this-token"
+
 
 class FakeConnectionService(EngineConnectionService):
     """Return opaque test auth material without consulting real credentials."""
@@ -270,7 +273,7 @@ class FakeClaudeEngine:
                 assert opts.steering is not None
                 assert await opts.steering.next() is not None
             if self.behavior == "error":
-                raise RuntimeError("ANTHROPIC_API_KEY=do-not-persist-this-token")
+                raise RuntimeError(f"ANTHROPIC_API_KEY={LEAKED_TOKEN}")
             if self.behavior == "transcript_missing":
                 raise ClaudeTranscriptError("is missing")
             if self.behavior == "transcript_oversized":

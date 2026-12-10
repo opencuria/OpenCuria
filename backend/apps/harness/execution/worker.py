@@ -206,7 +206,7 @@ class ExecutionWorker:
             try:
                 await sync_to_async(self.heartbeats.beat)(self.owner_id)
             except Exception:
-                log.exception("harness_execution_heartbeat_failed")
+                log.exception("harness_execution_heartbeat_failed", secret_safe=True)
 
     async def _stop_heartbeat(self) -> None:
         if self._heartbeat is None:
@@ -219,7 +219,7 @@ class ExecutionWorker:
             await sync_to_async(self.heartbeats.remove)(self.owner_id)
         except Exception:
             # The presence expires on its own; shutdown must still settle runs.
-            log.exception("harness_execution_heartbeat_remove_failed")
+            log.exception("harness_execution_heartbeat_remove_failed", secret_safe=True)
 
     def _allowed_kinds(self) -> set[str]:
         """Return the command kinds this worker still has capacity for."""
@@ -250,7 +250,7 @@ class ExecutionWorker:
             try:
                 row = claim.result()
             except Exception:
-                log.exception("harness_claim_failed_during_shutdown")
+                log.exception("harness_claim_failed_during_shutdown", secret_safe=True)
                 raise asyncio.CancelledError from None
             if row is not None:
                 self._launch_command(row)
@@ -268,7 +268,7 @@ class ExecutionWorker:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("harness_command_poll_failed")
+                log.exception("harness_command_poll_failed", secret_safe=True)
                 await asyncio.sleep(self.interval)
 
     def _launch_command(self, row: HarnessCommand) -> None:
@@ -335,7 +335,9 @@ class ExecutionWorker:
             # that are not service or value errors are logged with traceback.
             result = _failure_result(exc)
             if not isinstance(exc, (ServiceError, ValueError)):
-                log.exception("harness_command_failed", command_id=str(row.id))
+                log.exception(
+                    "harness_command_failed", command_id=str(row.id), secret_safe=True
+                )
         await self._complete(row, result)
 
     async def _complete(self, row: HarnessCommand, result: CommandResult) -> None:
@@ -360,7 +362,9 @@ class ExecutionWorker:
             except Exception:
                 # Persistence boundary: the outcome is fixed, keep retrying it.
                 log.exception(
-                    "harness_command_completion_failed", command_id=str(row.id)
+                    "harness_command_completion_failed",
+                    command_id=str(row.id),
+                    secret_safe=True,
                 )
                 await asyncio.sleep(self.interval)
             else:

@@ -164,7 +164,10 @@ class AgentConfigService:
             return {row["agent"]: row for row in self.list_configs(org_id)}
         except DatabaseError:
             log.warning(
-                "agent_configs_unavailable", organization_id=str(org_id), exc_info=True
+                "agent_configs_unavailable",
+                organization_id=str(org_id),
+                exc_info=True,
+                secret_safe=True,
             )
             return {}
 
@@ -399,11 +402,12 @@ class ProviderConfigService:
             models = self.list_models(
                 organization_id, user_id=user_id, account_ids=account_ids
             )
-        except _CATALOG_LOOKUP_ERRORS as exc:
+        except _CATALOG_LOOKUP_ERRORS:
             log.info(
                 "model_catalog_lookup_failed",
                 organization_id=str(organization_id),
-                error_type=type(exc).__name__,
+                exc_info=True,
+                secret_safe=True,
             )
             return None
         target = (model_id or "").strip()

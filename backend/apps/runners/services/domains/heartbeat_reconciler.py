@@ -296,7 +296,9 @@ class HeartbeatReconcilerService:
         try:
             self.process_state.mark_processes_killed(ws_id, reason="workspace_stopped")
         except Exception:
-            logger.exception("process_kill_failed", workspace_id=ws_id)
+            logger.exception(
+                "process_kill_failed", workspace_id=ws_id, secret_safe=True
+            )
 
     @staticmethod
     def _needs_credential_sync(ws: Workspace) -> bool:
@@ -309,7 +311,9 @@ class HeartbeatReconcilerService:
             resolved = CredentialSvc().resolve_workspace_credentials(ws)
         except Exception:
             logger.exception(
-                "credential_material_resolution_failed", workspace_id=str(ws.id)
+                "credential_material_resolution_failed",
+                workspace_id=str(ws.id),
+                secret_safe=True,
             )
             return False
         return (
@@ -338,7 +342,9 @@ class HeartbeatReconcilerService:
             )
             self.process_state.sweep_unconfirmed_processes(ws_id)
         except Exception:
-            logger.exception("process_reconcile_failed", workspace_id=ws_id)
+            logger.exception(
+                "process_reconcile_failed", workspace_id=ws_id, secret_safe=True
+            )
             return []
         return vanished
 
@@ -410,7 +416,9 @@ class HeartbeatReconcilerService:
                 )
             except DatabaseError:
                 logger.exception(
-                    "vanished_process_owner_unreadable", workspace_id=ws_id_str
+                    "vanished_process_owner_unreadable",
+                    workspace_id=ws_id_str,
+                    secret_safe=True,
                 )
                 continue
             if owner_id is None or owner_id != runner.id:
@@ -423,7 +431,9 @@ class HeartbeatReconcilerService:
                 )
             except Exception:
                 logger.exception(
-                    "vanished_process_verification_failed", workspace_id=ws_id_str
+                    "vanished_process_verification_failed",
+                    workspace_id=ws_id_str,
+                    secret_safe=True,
                 )
         return changed
 

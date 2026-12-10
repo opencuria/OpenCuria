@@ -289,7 +289,9 @@ class McpRuntime:
             await self._stack.aclose()
         except Exception:
             # Unwind boundary: the caller re-raises the original failure.
-            log.warning("mcp_runtime_setup_unwind_failed", exc_info=True)
+            log.warning(
+                "mcp_runtime_setup_unwind_failed", exc_info=True, secret_safe=True
+            )
         self.connections = []
 
     async def _attach_kept(
@@ -693,7 +695,7 @@ class McpRuntime:
                 await self._stack.aclose()
         except Exception:
             # Teardown boundary: closing the run's servers never raises.
-            log.warning("mcp_runtime_close_failed", exc_info=True)
+            log.warning("mcp_runtime_close_failed", exc_info=True, secret_safe=True)
         finally:
             self.connections = []
 

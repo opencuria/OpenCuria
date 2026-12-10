@@ -65,10 +65,14 @@ class ClaudeRunTeardown(ClaudeEngineBase):
                 try:
                     await asyncio.shield(transport.close())
                 except BaseException:
-                    log.warning("claude_transport_close_failed", exc_info=True)
+                    log.warning(
+                        "claude_transport_close_failed", exc_info=True, secret_safe=True
+                    )
             raise
         except Exception as exc:
-            log.warning("claude_client_disconnect_failed", exc_info=True)
+            log.warning(
+                "claude_client_disconnect_failed", exc_info=True, secret_safe=True
+            )
             return await self._close_transport(transport) or exc
         return None
 
@@ -82,7 +86,9 @@ class ClaudeRunTeardown(ClaudeEngineBase):
         try:
             await transport.close()
         except Exception as exc:
-            log.warning("claude_transport_close_failed", exc_info=True)
+            log.warning(
+                "claude_transport_close_failed", exc_info=True, secret_safe=True
+            )
             return exc
         return None
 
@@ -102,11 +108,15 @@ class ClaudeRunTeardown(ClaudeEngineBase):
             if run_error is None:
                 raise
         except Exception as exc:
-            log.warning("claude_agent_lease_close_failed", exc_info=True)
+            log.warning(
+                "claude_agent_lease_close_failed", exc_info=True, secret_safe=True
+            )
             try:
                 await asyncio.shield(self._notify_owner(lease, "closing"))
             except Exception:
-                log.warning("claude_agent_lease_notify_failed", exc_info=True)
+                log.warning(
+                    "claude_agent_lease_notify_failed", exc_info=True, secret_safe=True
+                )
             return exc
         return close_error
 
@@ -116,7 +126,9 @@ class ClaudeRunTeardown(ClaudeEngineBase):
             await asyncio.shield(lease.aclose())
             await asyncio.shield(self._notify_owner(lease, "released"))
         except BaseException as exc:
-            log.warning("claude_agent_lease_close_failed", exc_info=True)
+            log.warning(
+                "claude_agent_lease_close_failed", exc_info=True, secret_safe=True
+            )
             return exc
         return None
 
@@ -190,7 +202,9 @@ class ClaudeRunTeardown(ClaudeEngineBase):
                 return
         except (asyncio.CancelledError, Exception):
             # Best effort: a failing or cancelled step must not stop the rest.
-            log.debug("claude_cancel_cleanup_step_failed", exc_info=True)
+            log.debug(
+                "claude_cancel_cleanup_step_failed", exc_info=True, secret_safe=True
+            )
         if not task.done():
             task.cancel()
             task.add_done_callback(_retrieve_result)

@@ -4,8 +4,9 @@ Browser frames are bounded so every relayed ``desktop:proxy_ws_send`` event
 fits one Socket.IO frame; a lifecycle hold or a lost viewer lease closes the
 tunnel.
 
-Failures are logged by exception type only: exception text and tracebacks
-can carry proxied desktop traffic (typed keys, URLs with tokens).
+Failures are logged with ``secret_safe=True`` (exception types and frames
+only): exception text can carry proxied desktop traffic (typed keys, URLs
+with tokens).
 """
 
 from __future__ import annotations
@@ -265,8 +266,10 @@ async def proxy_websocket(
                 user_id=target.user_id,
             ),
         )
-    except (*_EMIT_ERRORS, RuntimeError, ValueError) as exc:
-        logger.warning("desktop_websocket_proxy_failed", error_type=type(exc).__name__)
+    except (*_EMIT_ERRORS, RuntimeError, ValueError):
+        logger.warning(
+            "desktop_websocket_proxy_failed", exc_info=True, secret_safe=True
+        )
         await _close_quietly(send, 1011)
     finally:
         unregister_ws_tunnel(tunnel_id)
@@ -280,14 +283,14 @@ async def proxy_websocket(
 
 
 async def retire_runner_tunnel(runner_sid: str, tunnel_id: str) -> None:
-    """Retire a runner tunnel; a failed emit is logged by type only."""
+    """Retire a runner tunnel; a failed emit is logged without its text."""
     close: runner_events.DesktopProxyWsClose = {"tunnel_id": tunnel_id}
     try:
         await realtime.get_sio_server().emit(
             runner_events.DESKTOP_PROXY_WS_CLOSE, close, to=runner_sid
         )
-    except (*_EMIT_ERRORS, RuntimeError) as exc:
-        logger.warning("desktop_tunnel_close_failed", error_type=type(exc).__name__)
+    except (*_EMIT_ERRORS, RuntimeError):
+        logger.warning("desktop_tunnel_close_failed", exc_info=True, secret_safe=True)
 
 
 def browser_frame_fits(message: ClientMessage) -> bool:
@@ -459,7 +462,7 @@ class _ProxyLoop:
         return [asyncio.create_task(job) for job in jobs]
 
     async def cleanup(self, tasks: list[asyncio.Task[None]]) -> None:
-        """Stop every task, report failures by type and retire the runner side."""
+        """Stop every task, report failures without text, retire the runner side."""
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -468,7 +471,8 @@ class _ProxyLoop:
             if isinstance(outcome, Exception):
                 logger.warning(
                     "desktop_websocket_proxy_task_failed",
-                    error_type=type(outcome).__name__,
+                    exc_info=outcome,
+                    secret_safe=True,
                 )
         # A forwarding task may have failed before initiating the close.
         await self.close_runner_tunnel()

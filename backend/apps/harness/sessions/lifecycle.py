@@ -157,7 +157,9 @@ def _default_effort(organization_id: uuid.UUID, agent: str) -> str:
     try:
         defaults = AgentConfigService().defaults_for(organization_id, agent)
     except (DatabaseError, ValueError):
-        log.warning("harness_agent_effort_default_unavailable", exc_info=True)
+        log.warning(
+            "harness_agent_effort_default_unavailable", exc_info=True, secret_safe=True
+        )
         return ""
     if defaults["inherit_model"]:
         return ""

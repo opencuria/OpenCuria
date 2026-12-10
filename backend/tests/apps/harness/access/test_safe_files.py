@@ -20,7 +20,9 @@ from apps.harness.access.safe_files import (
     SafeFileReadError,
     read_file_no_follow,
 )
+from common.exceptions import ConflictError
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class SubprocessByteStream(WorkspaceByteStream):
@@ -336,3 +338,53 @@ async def test_cancellation_closes_process_and_propagates() -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert accessor.stream.closed
+
+
+class RefusingAccessor:
+    """The runner refuses to open the reader with a message quoting the path."""
+
+    async def open_process(self, launch: ProcessStreamLaunch) -> HangingByteStream:
+        raise ConflictError(f"runner offline while reading {SECRET}")
+
+
+class FailingCloseStream(HangingByteStream):
+    """A reader that ends at once and fails to close with a quoting error."""
+
+    @override
+    async def receive(self) -> bytes:
+        return b""
+
+    @override
+    async def wait_closed(self) -> int | None:
+        return 0
+
+    @override
+    async def aclose(self) -> None:
+        raise OSError(f"close quoted {SECRET}")
+
+
+class FailingCloseAccessor:
+    async def open_process(self, launch: ProcessStreamLaunch) -> FailingCloseStream:
+        return FailingCloseStream()
+
+
+async def test_service_errors_of_the_accessor_become_the_generic_error() -> None:
+    with (
+        rendered_logs() as logs,
+        pytest.raises(SafeFileReadError, match=r"^Safe file read failed$") as error,
+    ):
+        await read_file_no_follow(
+            RefusingAccessor(), "/workspace/file.bin", root="/workspace"
+        )
+
+    assert error.value.__suppress_context__
+    logs.assert_secret_safe("safe_file_read_failed", error="ConflictError")
+
+
+async def test_a_failed_close_is_logged_without_its_text() -> None:
+    with rendered_logs() as logs, pytest.raises(SafeFileReadError):
+        await read_file_no_follow(
+            FailingCloseAccessor(), "/workspace/file.bin", root="/workspace"
+        )
+
+    logs.assert_secret_safe("safe_file_read_close_failed", error="OSError")

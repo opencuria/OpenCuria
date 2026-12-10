@@ -18,6 +18,7 @@ from apps.runners.realtime.desktop_stream import (
     DesktopTunnel,
     ServerEvent,
     proxy_websocket,
+    retire_runner_tunnel,
     ws_proxy_loop,
 )
 from apps.runners.services.infra.desktop_tunnels import (
@@ -28,9 +29,13 @@ from apps.runners.services.infra.desktop_tunnels import (
     unregister_ws_tunnel,
 )
 from common import realtime
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 #: A browser WebSocket without subprotocols.
 WEBSOCKET_SCOPE: DesktopScope = {"type": "websocket", "subprotocols": []}
+
+#: A proxied desktop URL with a token; it must never reach a log line.
+LEAKED_URL = f"https://desktop.example/?token={SECRET}"
 
 
 @pytest.fixture(autouse=True)
@@ -134,7 +139,6 @@ async def test_upstream_close_closes_runner_tunnel_and_sanitizes_code(
 async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code(
     monkeypatch,
     failure_side,
-    caplog,
 ):
     sio = AsyncMock()
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
@@ -145,7 +149,7 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
 
     async def receive() -> ClientMessage:
         if failure_side == "receive":
-            raise RuntimeError("https://desktop.example/?token=secret-token")
+            raise RuntimeError(LEAKED_URL)
         if failure_side == "client_disconnect":
             return {"type": "websocket.disconnect", "code": 1001}
         await asyncio.Event().wait()
@@ -156,13 +160,14 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
     async def send(message: ServerEvent) -> None:
         sent.append(message)
         if failure_side == "send":
-            raise RuntimeError("https://desktop.example/?token=secret-token")
+            raise RuntimeError(LEAKED_URL)
 
-    await ws_proxy_loop(
-        receive,
-        send,
-        DesktopTunnel(tunnel_id=tunnel_id, runner_sid="runner-sid", queue=queue),
-    )
+    with rendered_logs() as logs:
+        await ws_proxy_loop(
+            receive,
+            send,
+            DesktopTunnel(tunnel_id=tunnel_id, runner_sid="runner-sid", queue=queue),
+        )
 
     sio.emit.assert_awaited_once_with(
         "desktop:proxy_ws_close",
@@ -170,8 +175,9 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
         to="runner-sid",
     )
     assert not any(event.get("code") in {1005, 1006, 1015} for event in sent)
-    assert "secret-token" not in caplog.text
-    assert "desktop.example" not in caplog.text
+    if failure_side != "client_disconnect":
+        logs.assert_secret_safe("desktop_websocket_proxy_task_failed")
+    assert "desktop.example" not in logs.text
 
 
 async def _relay_one_browser_frame(
@@ -284,14 +290,14 @@ async def test_runner_rejected_handshake_never_accepts_browser(monkeypatch, resp
 
 @pytest.mark.parametrize("failure", ["timeout", "error", "cancel", "accept"])
 async def test_incomplete_websocket_handshake_closes_runner_tunnel(
-    monkeypatch, failure, caplog
+    monkeypatch, failure
 ):
     """A missing ACK or browser must not leave an invisible VNC client alive."""
     from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
     exceptions = {
         "timeout": SocketIOTimeoutError(),
-        "error": RuntimeError("https://desktop.example/?token=secret-token"),
+        "error": RuntimeError(LEAKED_URL),
         "cancel": asyncio.CancelledError(),
     }
     sio = AsyncMock()
@@ -319,19 +325,36 @@ async def test_incomplete_websocket_handshake_closes_runner_tunnel(
             query_string="token=secret-token",
         ),
     )
-    if failure == "cancel":
-        with pytest.raises(asyncio.CancelledError):
+    with rendered_logs() as captured:
+        if failure == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        else:
             await pending
-    else:
-        await pending
 
     tunnel_id = sio.call.await_args.args[1]["tunnel_id"]
     sio.emit.assert_awaited_once_with(
         "desktop:proxy_ws_close", {"tunnel_id": tunnel_id}, to="runner-sid"
     )
     assert set(_WS_TUNNELS) == registered_before
-    assert "secret-token" not in caplog.text
-    assert "desktop.example" not in caplog.text
+    if failure in {"error", "accept"}:
+        captured.assert_secret_safe(
+            "desktop_websocket_proxy_failed",
+            error="RuntimeError" if failure == "error" else "OSError",
+        )
+    assert SECRET not in captured.text
+    assert "desktop.example" not in captured.text
+
+
+async def test_a_failed_tunnel_retirement_is_logged_without_text(monkeypatch):
+    sio = AsyncMock()
+    sio.emit.side_effect = OSError(f"redis said {SECRET}")
+    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
+
+    with rendered_logs() as logs:
+        await retire_runner_tunnel("runner-sid", "tunnel")
+
+    logs.assert_secret_safe("desktop_tunnel_close_failed", error="OSError")
 
 
 async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(

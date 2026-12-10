@@ -137,7 +137,12 @@ async def _end_runner_session(
         await service.runner_transport.disconnect(sid)
         await notify_runner_disconnected(str(runner_id))
     except Exception:
-        logger.warning("revoked_runner_session_not_closed", sid=sid, exc_info=True)
+        logger.warning(
+            "revoked_runner_session_not_closed",
+            sid=sid,
+            exc_info=True,
+            secret_safe=True,
+        )
 
 
 @runner_router.get(

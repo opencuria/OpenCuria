@@ -199,4 +199,5 @@ async def emit_to_frontend(
             event_name=str(event),
             workspace_id=workspace_id,
             exc_info=True,
+            secret_safe=True,
         )

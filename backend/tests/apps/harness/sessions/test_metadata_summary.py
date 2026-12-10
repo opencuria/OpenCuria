@@ -35,6 +35,7 @@ from apps.harness.sessions.metadata import (
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository
 from tests.apps.harness.support.helpers import finish_run, stored_session
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 SENTENCE = "Login-Fehler und zugehörige Tests korrigieren."
 
@@ -370,7 +371,7 @@ async def test_metadata_failure_or_revocation_never_writes_or_emits(
         )
     )
     if outcome == "error":
-        runner.run.side_effect = RuntimeError("Provider unavailable")
+        runner.run.side_effect = RuntimeError(f"Provider quoted the input: {SECRET}")
     build_runner = AsyncMock(return_value=(runner, "small-model"))
     monkeypatch.setattr(
         "apps.harness.sessions.metadata.build_small_model_runner", build_runner
@@ -384,10 +385,13 @@ async def test_metadata_failure_or_revocation_never_writes_or_emits(
     )
     monkeypatch.setattr(ProviderTurnService, "cancellation_reason", reason)
     service = _metadata_service(RoleProvider(), emit)
-    await _generate(
-        service, follower, session, assistant, provider_turn_id=uuid.uuid4()
-    )
+    with rendered_logs() as logs:
+        await _generate(
+            service, follower, session, assistant, provider_turn_id=uuid.uuid4()
+        )
 
+    if outcome == "error":
+        logs.assert_secret_safe(f"harness_{follower}_generation_failed")
     stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == "Fix login"
     assert stored.summary == ""

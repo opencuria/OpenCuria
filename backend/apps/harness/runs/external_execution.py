@@ -128,6 +128,8 @@ async def execute_external_run(
             engine_id=engine_id,
             session_id=run.key,
             error=failure.safe_error,
+            exc_info=failure,
+            secret_safe=True,
         )
     finally:
         await run.teardown()
@@ -136,8 +138,9 @@ async def execute_external_run(
 class _RedactedRunError(Exception):
     """An engine failure already recorded on the turn, with redacted text only.
 
-    Engine errors can carry credentials: log only ``safe_error``, never this
-    exception with ``exc_info`` (its cause is the unredacted original).
+    Engine errors can carry credentials: log only ``safe_error`` and this
+    exception with ``secret_safe=True`` (its cause is the unredacted original;
+    only its types and frames reach the log).
     """
 
     def __init__(self, safe_error: str) -> None:
@@ -532,7 +535,10 @@ class _ExternalRun:
             raise
         except Exception:
             log.warning(
-                "claude_process_cleanup_failed", session_id=self.key, exc_info=True
+                "claude_process_cleanup_failed",
+                session_id=self.key,
+                exc_info=True,
+                secret_safe=True,
             )
             self.cleanup_confirmed = False
         finally:
@@ -566,7 +572,12 @@ class _ExternalRun:
             if await ownership.is_current_owner():
                 await ownership.begin_close()
         except Exception:
-            log.warning("external_run_close_failed", session_id=self.key, exc_info=True)
+            log.warning(
+                "external_run_close_failed",
+                session_id=self.key,
+                exc_info=True,
+                secret_safe=True,
+            )
             self.cleanup_confirmed = False
         finalized = False
         if self.cleanup_confirmed and await ownership.is_owner_for_finalization():

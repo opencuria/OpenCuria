@@ -207,7 +207,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
         try:
             change = await options.refresh_plugins()
         except Exception:
-            log.warning("claude_plugin_refresh_failed", exc_info=True)
+            log.warning("claude_plugin_refresh_failed", exc_info=True, secret_safe=True)
             return ""
         if change and change.tools_changed:
             self._plugin_tools_pending = True
@@ -285,7 +285,9 @@ class ClaudeToolSurface(ClaudeEngineBase):
             log.info("claude_plugin_tools_published", tools=len(definitions))
         except Exception:
             # Publishing is best effort: the run keeps its known tools.
-            log.warning("claude_plugin_tools_publish_failed", exc_info=True)
+            log.warning(
+                "claude_plugin_tools_publish_failed", exc_info=True, secret_safe=True
+            )
 
     async def _await_plugin_server(self, client: ClaudeSDKClient) -> None:
         """Wait until the CLI finished connecting the plugin server."""
@@ -420,8 +422,16 @@ class ClaudeToolSurface(ClaudeEngineBase):
             raise
         except Exception as exc:
             # A failing tool becomes an error result for the model; the run
-            # goes on.
-            log.warning("claude_tool_execution_failed", tool=name, exc_info=True)
+            # goes on. A ToolError is the model-visible channel (routine, not
+            # logged); anything else is logged without its text, which may
+            # quote workspace output or file content.
+            if not isinstance(exc, ToolError):
+                log.warning(
+                    "claude_tool_execution_failed",
+                    tool=name,
+                    exc_info=True,
+                    secret_safe=True,
+                )
             return self._tool_failure(call_id, exc)
         return await self._mcp_success(call_id, state, result)
 

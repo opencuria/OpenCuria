@@ -164,7 +164,12 @@ def request(
     except Exception:
         # Sanitizing boundary: callers see one generic error whatever failed;
         # the cause stays in the server log.
-        log.warning("mcp_oauth_request_failed", host=parsed.hostname, exc_info=True)
+        log.warning(
+            "mcp_oauth_request_failed",
+            host=parsed.hostname,
+            exc_info=True,
+            secret_safe=True,
+        )
         raise OAuthError("OAuth endpoint request failed") from None
 
 

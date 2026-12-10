@@ -183,7 +183,9 @@ class PluginReloader:
             except Exception:
                 # Shutdown boundary: a stuck or failed worker is cancelled.
                 worker.cancel()
-                log.warning("plugin_reload_close_failed", exc_info=True)
+                log.warning(
+                    "plugin_reload_close_failed", exc_info=True, secret_safe=True
+                )
 
     async def _serve(self) -> None:
         try:
@@ -195,7 +197,7 @@ class PluginReloader:
                     result = await self._apply()
                 except Exception as exc:
                     # Worker boundary: the asking engine gets the failure.
-                    log.warning("plugin_reload_failed", exc_info=exc)
+                    log.warning("plugin_reload_failed", exc_info=exc, secret_safe=True)
                     if not future.done():
                         future.set_exception(exc)
                     continue
@@ -209,7 +211,9 @@ class PluginReloader:
             current = await sync_to_async(self._source.fingerprint)()
         except Exception:
             # Best effort: a failed read retries at the next check.
-            log.warning("plugin_reload_fingerprint_failed", exc_info=True)
+            log.warning(
+                "plugin_reload_fingerprint_failed", exc_info=True, secret_safe=True
+            )
             return None
         if current == self._seen:
             return None
@@ -220,7 +224,7 @@ class PluginReloader:
             return PluginChange(error=str(exc))
         except Exception:
             # Secret-safe boundary: the model sees a generic note only.
-            log.warning("plugin_reload_prepare_failed", exc_info=True)
+            log.warning("plugin_reload_prepare_failed", exc_info=True, secret_safe=True)
             return PluginChange(error="the plugin configuration could not be read")
         tools = await self.runtime.refresh(prepared, self.accessor, self.registry)
         added_skills: list[str] = []

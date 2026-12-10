@@ -361,7 +361,7 @@ async def _redirect_to_client(request: _ClientRequest, send: Send) -> None:
 async def _client_file_body(request: _ClientRequest, file: ClientFile) -> bytes | int:
     """Return a pinned client file's bytes, or the gateway status of a failure.
 
-    Failures are logged by type only: they may carry proxied request details.
+    Failures are logged without their text: it may carry proxied request details.
     """
     body = cached_client_file(file)
     if body is not None:
@@ -373,8 +373,8 @@ async def _client_file_body(request: _ClientRequest, file: ClientFile) -> bytes 
     except SocketIOTimeoutError:
         logger.warning("desktop_http_proxy_timed_out")
         return 504
-    except _FETCH_ERRORS as exc:
-        logger.warning("desktop_http_proxy_failed", error_type=type(exc).__name__)
+    except _FETCH_ERRORS:
+        logger.warning("desktop_http_proxy_failed", exc_info=True, secret_safe=True)
         return 502
     if fetched is None:
         logger.warning(

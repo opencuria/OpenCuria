@@ -6,7 +6,6 @@ import uuid
 from datetime import timedelta
 
 import pytest
-import structlog
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage
@@ -19,6 +18,7 @@ from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership
 from tests.apps.notifications.conftest import fake_proxy, finish, registration, sent
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -220,19 +220,14 @@ def test_revoked_registrations_get_nothing_until_the_app_registers_again(
 def test_unexpected_failures_retry_and_log_no_content(setup, device):
     job = queue_completion(setup)
     transport = fake_proxy()
-    transport.send.side_effect = RuntimeError("Build feature · Push workspace")
-    with structlog.testing.capture_logs() as logs:
+    transport.send.side_effect = RuntimeError(f"Build feature · {SECRET}")
+    with rendered_logs() as logs:
         asyncio.run(NotificationDelivery(transport).process_one())
     job.refresh_from_db()
     assert (job.status, job.error_code) == ("pending", "delivery_failed")
-    assert logs == [
-        {
-            "event": "mobile_push_delivery_failed",
-            "delivery_id": str(job.id),
-            "error_type": "RuntimeError",
-            "log_level": "error",
-        }
-    ]
+    logs.assert_secret_safe("mobile_push_delivery_failed")
+    assert logs.event("mobile_push_delivery_failed")["delivery_id"] == str(job.id)
+    assert "Build feature" not in logs.text
 
 
 def test_outbox_claim_recovery_and_fencing(setup, device):

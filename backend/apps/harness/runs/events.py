@@ -65,6 +65,7 @@ async def publish_assistant_run_finished(
                 session_id=session_id,
                 receiver=getattr(receiver, "__qualname__", repr(receiver)),
                 exc_info=result,
+                secret_safe=True,
             )
 
 

@@ -283,7 +283,9 @@ class CredentialSyncService:
                 await self.dispatch_credential_inject(workspace, wait=False)
             except Exception:
                 logger.exception(
-                    "credential_reconcile_failed", workspace_id=workspace_id
+                    "credential_reconcile_failed",
+                    workspace_id=workspace_id,
+                    secret_safe=True,
                 )
 
     def handle_credentials_injected(

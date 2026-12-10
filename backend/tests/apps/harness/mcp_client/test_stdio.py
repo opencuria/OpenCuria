@@ -27,6 +27,7 @@ from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
     workspace_stdio_client,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class FakeByteStream:
@@ -407,3 +408,35 @@ async def test_stdio_output_after_the_session_left_is_dropped_quietly():
             await asyncio.sleep(0.05)
     assert not [entry for entry in logs if entry["event"] == "mcp_stdio_pumps_failed"]
     assert stream.eof_sent is True
+
+
+class RefusingByteStream(FakeByteStream):
+    """Stream that refuses every write and its half-close with a quoting error."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refused = asyncio.Event()
+
+    async def send(self, data: bytes) -> None:
+        self.refused.set()
+        raise RunnerAccessorError(f"runner quoted {SECRET}")
+
+    async def send_eof(self) -> None:
+        raise StreamClosedError(f"half-close quoted {SECRET}")
+
+
+async def test_write_and_close_failures_are_logged_without_their_text():
+    stream = RefusingByteStream()
+    message = SessionMessage(
+        types.JSONRPCMessage(types.JSONRPCNotification(jsonrpc="2.0", method="x"))
+    )
+    with rendered_logs() as logs:
+        async with workspace_stdio_client(
+            FakeAccessor(stream), ProcessStreamLaunch(["srv"])
+        ) as (_read, write):
+            await write.send(message)
+            await asyncio.wait_for(stream.refused.wait(), 5)
+            await asyncio.sleep(0)
+
+    logs.assert_secret_safe("mcp_stdio_write_failed", error="RunnerAccessorError")
+    logs.assert_secret_safe("mcp_stdio_close_step_failed", error="StreamClosedError")

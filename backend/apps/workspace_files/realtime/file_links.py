@@ -368,5 +368,9 @@ async def workspace_files_app(
         with contextlib.suppress(Exception):
             await _send_error(send, exc)
     except Exception:
-        log.exception("workspace_file_request_failed", action=match and match.group(1))
+        log.exception(
+            "workspace_file_request_failed",
+            action=match and match.group(1),
+            secret_safe=True,
+        )
         raise

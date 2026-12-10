@@ -602,7 +602,11 @@ class ProcessStateService:
                 f"workspace {workspace_id} lifecycle: {reason}",
             )
         except Exception:
-            logger.exception("Failed failing streams for workspace %s", workspace_id)
+            logger.exception(
+                "Failed failing streams for workspace %s",
+                workspace_id,
+                secret_safe=True,
+            )
         return len(running)
 
 

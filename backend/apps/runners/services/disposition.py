@@ -538,6 +538,7 @@ class DispositionService:
                 "operation_inspection_failed",
                 operation_id=str(operation_id),
                 exc_info=True,
+                secret_safe=True,
             )
         return result
 

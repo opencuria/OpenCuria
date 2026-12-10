@@ -14,6 +14,8 @@ from apps.harness.engines.claude.events import StepState
 from apps.harness.todos.service import TodoService
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
+from tests.support.rendered_logs import SECRET as LOGGED_SECRET
+from tests.support.rendered_logs import rendered_logs
 
 SECRET = "fixture-secret-token"
 
@@ -149,11 +151,13 @@ async def test_todo_snapshots_survive_a_failed_read(monkeypatch) -> None:
     engine, events = _engine()
 
     def broken(self: TodoService, session_id: str) -> object:
-        raise RuntimeError("database unavailable")
+        raise RuntimeError(f"database unavailable: {LOGGED_SECRET}")
 
     monkeypatch.setattr(TodoService, "list", broken)
-    await engine.send_todos()
+    with rendered_logs() as logs:
+        await engine.send_todos()
     assert events == [{"type": "todo_updated", "todos": []}]
+    logs.assert_secret_safe("claude_todos_snapshot_failed")
 
 
 async def test_hooks_wait_for_the_projection_of_streamed_calls(monkeypatch) -> None:

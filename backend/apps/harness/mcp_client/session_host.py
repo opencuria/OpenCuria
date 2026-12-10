@@ -238,7 +238,9 @@ class ComputerUseSessionHost:
             # Actor boundary: the creating run gets the failure through the
             # ready future (it may already have stopped waiting).
             self.close_reason = self.close_reason or "startup_failed"
-            self._log.warning("computer_use_host_start_failed", exc_info=exc)
+            self._log.warning(
+                "computer_use_host_start_failed", exc_info=exc, secret_safe=True
+            )
             return False
         return True
 
@@ -256,9 +258,9 @@ class ComputerUseSessionHost:
     async def _release_desktop(self) -> None:
         try:
             await self.desktop.aclose()
-        except ACCESSOR_FAILURES as exc:
+        except ACCESSOR_FAILURES:
             self._log.warning(
-                "computer_use_host_release_failed", error=type(exc).__name__
+                "computer_use_host_release_failed", exc_info=True, secret_safe=True
             )
         self._log.info("computer_use_host_closed", reason=self.close_reason)
         if self._on_closed is not None:
@@ -323,6 +325,7 @@ class ComputerUseSessionHost:
                 session_id=self.session_id,
                 workspace_id=self.workspace_id,
                 exc_info=True,
+                secret_safe=True,
             )
             return False
         return True

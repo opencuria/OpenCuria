@@ -220,7 +220,7 @@ class RunCancellation:
             if not task.done():
                 raise
         except Exception:  # pragma: no cover -- abort must not raise
-            log.exception("harness_abort_run_error", session_id=key)
+            log.exception("harness_abort_run_error", session_id=key, secret_safe=True)
         # The done callback may have replaced a pre-entry task. Join that
         # owner too, without cancelling it: it is already settling.
         finalizer = self.ports.run_registry.get_task(key)

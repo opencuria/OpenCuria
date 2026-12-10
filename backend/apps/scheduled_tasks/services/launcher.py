@@ -120,7 +120,11 @@ class ScheduledRunLauncher:
         except ConflictError as exc:
             return await self._skip_admission_conflict(task, run, exc)
         except Exception as exc:
-            log.exception("scheduled_task_manual_run_failed", task_id=str(task.id))
+            log.exception(
+                "scheduled_task_manual_run_failed",
+                task_id=str(task.id),
+                secret_safe=True,
+            )
             return await sync_to_async(self.repository.update_run)(
                 run,
                 status=ScheduledTaskRun.Status.ERROR,
@@ -187,7 +191,9 @@ class ScheduledRunLauncher:
         except ConflictError as exc:
             await self._skip_admission_conflict(task, claim, exc)
         except Exception as exc:
-            log.exception("scheduled_task_dispatch_failed", task_id=str(task.id))
+            log.exception(
+                "scheduled_task_dispatch_failed", task_id=str(task.id), secret_safe=True
+            )
             await sync_to_async(self.repository.update_run)(
                 claim,
                 status=ScheduledTaskRun.Status.ERROR,
@@ -220,6 +226,7 @@ class ScheduledRunLauncher:
                 "scheduled_task_unstarted_session_cleanup_failed",
                 task_id=str(task.id),
                 run_id=str(run.id),
+                secret_safe=True,
             )
 
     async def _interrupt_if_claimed(self, run: ScheduledTaskRun | None) -> None:
@@ -301,6 +308,7 @@ class ScheduledRunLauncher:
                     "scheduled_task_launch_cancelled_during_admission",
                     task_id=str(task.id),
                     run_id=str(run.id),
+                    secret_safe=True,
                 )
             raise
 
@@ -352,7 +360,9 @@ class ScheduledRunLauncher:
         try:
             await sync_to_async(self.tasks.complete_assistant_run)(assistant.id)
         except Exception:
-            log.exception("scheduled_task_completion_failed", run_id=str(run.id))
+            log.exception(
+                "scheduled_task_completion_failed", run_id=str(run.id), secret_safe=True
+            )
         try:
             await self.runner_service().workspace_lifecycle.touch_workspace_activity(
                 task.workspace_id
@@ -362,6 +372,7 @@ class ScheduledRunLauncher:
                 "scheduled_task_workspace_activity_touch_failed",
                 task_id=str(task.id),
                 run_id=str(run.id),
+                secret_safe=True,
             )
         return run
 

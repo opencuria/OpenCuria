@@ -13,6 +13,8 @@ from typing import Protocol
 import structlog
 from typing_extensions import TypeIs
 
+from common.exceptions import ServiceError
+
 from .file_types import FileContent, guess_mime_type
 from .process_launch import ProcessStreamLaunch
 
@@ -55,9 +57,10 @@ class ProcessOpener(Protocol):
         ...
 
 
-#: Failures of the read path. Callers see one generic error: never paths,
-#: command output, OS errors or tracebacks.
-_READ_ERRORS = (RuntimeError, OSError, ValueError, TypeError)
+#: Failures of the read path, including the accessor's service errors (an
+#: offline runner, a missing workspace). Callers see one generic error: never
+#: paths, command output, OS errors or tracebacks.
+_READ_ERRORS = (ServiceError, RuntimeError, OSError, ValueError, TypeError)
 
 
 # This script runs inside the workspace through open_process. It opens every
@@ -175,7 +178,7 @@ async def _finish_close(task: asyncio.Task[None]) -> None:
         task.cancel()
     elif not task.cancelled() and task.exception() is not None:
         log.info(
-            "safe_file_read_close_failed", error_type=type(task.exception()).__name__
+            "safe_file_read_close_failed", exc_info=task.exception(), secret_safe=True
         )
 
 
@@ -293,6 +296,6 @@ async def read_file_no_follow(
         raise SafeFileReadError("Safe file read timed out") from None
     except SafeFileReadError:
         raise
-    except _READ_ERRORS as exc:
-        log.info("safe_file_read_failed", error_type=type(exc).__name__)
+    except _READ_ERRORS:
+        log.info("safe_file_read_failed", exc_info=True, secret_safe=True)
         raise SafeFileReadError("Safe file read failed") from None

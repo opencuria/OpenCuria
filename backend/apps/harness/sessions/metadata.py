@@ -157,11 +157,13 @@ class SessionMetadataService:
                     },
                     str(workspace_id),
                 )
-        except Exception:  # pragma: no cover -- summary must never break runs
+        except Exception:  # summary must never break runs
+            # Provider errors may quote the prompt and conversation material.
             log.warning(
                 "harness_summary_generation_failed",
                 session_id=str(session_id),
                 exc_info=True,
+                secret_safe=True,
             )
 
     async def _summarize(
@@ -211,10 +213,12 @@ class SessionMetadataService:
             if stored and session.parent_id is None:
                 await self._conversations_changed(session.workspace_id)
         except Exception:  # title must never break runs
+            # Provider errors may quote the prompt and conversation material.
             log.warning(
                 "harness_title_generation_failed",
                 session_id=str(session_id),
                 exc_info=True,
+                secret_safe=True,
             )
 
     async def _title(

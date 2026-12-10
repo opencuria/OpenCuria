@@ -104,8 +104,8 @@ async def _close_quietly(stream: ByteStream) -> None:
     for step in (stream.send_eof, stream.aclose):
         try:
             await step()
-        except _RELAY_FAILURES as exc:
-            log.debug("workspace_relay_close_failed", error=type(exc).__name__)
+        except _RELAY_FAILURES:
+            log.debug("workspace_relay_close_failed", exc_info=True, secret_safe=True)
 
 
 class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):

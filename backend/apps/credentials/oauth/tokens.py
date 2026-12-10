@@ -544,6 +544,7 @@ class McpOAuthHTTPAuth(httpx.Auth):
                 "mcp_oauth_token_lookup_failed",
                 credential_id=str(self.credential_id),
                 exc_info=True,
+                secret_safe=True,
             )
             raise McpOAuthUnauthorizedError(
                 "MCP OAuth credential lookup failed"

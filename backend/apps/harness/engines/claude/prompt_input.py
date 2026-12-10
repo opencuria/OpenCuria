@@ -96,7 +96,9 @@ class ClaudePromptInput(ClaudeEngineBase):
                 ),
             )
         except Exception:
-            log.warning("claude_steer_hydration_failed", exc_info=True)
+            log.warning(
+                "claude_steer_hydration_failed", exc_info=True, secret_safe=True
+            )
             content = text
         self._image_history.append(LLMMessage(role="user", content=text))
         return content

@@ -338,7 +338,8 @@ class GuestStreams:
             log.info(
                 "workspace_file_stream_refused",
                 workspace_id=workspace_id,
-                error=type(exc).__name__,
+                exc_info=True,
+                secret_safe=True,
             )
             raise map_access_errors(exc) from exc
 

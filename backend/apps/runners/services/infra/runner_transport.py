@@ -119,6 +119,7 @@ class RunnerTransportService:
                     "lifecycle_delivery_deferred",
                     task_id=envelope["task_id"],
                     exc_info=True,
+                    secret_safe=True,
                 )
             return
         if self.sio is None:

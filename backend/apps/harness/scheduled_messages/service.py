@@ -392,6 +392,7 @@ class ScheduledMessageService:
                 "harness_frontend_emit_failed",
                 event_name=FRONTEND_EVENT_SCHEDULED_MESSAGES,
                 exc_info=True,
+                secret_safe=True,
             )
 
     # -- internals -----------------------------------------------------------

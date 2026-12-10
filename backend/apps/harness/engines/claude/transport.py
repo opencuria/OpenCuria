@@ -222,7 +222,9 @@ class ClaudeWorkspaceTransport(Transport):
         try:
             await operation
         except Exception:
-            log.debug("claude_transport_teardown_step_failed", exc_info=True)
+            log.debug(
+                "claude_transport_teardown_step_failed", exc_info=True, secret_safe=True
+            )
 
 
 __all__ = ["MAX_JSON_LINE_BYTES", "ClaudeWorkspaceTransport"]

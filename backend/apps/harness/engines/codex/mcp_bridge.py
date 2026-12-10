@@ -208,7 +208,9 @@ class ManagedMcpBridge:
             raise
         except Exception:
             # Relay boundary: the parent and other agents keep using the relay.
-            log.warning("codex_managed_mcp_request_failed", exc_info=True)
+            log.warning(
+                "codex_managed_mcp_request_failed", exc_info=True, secret_safe=True
+            )
             return {"jsonrpc": "2.0", "id": identifier, "error": _RELAY_FAILED}
         return {"jsonrpc": "2.0", "id": identifier, "result": result}
 

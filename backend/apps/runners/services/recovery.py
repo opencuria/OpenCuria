@@ -69,7 +69,9 @@ class _Stages:
             # Still fail the tick after making progress so the supervisor
             # never treats a persistent database/coordinator fault as healthy.
             self.failures.append((name, error))
-            logger.exception("lifecycle_recovery_stage_failed", stage=name)
+            logger.exception(
+                "lifecycle_recovery_stage_failed", stage=name, secret_safe=True
+            )
             return fallback
 
     def raise_failures(self) -> None:
@@ -105,7 +107,7 @@ async def _notify_finished(finished: list[ChildFenceNotice], stages: _Stages) ->
                 )
         except Exception as error:
             stages.failures.append(("notification", error))
-            logger.exception("lifecycle_recovery_notification_failed")
+            logger.exception("lifecycle_recovery_notification_failed", secret_safe=True)
 
 
 async def _request_inventories(
@@ -119,7 +121,9 @@ async def _request_inventories(
             )
         except Exception:
             logger.exception(
-                "inventory_refresh_deferred", runner_id=str(refresh.runner_id)
+                "inventory_refresh_deferred",
+                runner_id=str(refresh.runner_id),
+                secret_safe=True,
             )
 
 
@@ -135,7 +139,11 @@ async def _request_inspections(
                 room=row.task.runner.sid,
             )
         except Exception:
-            logger.exception("operation_inspection_deferred", task_id=str(row.task_id))
+            logger.exception(
+                "operation_inspection_deferred",
+                task_id=str(row.task_id),
+                secret_safe=True,
+            )
 
 
 async def _delivery_payload(command: LifecycleCommand) -> dict[str, object]:
@@ -174,7 +182,9 @@ async def _deliver_commands(
             # Retain lease/backoff: transient credential/DB/transport failures
             # must not irreversibly fail an execution that has never started.
             logger.exception(
-                "lifecycle_delivery_deferred", task_id=str(command.task_id)
+                "lifecycle_delivery_deferred",
+                task_id=str(command.task_id),
+                secret_safe=True,
             )
 
 

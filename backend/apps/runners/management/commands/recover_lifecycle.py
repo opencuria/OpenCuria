@@ -69,7 +69,11 @@ class Command(BaseCommand):
                     notify_systemd(notification)
                 except Exception:
                     failures += 1
-                    logger.exception("lifecycle_worker_tick_failed", failures=failures)
+                    logger.exception(
+                        "lifecycle_worker_tick_failed",
+                        failures=failures,
+                        secret_safe=True,
+                    )
                     # Failures do not renew the watchdog: a stuck delivery loop must
                     # be restarted even when its Python process is still alive.
                     notify_systemd(

@@ -175,6 +175,7 @@ class WorkspaceAdmission:
                 "scheduled_workspace_resume_failed",
                 workspace_id=str(workspace_id),
                 exc_info=True,
+                secret_safe=True,
             )
             return WorkspaceSkip("workspace_resume_failed", str(exc))
 

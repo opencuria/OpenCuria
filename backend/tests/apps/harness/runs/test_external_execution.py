@@ -21,6 +21,7 @@ from apps.harness.runs.external_execution import (
     ExternalExecutionPorts,
     execute_external_run,
 )
+from tests.support.rendered_logs import rendered_logs
 
 SECRET = "sk-ant-oat01-supersecret"
 
@@ -89,13 +90,15 @@ async def test_an_engine_failure_is_logged_redacted_and_finalized_as_error(
     )
     ports = _ports()
 
-    with capture_logs() as logs:
+    with rendered_logs() as logs:
         await _execute(ports)
 
-    [failure] = [log for log in logs if log["event"] == "external_harness_run_failed"]
-    assert SECRET not in repr(failure)
-    assert "CLI exited" in failure["error"]
-    assert "exc_info" not in failure
+    failure = logs.event("external_harness_run_failed")
+    assert "CLI exited" in str(failure["error"])
+    assert SECRET not in logs.text
+    # The frames of the engine failure (its cause) are kept, its text is not.
+    logs.assert_secret_safe("external_harness_run_failed", error="_RedactedRunError")
+    assert "RuntimeError\n\nThe above exception" in str(failure["exception"])
     finalize = ports.finalize_owned_claude_error
     assert isinstance(finalize, AsyncMock)
     finalize.assert_awaited_once()

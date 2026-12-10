@@ -174,7 +174,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
             ]
         except Exception:
             # The todo snapshot is informational; a failed read sends none.
-            log.warning("claude_todos_snapshot_failed", exc_info=True)
+            log.warning("claude_todos_snapshot_failed", exc_info=True, secret_safe=True)
             todos = []
         await self.publish(
             {"type": "todo_updated", "todos": todos},

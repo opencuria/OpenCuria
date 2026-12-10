@@ -117,13 +117,14 @@ class ToolMediaStore:
                 if accessor is None:
                     accessor = await self._accessor(workspace_id)
                 await accessor.write_file(path, payload)
-            except ACCESSOR_FAILURES as exc:
+            except ACCESSOR_FAILURES:
                 # The tool part keeps its text; only the media is dropped.
                 log.warning(
                     "tool_media_not_persisted",
                     workspace_id=workspace_id,
                     mime=mime,
-                    error=type(exc).__name__,
+                    exc_info=True,
+                    secret_safe=True,
                 )
                 continue
             references.append(

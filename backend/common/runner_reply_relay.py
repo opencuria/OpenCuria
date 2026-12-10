@@ -170,7 +170,7 @@ class RunnerReplyRelay:
             await self._receive(envelope)
         except Exception:
             # Loop boundary: a failing local consumer must not end the relay.
-            log.exception("runner_reply_relay_delivery_failed")
+            log.exception("runner_reply_relay_delivery_failed", secret_safe=True)
 
     async def _receive(self, fields: ReplyData) -> None:
         kind = fields.get("kind")

@@ -202,6 +202,10 @@ class SteeringService:
                 user_id=entries[-1].user_id,
             )
         except Exception:
-            log.exception("harness_steer_followup_failed", session_id=str(session.id))
+            log.exception(
+                "harness_steer_followup_failed",
+                session_id=str(session.id),
+                secret_safe=True,
+            )
         finally:
             await self.emit_queue(session)

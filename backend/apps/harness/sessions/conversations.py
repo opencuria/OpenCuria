@@ -182,7 +182,10 @@ class ConversationService:
         except Exception:
             # Boundary: the caller reports the refusal that triggered cleanup.
             log.warning(
-                "empty_chat_cleanup_failed", session_id=str(session.id), exc_info=True
+                "empty_chat_cleanup_failed",
+                session_id=str(session.id),
+                exc_info=True,
+                secret_safe=True,
             )
 
     def list_todos(self, session_id: uuid.UUID) -> list[dict[str, Any]]:

@@ -21,6 +21,7 @@ from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge, relay_socket_path
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class _LocalStream(WorkspaceByteStream):
@@ -175,3 +176,19 @@ def test_the_relay_socket_must_be_its_mkdtemp_rpc_path() -> None:
     ):
         with pytest.raises(ValueError, match="invalid socket path"):
             relay_socket_path(path)
+
+
+async def test_a_failed_request_is_answered_and_logged_without_text() -> None:
+    invoke = AsyncMock(side_effect=RuntimeError(f"tool quoted {SECRET}"))
+    bridge = ManagedMcpBridge(
+        [{"name": "allowed", "inputSchema": {"type": "object"}}], invoke
+    )
+    request = {"method": "tools/call", "params": {"name": "allowed"}}
+
+    with rendered_logs() as logs:
+        reply = await bridge._respond(7, request)
+
+    assert reply["id"] == 7
+    assert "error" in reply
+    assert SECRET not in json.dumps(reply)
+    logs.assert_secret_safe("codex_managed_mcp_request_failed")

@@ -90,5 +90,7 @@ class DynamicSdkServer:
             )
         except Exception as exc:
             # Like the SDK's own server: any failure becomes an error result.
-            log.warning("claude_sdk_tool_failed", tool=name, exc_info=True)
+            log.warning(
+                "claude_sdk_tool_failed", tool=name, exc_info=True, secret_safe=True
+            )
             return tool_error_result(str(exc))

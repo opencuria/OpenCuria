@@ -171,7 +171,12 @@ async def _todos_payload(ctx: ToolContext) -> list[dict[str, Any]]:
     try:
         stored = await sync_to_async(TodoService().list)(ctx.session_id)
     except (DatabaseError, ValueError):
-        log.warning("todo_event_unavailable", session_id=ctx.session_id, exc_info=True)
+        log.warning(
+            "todo_event_unavailable",
+            session_id=ctx.session_id,
+            exc_info=True,
+            secret_safe=True,
+        )
         return []
     return [
         {
@@ -493,12 +498,17 @@ class AuthorizedToolDispatcher:
             return self._tool_error_outcome(call, error)
         except Exception as exc:
             # Tool boundary: any failure becomes a tool result the model sees.
-            log.warning(
-                "tool_execution_failed",
-                tool=call.name,
-                call_id=call.call_id,
-                exc_info=True,
-            )
+            # A ToolError is the model-visible channel (routine, not logged);
+            # anything else is logged without its text, which may quote
+            # workspace output or file content.
+            if not isinstance(exc, ToolError):
+                log.warning(
+                    "tool_execution_failed",
+                    tool=call.name,
+                    call_id=call.call_id,
+                    exc_info=True,
+                    secret_safe=True,
+                )
             error = _with_args(f"Tool '{call.name}' failed: {exc}", call)
             await self._send_tool_error(call, step, error)
             return self._tool_error_outcome(

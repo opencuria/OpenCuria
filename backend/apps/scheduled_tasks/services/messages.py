@@ -147,6 +147,7 @@ class ScheduledMessageDispatcher:
                     "scheduled_message_delivery_failed",
                     scheduled_message_id=str(message.id),
                     session_id=str(message.session_id),
+                    secret_safe=True,
                 )
             await self.messages.fail(message, self.messages.delivery_error(exc))
             return
@@ -158,4 +159,5 @@ class ScheduledMessageDispatcher:
             log.exception(
                 "scheduled_message_workspace_activity_touch_failed",
                 scheduled_message_id=str(message.id),
+                secret_safe=True,
             )

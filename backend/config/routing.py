@@ -50,7 +50,7 @@ async def _lifespan(receive: ASGIReceiveCallable, send: ASGISendCallable) -> Non
                 await reply_routing.start_runner_reply_relay()
             except Exception as exc:
                 # Reported to the server, which refuses to start.
-                log.exception("lifespan_startup_failed")
+                log.exception("lifespan_startup_failed", secret_safe=True)
                 await reply_routing.stop_runner_reply_relay()
                 await send({"type": "lifespan.startup.failed", "message": str(exc)})
                 return

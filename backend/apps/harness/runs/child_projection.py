@@ -253,4 +253,5 @@ class ExternalChildProjection:
                     "external_child_projection_finalize_failed",
                     child_session_id=str(child_ctx["session"].id),
                     exc_info=True,
+                    secret_safe=True,
                 )

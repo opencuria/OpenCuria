@@ -174,6 +174,7 @@ async def call_tool(
             tool=name,
             organization_id=str(ctx.organization_id),
             user_id=ctx.user.id,
+            secret_safe=True,
         )
         return _error(
             f"{name} failed unexpectedly. The error was logged on the server; "

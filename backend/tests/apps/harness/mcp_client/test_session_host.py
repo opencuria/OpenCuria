@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.base import RunnerAccessorError, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import (
@@ -39,6 +39,7 @@ from tests.apps.harness.computer_use.lease_fixtures import (
     FakeDesktopRunner,
     LedgerAccessor,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 JS = "mcp_computer-use_cua_repl_js"
 SERVER_ID = uuid4()
@@ -658,3 +659,20 @@ async def test_closes_from_other_threads_run_on_the_hosts_loop(world, monkeypatc
 
     assert seen == [loop_thread, loop_thread]
     assert host.close_reason == "runner_restarted"
+
+
+async def test_a_failed_desktop_release_is_logged_without_text(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    host = host_of()
+
+    async def refuse() -> None:
+        raise RunnerAccessorError(f"runner quoted {SECRET}")
+
+    monkeypatch.setattr(host.desktop, "aclose", refuse)
+    with rendered_logs() as logs:
+        await host._release_desktop()
+    monkeypatch.undo()
+
+    logs.assert_secret_safe(
+        "computer_use_host_release_failed", error="RunnerAccessorError"
+    )

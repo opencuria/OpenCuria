@@ -16,7 +16,7 @@ import httpx
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.harness.mcp_client.workspace_http import (
     WorkspaceNetworkBackend,
     WorkspaceNetworkStream,
@@ -24,6 +24,7 @@ from apps.harness.mcp_client.workspace_http import (
 )
 from tests.apps.harness.mcp_client.mcp_fixtures import FakeByteStream
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class HttpAccessor(FakeAccessor):
@@ -279,3 +280,22 @@ async def test_workspace_backend_refuses_unix_sockets():
     backend = WorkspaceNetworkBackend(HttpAccessor(lambda host, port, tls: []))
     with pytest.raises(RuntimeError, match="unix sockets are not supported"):
         await backend.connect_unix_socket("/run/mcp.sock")
+
+
+class GoneByteStream(FakeByteStream):
+    """A relay whose workspace side is gone: closing it fails with a quote."""
+
+    @override
+    async def send_eof(self) -> None:
+        raise StreamClosedError(f"relay gone after {SECRET}")
+
+
+async def test_closing_a_gone_relay_is_quiet_and_logs_no_text():
+    raw = GoneByteStream([])
+    stream = WorkspaceNetworkStream(raw, already_tls=False)
+
+    with rendered_logs() as logs:
+        await stream.aclose()
+
+    assert raw.closed
+    logs.assert_secret_safe("workspace_relay_close_failed", error="StreamClosedError")

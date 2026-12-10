@@ -426,7 +426,12 @@ def _registered_title(registered: Tool, arguments: dict[str, Any], action: str) 
         return registered.title(registered.coerce_args(normalized))
     except Exception:
         # Titles are labels only; a tool that cannot render one is named.
-        log.debug("claude_tool_title_failed", tool=registered.name, exc_info=True)
+        log.debug(
+            "claude_tool_title_failed",
+            tool=registered.name,
+            exc_info=True,
+            secret_safe=True,
+        )
         return f"{registered.name}: {action}"[:240] or registered.name
 
 

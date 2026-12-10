@@ -189,7 +189,11 @@ class RunnerLifecycleService:
         try:
             self.stream_transport.fail_streams_for_runner(str(runner.id))
         except Exception:
-            logger.exception("runner_stream_failure_failed", runner_id=str(runner.id))
+            logger.exception(
+                "runner_stream_failure_failed",
+                runner_id=str(runner.id),
+                secret_safe=True,
+            )
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
 
     def is_current_runner_session(

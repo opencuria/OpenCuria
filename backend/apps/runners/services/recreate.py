@@ -258,7 +258,11 @@ class RecreateService:
                 if result:
                     finished.append(result)
             except Exception:
-                logger.exception("recreate_advance_failed", request_id=str(request_id))
+                logger.exception(
+                    "recreate_advance_failed",
+                    request_id=str(request_id),
+                    secret_safe=True,
+                )
         return finished
 
     @staticmethod

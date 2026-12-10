@@ -20,6 +20,7 @@ from apps.harness.media.tool_media import (
 )
 from apps.runners.exceptions import RunnerOfflineError
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
 PDF = b"%PDF-1.7 fake"
@@ -82,13 +83,19 @@ async def test_externalize_drops_media_when_the_workspace_is_unavailable() -> No
 
 @pytest.mark.parametrize(
     "error",
-    [RunnerAccessorError("disk full"), TimeoutError(), RunnerOfflineError("r")],
+    [
+        RunnerAccessorError(f"disk full writing {SECRET}"),
+        TimeoutError(),
+        RunnerOfflineError(f"runner of {SECRET}"),
+    ],
 )
 async def test_externalize_drops_media_on_workspace_failures(error: Exception) -> None:
     """Runner, timeout and offline failures drop the media, not the tool part."""
     store = ToolMediaStore(lambda _workspace_id: FakeAccessor(error=error))
 
-    assert await store.externalize("ws-1", [_attachment("image/png", PNG)]) == []
+    with rendered_logs() as logs:
+        assert await store.externalize("ws-1", [_attachment("image/png", PNG)]) == []
+    logs.assert_secret_safe("tool_media_not_persisted", error=type(error).__name__)
 
 
 async def test_externalize_does_not_hide_programming_errors() -> None:

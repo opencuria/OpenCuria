@@ -46,6 +46,7 @@ def record_skip(
         server=server,
         error=note,
         exc_info=error,
+        secret_safe=True,
     )
 
 

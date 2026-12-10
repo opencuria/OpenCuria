@@ -408,6 +408,7 @@ class RunnerStreamMux:
                     "stream_remote_close_failed",
                     connection_id=connection_id,
                     exc_info=True,
+                    secret_safe=True,
                 )
 
         try:
@@ -536,6 +537,7 @@ class RunnerStreamMux:
                 "stream_stderr_callback_failed",
                 connection_id=connection_id,
                 exc_info=True,
+                secret_safe=True,
             )
 
     async def send(self, connection_id: str, data: bytes) -> None:
@@ -585,7 +587,12 @@ class RunnerStreamMux:
             )
         except Exception:
             # Best effort: the close notice or the reader's EOF still ends it.
-            log.info("stream_eof_failed", connection_id=connection_id, exc_info=True)
+            log.info(
+                "stream_eof_failed",
+                connection_id=connection_id,
+                exc_info=True,
+                secret_safe=True,
+            )
 
     async def close(self, connection_id: str) -> None:
         """Join remote cleanup; retain managed identity on unverified closure."""
@@ -607,7 +614,12 @@ class RunnerStreamMux:
             # unverified, reports the failure.
             if managed:
                 raise
-            log.info("stream_close_failed", connection_id=connection_id, exc_info=True)
+            log.info(
+                "stream_close_failed",
+                connection_id=connection_id,
+                exc_info=True,
+                secret_safe=True,
+            )
         else:
             if managed and (
                 result.get("ok") is not True or result.get("closed") is not True

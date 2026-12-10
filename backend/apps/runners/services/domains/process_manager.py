@@ -626,6 +626,7 @@ class ProcessManagerService:
                     session_id=str(parsed_session),
                     process_id=str(row.id),
                     reason=reason,
+                    secret_safe=True,
                 )
                 continue
             stopped.append(final)

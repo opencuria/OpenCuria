@@ -16,6 +16,7 @@ from apps.runners.services.runner_diagnostics import FAILED
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import capture_version_fields
 from tests.apps.runners.support.workflows import has_busy_agent, required, result
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db
 
@@ -170,41 +171,44 @@ def test_capture_resume_child_retains_exact_qemu_resources(
     from apps.credentials.services.credentials import CredentialSvc
 
     def unresolvable(self, ws):
-        raise RuntimeError("credential revoked")
+        raise RuntimeError(f"credential revoked: {SECRET}")
 
     monkeypatch.setattr(CredentialSvc, "resolve_workspace_credentials", unresolvable)
     workspace.qemu_vcpus = 1
     workspace.qemu_memory_mb = 1024
     workspace.qemu_disk_size_gb = 20
     workspace.save()
-    _, stop = CaptureService.allocate(
-        workspace.id, "capture", has_busy_agent=has_busy_agent
-    )
-    assert result(service, runner, stop, "workspace:stopped", credentials_present=False)
-    CaptureService.tick()
-    req = CaptureRequest.objects.get(workspace=workspace)
-    assert result(
-        service,
-        runner,
-        req.child,
-        "image_instance:created",
-        image_ref="/capture.qcow2",
-        name="capture",
-        size_bytes=123,
-    )
-    CaptureService.tick()
-    req.refresh_from_db()
-    payload = OperationRepository.delivery_payload(
-        LifecycleCommand.objects.get(task=req.child)
-    )
-    assert req.phase == "resume"
-    assert [
-        payload[k] for k in ("qemu_vcpus", "qemu_memory_mb", "qemu_disk_size_gb")
-    ] == [1, 1024, 20]
-    assert result(
-        service, runner, req.child, "workspace:resumed", credentials_present=False
-    )
-    CaptureService.tick()
+    with rendered_logs() as logs:
+        _, stop = CaptureService.allocate(
+            workspace.id, "capture", has_busy_agent=has_busy_agent
+        )
+        assert result(
+            service, runner, stop, "workspace:stopped", credentials_present=False
+        )
+        CaptureService.tick()
+        req = CaptureRequest.objects.get(workspace=workspace)
+        assert result(
+            service,
+            runner,
+            req.child,
+            "image_instance:created",
+            image_ref="/capture.qcow2",
+            name="capture",
+            size_bytes=123,
+        )
+        CaptureService.tick()
+        req.refresh_from_db()
+        payload = OperationRepository.delivery_payload(
+            LifecycleCommand.objects.get(task=req.child)
+        )
+        assert req.phase == "resume"
+        assert [
+            payload[k] for k in ("qemu_vcpus", "qemu_memory_mb", "qemu_disk_size_gb")
+        ] == [1, 1024, 20]
+        assert result(
+            service, runner, req.child, "workspace:resumed", credentials_present=False
+        )
+        CaptureService.tick()
     req.refresh_from_db()
     workspace.refresh_from_db()
     assert req.phase == "completed"
@@ -212,6 +216,7 @@ def test_capture_resume_child_retains_exact_qemu_resources(
     assert workspace.current_task_id is None
     assert workspace.status == "running"
     assert not WorkspaceRecreateRequest.objects.filter(workspace=workspace).exists()
+    logs.assert_secret_safe("capture_credentials_unresolved")
 
 
 def _rows() -> tuple[int, int, int, int]:

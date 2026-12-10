@@ -275,7 +275,9 @@ async def _runner_heartbeat(
     try:
         await service.terminal_sessions.renew_terminal_leases(runner)
     except Exception:
-        logger.exception("terminal_lease_renewal_failed", runner_id=runner_id)
+        logger.exception(
+            "terminal_lease_renewal_failed", runner_id=runner_id, secret_safe=True
+        )
     if not data["workspace_states_observed"]:
         return
     credential_sync_ids = await sync_to_async(
@@ -288,7 +290,9 @@ async def _runner_heartbeat(
     try:
         await service.heartbeat_reconciler.reconcile_vanished_processes(runner)
     except Exception:
-        logger.exception("reconcile_vanished_processes_failed", runner_id=runner_id)
+        logger.exception(
+            "reconcile_vanished_processes_failed", runner_id=runner_id, secret_safe=True
+        )
     if credential_sync_ids:
         await service.credential_sync.dispatch_credential_reconcile(credential_sync_ids)
 
@@ -315,7 +319,9 @@ async def _runner_system_metrics(
             get_runner_service().runner_lifecycle.record_runner_system_metrics
         )(runner, dict(data))
     except Exception:
-        logger.exception("runner_system_metrics_failed", runner_id=runner_id)
+        logger.exception(
+            "runner_system_metrics_failed", runner_id=runner_id, secret_safe=True
+        )
 
 
 # --- Lifecycle operations ---------------------------------------------------

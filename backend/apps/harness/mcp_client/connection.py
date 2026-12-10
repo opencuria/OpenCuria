@@ -241,7 +241,11 @@ class McpServerConnection:
         except Exception:
             # Fail-closed boundary: any failure of the policy asks the user.
             log.warning(
-                "mcp_approval_check_failed", server=self.desc, tool=tool, exc_info=True
+                "mcp_approval_check_failed",
+                server=self.desc,
+                tool=tool,
+                exc_info=True,
+                secret_safe=True,
             )
             return "OpenCuria could not check this call"
 
@@ -350,6 +354,7 @@ class McpServerConnection:
                 error=f"{type(close_exc).__name__}",
                 cause=_exc_note(cause),
                 exc_info=close_exc,
+                secret_safe=True,
             )
             if cancelled and not _owner_cancelled():
                 # A failed SDK child cancelled this task through the SDK's
@@ -389,7 +394,10 @@ class McpServerConnection:
         except BaseException:
             # Compensation boundary: the startup failure stays the outcome.
             log.warning(
-                "mcp_desktop_compensation_failed", server=self.desc, exc_info=True
+                "mcp_desktop_compensation_failed",
+                server=self.desc,
+                exc_info=True,
+                secret_safe=True,
             )
 
     async def _open_transport(
@@ -529,12 +537,13 @@ class McpServerConnection:
                 5,
             )
             normalize_call_result(result)
-        except _SESSION_FAILURES as exc:
+        except _SESSION_FAILURES:
             self.healthy = False
             log.warning(
                 "mcp_lifecycle_unconfirmed",
                 server=self.desc,
-                error=type(exc).__name__,
+                exc_info=True,
+                secret_safe=True,
             )
 
     async def _prepare_desktop(self, original_name: str) -> bool:
@@ -714,11 +723,12 @@ class McpServerConnection:
                         "record_stop", {"run_id": lease.owner_id, **lease.owner}
                     )
                 )
-            except (*ACCESSOR_FAILURES, ToolError) as exc:
+            except (*ACCESSOR_FAILURES, ToolError):
                 log.warning(
                     "mcp_recording_close_failed",
                     server=self.desc,
-                    error=type(exc).__name__,
+                    exc_info=True,
+                    secret_safe=True,
                 )
                 return
             if result.get("ok"):
@@ -741,7 +751,12 @@ class McpServerConnection:
         except Exception:
             # Teardown boundary: SDK sessions and transports close with any
             # error (task groups wrap them); closing must go on.
-            log.warning("mcp_server_close_failed", server=self.desc, exc_info=True)
+            log.warning(
+                "mcp_server_close_failed",
+                server=self.desc,
+                exc_info=True,
+                secret_safe=True,
+            )
         finally:
             await self._close_desktop_lease()
 

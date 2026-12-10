@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from apps.harness.agent_settings.service import ProviderConfigService
@@ -11,6 +13,7 @@ from apps.harness.tools.base import ToolContext
 from common.exceptions import NotFoundError
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import attach_run_context
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 def test_resolve_strategy_effort() -> None:
@@ -235,3 +238,16 @@ def test_get_missing_config_raises(organization) -> None:
     service = ProviderConfigService()
     with pytest.raises(NotFoundError):
         service.get_config(organization.id)
+
+
+def test_a_failed_catalog_lookup_finds_nothing_and_logs_no_text(monkeypatch) -> None:
+    def unavailable(self: ProviderConfigService, *args: object, **kwargs: object):
+        raise ValueError(f"provider answered {SECRET}")
+
+    monkeypatch.setattr(ProviderConfigService, "list_models", unavailable)
+
+    with rendered_logs() as logs:
+        found = ProviderConfigService().find_model(uuid.uuid4(), "m", user_id=1)
+
+    assert found is None
+    logs.assert_secret_safe("model_catalog_lookup_failed", error="ValueError")

@@ -273,9 +273,12 @@ class ClaudeEngine(
             await self._emit(self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception:  # pragma: no cover -- observer isolation
+        except Exception:  # observer isolation
             log.warning(
-                "claude_engine_emit_failed", event_type=event.get("type"), exc_info=True
+                "claude_engine_emit_failed",
+                event_type=event.get("type"),
+                exc_info=True,
+                secret_safe=True,
             )
 
     @override
@@ -292,8 +295,8 @@ class ClaudeEngine(
             await self.on_child_event(parent_tool_use_id, self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception:  # pragma: no cover -- observer isolation
-            log.warning("claude_child_event_failed", exc_info=True)
+        except Exception:  # observer isolation
+            log.warning("claude_child_event_failed", exc_info=True, secret_safe=True)
 
     @override
     async def _notify_owner(self, lease: DesktopLease, phase: str) -> None:
@@ -668,7 +671,9 @@ class ClaudeEngine(
             ) from None
         if close_error is not None:
             log.error(
-                "claude_process_cleanup_unconfirmed", error=type(close_error).__name__
+                "claude_process_cleanup_unconfirmed",
+                exc_info=close_error,
+                secret_safe=True,
             )
         self._clear_run_state()
 

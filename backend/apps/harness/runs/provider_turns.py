@@ -267,7 +267,11 @@ class ProviderTurnLifecycle:
         except Exception:
             # Monitor boundary: a broken monitor must not leave a revoked
             # answer running, so it stops every run of the turn.
-            log.exception("provider_turn_monitor_failed", session_id=str(session.id))
+            log.exception(
+                "provider_turn_monitor_failed",
+                session_id=str(session.id),
+                secret_safe=True,
+            )
             for key, run in tuple(self.ports.run_registry.records.items()):
                 if (run.context or {}).get("provider_turn_id") == turn_id:
                     self.ports.cancel_owned_task(key)
