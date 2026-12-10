@@ -2,6 +2,9 @@
 .env
 secrets
 tests
+# The contract document generator is a development tool (python -m
+# push_proxy.contract --check), not part of the relay.
+push_proxy/contract.py
 **/__pycache__
 .pytest_cache
 .ruff_cache
