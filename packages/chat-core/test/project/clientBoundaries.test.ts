@@ -26,9 +26,16 @@ const CORE_IMPORT = new RegExp(
   String.raw`^[ \t]*import[ \t]+(?:type[ \t]+)?\{([^}]*)\}[ \t]*from[ \t]*${CORE_SPEC}`,
   "gm",
 );
-/** `export const alias = name` and `export type Alias = Name` (no type arguments). */
-const EXPORT_ALIAS =
-  /^[ \t]*export[ \t]+(?:const|type)[ \t]+\w+[ \t]*=[ \t]*(\w+)[ \t]*;?[ \t]*$/gm;
+/** The optional type annotation of a `const` (`: T`), up to its ` = `. */
+const ANNOTATION = String.raw`(?:[ \t]*:[^\n]*?)?`;
+/**
+ * `export const alias = name` (typed or not) and `export type Alias = Name`
+ * (no type arguments).
+ */
+const EXPORT_ALIAS = new RegExp(
+  String.raw`^[ \t]*export[ \t]+(?:const[ \t]+\w+${ANNOTATION}|type[ \t]+\w+)[ \t]*=[ \t]*(\w+)[ \t]*;?[ \t]*$`,
+  "gm",
+);
 
 /** Local names of an import list (the `as` alias where present). */
 function importedNames(list: string): string[] {
@@ -54,9 +61,18 @@ function coreAliases(source: string): string[] {
     .filter((name) => imported.has(name));
 }
 
+/** A function or an arrow function assigned to a `const` (typed or not). */
+const FUNCTION = String.raw`(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)${ANNOTATION}[ \t]*=[ \t]*(?:async[ \t]*)?\()`;
 /** Top-level function and arrow-function declarations, exported or not. */
-const DEFINITION =
-  /^[ \t]*(?:export[ \t]+)?(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?\()/gm;
+const DEFINITION = new RegExp(
+  String.raw`^[ \t]*(?:export[ \t]+)?${FUNCTION}`,
+  "gm",
+);
+/** chat-core's exported functions. */
+const EXPORTED_FUNCTION = new RegExp(
+  String.raw`^export[ \t]+${FUNCTION}`,
+  "gm",
+);
 
 function definedFunctions(source: string): string[] {
   return [...source.matchAll(DEFINITION)].map(
@@ -78,7 +94,7 @@ function sharedFunctions(): Set<string> {
     sourceFiles(CORE_SOURCES).flatMap((path) =>
       [
         ...readFileSync(new URL(path, CORE_SOURCES), "utf8").matchAll(
-          /^export[ \t]+(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?\()/gm,
+          EXPORTED_FUNCTION,
         ),
       ].map((match) => match[1] ?? match[2] ?? ""),
     ),
@@ -107,6 +123,12 @@ describe("client boundaries", () => {
   it("leaves every chat-core function to chat-core", () => {
     const shared = sharedFunctions();
     expect(shared).toContain("setMcpKind");
+    expect(
+      definedFunctions(
+        "export const run: (value: string) => string = (value) => value\n" +
+          "const other = async (count: number) => count\n",
+      ),
+    ).toEqual(["run", "other"]);
     expect(clientFindings(copiedFunctions(shared))).toEqual([]);
   });
 
@@ -116,6 +138,12 @@ describe("client boundaries", () => {
         "import { a } from '@opencuria/chat-core/x'\nexport const b = a",
       ),
     ).toEqual(["a"]);
+    expect(
+      coreAliases(
+        "import { a, type T } from '@opencuria/chat-core/x'\n" +
+          "export const b: typeof a = a\nexport type U = T\n",
+      ),
+    ).toEqual(["a", "T"]);
     expect(clientFindings(coreAliases)).toEqual([]);
   });
 });
