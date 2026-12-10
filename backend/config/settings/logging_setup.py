@@ -7,20 +7,41 @@ structlog or from the standard library, is rendered by one structlog
 ``ProcessorFormatter``: JSON lines in production, key-value lines in
 development. Tracebacks are always rendered as plain text by
 ``format_exc_info``, so no renderer ever prints the local variables of a
-frame, which may hold secrets.
+frame, which may hold secrets. An event logged with ``secret_safe=True``
+(a standard library record: ``extra={"secret_safe": True}``) keeps only the
+type names and stack frames of its exception chain: the messages of provider
+errors, user input and credentials never reach a log line.
 """
 
 from __future__ import annotations
 
 import logging
 import logging.config
-from typing import Literal
+import sys
+import traceback
+from typing import Literal, cast
 
 import structlog
 from django.core.exceptions import ImproperlyConfigured
-from structlog.typing import Processor
+from structlog.typing import EventDict, Processor, WrappedLogger
 
 LogFormat = Literal["json", "console"]
+#: What an event's ``exc_info`` may hold (structlog's accepted forms).
+ExcInfo = BaseException | tuple[object, object, object] | bool | None
+
+#: Event key marking an event whose exception messages may quote secrets.
+MESSAGE_FREE_MARKER = "secret_safe"
+_CAUSE = (
+    "",
+    "The above exception was the direct cause of the following exception:",
+    "",
+)
+_CONTEXT = (
+    "",
+    "During handling of the above exception, another exception occurred:",
+    "",
+)
+_GROUP_INDENT = "  | "
 
 #: Key of the root logger in :func:`logger_levels`.
 ROOT_LOGGER = "root"
@@ -32,6 +53,102 @@ QUIET_LOGGERS = ("httpx", "httpcore", "hpack", "h2")
 SERVER_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "django.server")
 
 
+def _exception(exc_info: ExcInfo) -> BaseException | None:
+    """Return the exception an event's ``exc_info`` value names, if any."""
+    if isinstance(exc_info, BaseException):
+        return exc_info
+    if isinstance(exc_info, tuple):
+        value = exc_info[1]
+        return value if isinstance(value, BaseException) else None
+    return sys.exception() if exc_info else None
+
+
+def _type_name(kind: type[BaseException]) -> str:
+    """Return the name a traceback shows for an exception type."""
+    if kind.__module__ in {"builtins", "__main__"}:
+        return kind.__qualname__
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def _chain(exc: BaseException) -> list[tuple[BaseException, tuple[str, ...]]]:
+    """Return *exc* and its causes, oldest first, each with its link lines."""
+    chain: list[tuple[BaseException, tuple[str, ...]]] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    link: tuple[str, ...] = ()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append((current, link))
+        if current.__cause__ is not None:
+            current, link = current.__cause__, _CAUSE
+        elif current.__context__ is not None and not current.__suppress_context__:
+            current, link = current.__context__, _CONTEXT
+        else:
+            current = None
+    return chain[::-1]
+
+
+def _block(exc: BaseException) -> list[str]:
+    """Return the frames and the type name of one exception, no message."""
+    lines: list[str] = []
+    frames = traceback.extract_tb(exc.__traceback__)
+    if frames:
+        lines.append("Traceback (most recent call last):")
+    for frame in frames:
+        lines.append(f'  File "{frame.filename}", line {frame.lineno}, in {frame.name}')
+        if frame.line:
+            lines.append(f"    {frame.line}")
+    lines.append(_type_name(type(exc)))
+    members: tuple[BaseException, ...] = ()
+    if isinstance(exc, BaseExceptionGroup):
+        # Every member of a group is a BaseException (the type's bound).
+        members = cast("BaseExceptionGroup[BaseException]", exc).exceptions
+    for index, member in enumerate(members, start=1):
+        lines.append(f"  +-- {index} of {len(members)}")
+        lines.extend(_GROUP_INDENT + line for line in _render(member))
+    return lines
+
+
+def _render(exc: BaseException) -> list[str]:
+    """Return the lines of *exc*'s chain without messages, notes or locals."""
+    lines: list[str] = []
+    for member, link in _chain(exc):
+        lines.extend(_block(member))
+        lines.extend(link)
+    return lines
+
+
+def secret_safe_traceback(exc: BaseException) -> str:
+    """Return *exc*'s traceback with type names and frames only.
+
+    Covers the exception and every chained cause, context and exception
+    group member; drops every message and note (they may quote provider
+    answers, user input or credentials). Frame locals are never captured.
+    """
+    return "\n".join(_render(exc))
+
+
+def drop_secret_messages(
+    _logger: WrappedLogger, _method: str, event_dict: EventDict
+) -> EventDict:
+    """Replace a ``secret_safe`` event's exception by its message-free form.
+
+    Runs before ``format_exc_info``; removes the marker in every case.
+    """
+    marked = bool(event_dict.pop(MESSAGE_FREE_MARKER, False))
+    record = event_dict.get("_record")
+    if isinstance(record, logging.LogRecord) and getattr(
+        record, MESSAGE_FREE_MARKER, False
+    ):
+        marked = True
+    if not marked:
+        return event_dict
+    exc = _exception(event_dict.pop("exc_info", None))
+    if exc is not None:
+        event_dict["exception"] = secret_safe_traceback(exc)
+    return event_dict
+
+
 def _shared_processors() -> list[Processor]:
     """Return the processors every record runs before it is rendered."""
     return [
@@ -41,6 +158,8 @@ def _shared_processors() -> list[Processor]:
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
+        # Exception messages of secret_safe events never reach a renderer.
+        drop_secret_messages,
         # Plain traceback text before any renderer: never frame locals.
         structlog.processors.format_exc_info,
     ]
