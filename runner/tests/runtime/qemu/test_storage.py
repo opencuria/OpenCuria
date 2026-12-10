@@ -13,8 +13,13 @@ import pytest
 
 from src.operations.commands import CommandResult
 from src.runtime.base import WorkspaceConfig
+from src.runtime.qemu import storage
 from src.runtime.qemu.host_commands import run_tool
-from src.runtime.qemu.storage import sha256_digest, storage_mutation
+from src.runtime.qemu.storage import (
+    sha256_digest,
+    storage_mutation,
+    write_private_file,
+)
 from tests.support.interface import make_executor
 from tests.support.qemu import (
     cloud_init_domain,
@@ -616,3 +621,30 @@ async def test_child_task_does_not_inherit_storage_mutation_permission():
     await task
     await asyncio.gather(*children)
     assert child_entered.is_set()
+
+
+def test_a_private_file_replaces_the_old_one_with_owner_only_access(tmp_path):
+    path = tmp_path / "known_host"
+    path.write_text("old\n")
+    path.chmod(0o644)
+
+    write_private_file(path, "new\n")
+
+    assert path.read_text() == "new\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [entry.name for entry in tmp_path.iterdir()] == ["known_host"]
+
+
+def test_a_failed_private_write_keeps_the_old_file(tmp_path, monkeypatch):
+    path = tmp_path / "known_host"
+    path.write_text("old\n")
+
+    def crash(handle: int) -> None:
+        raise OSError("fsync failed")
+
+    monkeypatch.setattr(storage.os, "fsync", crash)
+    with pytest.raises(OSError, match="fsync failed"):
+        write_private_file(path, "new\n")
+
+    assert path.read_text() == "old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["known_host"]

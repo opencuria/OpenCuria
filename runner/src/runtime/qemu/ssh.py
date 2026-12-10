@@ -14,6 +14,7 @@ from src.config import RunnerSettings
 
 from .guest_os import GuestBootstrapError, GuestOS, guest_for
 from .network import QemuNetwork
+from .storage import write_private_file
 
 logger = structlog.get_logger(__name__)
 
@@ -137,9 +138,9 @@ class QemuSSH(QemuNetwork):
             entry = f"{ip} {key_str}"
 
             self._host_key_cache[instance_id] = entry
-            key_file = self._host_key_file(instance_id)
-            key_file.write_text(entry + "\n")
-            key_file.chmod(0o600)
+            # Pinned atomically: a crash mid-write never leaves a broken
+            # entry, which would be forgotten and pinned again on next use.
+            write_private_file(self._host_key_file(instance_id), entry + "\n")
 
             logger.info(
                 "vm_host_key_saved",

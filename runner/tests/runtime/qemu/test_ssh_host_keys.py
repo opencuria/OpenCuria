@@ -12,6 +12,7 @@ import pytest
 import structlog.testing
 
 from src.runtime.qemu import ssh as qemu_ssh
+from src.runtime.qemu import storage
 from src.runtime.qemu.runtime import QemuRuntime
 
 IP = "127.0.0.1"
@@ -191,3 +192,22 @@ async def test_an_unexpected_save_failure_closes_the_unpinned_connection(
     conn.close.assert_called_once()
     assert runtime._ssh_state("vm").connection is None
     assert runtime._host_key_cache == {}
+
+
+async def test_a_failed_pin_leaves_the_previous_key_and_no_temporary_file(
+    runtime, monkeypatch
+) -> None:
+    previous = pinned(server_key())
+    key_file = runtime._host_key_file("vm")
+    key_file.write_text(previous + "\n")
+
+    def crash(*args: object) -> None:
+        raise OSError("disk full during rename")
+
+    monkeypatch.setattr(storage.os, "replace", crash)
+    with structlog.testing.capture_logs() as logs:
+        await runtime._save_tofu_key("vm", IP, connection(server_key()))
+
+    assert key_file.read_text() == previous + "\n"
+    assert sorted(path.name for path in key_file.parent.iterdir()) == [key_file.name]
+    assert [e["event"] for e in logs] == ["vm_host_key_save_failed"]

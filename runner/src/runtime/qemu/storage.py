@@ -19,6 +19,7 @@ import hashlib
 import inspect
 import os
 import stat
+import tempfile
 import weakref
 from collections.abc import Callable, Coroutine
 from functools import wraps
@@ -182,6 +183,31 @@ def ensure_directory(path: Path) -> None:
             continue
         directory.chmod(DIRECTORY_MODE)
     path.chmod(DIRECTORY_MODE)
+
+
+def write_private_file(path: Path, text: str) -> None:
+    """Replace *path* with *text* atomically, readable by its owner only.
+
+    The text goes to a new temporary file in the same directory (created
+    ``O_EXCL`` with mode 0600), is flushed to disk and renamed over *path*;
+    then the directory entry is flushed. A failure before the rename leaves
+    the previous file intact and no temporary file behind.
+    """
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def restrict_tree(root: Path) -> int:
