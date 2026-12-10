@@ -59,8 +59,15 @@ def _adapter(event: _CatalogueEvent) -> TypeAdapter[Any]:
 
 
 def _contract_error(event: str, exc: ValidationError) -> PayloadContractError:
-    """Name the fields of a payload that are off the contract (never its values)."""
-    fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
+    """Name the fields of a payload that are off the contract (never its values).
+
+    Raised ``from None``: pydantic's error text quotes the offending values
+    (guest output, process records), and callers log this error with its
+    traceback.
+    """
+    fields = sorted(
+        {".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)}
+    )
     return PayloadContractError(
         f"{event} payload does not conform to the realtime contract: "
         + (", ".join(fields) or "not an object")
@@ -75,7 +82,7 @@ def conform(
     try:
         payload: P = _adapter(event).validate_python(data, strict=True)
     except ValidationError as exc:
-        raise _contract_error(event, exc) from exc
+        raise _contract_error(event, exc) from None
     return payload
 
 
@@ -87,7 +94,7 @@ def accept(
     try:
         payload: P = _adapter(event).validate_python(data, strict=True)
     except ValidationError as exc:
-        raise _contract_error(event, exc) from exc
+        raise _contract_error(event, exc) from None
     return payload
 
 
@@ -102,5 +109,5 @@ def conform_ack(event: protocol.BackendToRunnerCall[Any, A], data: object) -> A:
     try:
         ack: A = adapter.validate_python(data, strict=True)
     except ValidationError as exc:
-        raise _contract_error(event, exc) from exc
+        raise _contract_error(event, exc) from None
     return ack

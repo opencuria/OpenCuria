@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import traceback
+
 import pytest
 
 from src import realtime
@@ -58,3 +60,37 @@ def test_the_adapter_of_an_event_is_built_once(monkeypatch):
     conform(protocol.DESKTOP_STOPPED, STOPPED)
 
     assert realtime._adapters == {protocol.DESKTOP_STOPPED: adapter}
+
+
+LEAKED = "sk-live-SECRET-TOKEN-123"
+
+
+@pytest.mark.parametrize(
+    ("check", "event", "data", "field"),
+    [
+        (
+            conform,
+            protocol.DESKTOP_STOPPED,
+            {**STOPPED, "generation": LEAKED},
+            "generation",
+        ),
+        (
+            realtime.accept,
+            protocol.TERMINAL_RESIZE,
+            {"terminal_id": "t", "cols": LEAKED, "rows": 24},
+            "cols",
+        ),
+    ],
+    ids=["outgoing", "incoming"],
+)
+def test_a_refusal_names_fields_and_never_chains_the_offending_values(
+    check, event, data, field
+):
+    with pytest.raises(PayloadContractError) as refused:
+        check(event, data)
+
+    rendered = "".join(traceback.format_exception(refused.value))
+    assert field in str(refused.value)
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__ is True
+    assert "SECRET-TOKEN" not in rendered

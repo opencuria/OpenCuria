@@ -11,6 +11,7 @@ from typing_extensions import override
 
 from src.application import RunnerApplication
 from src.config import RunnerSettings
+from src.operations import executor as executor_module
 from src.operations.commands import CommandResult, LifecycleCommands
 from src.operations.evidence import WorkspaceEvidence
 from src.operations.executor import OperationExecutor
@@ -24,7 +25,12 @@ from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 from tests.support.interface import Socket, make_executor
+from tests.support.logs import rendered_logs
 from tests.support.runtime import FakeRuntime
+
+#: Guest-derived text in a journaled record; no part may reach a log line
+#: (pydantic elides the middle of long values, so tests look for a fragment).
+LEAKED = "sk-live-SECRET-TOKEN-123"
 
 
 def command(operation_id: str = "first", target: str = "workspace") -> JsonObject:
@@ -523,3 +529,16 @@ async def test_replay_skips_an_off_contract_record_and_delivers_the_rest(tmp_pat
     finally:
         await executor.drain()
         journal.close()
+
+
+def test_an_off_contract_record_is_logged_without_its_values():
+    with rendered_logs() as output:
+        payload = executor_module._result_payload(
+            "workspace:created", {"operation_id": "broken", "diff": LEAKED}
+        )
+
+    assert payload is None
+    text = output.getvalue()
+    assert "operation_result_off_contract" in text
+    assert "PayloadContractError" in text
+    assert "SECRET-TOKEN" not in text

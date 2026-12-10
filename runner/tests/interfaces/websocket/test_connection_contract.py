@@ -18,6 +18,7 @@ from src.generated import realtime_runner as protocol
 from src.interfaces.websocket.connection import Connection
 from src.interfaces.websocket.interface import WebSocketInterface
 from tests.support.interface import FakeWorkspaceService, make_interface
+from tests.support.logs import rendered_logs
 
 SAMPLE = {
     "timestamp": "2026-12-08T09:00:00+00:00",
@@ -30,6 +31,8 @@ SAMPLE = {
 }
 #: A sample whose RAM counter is unknown: the contract has no null for it.
 OFF_CONTRACT_SAMPLE = {**SAMPLE, "ram_used_bytes": None}
+#: Guest-derived text in a typed field; no part of it may reach a log line.
+LEAKED = "sk-live-SECRET-TOKEN-123"
 
 
 @dataclass(frozen=True)
@@ -131,3 +134,16 @@ async def test_the_metrics_loop_reports_the_sample_after_an_off_contract_one(
     # The dropped sample neither ends the loop nor counts as sent.
     assert "metrics_loop_failed" not in events
     assert events.count("system_metrics_sent") == 1
+
+
+async def test_an_off_contract_payload_is_logged_without_its_values(rig: _Rig) -> None:
+    connection: Connection = rig.interface
+    leaked = {**SAMPLE, "ram_used_bytes": LEAKED}
+    with rendered_logs() as output:
+        refused = await connection._emit_checked(protocol.RUNNER_SYSTEM_METRICS, leaked)
+
+    assert refused is False
+    text = output.getvalue()
+    assert "realtime_payload_off_contract" in text
+    assert "ram_used_bytes" in text
+    assert "SECRET-TOKEN" not in text
