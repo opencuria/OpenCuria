@@ -49,7 +49,7 @@
     "apps/runners/domain": 90,
     "apps/runners/management": 93,
     "apps/runners/models": 99,
-    "apps/runners/realtime": 88,
+    "apps/runners/realtime": 89,
     "apps/runners/repositories": 96,
     "apps/runners/schemas": 99,
     "apps/runners/services": 92,
