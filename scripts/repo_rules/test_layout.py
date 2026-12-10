@@ -28,12 +28,18 @@ Import rule, every test references the module it is named after:
 Reverse rule, every module with logic has a test at the expected place: a
 Python module with a function or method whose body is more than a docstring,
 ``pass``, ``...``, ``raise NotImplementedError`` or a single return of a
-constant needs a test file named after it. Out of scope are ``__init__.py``,
-the backend's AppConfig modules (``apps/<app>/apps.py``, ``config/apps.py``:
-Django wiring), migrations and generated code
-(``scope.py``), modules without logic (schemas, enums, constants, TypedDicts,
-Protocols, models without methods) and the entry points of ``ENTRY_POINTS``,
-each with a reason. An entry that excuses no file fails.
+constant, or with a decision outside its functions (run at import: an ``if``
+other than ``if TYPE_CHECKING:``, a loop, ``try``, ``match``, a conditional
+expression or a filtered comprehension), needs a test file named after it.
+Out of scope are migrations and generated code (``scope.py``), modules
+without logic (schemas, enums, constants, TypedDicts, Protocols, models
+without methods), the entry points of ``ENTRY_POINTS``, each with a reason,
+and wiring while it stays wiring: a package ``__init__.py`` without logic and
+the backend's AppConfig modules (``apps/<app>/apps.py``, ``config/apps.py``)
+that never decide (``ready()`` may import and connect). A package
+``__init__.py`` with logic needs a test named after the package (a top-level
+package takes none: move the logic into a module); an AppConfig module that
+decides needs ``test_apps.py``. An entry that excuses no file fails.
 """
 
 from __future__ import annotations
@@ -302,6 +308,84 @@ def logic_functions(source: str) -> int:
     )
 
 
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_DECISIONS = (
+    ast.If,
+    ast.IfExp,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.Try,
+    ast.TryStar,
+    ast.Match,
+)
+
+
+def _type_checking(node: ast.AST) -> bool:
+    """Return whether a node is ``if TYPE_CHECKING:`` (imports for the checker)."""
+    if not isinstance(node, ast.If):
+        return False
+    test = node.test
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def decisions(nodes: Iterable[ast.AST], *, in_functions: bool) -> int:
+    """Return the decisions of some nodes and everything below them.
+
+    Branches other than ``if TYPE_CHECKING:``, loops, ``try``, ``match``,
+    conditional expressions and filtered comprehensions; function bodies
+    count only with *in_functions*.
+    """
+    count = 0
+    for node in nodes:
+        if isinstance(node, _FUNCTIONS) and not in_functions:
+            continue
+        if _type_checking(node):
+            count += decisions(getattr(node, "orelse", []), in_functions=in_functions)
+            continue
+        if isinstance(node, _DECISIONS) or (
+            isinstance(node, ast.comprehension) and node.ifs
+        ):
+            count += 1
+        count += decisions(ast.iter_child_nodes(node), in_functions=in_functions)
+    return count
+
+
+def has_logic(source: str) -> bool:
+    """Return whether a module needs a test.
+
+    It has a function with logic or a decision outside its functions.
+    """
+    if logic_functions(source):
+        return True
+    return bool(decisions(ast.parse(source).body, in_functions=False))
+
+
+def _is_wiring(path: str) -> bool:
+    """Return whether a file is a package ``__init__.py`` or an AppConfig module."""
+    return (
+        posixpath.basename(path) == "__init__.py"
+        or matches(path, "backend/apps/*/apps.py")
+        or path == "backend/config/apps.py"
+    )
+
+
+def _still_wiring(path: str, source: str) -> bool:
+    """Return whether a wiring module holds nothing a test would have to cover.
+
+    A package ``__init__.py`` holds no logic; an AppConfig module never decides.
+    """
+    if posixpath.basename(path) == "__init__.py":
+        return not has_logic(source)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return not decisions(tree.body, in_functions=True)
+
+
 @dataclass(frozen=True)
 class MissingTest:
     """A module with logic that has no test file at the expected place."""
@@ -335,14 +419,18 @@ class MissingTest:
 
 def _out_of_scope(path: str) -> bool:
     """Return whether the reverse rule never judges a source file."""
-    name = posixpath.basename(path)
-    return (
-        name == "__init__.py"
-        or matches(path, "backend/apps/*/apps.py")
-        or path == "backend/config/apps.py"
-        or matches(path, "backend/**/migrations/**")
-        or not scope.in_scope(path)
-    )
+    return matches(path, "backend/**/migrations/**") or not scope.in_scope(path)
+
+
+def _subject_of(path: str) -> tuple[str, str]:
+    """Return the folder and name a test of a file is named after.
+
+    A package ``__init__.py`` is its package, a subject of the parent folder.
+    """
+    folder, name = posixpath.split(path)
+    if name == "__init__.py":
+        return posixpath.split(folder)
+    return folder, module_name(name)
 
 
 def expected_test(path: str) -> str:
@@ -350,9 +438,12 @@ def expected_test(path: str) -> str:
     project = project_of(path)
     if project is None:
         return ""
-    folder, name = posixpath.split(path)
+    folder, stem = _subject_of(path)
+    if posixpath.basename(path) == "__init__.py" and not folder.startswith(
+        f"{project.base}/"
+    ):
+        return f"none: move the logic of the top-level package {stem} into a module"
     test_folder = posixpath.join(project.name, "tests", project.test_folder(folder))
-    stem = name.removesuffix(".py")
     return f"{test_folder.rstrip('/')}/test_{stem}[_<aspect>].py"
 
 
@@ -368,9 +459,8 @@ class Coverage:
         }
 
     def covers(self, path: str) -> bool:
-        """Return whether a test is named after the module of a file."""
-        folder, name = posixpath.split(path)
-        return (folder, module_name(name)) in self.subjects
+        """Return whether a test is named after the module (or package) of a file."""
+        return _subject_of(path) in self.subjects
 
 
 def _candidates(tree: Tree) -> list[str]:
@@ -378,7 +468,9 @@ def _candidates(tree: Tree) -> list[str]:
     return [
         path
         for path in tree.sources
-        if path.endswith(".py") and not _out_of_scope(path)
+        if path.endswith(".py")
+        and not _out_of_scope(path)
+        and not (_is_wiring(path) and _still_wiring(path, tree.texts.get(path) or ""))
     ]
 
 
@@ -393,10 +485,11 @@ def missing_tests(
         text = texts.get(path) or ""
         if coverage.covers(path) or _entry(path, entry_points) is not None:
             continue
-        functions = logic_functions(text)
-        if functions:
+        if has_logic(text):
             missing.append(
-                MissingTest(path, expected_test(path), functions, count_lines(text))
+                MissingTest(
+                    path, expected_test(path), logic_functions(text), count_lines(text)
+                )
             )
     return missing
 
@@ -423,7 +516,7 @@ def entry_problems(
             for path in candidates
             if matches(path, entry.pattern)
             and not coverage.covers(path)
-            and logic_functions(texts.get(path) or "")
+            and has_logic(texts.get(path) or "")
         ]
         if not excused:
             problems.append(

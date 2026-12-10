@@ -3,6 +3,7 @@ import ast
 from repo_rules.repository import python_body_has_logic
 from repo_rules.test_layout import (
     Entry,
+    decisions,
     entry_problems,
     expected_test,
     forward_problems,
@@ -277,7 +278,7 @@ def test_modules_with_logic_and_no_test_are_missing():
         "backend/apps/accounts/schemas.py": DECLARATIONS,
         "backend/apps/accounts/api.py": LOGIC,
         "backend/tests/apps/accounts/test_api.py": "x = 1\n",
-        "backend/apps/accounts/__init__.py": LOGIC,
+        "backend/apps/accounts/__init__.py": "from .api import router\n",
         "backend/apps/accounts/apps.py": LOGIC,
         "backend/config/apps.py": LOGIC,
         "backend/apps/mcp_app/tools/apps.py": LOGIC,
@@ -316,6 +317,69 @@ def test_modules_with_logic_and_no_test_are_missing():
         ("push-proxy", "push-proxy/push_proxy", 1, 2),
         ("runner", "runner/src/runtime", 1, 2),
     ]
+
+
+WIRING = (
+    "class AppsConfig:\n"
+    "    def ready(self):\n"
+    "        from . import signals\n\n"
+    "        signals.connect(self)\n"
+)
+
+
+def test_wiring_is_out_of_scope_only_while_it_stays_wiring():
+    texts = {
+        "backend/apps/accounts/__init__.py": "from .api import router\n",
+        "backend/apps/accounts/apps.py": WIRING,
+        "backend/apps/billing/__init__.py": LOGIC,
+        "backend/apps/billing/apps.py": WIRING.replace(
+            "        signals", "        if self.name:\n            signals"
+        ),
+        "backend/apps/billing/enums.py": (
+            "from typing import TYPE_CHECKING\n\n"
+            "if TYPE_CHECKING:\n    from x import Y\n\n"
+            "VALUES = [value for value in (1, 2)]\n"
+        ),
+        "backend/apps/billing/schemas.py": "LIMIT = 5 if FLAG else 3\n",
+        "backend/apps/notes/__init__.py": LOGIC,
+        "backend/tests/apps/test_notes.py": "x = 1\n",
+        "runner/src/__init__.py": "if sys.version_info < (3, 10):\n    raise SystemExit\n",
+    }
+
+    assert [str(item) for item in missing_tests(texts)] == [
+        (
+            "backend/apps/billing/__init__.py: logic without a test; expected "
+            "backend/tests/apps/test_billing[_<aspect>].py"
+        ),
+        (
+            "backend/apps/billing/apps.py: logic without a test; expected "
+            "backend/tests/apps/billing/test_apps[_<aspect>].py"
+        ),
+        (
+            "backend/apps/billing/schemas.py: logic without a test; expected "
+            "backend/tests/apps/billing/test_schemas[_<aspect>].py"
+        ),
+        (
+            "runner/src/__init__.py: logic without a test; expected none: move "
+            "the logic of the top-level package src into a module"
+        ),
+    ]
+
+
+def test_decisions_outside_functions_are_logic():
+    def outside(source: str) -> int:
+        return decisions(ast.parse(source).body, in_functions=False)
+
+    assert outside("class A:\n    if FLAG:\n        x = 1\n") == 1
+    assert outside("for item in ITEMS:\n    register(item)\n") == 1
+    assert outside("try:\n    import a\nexcept ImportError:\n    a = None\n") == 1
+    assert outside("X = [v for v in VALUES if v]\nY = 1 if Z else 2\n") == 2
+    assert outside("if TYPE_CHECKING:\n    import a\nelif X:\n    import b\n") == 1
+    assert outside("if typing.TYPE_CHECKING:\n    import a\n") == 0
+    assert outside("X = [v for v in VALUES]\nY = A or B\n") == 0
+    function = "def f():\n    if x:\n        return 1\n    return 2\n"
+    assert outside(function) == 0
+    assert decisions(ast.parse(function).body, in_functions=True) == 1
 
 
 def test_an_entry_point_is_excused_with_a_reason():
