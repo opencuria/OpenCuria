@@ -162,7 +162,6 @@ interface UnauthorizedAttempt {
 
 const UNAVAILABLE: RefreshUnavailable = { kind: "unavailable" };
 
-/** Framework-neutral REST client with context-safe single-flight token refresh. */
 /** Bearer and organization headers of an API context. */
 export function authHeaders(
   context: Pick<ApiContext, "organizationId">,
@@ -185,6 +184,7 @@ function refreshKey(context: ApiContext): string {
   ].join(":");
 }
 
+/** Framework-neutral REST client with context-safe single-flight token refresh. */
 export class ApiClient {
   private readonly fetchImpl: FetchLike;
   private readonly requestTimeoutMs: number;

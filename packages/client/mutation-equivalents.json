@@ -20,28 +20,28 @@
     ],
     "reason": "callers only compare an outcome's kind with \"refreshed\" and \"rejected\""
   },
-  "src/api.ts:183:31 StringLiteral: \"Stryker was here!\"": {
+  "src/api.ts:182:31 StringLiteral: \"Stryker was here!\"": {
     "mutation": [
       "- context.organizationId ?? \"\",",
       "+ context.organizationId ?? \"Stryker was here!\","
     ],
     "reason": "getContext starts a new generation whenever the organization changes, so the generation already tells organizations apart"
   },
-  "src/api.ts:183:5 LogicalOperator: context.organizationId && \"\"": {
+  "src/api.ts:182:5 LogicalOperator: context.organizationId && \"\"": {
     "mutation": [
       "- context.organizationId ?? \"\",",
       "+ context.organizationId && \"\","
     ],
     "reason": "getContext starts a new generation whenever the organization changes, so the generation already tells organizations apart"
   },
-  "src/api.ts:184:29 StringLiteral: \"Stryker was here!\"": {
+  "src/api.ts:183:29 StringLiteral: \"Stryker was here!\"": {
     "mutation": [
       "- context.refreshToken ?? \"\",",
       "+ context.refreshToken ?? \"Stryker was here!\","
     ],
     "reason": "a context without a refresh token never refreshes, so its key never meets a rejected one"
   },
-  "src/api.ts:185:10 StringLiteral: \"\"": {
+  "src/api.ts:184:10 StringLiteral: \"\"": {
     "mutation": [
       "- ].join(\":\");",
       "+ ].join(\"\");"
