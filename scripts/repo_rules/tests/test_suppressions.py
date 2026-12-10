@@ -83,6 +83,13 @@ def test_several_directives_in_one_python_comment_count_separately():
         ("/* istanbul ignore next */", ("istanbul-ignore", False)),
         ("/* c8 ignore next 3 -- platform branch */", ("c8-ignore", True)),
         ("/* v8 ignore start */", ("v8-ignore", False)),
+        ("/** @ts-ignore */", ("ts-ignore", False)),
+        ("/** v8 ignore next */", ("v8-ignore", False)),
+        ("/** istanbul ignore next -- platform branch */", ("istanbul-ignore", True)),
+        ("// c8 ignore next", ("c8-ignore", False)),
+        ("/* node:coverage ignore next */", ("node-coverage-ignore", False)),
+        ("/* node:coverage ignore next -- platform branch */", ("node-coverage-ignore", True)),
+        ('const hint = "v8 ignore start";', ("v8-ignore", False)),
     ],
 )  # fmt: skip
 def test_script_suppressions_are_classified(line, expected):

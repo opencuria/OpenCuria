@@ -7,7 +7,12 @@ Same-line format, a rule (where the tool has rules) and a reason after ``--``::
     # pragma: no cover -- reason
     // eslint-disable-next-line no-console -- reason   (also /* */ and <!-- -->)
     // @ts-expect-error -- reason
-    /* istanbul ignore next -- reason */   (likewise c8 and v8)
+    /* istanbul ignore next -- reason */   (likewise c8, v8 and node:coverage)
+
+A directive counts in every comment form its tool honors (``/** @ts-ignore */``
+silences TypeScript too). Coverage hints count anywhere in a line: Vitest's
+remapper finds ``<name> ignore start``/``stop`` by a text search, so a string
+holding one hides lines from coverage like a comment does.
 
 Always violations: ``# type: ignore``, file-wide ``# ruff: noqa`` /
 ``# flake8: noqa``, Pyright file comments that weaken checking
@@ -60,6 +65,7 @@ BUDGETED_KINDS = (
     "istanbul-ignore",
     "c8-ignore",
     "v8-ignore",
+    "node-coverage-ignore",
 )
 FORBIDDEN_KINDS = (
     "type-ignore",
@@ -98,8 +104,22 @@ _PYTHON_DIRECTIVES = (
     ),
 )
 
-# Script comment directives (TS, JS, Vue); a directive must open its comment.
-_OPEN = r"(?://|/\*|<!--)\s*"
+# Script comment directives (TS, JS, Vue); a directive must open its comment
+# (`/** @ts-ignore */` is a TypeScript directive as well).
+_OPEN = r"(?://|/\*+|<!--)\s*"
+
+
+def _coverage_hint(
+    kind: str, name: str
+) -> tuple[str, re.Pattern[str], re.Pattern[str]]:
+    """Return a coverage hint: found in any comment, start/stop outside one too."""
+    return (
+        kind,
+        re.compile(rf"(?:{_OPEN})?(?<![\w:]){name}\s+ignore\b"),
+        re.compile(_OPEN + rf"{name} ignore \w+(?: \d+)?" + _REASON),
+    )
+
+
 _SCRIPT_DIRECTIVES = (
     ("ts-ignore", re.compile(_OPEN + r"@ts-ignore\b"), None),
     ("ts-nocheck", re.compile(_OPEN + r"@ts-nocheck\b"), None),
@@ -117,21 +137,10 @@ _SCRIPT_DIRECTIVES = (
             + _REASON
         ),
     ),
-    (
-        "istanbul-ignore",
-        re.compile(_OPEN + r"istanbul\s+ignore\b"),
-        re.compile(_OPEN + r"istanbul ignore \w+(?: \d+)?" + _REASON),
-    ),
-    (
-        "c8-ignore",
-        re.compile(_OPEN + r"c8\s+ignore\b"),
-        re.compile(_OPEN + r"c8 ignore \w+(?: \d+)?" + _REASON),
-    ),
-    (
-        "v8-ignore",
-        re.compile(_OPEN + r"v8\s+ignore\b"),
-        re.compile(_OPEN + r"v8 ignore \w+(?: \d+)?" + _REASON),
-    ),
+    _coverage_hint("istanbul-ignore", "istanbul"),
+    _coverage_hint("c8-ignore", "c8"),
+    _coverage_hint("v8-ignore", "v8"),
+    _coverage_hint("node-coverage-ignore", "node:coverage"),
 )
 
 
