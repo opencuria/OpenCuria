@@ -16,6 +16,10 @@ ARTIFACT_MAX_DOWNLOAD_SIZE = 352 * 1024 * 1024
 
 ARTIFACT_GUEST_ROOT = "/opt/opencuria/runtimes"
 
+#: The Claude Code release the runner provisions; its signed release folder.
+CLAUDE_VERSION = "2.1.321"
+CLAUDE_RELEASES = f"https://downloads.claude.ai/claude-code-releases/{CLAUDE_VERSION}/"
+
 CLAUDE_RELEASE_MANIFEST_SHA256 = (
     "d073d63928081951b871b35780d7abc83c26fa9b8b97f1ace64fc90d4591d325"
 )
@@ -109,14 +113,17 @@ output=$("$final" --version 2>/dev/null) || exit 4
 printf '%s\n' "$version"
 """
 
-GUEST_INSTALLER = r"""\
+GUEST_INSTALLER = (
+    r"""\
 set -eu
 source=$1 digest=$2 version=$3 stage_name=$4 runtime_root=$5 binary=$6
 case "$binary" in claude|claude.exe) ;; *) exit 2 ;; esac
 suffix=${binary#claude}
 case "$runtime_root" in /*) ;; *) exit 2 ;; esac
 case "$runtime_root" in *[!A-Za-z0-9/_-]*|*/../*|*/..) exit 2 ;; esac
-case "$version" in 2.1.321) ;; *) exit 2 ;; esac
+case "$version" in """
+    + CLAUDE_VERSION
+    + r""") ;; *) exit 2 ;; esac
 case "$digest" in *[!0-9a-f]*|'') exit 2 ;; esac
 [ "${#digest}" -eq 64 ] || exit 2
 case "$stage_name" in .claude-stage-[0-9a-f]*) ;; *) exit 2 ;; esac
@@ -161,6 +168,7 @@ if ! ln "$stage" "$final" 2>/dev/null; then
 fi
 printf '%s\n' "$version"
 """
+)
 
 
 class ArtifactProvisionError(RuntimeError):

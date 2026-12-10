@@ -36,6 +36,8 @@ from .spec import (
     CLAUDE_ARTIFACT_SPEC_SHA256,
     CLAUDE_PLATFORM_PINS,
     CLAUDE_RELEASE_MANIFEST_SHA256,
+    CLAUDE_RELEASES,
+    CLAUDE_VERSION,
     GUEST_PLATFORM_PROBE,
     ArtifactProvisionError,
     ArtifactRequestError,
@@ -47,7 +49,6 @@ _Result = TypeVar("_Result")
 
 #: Fingerprint of the key that signs Claude Code release manifests.
 _CLAUDE_SIGNING_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
-_CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases/2.1.321/"
 #: The release signature's digest.
 _CLAUDE_SIGNATURE_SHA256 = (
     "0270d98c48cb12c9f956e55d3b0cbae10d7e239f1362bf0ccfaf16c59b20e8a6"
@@ -82,7 +83,7 @@ def _load_manifest(path: Path) -> dict[str, Any]:
 
 
 def _claude_entry_pinned(manifest: dict[str, Any]) -> bool:
-    """Whether the Claude entry is the pinned, signed 2.1.321 release."""
+    """Whether the Claude entry is the pinned, signed ``CLAUDE_VERSION`` release."""
     entry = manifest.get("artifacts", {}).get("claude-agent", {})
     canonical = copy.deepcopy(manifest)
     canonical["artifacts"]["claude-agent"]["manifest_sha256"] = "x"
@@ -91,9 +92,9 @@ def _claude_entry_pinned(manifest: dict[str, Any]) -> bool:
         "manifest_sha256": CLAUDE_ARTIFACT_SPEC_SHA256,
         "release_manifest_sha256": CLAUDE_RELEASE_MANIFEST_SHA256,
         "signing_fingerprint": _CLAUDE_SIGNING_FINGERPRINT,
-        "version": "2.1.321",
-        "manifest_url": _CLAUDE_RELEASES + "manifest.json",
-        "signature_url": _CLAUDE_RELEASES + "manifest.json.sig",
+        "version": CLAUDE_VERSION,
+        "manifest_url": CLAUDE_RELEASES + "manifest.json",
+        "signature_url": CLAUDE_RELEASES + "manifest.json.sig",
         "signature_sha256": _CLAUDE_SIGNATURE_SHA256,
     }
     return (
@@ -220,7 +221,7 @@ class ArtifactTransfers:
         platform_key: str,
         digest: str,
         artifact_id: str = "claude-agent",
-        version: str = "2.1.321",
+        version: str = CLAUDE_VERSION,
     ) -> Path:
         """Create private cache directories, refusing symlinked components."""
         # The configured state directory is operator-controlled; the artifact

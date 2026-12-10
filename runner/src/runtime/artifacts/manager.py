@@ -25,6 +25,8 @@ from . import codex_artifact, computer_use_artifact
 from .spec import (
     ARTIFACT_MAX_DOWNLOAD_SIZE,
     CLAUDE_PLATFORM_PINS,
+    CLAUDE_RELEASES,
+    CLAUDE_VERSION,
     GUEST_INSTALLER,
     GUEST_VERIFY,
     ArtifactProvisionError,
@@ -36,8 +38,9 @@ from .transfer import ArtifactTransfers
 logger = structlog.get_logger(__name__)
 
 #: The native artifacts and versions the runner provisions besides Computer Use.
-_NATIVE_ARTIFACTS = frozenset({("claude-agent", "2.1.321"), ("codex-agent", "0.166.0")})
-_CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases/2.1.321/"
+_NATIVE_ARTIFACTS = frozenset(
+    {("claude-agent", CLAUDE_VERSION), ("codex-agent", codex_artifact.VERSION)}
+)
 
 
 @dataclass(frozen=True)
@@ -123,7 +126,7 @@ def _native_pin(
     pin = _Pin(artifact_id, version, url, digest, size)
     if artifact_id == "claude-agent":
         pinned = CLAUDE_PLATFORM_PINS.get(platform) == (pin.sha256, pin.size)
-        expected_url = f"{_CLAUDE_RELEASES}{platform}/{claude_binary_name(platform)}"
+        expected_url = f"{CLAUDE_RELEASES}{platform}/{claude_binary_name(platform)}"
         if not pinned or url != expected_url:
             raise RuntimeError("Runtime artifact manifest is invalid")
     elif spec != codex_artifact.manifest_entry()["platforms"][platform]:

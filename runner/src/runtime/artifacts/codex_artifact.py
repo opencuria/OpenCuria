@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import IO, Any, TypedDict
 
 VERSION = "0.166.0"
-RELEASE_URL = "https://github.com/openai/codex/releases/download/rust-v0.166.0/"
+RELEASE_URL = f"https://github.com/openai/codex/releases/download/rust-v{VERSION}/"
 DIRECTORIES = frozenset({"bin", "codex-path", "codex-resources"})
 RENAME_NOREPLACE = 1
 _MIB = 1024 * 1024
