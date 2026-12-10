@@ -17,6 +17,7 @@ from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
+from tests.support.qemu import host_tools
 
 
 class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
@@ -31,6 +32,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             return_value="ssh-ed25519 test-runner-key"
         )
         self.workspace_id = str(uuid.uuid4())
+        self.iso_tools = host_tools(Path(self.directory.name) / "bin", "genisoimage")
 
     async def test_recreation_refreshes_identity_even_when_network_is_unchanged(
         self,
@@ -49,7 +51,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             )
 
         with (
-            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch.dict(os.environ, {"PATH": self.iso_tools}),
             patch(
                 "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
                 side_effect=create_iso,
@@ -101,7 +103,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             )
 
         with (
-            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch.dict(os.environ, {"PATH": self.iso_tools}),
             patch(
                 "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
                 side_effect=create_iso,
@@ -160,7 +162,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch.dict(os.environ, {"PATH": self.iso_tools}),
             patch(
                 "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
                 return_value=process,

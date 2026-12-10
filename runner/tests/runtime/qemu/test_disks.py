@@ -19,7 +19,7 @@ from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.qemu import disks as qemu_disks
 from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.storage import FILE_MODE, IMAGE_FILE_MODE
-from tests.support.qemu import make_runtime, qcow
+from tests.support.qemu import host_tools, make_runtime, qcow
 
 
 async def test_overlay_publication_never_clobbers_a_racing_creator(tmp_path):
@@ -224,10 +224,20 @@ async def test_a_seed_iso_holds_the_guest_files_and_leaves_no_work_dir(tmp_path)
     assert not (r._disk_dir / "ws1-cloud-init").exists()
 
 
+def test_seed_isos_fall_back_to_mkisofs_and_ignore_the_working_directory(
+    tmp_path, monkeypatch
+):
+    tools = tmp_path / "bin"
+    monkeypatch.setenv("PATH", os.pathsep.join(["", host_tools(tools, "mkisofs")]))
+    monkeypatch.chdir(host_tools(tmp_path / "work", "genisoimage"))
+
+    assert qemu_disks._iso_tool() == str(tools / "mkisofs")
+
+
 async def test_seed_isos_need_an_iso_tool(tmp_path, monkeypatch):
     r = make_runtime(tmp_path)
     r._get_ssh_public_key = MagicMock(return_value="ssh-ed25519 KEY runner")
-    monkeypatch.setattr(qemu_disks.shutil, "which", lambda tool: None)
+    monkeypatch.setenv("PATH", host_tools(tmp_path / "bin"))
 
     with pytest.raises(RuntimeError, match="Neither genisoimage nor mkisofs found"):
         await r._create_cloud_init_iso("ws1")

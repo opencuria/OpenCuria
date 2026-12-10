@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -27,6 +28,19 @@ from .host_commands import host_program, run_host_program, run_tool
 from .storage import FILE_MODE, IMAGE_FILE_MODE
 
 logger = structlog.get_logger(__name__)
+
+#: Programs that write a cloud-init seed ISO, in order of preference.
+_ISO_TOOLS = ("genisoimage", "mkisofs")
+
+
+def _iso_tool() -> str:
+    """Return the absolute path of the first installed seed ISO writer."""
+    for tool in _ISO_TOOLS:
+        with contextlib.suppress(FileNotFoundError):
+            return host_program(tool)
+    raise RuntimeError(
+        "Neither genisoimage nor mkisofs found — install one to create cloud-init ISOs"
+    )
 
 
 class QemuDisks(QemuHost):
@@ -245,28 +259,19 @@ class QemuDisks(QemuHost):
 
         files_to_include = await asyncio.to_thread(write_seed)
 
-        # Use genisoimage or mkisofs to create the ISO
-        for tool in ("genisoimage", "mkisofs"):
-            if shutil.which(tool):
-                await run_tool(
-                    [
-                        tool,
-                        "-output",
-                        str(iso_path),
-                        "-volid",
-                        "cidata",
-                        "-joliet",
-                        "-rock",
-                        *files_to_include,
-                    ],
-                    failure="Failed to create cloud-init ISO",
-                )
-                break
-        else:
-            raise RuntimeError(
-                "Neither genisoimage nor mkisofs found — "
-                "install one to create cloud-init ISOs"
-            )
+        await run_tool(
+            [
+                _iso_tool(),
+                "-output",
+                str(iso_path),
+                "-volid",
+                "cidata",
+                "-joliet",
+                "-rock",
+                *files_to_include,
+            ],
+            failure="Failed to create cloud-init ISO",
+        )
 
         # libvirt hands the ISO to the QEMU user while the domain runs.
         await asyncio.to_thread(iso_path.chmod, FILE_MODE)

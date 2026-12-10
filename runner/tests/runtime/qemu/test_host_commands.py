@@ -183,3 +183,34 @@ async def test_an_async_tool_reports_its_status_and_output():
     )
 
     assert (status, output) == (3, b"info\n")
+
+
+def _reporting_program(folder: Path, name: str, report: Path) -> Path:
+    path = folder / name
+    path.write_text(f'#!/bin/sh\necho "$0" > {report}\necho ran\n')
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+@pytest.mark.parametrize("entries", [["{bin}", ""], ["", "{bin}"], ["{bin}", "."]])
+async def test_async_tools_never_run_a_program_from_the_working_directory(
+    tmp_path, monkeypatch, entries
+):
+    report = tmp_path / "started"
+    work = _folder(tmp_path / "work")
+    _reporting_program(work, "qemu-img", report)
+    monkeypatch.chdir(work)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join(e.format(bin=tmp_path / "bin") for e in entries)
+    )
+
+    with pytest.raises(FileNotFoundError):
+        await run_tool(["qemu-img", "info"], failure="inspect failed")
+    with pytest.raises(FileNotFoundError):
+        await run_tool_status(["qemu-img", "info"])
+    assert not report.exists()
+
+    installed = _reporting_program(_folder(tmp_path / "bin"), "qemu-img", report)
+    assert await run_tool(["qemu-img", "info"], failure="inspect failed") == b"ran\n"
+    assert report.read_text() == f"{installed}\n"
+    assert await run_tool_status(["qemu-img", "info"]) == (0, b"ran\n")

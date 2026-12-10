@@ -35,7 +35,7 @@ async def test_failed_publication_cleans_owned_outputs_and_unblocks_inventory(
     original = asyncio.create_subprocess_exec
 
     async def subprocess(*args, **kwargs):
-        if args[:2] == ("qemu-img", failure):
+        if (Path(args[0]).name, args[1]) == ("qemu-img", failure):
             if failure == "convert":
                 await asyncio.to_thread(
                     Path(args[-1]).write_bytes, b"truncated conversion"
@@ -335,7 +335,7 @@ target = Path({str(target)!r})
 ready = Path({str(ready)!r})
 original_spawn = asyncio.create_subprocess_exec
 async def spawn(*args, **kwargs):
-    if args[:2] == ('qemu-img', 'convert') and {phase!r} == 'convert':
+    if (Path(args[0]).name, args[1]) == ('qemu-img', 'convert') and {phase!r} == 'convert':
         args = (*args[:2], '-r', '1', *args[2:])
         proc = await original_spawn(*args, **kwargs)
         ready.write_text(json.dumps({{'helper_pid': proc.pid}}))

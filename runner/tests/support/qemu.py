@@ -88,6 +88,20 @@ def make_runtime(tmp_path: Path) -> ScratchRuntime:
     return r
 
 
+def host_tools(folder: Path, *names: str) -> str:
+    """Install stand-ins for host programs *names* in *folder*; return it for PATH.
+
+    For tests that fake the process start: the runtime resolves every program
+    on ``PATH`` before starting it, so the name must exist there.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        program = folder / name
+        program.write_text("#!/bin/sh\nexit 0\n")
+        program.chmod(0o755)
+    return str(folder)
+
+
 def qcow(path: Path, backing: Path | None = None) -> None:
     """Create an 8 MiB qcow2 image, optionally backed by *backing*."""
     command = [host_program("qemu-img"), "create", "-f", "qcow2"]

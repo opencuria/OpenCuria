@@ -45,7 +45,7 @@ from src.runtime.qemu.lifecycle import GuestLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.qemu.windows_install import serial_lines
-from tests.support.qemu import bare_runtime, xml_attr, xml_node
+from tests.support.qemu import bare_runtime, host_tools, xml_attr, xml_node
 
 _NS = f"{{{METADATA_NS}}}"
 
@@ -385,7 +385,9 @@ def test_serial_lines_strip_control_characters(tmp_path) -> None:
     assert serial_lines(tmp_path / "missing.log", "") == []
 
 
-async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
+async def test_reconfigure_keeps_the_cpu_topology_in_sync(
+    tmp_path, monkeypatch
+) -> None:
     from src.runtime.qemu import lifecycle
 
     runtime = object.__new__(QemuRuntime)
@@ -399,6 +401,7 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
         returncode=0,
         communicate=AsyncMock(return_value=(b'{"virtual-size": 68719476736}', b"")),
     )
+    monkeypatch.setenv("PATH", host_tools(tmp_path, "qemu-img"))
     monkeypatch.setattr(
         lifecycle.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
     )

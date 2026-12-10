@@ -1,8 +1,10 @@
 """Host programs the QEMU runtime runs (qemu-img, ssh-keygen, nft, ip, ...).
 
-The one place that starts a host process: an argv list, never a shell.
-Blocking runs resolve the program to an absolute path, are always bounded by
-a timeout and capture text; asynchronous tool runs capture bytes.
+The one place that starts a host process: an argv list, never a shell, and
+the program always as an absolute path from an absolute ``PATH`` entry (an
+empty or relative entry would run a program planted in the working
+directory). Blocking runs are bounded by a timeout and capture text;
+asynchronous tool runs capture bytes.
 """
 
 from __future__ import annotations
@@ -62,9 +64,15 @@ def run_host_program(
 
 
 async def _spawn_tool(argv: Sequence[str]) -> tuple[int | None, bytes, bytes]:
-    """Run a host tool from an argv list; return its status and output."""
+    """Run a host tool from an argv list; return its status and output.
+
+    ``argv[0]`` is a program name or an absolute path; a missing program
+    raises ``FileNotFoundError`` before anything starts.
+    """
+    program = host_program(argv[0])
     proc = await asyncio.create_subprocess_exec(
-        *argv,
+        program,
+        *argv[1:],
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

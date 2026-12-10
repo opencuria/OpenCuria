@@ -13,7 +13,7 @@ from src.runtime.qemu import lifecycle
 from src.runtime.qemu.host import DomainSpec, build_domain_xml
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
-from tests.support.qemu import xml_attr, xml_node
+from tests.support.qemu import host_tools, xml_attr, xml_node
 
 _WORKSPACE_ID = "memory-reclaim-test"
 _DOMAIN_XML = """\
@@ -103,13 +103,14 @@ async def test_start_of_running_domain_leaves_the_guest_undisturbed(runtime) -> 
 
 @pytest.mark.parametrize("restart", [False, True])
 async def test_reconfigure_preserves_reporting_while_applying_resources(
-    runtime, monkeypatch: pytest.MonkeyPatch, restart: bool
+    runtime, tmp_path, monkeypatch: pytest.MonkeyPatch, restart: bool
 ) -> None:
     instance, domain = runtime
     process = SimpleNamespace(
         returncode=0,
         communicate=AsyncMock(return_value=(b'{"virtual-size": 10737418240}', b"")),
     )
+    monkeypatch.setenv("PATH", host_tools(tmp_path, "qemu-img"))
     monkeypatch.setattr(
         lifecycle.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
     )
