@@ -157,11 +157,6 @@ class ImageDefinition(models.Model):
             raise ConflictError("Image definition is being removed")
         self.status = self.Status.ACTIVE if value else self.Status.DEACTIVATED
 
-    @property
-    def is_standard(self) -> bool:
-        """Return True when this is a global/standard definition."""
-        return self.organization_id is None
-
 
 class ImageRevision(WriteOnceRecord):
     """Immutable recipe snapshot, including the exact input sent to the runner."""

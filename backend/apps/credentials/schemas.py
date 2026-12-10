@@ -13,21 +13,6 @@ from apps.credentials.enums import CredentialType
 # --- Credential Service (catalog) ---
 
 
-class CredentialServiceOut(Schema):
-    """A credential service with its type and injection details."""
-
-    id: uuid.UUID
-    name: str
-    slug: str
-    description: str
-    credential_type: CredentialType
-    env_var_name: str
-    target_path: str
-    label: str
-    organization_id: uuid.UUID | None = None
-    oauth_server_url: str = ""
-
-
 class CredentialServiceCreateIn(Schema):
     """Payload for creating a credential service."""
 

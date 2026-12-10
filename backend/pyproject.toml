@@ -779,8 +779,11 @@ type = "private_modules"
 
 [tool.vulture]
 # Dead code in production modules; tests/ is not scanned, so code only tests
-# use is reported. Declarative modules that frameworks read by name are excluded:
-# ORM models, API schemas, admin registrations, settings and migrations.
+# use is reported. Excluded are migrations, generated code and the declarative
+# modules whose fields, options and settings frameworks read by name: ORM
+# models, API schemas, admin registrations and config/settings.
+# tests/project/test_dead_code.py scans them with this configuration and fails
+# on anything there but such declarations.
 paths = ["apps", "common", "config", "manage.py"]
 exclude = [
   "*/migrations/*",
@@ -795,20 +798,22 @@ exclude = [
 min_confidence = 60
 # Entry points registered by decorator: Ninja routes and exception handlers,
 # Django signal receivers and admin registrations, Socket.IO handlers, MCP
-# tools and server handlers, pydantic validators, and overrides of base-class
-# or protocol methods (typing_extensions.override).
+# tools and server handlers, pydantic validators and serializers, and
+# overrides of base-class or protocol methods (typing_extensions.override).
 ignore_decorators = [
   "@*.get", "@*.post", "@*.put", "@*.patch", "@*.delete", "@*.api_operation",
   "@*.exception_handler",
   "@receiver", "@admin.register", "@admin.display", "@admin.action",
   "@*.on", "@*.event",
   "@tool", "@*.list_tools", "@*.call_tool",
-  "@field_validator", "@model_validator",
+  "@field_validator", "@model_validator", "@field_serializer", "@model_serializer",
   "@override",
 ]
 # Names frameworks look up: AppConfig subclasses, MIDDLEWARE classes and
 # their process_response hook, the Claude SDK Transport hooks the SDK calls
-# (read_messages, end_input), management commands, the URL and ASGI roots, pydantic model_config, Ninja's
+# (read_messages, end_input), management commands, the createsuperuser hook of
+# the user manager, the LOGGING_CONFIG callable (configure_logging), the URL
+# and ASGI roots, pydantic model_config, Ninja's
 # APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
 # httpx transports, Django's connection close_at, and runner result/reply
 # handlers dispatched by name (RESULT_METHODS, RUNNER_REPLY_METHODS).
@@ -819,7 +824,8 @@ ignore_decorators = [
 ignore_names = [
   "*Config", "*Middleware", "process_response", "default_auto_field",
   "verbose_name", "ready", "end_input", "read_messages",
-  "Command", "help", "handle", "add_arguments",
+  "Command", "help", "handle", "add_arguments", "create_superuser",
+  "configure_logging",
   "urlpatterns", "application",
   "model_config",
   "param_name",

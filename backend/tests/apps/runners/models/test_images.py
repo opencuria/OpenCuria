@@ -23,7 +23,6 @@ pytestmark = pytest.mark.django_db
 def test_recipe_activity_is_its_status_and_removal_freezes_it(organization):
     recipe = ImageDefinition.objects.create(name="R", organization=organization)
     assert recipe.is_active
-    assert not recipe.is_standard
     recipe.is_active = False
     assert recipe.status == ImageDefinition.Status.DEACTIVATED
     recipe.is_active = True
@@ -37,7 +36,6 @@ def test_recipe_activity_is_its_status_and_removal_freezes_it(organization):
 def test_recipe_labels_and_names_per_scope(organization):
     standard = ImageDefinition.objects.create(name="Ubuntu")
     own = ImageDefinition.objects.create(name="Ubuntu", organization=organization)
-    assert standard.is_standard
     assert str(standard) == "ImageDefinition(Ubuntu)"
     assert str(own) == f"ImageDefinition(Ubuntu, org={organization.id})"
     with transaction.atomic(), pytest.raises(IntegrityError):
