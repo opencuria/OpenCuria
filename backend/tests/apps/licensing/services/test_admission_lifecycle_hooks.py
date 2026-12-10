@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
+from apps.licensing.models import WindowsLicensePolicy
 from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -51,7 +51,7 @@ def _retry(runner, task: Task) -> OperationRetriedOut | OperationReleasedOut:
     return dispose(state, evidence, "retry")
 
 
-def test_start_retry_is_admitted_again(runner, admin, member, licenses):
+def test_start_retry_is_admitted_again(runner, admin, member, licenses, admission):
     WindowsLicensePolicy.objects.create(
         organization=runner.organization, mode="unlicensed"
     )
@@ -80,7 +80,8 @@ def test_start_retry_is_admitted_again(runner, admin, member, licenses):
     result = _retry(runner, start)
 
     assert Task.objects.filter(pk=result.operation_id).exists()
-    assert WindowsWorkspaceLicense.objects.get(workspace=workspace).kind == "device_key"
+    state = admission.workspace_states_many([workspace.id])[workspace.id]
+    assert state["kind"] == "device_key"
 
 
 def _report(service, runner, task, event: str, **extra) -> None:
@@ -92,7 +93,7 @@ def _report(service, runner, task, event: str, **extra) -> None:
     assert apply_result(service, str(runner.id), event, data)
 
 
-def test_capture_replacement_waits_for_a_running_slot(runner, member):
+def test_capture_replacement_waits_for_a_running_slot(runner, member, admission):
     """A capture keeps the source on its version when it cannot boot again."""
     service = RunnerService(sio_server=AsyncMock())
     WindowsLicensePolicy.objects.create(
@@ -133,4 +134,5 @@ def test_capture_replacement_waits_for_a_running_slot(runner, member):
     assert source.status == WorkspaceStatus.STOPPED
     assert source.base_image_instance.pk == base
     assert not WorkspaceRecreateRequest.objects.filter(workspace=source).exists()
-    assert WindowsWorkspaceLicense.objects.get(workspace=source).kind == "unlicensed"
+    state = admission.workspace_states_many([source.id])[source.id]
+    assert state["kind"] == "unlicensed"

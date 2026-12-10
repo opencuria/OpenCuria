@@ -1,4 +1,4 @@
-"""Claude history and explicit user media-reference tests."""
+"""User media references in the current and history messages (Claude blocks)."""
 
 from __future__ import annotations
 

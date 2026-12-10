@@ -9,6 +9,7 @@ from repo_rules import (
     eslint_owners,
     file_size,
     internal_tags,
+    layout_imports,
     ruff_ignores,
     scope,
     secret_safe_logs,
@@ -196,7 +197,7 @@ def test_every_python_test_file_tests_the_module_it_is_named_after():
 
 
 def test_every_python_test_imports_the_module_it_is_named_after():
-    problems = test_layout.import_problems(_texts())
+    problems = layout_imports.import_problems(_texts())
 
     assert not problems, _report(problems)
 

@@ -32,7 +32,7 @@ def _get_workspace(user, organization, workspace) -> dict[str, object]:
     return response.json()
 
 
-def test_owner_sees_the_license_state_of_the_workspace(runner, member):
+def test_owner_sees_the_license_state_of_the_workspace(runner, member, admission):
     WindowsLicensePolicy.objects.create(
         organization=runner.organization, mode="unlicensed"
     )
@@ -43,10 +43,12 @@ def test_owner_sees_the_license_state_of_the_workspace(runner, member):
 
     body = _get_workspace(member, runner.organization, workspace)
 
-    assert body["windows_license"] == {
+    state = {
         "kind": "unlicensed",
         "activation_status": "failed",
         "activation_code": "0x8007232B",
     }
+    assert body["windows_license"] == state
+    assert admission.workspace_states_many([workspace.id]) == {workspace.id: state}
     linux = create(runner, member, LINUX)
     assert _get_workspace(member, runner.organization, linux)["windows_license"] is None
