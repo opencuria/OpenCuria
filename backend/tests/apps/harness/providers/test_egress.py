@@ -282,3 +282,9 @@ def test_changing_base_url_requires_the_api_key_again(provider: str) -> None:
     # Other edits keep the stored key.
     same = {"base_url": "https://api.example/v1/"}
     validate_credentials(provider, {"label": "x"}, existing, dict(same), dict(secrets))
+
+
+def test_the_client_type_names_exist_for_annotations_only() -> None:
+    """No module can build an unpinned client through the owner's type names."""
+    assert not hasattr(egress, "AsyncHttpClient")
+    assert not hasattr(egress, "SyncHttpClient")

@@ -23,7 +23,7 @@ import socket
 from collections.abc import AsyncGenerator, Collection, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 from urllib.parse import urlsplit
 
 import httpx
@@ -51,10 +51,12 @@ MAX_SSE_STREAM_BYTES = 128 * 1024 * 1024
 #: httpx's own default timeout, kept for the fixed vendor hosts.
 PUBLIC_CLIENT_TIMEOUT_SECONDS = 5.0
 
-#: Annotation-only names of the clients this module creates. Adapters accept
-#: an injected client of these types and never construct one.
-AsyncHttpClient: TypeAlias = httpx.AsyncClient
-SyncHttpClient: TypeAlias = httpx.Client
+if TYPE_CHECKING:
+    #: Annotation-only names of the clients this module creates. Adapters
+    #: accept an injected client of these types and never construct one;
+    #: at runtime the names do not exist, so they cannot build an unpinned one.
+    AsyncHttpClient: TypeAlias = httpx.AsyncClient
+    SyncHttpClient: TypeAlias = httpx.Client
 
 
 class ProviderEndpointError(ProviderResponseError):

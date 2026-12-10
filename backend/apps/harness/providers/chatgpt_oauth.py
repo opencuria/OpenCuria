@@ -10,13 +10,16 @@ import base64
 import json
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
 
 from .base import ProviderError
-from .egress import AsyncHttpClient, public_client
+from .egress import public_client
+
+if TYPE_CHECKING:
+    from .egress import AsyncHttpClient
 
 log = structlog.get_logger(__name__)
 

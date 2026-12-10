@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -18,12 +18,14 @@ from .base import ProviderAuthError, ProviderResponseError, ProviderTimeoutError
 from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id
 from .egress import (
     MAX_CATALOG_BYTES,
-    SyncHttpClient,
     provider_sync_client,
     read_error_text_sync,
     read_limited_sync,
 )
 from .openrouter import DEFAULT_BASE_URL
+
+if TYPE_CHECKING:
+    from .egress import SyncHttpClient
 
 MODELS_PATH = "/models"
 FETCH_TIMEOUT_SECONDS = 30.0

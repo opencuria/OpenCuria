@@ -9,7 +9,7 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 import httpx
 
@@ -18,12 +18,14 @@ from apps.harness.providers.base import ProviderError
 from apps.harness.providers.egress import (
     MAX_CATALOG_BYTES,
     MAX_RESPONSE_BYTES,
-    AsyncHttpClient,
     provider_client,
     read_limited,
 )
 from apps.harness.providers.openrouter import DEFAULT_BASE_URL
 from common.exceptions import ConflictError
+
+if TYPE_CHECKING:
+    from apps.harness.providers.egress import AsyncHttpClient
 
 _FORMATS = {
     "audio/webm": "webm",

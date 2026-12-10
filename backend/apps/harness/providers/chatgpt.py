@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import suppress
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
@@ -24,7 +24,10 @@ from .base import (
 )
 from .chatgpt_events import ResponsesEventParser
 from .chatgpt_oauth import CODEX_API_ENDPOINT
-from .egress import AsyncHttpClient, public_client
+from .egress import public_client
+
+if TYPE_CHECKING:
+    from .egress import AsyncHttpClient
 
 log = structlog.get_logger(__name__)
 

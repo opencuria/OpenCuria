@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncGenerator, Collection
 from contextlib import suppress
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import httpx
 from typing_extensions import override
@@ -28,7 +28,9 @@ from .base import (
     ProviderResponseError,
     ToolSchema,
 )
-from .egress import AsyncHttpClient
+
+if TYPE_CHECKING:
+    from .egress import AsyncHttpClient
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 CHAT_COMPLETIONS_PATH = "/chat/completions"

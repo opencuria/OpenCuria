@@ -10,18 +10,21 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import structlog
 
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.providers import models_catalog as provider_catalog
 from apps.harness.providers.bedrock_converse import DEFAULT_REGION
-from apps.harness.providers.egress import SyncHttpClient
 from apps.harness.providers.models_catalog import ProviderModel
 from apps.harness.providers.openrouter import DEFAULT_BASE_URL
 
 from .service import ProviderAccountService
 from .validation import provider_private_hosts
+
+if TYPE_CHECKING:
+    from apps.harness.providers.egress import SyncHttpClient
 
 log = structlog.get_logger(__name__)
 

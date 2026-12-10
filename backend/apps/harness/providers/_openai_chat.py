@@ -11,7 +11,7 @@ import abc
 import json
 from collections.abc import AsyncIterator, Collection
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
@@ -28,7 +28,10 @@ from .base import (
     ToolSchema,
     Usage,
 )
-from .egress import AsyncHttpClient, provider_client, validate_provider_base_url
+from .egress import provider_client, validate_provider_base_url
+
+if TYPE_CHECKING:
+    from .egress import AsyncHttpClient
 
 log = structlog.get_logger(__name__)
 

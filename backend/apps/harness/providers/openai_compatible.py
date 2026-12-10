@@ -14,7 +14,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Collection
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from typing_extensions import override
@@ -38,12 +38,10 @@ from .base import (
     ProviderTimeoutError,
     ToolSchema,
 )
-from .egress import (
-    MAX_RESPONSE_BYTES,
-    AsyncHttpClient,
-    read_limited,
-    validate_provider_base_url,
-)
+from .egress import MAX_RESPONSE_BYTES, read_limited, validate_provider_base_url
+
+if TYPE_CHECKING:
+    from .egress import AsyncHttpClient
 
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 LABEL = "OpenAI-compatible"
