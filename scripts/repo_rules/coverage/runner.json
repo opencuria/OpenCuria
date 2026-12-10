@@ -15,7 +15,7 @@
     "src/interfaces/*": 97,
     "src/interfaces/websocket": 93,
     "src/operations": 88,
-    "src/runtime": 82,
+    "src/runtime": 83,
     "src/runtime/*": 94,
     "src/runtime/artifacts": 66,
     "src/runtime/qemu": 86,
