@@ -17,6 +17,7 @@ from repo_rules import (
     suppressions,
     test_layout,
     test_layout_ts,
+    test_runners_ts,
 )
 from repo_rules.repository import (
     REPO_ROOT,
@@ -180,6 +181,12 @@ def test_every_ts_test_file_tests_the_module_it_is_named_after():
 
 def test_the_ts_test_layout_lists_are_current():
     problems = test_layout_ts.entry_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_every_ts_test_file_is_collected_by_a_test_runner():
+    problems = test_runners_ts.problems(_texts())
 
     assert not problems, _report(problems)
 
