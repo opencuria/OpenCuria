@@ -162,12 +162,32 @@ async def _delivery_payload(command: LifecycleCommand) -> dict[str, object]:
     return payload
 
 
+async def _fail_undeliverable(command: LifecycleCommand) -> None:
+    """Fail a command whose stored event the runner catalogue does not name."""
+    logger.error(
+        "lifecycle_event_unknown",
+        task_id=str(command.task_id),
+        stored_event=command.event,
+    )
+    await sync_to_async(OperationRepository.fail_unissued)(
+        command.task,
+        f"Unknown runner operation {command.event!r}: it cannot be delivered. "
+        "Retry the action.",
+    )
+
+
 async def _deliver_commands(
     transport: RunnerEmitter, commands: list[LifecycleCommand]
 ) -> None:
     """Deliver due durable commands, each independently."""
     for command in commands:
         try:
+            event = LIFECYCLE_EVENTS.get(command.event)
+            if event is None:
+                # A renamed event or a row of another release: never
+                # deliverable, so the task fails at once instead of retrying.
+                await _fail_undeliverable(command)
+                continue
             if not await sync_to_async(DeletionProgressRepository.delivery_allowed)(
                 command.task_id
             ):
@@ -175,9 +195,7 @@ async def _deliver_commands(
             data = OperationRepository.envelope(
                 command, await _delivery_payload(command)
             )
-            await transport.emit(
-                LIFECYCLE_EVENTS[command.event], data, room=command.task.runner.sid
-            )
+            await transport.emit(event, data, room=command.task.runner.sid)
         except Exception:
             # Retain lease/backoff: transient credential/DB/transport failures
             # must not irreversibly fail an execution that has never started.

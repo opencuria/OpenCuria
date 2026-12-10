@@ -97,3 +97,26 @@ async def test_notification_failure_does_not_block_other_results_or_delivery(
     assert notification.call_count == 2
     completed.assert_called_once_with("second", None)
     transport.emit.assert_awaited_once()
+
+
+async def test_an_unknown_stored_event_fails_its_task_at_once(stages, monkeypatch):
+    """A renamed event is never deliverable: no retries until intervention."""
+    stages["commands"].return_value = [
+        SimpleNamespace(
+            task_id="old",
+            event="task:renamed_operation",
+            task=SimpleNamespace(workspace_id=None, runner=SimpleNamespace(sid="r")),
+        ),
+        stages["commands"].return_value[0],
+    ]
+    failed = Mock()
+    monkeypatch.setattr(OperationRepository, "fail_unissued", failed)
+    transport = AsyncMock()
+
+    await RecoveryService().tick(transport)
+
+    ((task, reason), _) = failed.call_args
+    assert task is stages["commands"].return_value[0].task
+    assert "task:renamed_operation" in reason
+    transport.emit.assert_awaited_once()
+    assert transport.emit.await_args.args[0] == "task:stop_workspace"
