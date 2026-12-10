@@ -217,6 +217,11 @@ def test_completed_duplicate_ticks_notify_exactly_once(
         name="capture",
         size_bytes=123,
     )
+    # A capture result reaches /frontend only as an operation change; the
+    # image_instance:created/failed events are not part of the client API.
+    assert {c.args[0] for c in frontend.await_args_list} == {
+        "workspace:operation_changed"
+    }
     monkeypatch.setattr(
         "apps.runners.services.composition.RunnerService", lambda transport: service
     )
