@@ -90,6 +90,9 @@ relevant to your change:
 .venv/bin/python manage.py makemigrations --check --dry-run   # backend
 .venv/bin/python -m pytest -n 2 --cov --cov-report=json
 (cd ../scripts && python3 -m repo_rules.coverage_floors <p> ../<p>/coverage.json)
+# floors need every test to run: backend needs the Codex test runtime
+# (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
+# runner needs genisoimage and a writable /workspace
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q

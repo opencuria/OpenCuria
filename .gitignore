@@ -16,6 +16,10 @@ __pycache__/
 .coverage
 .coverage.*
 coverage.json
+# JUnit reports of the CI pytest steps (--junitxml)
+/backend/test-results.xml
+/push-proxy/test-results.xml
+/runner/test-results.xml
 
 # mutmut working copies of the sources and tests (mutmut run)
 /backend/mutants/

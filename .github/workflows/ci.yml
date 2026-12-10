@@ -355,6 +355,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Gradle and Maven downloads, keyed by the native modules' build files
+          # and the npm lockfile (Expo and React Native pin the Gradle setup).
+          cache: gradle
+          cache-dependency-path: |
+            mobile/modules/*/android/build.gradle
+            package-lock.json
       - name: Generate the Android project
         working-directory: mobile
         env:
