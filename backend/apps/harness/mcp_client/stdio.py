@@ -247,7 +247,7 @@ class _StdioPumps:
             # reject): stderr reached us only as volume before the close, so
             # log the failure cause now; the sanitized tail is attached at
             # teardown (mcp_stdio_stderr_excerpt).
-            self._log.warning("mcp_stdio_stream_closed", error=str(exc))
+            self._log.warning("mcp_stdio_stream_closed", error_type=type(exc).__name__)
         except _STREAM_FAILURES:
             # Transport error: fail the server without leaking its text.
             pass

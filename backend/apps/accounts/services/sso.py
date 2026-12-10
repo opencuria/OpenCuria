@@ -109,7 +109,9 @@ class KeycloakSsoService:
         try:
             response = sso_transport.post_form(self.config.token_endpoint, payload)
         except sso_transport.SsoProviderUnreachableError as exc:
-            logger.warning("sso_code_exchange_unreachable", error=str(exc))
+            logger.warning(
+                "sso_code_exchange_unreachable", exc_info=exc, secret_safe=True
+            )
             raise AuthenticationError("SSO provider is unreachable") from None
         # Redirects are never followed: a 3xx is no token answer either.
         if response.status_code >= 300:
@@ -145,7 +147,7 @@ class KeycloakSsoService:
                 issuer=self.config.issuer,
             )
         except jwt.PyJWTError as exc:
-            logger.warning("sso_id_token_invalid", error=str(exc))
+            logger.warning("sso_id_token_invalid", error_type=type(exc).__name__)
             raise AuthenticationError("Invalid SSO token") from None
 
         return payload

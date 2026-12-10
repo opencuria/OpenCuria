@@ -380,6 +380,18 @@ async def test_stdio_transport_failure_delivers_one_generic_error(error):
     assert stream.closed is True
 
 
+async def test_a_closed_stream_is_logged_by_type_without_the_close_reason():
+    stream = FailingByteStream(StreamClosedError(f"runner closed it: {SECRET}"))
+    with rendered_logs() as logs:
+        async with workspace_stdio_client(
+            FakeAccessor(stream), ProcessStreamLaunch(["srv"])
+        ) as (read, _write):
+            with anyio.fail_after(5):
+                assert isinstance(await read.receive(), ValueError)
+
+    logs.assert_type_only("mcp_stdio_stream_closed", "StreamClosedError")
+
+
 async def test_stdio_pump_bug_ends_the_stream_and_is_logged():
     """A programming error is not disguised as a transport error."""
     stream = FailingByteStream(TypeError("bug"))

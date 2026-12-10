@@ -30,24 +30,36 @@ SERVER_FAILURES: tuple[type[Exception], ...] = ACCESSOR_FAILURES
 def record_skip(
     skipped: list[dict[str, str]], *, plugin: str, server: str, error: Exception
 ) -> None:
-    """Record a server skip with a bounded, secret-free error note.
+    """Record a server skip with a bounded error note for the model.
 
-    The note keeps the exception *type* plus a short sanitized hint so
-    operators can tell a runner timeout from a bad binary path without
-    leaking payloads (stdout/stderr may carry secrets). The chained
-    traceback stays attached via ``exc_info`` for debugging.
+    The note keeps the exception *type* plus the first line of its message so
+    the agent can tell a runner timeout from a bad binary path; later lines
+    (stdout/stderr tails) are dropped. Logs never carry the note (see
+    :func:`skips_for_log`): they get the type and the chained traceback
+    without messages.
     """
     detail = str(error).strip().splitlines()[0][:200] if str(error).strip() else ""
-    note = f"{type(error).__name__}: skipped" + (f" ({detail})" if detail else "")
-    skipped.append({"plugin": plugin, "server": server, "error": note})
+    error_type = type(error).__name__
+    note = f"{error_type}: skipped" + (f" ({detail})" if detail else "")
+    skipped.append(
+        {"plugin": plugin, "server": server, "error": note, "error_type": error_type}
+    )
     log.warning(
         "mcp_server_skipped",
         plugin=plugin,
         server=server,
-        error=note,
+        error_type=error_type,
         exc_info=error,
         secret_safe=True,
     )
+
+
+def skips_for_log(skipped: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Return skip records without their notes, whose message line may quote secrets."""
+    return [
+        {key: value for key, value in item.items() if key != "error"}
+        for item in skipped
+    ]
 
 
 def is_computer_use(

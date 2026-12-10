@@ -724,7 +724,7 @@ class RunnerStreamMux:
                 workspace_id=self.workspace_id,
                 kind="process",
                 command=argv[0],
-                error=f"{type(exc).__name__}: {exc}".strip()[:300],
+                error_type=type(exc).__name__,
             )
             raise
 

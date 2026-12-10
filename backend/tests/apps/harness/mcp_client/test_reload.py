@@ -31,6 +31,7 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 def _server(slug: str, *, version: str = "v1", desktop: bool = False):
@@ -76,10 +77,11 @@ def fake_open(monkeypatch):
     """Open connections without a workspace; each server offers one tool."""
     opened: list[McpServerConnection] = []
     failing: set[str] = set()
+    state = SimpleNamespace(opened=opened, failing=failing, error="npx: not found")
 
     async def open_connection(conn, accessor):
         if conn.server_slug in failing:
-            raise RuntimeError("npx: package not found")
+            raise RuntimeError(state.error)
         conn._accessor = accessor
         conn._session = AsyncMock()
         # Like the SDK session, each connection nests a cancel scope in the
@@ -100,7 +102,7 @@ def fake_open(monkeypatch):
         return []
 
     monkeypatch.setattr(McpServerConnection, "open", open_connection)
-    return SimpleNamespace(opened=opened, failing=failing)
+    return state
 
 
 async def test_refresh_adds_changes_and_removes_servers(fake_open) -> None:
@@ -161,7 +163,7 @@ async def test_refresh_reports_failures_once_and_defers_desktop(fake_open) -> No
             prepared=_prepared(plugin), accessor=accessor, registry=registry
         )
         assert [failure["server"] for failure in change.failed] == ["broken"]
-        assert "npx: package not found" in change.failed[0]["error"]
+        assert "npx: not found" in change.failed[0]["error"]
         assert change.deferred == ["Screen"]
         assert registry.names() == []
         # The same broken version is not retried on every step.
@@ -171,6 +173,28 @@ async def test_refresh_reports_failures_once_and_defers_desktop(fake_open) -> No
         assert again.failed == []
     finally:
         await runtime.aclose()
+
+
+async def test_a_refresh_logs_failed_servers_without_their_notes(fake_open) -> None:
+    runtime = McpRuntime(scope_enabled=False)
+    fake_open.failing.add("broken")
+    fake_open.error = f"npx said {SECRET}"
+    plugin = _plugin("tools", _server("broken"))
+    try:
+        with rendered_logs() as logs:
+            change = await runtime.refresh(
+                prepared=_prepared(plugin),
+                accessor=MissingAccessor("ws"),
+                registry=ToolRegistry(),
+            )
+    finally:
+        await runtime.aclose()
+
+    assert SECRET in change.failed[0]["error"]
+    assert logs.event("mcp_runtime_refreshed")["failed"] == [
+        {"plugin": "tools", "server": "broken", "error_type": "RuntimeError"}
+    ]
+    assert SECRET not in logs.text
 
 
 async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None:

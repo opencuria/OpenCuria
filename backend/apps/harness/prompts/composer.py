@@ -143,7 +143,11 @@ class _ContextWalk:
                 candidate, max_size=MAX_CONTEXT_FILE_BYTES
             )
         except ACCESSOR_FAILURES as exc:
-            log.debug("context_file_unreadable", path=candidate, error=str(exc))
+            log.debug(
+                "context_file_unreadable",
+                path=candidate,
+                error_type=type(exc).__name__,
+            )
             return _NEXT
         if stored.truncated:
             log.debug("context_file_too_large", path=candidate)

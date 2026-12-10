@@ -360,8 +360,8 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     assert all(p.close_count == 1 for p in child_accessor.peers.values())
     skipped = [log for log in logs if log["event"] == "mcp_server_setup_skipped"]
     assert [log["server"] for log in skipped] == ["bad"]
-    assert skipped[0]["error"].startswith("McpServerHealthError: ")
-    assert "startup timed out" in skipped[0]["error"]
+    assert skipped[0]["error_type"] == "McpServerHealthError"
+    assert "mcp_server_open_timeout" in [log["event"] for log in logs]
     assert task_parts(parent)[0].state == "completed"
     assert task_parts(parent, "subtask")[0].state == "completed"
     assert_settled(service, [parent, child])

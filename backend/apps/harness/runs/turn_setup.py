@@ -25,6 +25,7 @@ from apps.harness.agent_settings.service import (
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.reload import PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
+from apps.harness.mcp_client.server_entries import skips_for_log
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.base import LLMMessage
 from apps.harness.runs.state import AdmittedTurn
@@ -157,7 +158,9 @@ async def connect_mcp(
         runtime.require_computer_use()
     if runtime.skipped:
         log.warning(
-            "mcp_discovery_health", session_id=setup.session_id, skipped=runtime.skipped
+            "mcp_discovery_health",
+            session_id=setup.session_id,
+            skipped=skips_for_log(runtime.skipped),
         )
     return accessor
 

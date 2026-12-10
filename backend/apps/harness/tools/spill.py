@@ -104,6 +104,8 @@ async def spill_full_output(ctx: SpillContext, full_output: str) -> str | None:
     try:
         await accessor.write_file(path, full_output.encode("utf-8"))
     except ACCESSOR_FAILURES as exc:
-        log.warning("tool_output_spill_failed", path=path, error=str(exc))
+        log.warning(
+            "tool_output_spill_failed", path=path, error_type=type(exc).__name__
+        )
         return None
     return path

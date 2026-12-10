@@ -45,6 +45,7 @@ from .server_entries import (
     open_server_connection,
     record_skip,
     resolve_server_entries,
+    skips_for_log,
 )
 from .stdio import accessor_diagnostics
 
@@ -276,7 +277,7 @@ class McpRuntime:
             if self.skipped:
                 log.warning(
                     "mcp_discovery_health",
-                    skipped=self.skipped,
+                    skipped=skips_for_log(self.skipped),
                     servers=len(self.connections),
                 )
         except BaseException:
@@ -387,8 +388,7 @@ class McpRuntime:
                 plugin=plugin.slug,
                 server=server.slug,
                 transport=(server.transport or "").strip().lower(),
-                error=f"{type(exc).__name__}: "
-                f"{str(exc).strip().splitlines()[0][:200]}".strip(),
+                error_type=type(exc).__name__,
                 diagnostics=accessor_diagnostics(opening.accessor),
             )
             record_skip(self.skipped, plugin=plugin.slug, server=server.slug, error=exc)
@@ -532,7 +532,7 @@ class McpRuntime:
                 "mcp_runtime_refreshed",
                 added=len(change.added_tools),
                 removed=len(change.removed_tools),
-                failed=change.failed,
+                failed=skips_for_log(change.failed),
                 deferred=change.deferred,
             )
         return change

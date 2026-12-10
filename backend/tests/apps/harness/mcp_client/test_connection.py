@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 import pytest
@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 from typing_extensions import override
 
 from apps.harness.computer_use.desktop_leases import DesktopLease
+from apps.harness.mcp_client import discovery
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
 from apps.harness.tools.base import ToolError
@@ -43,6 +44,7 @@ class Peer(ScriptedProcess):
         self.fail_initialize = False
         self.answer_pings = True
         self.error_tools: set[str] = set()
+        self.listed_tools: list[dict[str, Any]] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
     @override
@@ -52,6 +54,9 @@ class Peer(ScriptedProcess):
         if method == "initialize" and self.fail_initialize:
             self.methods.append(method)
             await self._answer(request["id"], error={"code": -32603, "message": "no"})
+        elif method == "tools/list" and self.listed_tools is not None:
+            self.methods.append(method)
+            await self._answer(request["id"], result={"tools": self.listed_tools})
         elif method == "tools/call":
             self.methods.append(method)
             task = asyncio.create_task(self._call(request))
@@ -170,6 +175,41 @@ async def test_a_failed_initialize_is_a_health_error() -> None:
         await connection.open(accessor)
 
     assert "mcp_server_open_failed" in [log["event"] for log in logs]
+
+
+async def test_a_failed_startup_logs_the_error_type_without_server_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accessor, peer = _world()
+    # The size refusal quotes the tool name the server chose.
+    monkeypatch.setattr(discovery, "MAX_SCHEMA_SERIALIZED_BYTES", 8)
+    peer.listed_tools = [{"name": f"tool-{SECRET}", "inputSchema": {"type": "object"}}]
+    connection = stdio_connection("srv", timeout=5)
+
+    with rendered_logs() as logs, pytest.raises(McpServerHealthError, match=SECRET):
+        await connection.open(accessor)
+
+    logs.assert_type_only("mcp_server_open_failed", "McpServerHealthError")
+
+
+async def test_a_failing_startup_unwind_logs_types_without_their_text() -> None:
+    connection = stdio_connection("srv", timeout=5)
+    stack = AsyncExitStack()
+
+    async def failing_exit(*_exc_info: object) -> None:
+        raise ExceptionGroup("teardown", [RuntimeError(f"close said {SECRET}")])
+
+    stack.push_async_exit(failing_exit)
+    with rendered_logs() as logs:
+        failure = McpServerHealthError("startup failed")
+        assert await connection._unwind_failed_start(stack, failure) is False
+
+    logs.assert_secret_safe("mcp_server_open_close_failed", error="ExceptionGroup")
+    record = logs.event("mcp_server_open_close_failed")
+    assert (record["error_type"], record["cause_type"]) == (
+        "ExceptionGroup",
+        "RuntimeError",
+    )
 
 
 def test_the_transport_target_carries_copies_and_bounded_timeouts() -> None:

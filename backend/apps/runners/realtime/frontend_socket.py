@@ -207,7 +207,7 @@ def _connect_handler(
                 "frontend_connection_rejected",
                 reason="token",
                 sid=sid,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             raise ConnectionRefusedError("Invalid or expired token") from exc
 

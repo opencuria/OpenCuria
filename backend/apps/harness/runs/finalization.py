@@ -298,7 +298,7 @@ class RunFinalization:
                 "harness_process_cleanup_failed",
                 **scope,
                 reason=reason,
-                error=str(exc),
+                error_type=type(exc).__name__,
                 exc_info=exc,
                 secret_safe=True,
             )

@@ -19,6 +19,7 @@ from apps.harness.mcp_client.server_entries import (
     open_server_connection,
     record_skip,
     resolve_server_entries,
+    skips_for_log,
 )
 from apps.plugins.services.runtime import PluginCredentialConfigError
 from apps.plugins.services.runtime_snapshot import (
@@ -30,6 +31,7 @@ from apps.plugins.services.runtime_snapshot import (
     WorkspacePluginSnapshot,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 def _server(slug: str, **fields: Any) -> PluginMcpServerSnapshot:
@@ -103,7 +105,25 @@ def test_record_skip_keeps_the_type_and_a_short_first_line() -> None:
         "plugin": "p",
         "server": "t",
         "error": "TimeoutError: skipped",
+        "error_type": "TimeoutError",
     }
+
+
+def test_skips_reach_the_logs_without_their_notes() -> None:
+    skipped: list[dict[str, str]] = []
+
+    with rendered_logs() as logs:
+        try:
+            raise RuntimeError(f"spawn {SECRET}")
+        except RuntimeError as error:
+            record_skip(skipped, plugin="p", server="s", error=error)
+
+    assert SECRET in skipped[0]["error"]
+    logs.assert_secret_safe("mcp_server_skipped")
+    assert logs.event("mcp_server_skipped")["error_type"] == "RuntimeError"
+    assert skips_for_log(skipped) == [
+        {"plugin": "p", "server": "s", "error_type": "RuntimeError"}
+    ]
 
 
 def test_computer_use_is_the_desktop_kind_or_the_builtin_repl() -> None:
@@ -150,6 +170,7 @@ def test_servers_unavailable_on_the_guest_are_skipped() -> None:
             "plugin": "ops",
             "server": "mac-only",
             "error": "McpServerUnavailableError: skipped (No Windows)",
+            "error_type": "McpServerUnavailableError",
         }
     ]
 

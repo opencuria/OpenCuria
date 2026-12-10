@@ -33,15 +33,22 @@ from tests.apps.harness.support.fakes import (
     text_step,
 )
 from tests.apps.harness.support.helpers import make_runner
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class _FlakyTimeoutProvider(FakeProvider):
     """Fail the first N stream attempts with a timeout, then succeed."""
 
-    def __init__(self, failures: int, steps: list[list[Delta]]) -> None:
+    def __init__(
+        self,
+        failures: int,
+        steps: list[list[Delta]],
+        message: str = "SSE read timed out",
+    ) -> None:
         super().__init__(steps)
         self.failures = failures
         self.attempts = 0
+        self.message = message
 
     async def chat_stream(
         self,
@@ -52,7 +59,7 @@ class _FlakyTimeoutProvider(FakeProvider):
     ) -> AsyncIterator[Delta]:
         self.attempts += 1
         if self.attempts <= self.failures:
-            raise ProviderTimeoutError("SSE read timed out", provider="fake")
+            raise ProviderTimeoutError(self.message, provider="fake")
         async for delta in super().chat_stream(model, messages, tools, opts):
             yield delta
 
@@ -122,6 +129,25 @@ async def test_auth_error_is_not_retried(monkeypatch) -> None:
     with pytest.raises(ProviderAuthError):
         await runner.run("go", "build", "m", "build", opts)
     assert provider.attempts == 1
+
+
+async def test_a_retried_provider_failure_logs_its_type_without_the_text(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "apps.harness.native.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
+    )
+    provider = _FlakyTimeoutProvider(
+        1, [text_step("recovered")], message=f"upstream said {SECRET}"
+    )
+    runner, opts = make_runner(provider, [])
+
+    with rendered_logs() as logs:
+        result = await runner.run("go", "build", "m", "build", opts)
+
+    assert result.output == "recovered"
+    record = logs.assert_type_only("provider_step_retry", "ProviderTimeoutError")
+    assert record["attempt"] == 1
 
 
 async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:

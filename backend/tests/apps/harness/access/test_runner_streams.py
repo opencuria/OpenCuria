@@ -26,6 +26,7 @@ from apps.harness.access.runner_streams import (
     wait_stream_capacity,
 )
 from apps.harness.access.stream_state import STREAM_PAUSE_DEPTH
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class FakeCallTransport:
@@ -288,6 +289,20 @@ async def test_send_rejects_oversize() -> None:
     with pytest.raises(ValueError, match="chunk limit"):
         await stream.send(b"x" * (WorkspaceByteStream.MAX_CHUNK_SIZE + 1))
     await stream.aclose()
+
+
+async def test_a_refused_open_is_logged_by_type_without_the_runner_text() -> None:
+    class RefusingTransport(FakeCallTransport):
+        @override
+        async def reply(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
+            raise RunnerAccessorError(f"runner said {SECRET}")
+
+    accessor = _accessor(RefusingTransport())
+    with rendered_logs() as logs, pytest.raises(RunnerAccessorError):
+        await accessor.open_process(ProcessStreamLaunch(["srv"]))
+
+    record = logs.assert_type_only("stream_open_failed", "RunnerAccessorError")
+    assert record["command"] == "srv"
 
 
 async def test_no_ack_transport_fails_closed() -> None:

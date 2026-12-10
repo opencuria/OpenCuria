@@ -183,7 +183,7 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
             "provider_step_retry",
             attempt=attempt,
             delay_seconds=delay,
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         await self._send(
             {

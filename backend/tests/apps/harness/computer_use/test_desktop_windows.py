@@ -96,6 +96,7 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
                 "server": "cua_repl",
                 "error": "McpServerUnavailableError: skipped (Computer Use is "
                 "not available for Windows workspaces)",
+                "error_type": "McpServerUnavailableError",
             }
         ]
         assert [conn.plugin_slug for conn in opened] == ["playwright"]

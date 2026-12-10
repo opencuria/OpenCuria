@@ -616,7 +616,7 @@ class ProcessManagerService:
                     session_id=str(parsed_session),
                     process_id=str(row.id),
                     reason=reason,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
                 continue
             except Exception:

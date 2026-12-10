@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from django.utils import timezone
@@ -18,6 +18,7 @@ from tests.apps.runners.services.domains.process_fixtures import (
     runner_answers,
     running_process,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -235,6 +236,25 @@ async def test_verification_is_batched_and_skips_unconfirmed_rows(
     assert batches == [2, 1]
     assert set(verified) == {str(process.id) for process in confirmed}
     assert await process_state.verify(workspace, [unconfirmed]) == {}
+
+
+async def test_an_unavailable_verify_logs_the_error_type_only(
+    service, process_state, workspace, monkeypatch
+):
+    process = running_process(service, workspace)
+    failing = AsyncMock(side_effect=RuntimeError(f"runner said {SECRET}"))
+    monkeypatch.setattr(process_state.rpc, "call", failing)
+
+    with rendered_logs() as logs:
+        assert await process_state.verify(workspace, [process]) == {}
+
+    (line,) = [
+        line
+        for line in logs.json_lines.getvalue().splitlines()
+        if "Process verify unavailable" in line
+    ]
+    assert line.count("RuntimeError") == 1
+    assert SECRET not in logs.text
 
 
 async def test_a_failed_batch_answers_nothing(service, process_state, workspace):

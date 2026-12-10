@@ -278,7 +278,7 @@ class ProcessStateService:
             logger.debug(
                 "Process verify unavailable for workspace %s: %s",
                 workspace.id,
-                exc,
+                type(exc).__name__,
             )
             return {}
         return merged

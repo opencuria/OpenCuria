@@ -355,7 +355,9 @@ class RunCancellation:
             log.error(
                 "harness_background_task_failed",
                 session_id=key,
-                error=str(exc),
+                error_type=type(exc).__name__,
+                exc_info=exc,
+                secret_safe=True,
             )
 
     def user_abort_requested(self, session: HarnessSession) -> bool:

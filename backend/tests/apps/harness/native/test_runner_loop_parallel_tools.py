@@ -20,6 +20,7 @@ from tests.apps.harness.support.fakes import (
     parallel_tool_step,
     text_step,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 class ProbeArgs(BaseModel):
@@ -259,3 +260,32 @@ async def test_concurrent_edits_serialize_on_path_lock() -> None:
     assert final.startswith("0")
     assert sorted(final[1:]) == sorted("aaaaabbbbb")
     assert get_lock("/workspace/n.txt") is get_lock("/workspace/n.txt")
+
+
+async def test_an_unexpected_dispatch_failure_is_logged_without_its_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = FakeProvider(
+        [parallel_tool_step([("probe", {"key": "x"}, "c1")]), text_step("recovered")]
+    )
+
+    async def emit(event: dict[str, Any]) -> None:
+        del event
+
+    runner = HarnessRunner(
+        models=ModelBinding(StaticModelResolver(provider).resolve),
+        tools=default_tool_registry(),
+        accessor=FakeAccessor(files={}),
+        emit=emit,
+    )
+
+    async def failing(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(f"dispatch said {SECRET}")
+
+    monkeypatch.setattr(runner, "_dispatch_tool_call", failing)
+    with rendered_logs() as logs:
+        result = await runner.run("go", "build", "m", "build")
+
+    assert result.output == "recovered"
+    logs.assert_secret_safe("tool_dispatch_failed")
+    assert logs.event("tool_dispatch_failed")["error_type"] == "RuntimeError"

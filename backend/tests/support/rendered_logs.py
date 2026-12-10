@@ -44,6 +44,16 @@ class RenderedLogs:
         (record,) = self.events(name)
         return record
 
+    def assert_type_only(
+        self, name: str, error: str = "RuntimeError", key: str = "error_type"
+    ) -> dict[str, object]:
+        """Assert *name* was logged with *error*'s type name but never ``SECRET``."""
+        record = self.events(name)[-1]
+        assert record.get(key) == error, record
+        assert name in self.console_lines.getvalue()
+        assert SECRET not in self.text
+        return record
+
     def assert_secret_safe(self, name: str, error: str = "RuntimeError") -> None:
         """Assert *name* was logged with *error*'s frames but never ``SECRET``."""
         record = self.events(name)[-1]

@@ -221,7 +221,9 @@ class HarnessRunner(NativeProviderSteps):
             "tool_dispatch_failed",
             tool=call.name,
             call_id=call.call_id,
-            error=str(error),
+            error_type=type(error).__name__,
+            exc_info=error,
+            secret_safe=True,
         )
         await self._send_tool_error(call, step, str(error))
         return self._tool_error_outcome(call, f"Tool '{call.name}' failed: {error}")

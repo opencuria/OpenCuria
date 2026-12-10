@@ -14,17 +14,20 @@ import pytest
 from mcp.client.session import ClientSession
 from typing_extensions import override
 
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolRegistry
 from tests.apps.harness.mcp_client.mcp_fixtures import (
     FailingRelayAccessor,
     ScriptedAccessor,
+    ScriptedProcess,
     http_connection,
     prepared_servers,
     stdio_connection,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 async def setup(runtime: McpRuntime, accessor: ScriptedAccessor) -> None:
@@ -101,6 +104,34 @@ async def test_runtime_skips_later_timeout_and_closes_healthy_lifo(phase: str) -
     assert all(accessor.peers[name].close_count == 1 for name in ("first", "second"))
     assert runtime.connections == []
     await assert_no_residual_cancellation()
+
+
+class _RefusingAccessor(ScriptedAccessor):
+    """The ``bad`` server's process cannot start; the runner says why."""
+
+    @override
+    async def open_process(self, launch: ProcessStreamLaunch) -> ScriptedProcess:
+        if launch.command[0] == "bad":
+            raise RuntimeError(f"spawn failed: {SECRET}")
+        return await super().open_process(launch)
+
+
+async def test_a_skipped_server_reaches_the_logs_without_its_error_text() -> None:
+    accessor = _RefusingAccessor({"first": None, "bad": None})
+    runtime = McpRuntime()
+    try:
+        with rendered_logs() as logs:
+            await setup(runtime, accessor)
+    finally:
+        await runtime.aclose()
+
+    (skip,) = runtime.skipped
+    assert (skip["server"], skip["error_type"]) == ("bad", "RuntimeError")
+    logs.assert_type_only("mcp_server_setup_skipped")
+    logs.assert_secret_safe("mcp_server_skipped")
+    assert logs.event("mcp_discovery_health")["skipped"] == [
+        {"plugin": "plug", "server": "bad", "error_type": "RuntimeError"}
+    ]
 
 
 @pytest.mark.parametrize("phase", ["transport", "initialize", "discovery"])

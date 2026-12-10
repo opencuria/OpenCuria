@@ -37,6 +37,7 @@ from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET
 
 ORG = uuid.UUID(int=7)
 NO_SCOPE = RunScope()
@@ -312,8 +313,15 @@ async def test_connect_mcp_requires_computer_use_only_for_its_specialist() -> No
     assert "require_computer_use" not in other.events
 
 
-async def test_connect_mcp_reports_skipped_servers() -> None:
-    skipped = [{"server": "github", "reason": "timeout"}]
+async def test_connect_mcp_reports_skipped_servers_without_their_notes() -> None:
+    skipped = [
+        {
+            "plugin": "dev",
+            "server": "github",
+            "error": f"RuntimeError: skipped ({SECRET})",
+            "error_type": "RuntimeError",
+        }
+    ]
     setup = _setup()
 
     with capture_logs() as logs:
@@ -330,7 +338,9 @@ async def test_connect_mcp_reports_skipped_servers() -> None:
             "event": "mcp_discovery_health",
             "log_level": "warning",
             "session_id": setup.session_id,
-            "skipped": skipped,
+            "skipped": [
+                {"plugin": "dev", "server": "github", "error_type": "RuntimeError"}
+            ],
         }
     ]
 

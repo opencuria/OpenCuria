@@ -26,6 +26,7 @@ from apps.harness.runs.finalization import RunFinalization, RunFinalizationPorts
 from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.sessions.events import ConversationEvents
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -474,10 +475,24 @@ async def test_failed_or_interrupted_process_cleanup_is_only_logged(setup) -> No
                 reason="error",
             )
 
-    assert [(log["event"], log.get("error")) for log in logs] == [
-        ("harness_process_cleanup_failed", "runner offline"),
+    assert [(log["event"], log.get("error_type")) for log in logs] == [
+        ("harness_process_cleanup_failed", "RuntimeError"),
         ("harness_process_cleanup_interrupted", None),
     ]
+
+
+async def test_a_failed_process_cleanup_logs_no_exception_text(setup) -> None:
+    async def failing(*_ids, reason):
+        raise RuntimeError(f"runner said {SECRET}")
+
+    setup.values["process_cleanup"] = failing
+    with rendered_logs() as logs:
+        await setup.finalization.cleanup_session_processes(
+            workspace_id=str(uuid.uuid4()), session_id=str(uuid.uuid4()), reason="error"
+        )
+
+    logs.assert_secret_safe("harness_process_cleanup_failed")
+    assert logs.event("harness_process_cleanup_failed")["error_type"] == "RuntimeError"
 
 
 async def test_a_cancelled_waiter_lets_process_cleanup_finish_first(setup) -> None:

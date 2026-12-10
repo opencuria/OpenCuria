@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import uuid
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from django.db import IntegrityError
@@ -22,6 +23,7 @@ from tests.apps.runners.services.domains.process_fixtures import (
     runner_answers,
     running_process,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NOT_FOUND = {"stopped": False, "error": "Background process abc not found"}
@@ -351,3 +353,23 @@ def _sent_payload(rpc: AsyncMock) -> dict[str, object]:
     """The payload of the last process RPC the service sent."""
     assert rpc.await_args is not None
     return rpc.await_args.kwargs["payload"]
+
+
+async def test_a_failed_session_cleanup_stop_is_logged_by_error_type_only(
+    service, workspace
+):
+    row = SimpleNamespace(id=uuid.uuid4())
+    service.process_manager.processes = Mock(
+        list_running_session_processes=Mock(return_value=[row])
+    )
+    service.process_state.stop_running = AsyncMock(
+        side_effect=RuntimeError(f"runner said {SECRET}")
+    )
+
+    with rendered_logs() as logs:
+        stopped = await service.process_manager.stop_session_processes(
+            workspace.id, uuid.uuid4()
+        )
+
+    assert stopped == []
+    logs.assert_type_only("session process cleanup stop failed")

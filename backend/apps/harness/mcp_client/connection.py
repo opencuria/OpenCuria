@@ -99,13 +99,6 @@ def _first_leaf(exc: BaseException) -> BaseException:
     return exc
 
 
-def _exc_note(exc: BaseException) -> str:
-    """Return a bounded single-line note (type + first message line) for logs."""
-    text = str(exc).strip()
-    detail = text.splitlines()[0][:200] if text else ""
-    return type(exc).__name__ + (f": {detail}" if detail else "")
-
-
 def _owner_cancelled() -> bool:
     """Return True while the current task has a pending external cancellation."""
     task = asyncio.current_task()
@@ -298,7 +291,7 @@ class McpServerConnection:
             log.warning(
                 "mcp_server_open_failed",
                 server=self.desc,
-                error=str(exc),
+                error_type=type(exc).__name__,
                 diagnostics=accessor_diagnostics(accessor),
                 stderr_excerpt=accessor_stderr_excerpt(accessor),
             )
@@ -351,8 +344,8 @@ class McpServerConnection:
             log.warning(
                 "mcp_server_open_close_failed",
                 server=self.desc,
-                error=f"{type(close_exc).__name__}",
-                cause=_exc_note(cause),
+                error_type=type(close_exc).__name__,
+                cause_type=type(cause).__name__,
                 exc_info=close_exc,
                 secret_safe=True,
             )

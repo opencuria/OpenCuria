@@ -39,6 +39,7 @@ from tests.apps.harness.support.helpers import (
     record_calls,
     wait_for_part,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 @pytest.mark.django_db(transaction=True)
@@ -394,3 +395,17 @@ async def test_a_finalizing_run_keeps_its_waiting_admission() -> None:
     assert not admission.done()
     admission.cancel()
     await asyncio.gather(admission, return_exceptions=True)
+
+
+async def test_a_failed_run_task_logs_its_error_without_the_text() -> None:
+    async def failing() -> None:
+        raise RuntimeError(f"provider said {SECRET}")
+
+    task = asyncio.create_task(failing())
+    await asyncio.gather(task, return_exceptions=True)
+
+    with rendered_logs() as logs:
+        _cancellation(RunRegistry()).on_run_task_done(task, "session-1")
+
+    logs.assert_secret_safe("harness_background_task_failed")
+    assert logs.event("harness_background_task_failed")["error_type"] == "RuntimeError"

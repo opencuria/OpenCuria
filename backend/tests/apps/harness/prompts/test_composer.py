@@ -17,6 +17,7 @@ from apps.harness.prompts.composer import (
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 def _tools() -> list[ToolSchema]:
@@ -89,6 +90,16 @@ async def test_read_failures_skip_only_their_file(error: Exception) -> None:
     accessor = Failing(files={"/workspace/sub/CLAUDE.md": b"claude"})
     files, _ = await load_project_context(accessor, "/workspace/sub")
     assert [item.content for item in files] == ["claude"]
+
+
+async def test_an_unreadable_context_file_logs_its_error_type_only() -> None:
+    accessor = FakeAccessor(files={}, error=RuntimeError(f"runner said {SECRET}"))
+
+    with rendered_logs() as logs:
+        files, _ = await load_project_context(accessor, "/workspace")
+
+    assert files == []
+    logs.assert_type_only("context_file_unreadable")
 
 
 async def test_programming_errors_in_the_walk_are_not_swallowed() -> None:
