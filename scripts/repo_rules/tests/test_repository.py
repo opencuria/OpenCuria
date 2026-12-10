@@ -10,6 +10,7 @@ from repo_rules import (
     file_size,
     internal_tags,
     layout_imports,
+    prettier_scope,
     ruff_ignores,
     scope,
     secret_safe_logs,
@@ -181,6 +182,12 @@ def test_every_ts_test_file_tests_the_module_it_is_named_after():
 
 def test_the_ts_test_layout_lists_are_current():
     problems = test_layout_ts.entry_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_prettier_checks_every_script_file_type():
+    problems = prettier_scope.problems(_texts()["package.json"] or "")
 
     assert not problems, _report(problems)
 
