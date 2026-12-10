@@ -23,7 +23,7 @@ layers = [
   "app",
   "schemas | ratelimit",
   "handles | vapid | providers",
-  "config | encoding",
+  "config | encoding | logs",
 ]
 
 [[tool.importlinter.contracts]]

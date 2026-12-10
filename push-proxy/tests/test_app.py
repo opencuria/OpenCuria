@@ -8,6 +8,7 @@ import os
 
 import httpx
 import pytest
+import structlog
 
 from push_proxy import app as app_module
 from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, PushProxy, create_app
@@ -205,9 +206,16 @@ def test_pushes_are_rate_limited_per_client_before_authentication(
     assert not network.deliveries
 
 
+@pytest.mark.parametrize("setup", ["production", "unconfigured"])
 def test_unexpected_errors_answer_and_log_without_details(
-    client, backend, network, capsys, production_logging
+    client, backend, network, capsys, logging_state, request, setup
 ):
+    """Content-blind under `python -m push_proxy` and any other way of serving."""
+    if setup == "production":
+        request.getfixturevalue("production_logging")
+    else:
+        structlog.reset_defaults()
+
     def explode(request):
         raise RuntimeError(f"secret {APNS_TOKEN}")
 

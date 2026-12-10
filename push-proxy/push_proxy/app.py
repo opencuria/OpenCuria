@@ -27,6 +27,7 @@ from starlette.routing import Route
 from .config import Settings, load_settings
 from .encoding import decode_server_key, server_key_thumbprint
 from .handles import Destination, HandleSealer
+from .logs import content_blind_logger
 from .providers import (
     APNsClient,
     ApnsNotification,
@@ -438,9 +439,10 @@ def _endpoint(handler: Endpoint) -> Endpoint:
         except ApiError as error:
             return error.response()
         except Exception:
-            # The logging setup reduces exceptions to their type: their text
-            # may carry device tokens (__main__.configure_logging).
-            log.exception("request_failed", path=request.url.path)
+            # Only the exception's type is logged, whatever the logging setup:
+            # its text may carry device tokens or provider answers.
+            logger = content_blind_logger()
+            logger.exception("request_failed", path=request.url.path)
             return ApiError("internal_error").response()
 
     return endpoint

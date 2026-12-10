@@ -4,34 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
-from typing import cast
 
 import structlog
 import uvicorn
-from structlog.typing import EventDict, Processor, WrappedLogger
+from structlog.typing import Processor
 
 from push_proxy.app import create_app_from_env
-
-
-def exception_type_only(
-    _logger: WrappedLogger, _method: str, event_dict: EventDict
-) -> EventDict:
-    """Log an exception as its type name only.
-
-    Exception messages and tracebacks may carry device tokens or provider
-    responses; the relay's logs never do.
-    """
-    exc_info: object = event_dict.pop("exc_info", None)
-    if exc_info is True:
-        exc_info = sys.exc_info()[1]
-    elif isinstance(exc_info, tuple):
-        # A standard-library record's (type, value, traceback).
-        exc_info = cast("tuple[object, ...]", exc_info)[1]
-    if isinstance(exc_info, BaseException):
-        event_dict["error"] = type(exc_info).__name__
-    return event_dict
-
+from push_proxy.logs import exception_type_only
 
 #: Uvicorn's loggers. ``main`` passes no log config, so they keep no handlers
 #: of their own and their records reach the root logger's JSON handler.

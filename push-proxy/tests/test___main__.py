@@ -5,26 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
-import sys
 
 import pytest
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
 from push_proxy import __main__ as entry
-from push_proxy.__main__ import exception_type_only
-
-
-def test_logged_exceptions_keep_only_their_type():
-    secret = "ab" * 32
-    try:
-        raise RuntimeError(secret)
-    except RuntimeError as error:
-        current = exception_type_only(None, "error", {"exc_info": True})
-        given = exception_type_only(None, "error", {"exc_info": error})
-        record = exception_type_only(None, "error", {"exc_info": sys.exc_info()})
-    assert current == given == record == {"error": "RuntimeError"}
-    assert exception_type_only(None, "info", {"event": "x"}) == {"event": "x"}
 
 
 @pytest.fixture
