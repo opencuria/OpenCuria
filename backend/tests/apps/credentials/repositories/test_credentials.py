@@ -235,6 +235,9 @@ def test_created_credentials_record_their_owner_and_creator(world: World) -> Non
         world.org.id,
         world.other_user.id,
     )
+    # The service row is passed as is, never deep-copied with its relations.
+    assert personal.service is world.global_env
+    assert org_owned.service is world.global_env
 
 
 def test_update_changes_only_the_given_fields(world: World) -> None:

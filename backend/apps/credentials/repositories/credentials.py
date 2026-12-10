@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, QuerySet, Value
@@ -36,6 +36,15 @@ class CredentialMaterial:
     name: str
     encrypted_value: str
     public_key: str = ""
+
+
+def _material_columns(material: CredentialMaterial) -> dict[str, object]:
+    """Return the columns of *material*; the service row is passed, never copied.
+
+    ``dataclasses.asdict`` would deep-copy the service model instance and its
+    cached relations.
+    """
+    return {column.name: getattr(material, column.name) for column in fields(material)}
 
 
 def _provider_slug(provider: str) -> str:
@@ -382,7 +391,9 @@ class CredentialRepository:
     @staticmethod
     def create_personal(user: User, material: CredentialMaterial) -> Credential:
         """Create a personal credential owned (and created) by *user*."""
-        return Credential.objects.create(**asdict(material), user=user, created_by=user)
+        return Credential.objects.create(
+            **_material_columns(material), user=user, created_by=user
+        )
 
     @staticmethod
     def create_org(
@@ -390,7 +401,9 @@ class CredentialRepository:
     ) -> Credential:
         """Create an organization credential that *created_by* added."""
         return Credential.objects.create(
-            **asdict(material), organization_id=organization_id, created_by=created_by
+            **_material_columns(material),
+            organization_id=organization_id,
+            created_by=created_by,
         )
 
     @staticmethod
