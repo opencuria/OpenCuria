@@ -63,6 +63,26 @@ def test_typescript_import_lines_cover_multi_line_and_side_effect_imports():
     assert import_lines("src/View.vue", TYPESCRIPT) == frozenset(range(1, 8))
 
 
+EXPRESSIONS = """\
+import { ref } from "vue";
+import settings = require("./settings");
+
+const base =
+  import.meta.env.BASE_URL;
+export const load = (): Promise<unknown> =>
+  import("./View.vue");
+export function useThing(): void {
+  const value = ref(base);
+}
+"""
+
+
+def test_dynamic_imports_and_import_meta_are_code_not_imports():
+    assert import_lines("src/store.ts", EXPRESSIONS) == frozenset({1, 2})
+    assert not import_only(Fragment("src/store.ts", 4, 11), EXPRESSIONS)
+    assert not import_only(Fragment("src/store.ts", 7, 11), EXPRESSIONS)
+
+
 def test_native_import_lines_are_import_and_package_lines():
     assert import_lines("Example.kt", KOTLIN) == frozenset({1, 3, 4})
 

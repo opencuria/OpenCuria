@@ -31,8 +31,12 @@ _PYTHON = frozenset({".py", ".pyi"})
 _SCRIPT = frozenset({".ts", ".tsx", ".mts", ".cts", ".vue", ".js", ".mjs", ".cjs"})
 _NATIVE = frozenset({".kt", ".kts", ".swift"})
 
-_TS_IMPORT_START = re.compile(r"^import\b")
-_TS_IMPORT_END = re.compile(r"""(?:\bfrom\s*|^import\s*)(['"])[^'"]+\1\s*;?\s*$""")
+# An import declaration, not the expressions `import(...)` and `import.meta`.
+_TS_IMPORT_START = re.compile(r"^import\b(?!\s*[.(])")
+_TS_IMPORT_END = re.compile(
+    r"""(?:\bfrom\s*|^import\s*)(['"])[^'"]+\1\s*;?\s*$"""
+    r"""|\brequire\(\s*(['"])[^'"]+\2\s*\)\s*;?\s*$"""
+)
 _NATIVE_IMPORT = re.compile(r"^(?:@\w+\s+)?(?:import|package)\s+\S")
 
 
