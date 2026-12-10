@@ -200,6 +200,22 @@ describe("page messages", () => {
       hotY: 4,
     });
   });
+
+  it("ignores page-chosen types that name object members", () => {
+    for (const type of [
+      "constructor",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "isPrototypeOf",
+      "toLocaleString",
+      "__proto__",
+      "__defineGetter__",
+      "nope",
+    ]) {
+      expect(parseDesktopViewerMessage(JSON.stringify({ type }))).toBeNull();
+    }
+  });
 });
 
 describe("viewer navigation", () => {

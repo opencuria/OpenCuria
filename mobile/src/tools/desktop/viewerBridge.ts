@@ -84,29 +84,42 @@ function hotSpot(value: unknown): number {
 
 type Parser = (value: Record<string, unknown>) => DesktopViewerMessage | null;
 
-const PARSERS: Readonly<Record<string, Parser>> = {
-  state: (value) => {
-    const state = value["state"];
-    return isViewerState(state) ? { type: "state", state } : null;
-  },
-  framebuffer: (value) => {
-    const size = sizeOf(value);
-    return size ? { type: "framebuffer", ...size } : null;
-  },
-  cursor: (value) => {
-    const image = value["image"];
-    if (image === null) return { type: "cursor", image: null };
-    const size = sizeOf(value);
-    if (!isCursorImage(image) || !size) return null;
-    return {
-      type: "cursor",
-      image,
-      ...size,
-      hotX: hotSpot(value["hotX"]),
-      hotY: hotSpot(value["hotY"]),
-    };
-  },
-};
+/**
+ * Parsers by message type. The page chooses the type, so the lookup is a Map:
+ * a key such as "constructor" or "__proto__" finds nothing.
+ */
+const PARSERS: ReadonlyMap<string, Parser> = new Map<string, Parser>([
+  [
+    "state",
+    (value) => {
+      const state = value["state"];
+      return isViewerState(state) ? { type: "state", state } : null;
+    },
+  ],
+  [
+    "framebuffer",
+    (value) => {
+      const size = sizeOf(value);
+      return size ? { type: "framebuffer", ...size } : null;
+    },
+  ],
+  [
+    "cursor",
+    (value) => {
+      const image = value["image"];
+      if (image === null) return { type: "cursor", image: null };
+      const size = sizeOf(value);
+      if (!isCursorImage(image) || !size) return null;
+      return {
+        type: "cursor",
+        image,
+        ...size,
+        hotX: hotSpot(value["hotX"]),
+        hotY: hotSpot(value["hotY"]),
+      };
+    },
+  ],
+]);
 
 /** Parse a page message; anything unexpected is ignored. */
 export function parseDesktopViewerMessage(
@@ -119,7 +132,7 @@ export function parseDesktopViewerMessage(
     return null;
   }
   if (!isRecord(message) || typeof message["type"] !== "string") return null;
-  const parse = PARSERS[message["type"]];
+  const parse = PARSERS.get(message["type"]);
   return parse ? parse(message) : null;
 }
 
