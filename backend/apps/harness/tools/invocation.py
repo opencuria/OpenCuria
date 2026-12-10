@@ -24,6 +24,7 @@ from apps.harness.permissions.evaluator import (
     combine_decisions,
 )
 from apps.harness.permissions.scopes import permission_display_action
+from apps.harness.permissions.vocabulary import APPROVAL_ANSWERS
 from apps.harness.providers.base import LLMMessage, ToolSchema
 from apps.harness.todos.service import TodoService
 
@@ -49,9 +50,6 @@ _ACTION_ARGUMENTS = {
 
 #: Reserved permission rules that replace a tool's own rules for one call.
 ReservedRule = Literal["doom_loop", "external_directory"]
-
-#: Answers to an ``ask`` that approve the call.
-_APPROVALS = frozenset({"once", "always", "allow", "approved", "yes"})
 
 
 @dataclass
@@ -352,7 +350,7 @@ class AuthorizedToolDispatcher:
             self._log.warning("permission_timeout_auto_deny", tool=tool_name)
             return False
         normalized = str(response or "").strip().lower()
-        approved = normalized in _APPROVALS
+        approved = normalized in APPROVAL_ANSWERS
         if approved and normalized != "always":
             opts.once_approved.add((tool_name, action))
         return approved

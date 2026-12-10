@@ -14,6 +14,11 @@ from apps.harness.agents.definitions import AgentDefinition
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import ASK, DENY
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.permissions.vocabulary import (
+    DELEGATION_TOOLS,
+    EXPLORE_FILE_TOOLS,
+    UNMAPPED_SUBAGENT,
+)
 from apps.harness.redaction import redact_action, redact_arguments, redact_title
 
 from .events import WORKFLOW_AGENT_TYPE, ClaudeEventNormalizer, StepState
@@ -23,10 +28,9 @@ from .ports import ClaudeEnginePort
 from .servers import managed_wire_name
 
 #: Native tools a read-only explore agent may never run.
-_EXPLORE_DENIED = frozenset({"Write", "Edit", "NotebookEdit", "Task", "Agent"})
+_EXPLORE_DENIED = EXPLORE_FILE_TOOLS | DELEGATION_TOOLS
 #: Native tools that need the CLI's own UI; OpenCuria never allows them.
 _HOST_UI_TOOLS = frozenset({"ExitPlanMode", "AskUserQuestion"})
-_UNMAPPED_SUBAGENT = "Unmapped Claude subagent identity"
 
 
 def _text(fields: Mapping[str, object], key: str) -> str:
@@ -135,9 +139,9 @@ class ClaudeToolHooks:
             if call.call_id:
                 self.bridge.discard_mcp_call(call.call_id)
                 await self.engine.finish_tool_error(
-                    call.call_id, _UNMAPPED_SUBAGENT, parent_id=None
+                    call.call_id, UNMAPPED_SUBAGENT, parent_id=None
                 )
-            return self.bridge.hook_decision("deny", _UNMAPPED_SUBAGENT)
+            return self.bridge.hook_decision("deny", UNMAPPED_SUBAGENT)
         if not call.call_id:
             return self.bridge.hook_decision("deny", "Missing OpenCuria tool call id")
         # Keep stream order: text and reasoning streamed before this call
@@ -284,7 +288,7 @@ class ClaudeToolHooks:
     ) -> SyncHookJSONOutput:
         """Deny, hand the decision to the permission callback, or start the call."""
         bridge, engine = self.bridge, self.engine
-        is_task_call = call.source in {"Task", "Agent"}
+        is_task_call = call.source in DELEGATION_TOOLS
         if is_task_call and decision not in {DENY, ASK}:
             engine.pending_task_tool_ids.add(call.call_id)
         if decision == DENY:

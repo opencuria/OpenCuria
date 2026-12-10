@@ -27,6 +27,12 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import ASK, DENY, PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.permissions.vocabulary import (
+    APPROVAL_ANSWERS,
+    DELEGATION_TOOLS,
+    EXPLORE_FILE_TOOLS,
+    UNMAPPED_SUBAGENT,
+)
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.invocation import approval_action, approval_title
@@ -43,12 +49,7 @@ from .servers import claude_code_call_id, managed_wire_name, mcp_request_metadat
 
 #: How long a managed MCP call waits for the user's approval of its hook.
 MCP_APPROVAL_WAIT_SECONDS = 15.0
-#: Answers of the permission callback that approve a call.
-_APPROVALS = frozenset({"once", "always", "allow", "approved", "yes"})
-#: Native tools a read-only explore agent may never run.
-_EXPLORE_DENIED = frozenset({"Write", "Edit", "NotebookEdit"})
 _NO_NATIVE_HOOK = "Native permission request has no matching OpenCuria hook"
-_UNMAPPED_SUBAGENT = "Unmapped Claude subagent identity"
 
 
 @dataclass(frozen=True)
@@ -300,7 +301,7 @@ class PermissionBridge:
     ) -> tuple[str, str, str, str]:
         """Narrow a decision to what read-only explore agents may do."""
         _decision, tool, action, title = result
-        if source_name in {"Task", "Agent"}:
+        if source_name in DELEGATION_TOOLS:
             return DENY, tool, action, "Explore agents cannot delegate"
         if source_name in {"WebFetch", "WebSearch"}:
             permission_key = "webfetch" if source_name == "WebFetch" else "websearch"
@@ -377,7 +378,7 @@ class PermissionBridge:
             raise ValueError("Unknown Claude subagent type") from exc
         depth = engine.agent_depth.get(agent_id)
         if child.name not in {"explore", "general"} or not parent or depth is None:
-            raise ValueError(_UNMAPPED_SUBAGENT)
+            raise ValueError(UNMAPPED_SUBAGENT)
         # Task/Agent's native CLI call may complete before its asynchronous
         # child does. Trust only the SDK-mapped, still-live child, with its
         # original depth; completed or invented children still fail closed.
@@ -526,9 +527,9 @@ class PermissionBridge:
             if request.call_id:
                 self.discard_mcp_call(request.call_id)
                 await engine.finish_tool_error(
-                    request.call_id, _UNMAPPED_SUBAGENT, parent_id=None
+                    request.call_id, UNMAPPED_SUBAGENT, parent_id=None
                 )
-            return PermissionResultDeny(message=_UNMAPPED_SUBAGENT)
+            return PermissionResultDeny(message=UNMAPPED_SUBAGENT)
         if not request.is_mcp and state.get("parent_tool_use_id") != parent_id:
             return PermissionResultDeny(message="Claude subagent parent scope mismatch")
         try:
@@ -589,7 +590,7 @@ class PermissionBridge:
         command = str(request.arguments.get("command") or "")
         return (
             request.is_mcp
-            or request.source_name in _EXPLORE_DENIED
+            or request.source_name in EXPLORE_FILE_TOOLS
             or (
                 request.source_name == "Bash"
                 and not shell_command_is_explore_safe(command)
@@ -669,7 +670,7 @@ class PermissionBridge:
             )
         except TimeoutError:
             response = "reject"
-        approved = str(response or "").strip().lower() in _APPROVALS
+        approved = str(response or "").strip().lower() in APPROVAL_ANSWERS
         if approved and rememberable:
             options.once_approved.add(action_key)
         return approved
@@ -697,7 +698,7 @@ class PermissionBridge:
             await engine.native_pre_tool(
                 call_id, request.source_name, arguments=request.arguments
             )
-        if not request.is_mcp and request.source_name in {"Task", "Agent"}:
+        if not request.is_mcp and request.source_name in DELEGATION_TOOLS:
             engine.pending_task_tool_ids.add(call_id)
         await engine.start_tool(call_id, parent_id=scope.parent_id)
         return PermissionResultAllow()

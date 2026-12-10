@@ -513,7 +513,7 @@ exhaustive = true
 layers = [
   "service",
   "repositories",
-  "evaluator | models | scopes",
+  "evaluator | models | scopes | vocabulary",
 ]
 
 [[tool.importlinter.contracts]]

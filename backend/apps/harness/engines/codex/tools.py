@@ -18,6 +18,10 @@ from apps.harness.contracts.engine import PermissionCallback, RunOptions
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.permissions.vocabulary import (
+    EXPLORE_DENIED_REGISTRY_PREFIXES,
+    EXPLORE_DENIED_REGISTRY_TOOLS,
+)
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
 from apps.harness.tools.invocation import (
@@ -313,7 +317,9 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
 
 def _explore_permits(name: str, args: Mapping[str, object]) -> bool:
     """Return whether the read-only explore agent may make this call."""
-    if name in {"write", "edit", "task"} or name.startswith(("mcp_", "process_")):
+    if name in EXPLORE_DENIED_REGISTRY_TOOLS or name.startswith(
+        EXPLORE_DENIED_REGISTRY_PREFIXES
+    ):
         return False
     return name != "bash" or shell_command_is_explore_safe(
         str(args.get("command") or "")
