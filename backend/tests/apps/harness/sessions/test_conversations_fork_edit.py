@@ -13,6 +13,7 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import EditOptions, StartRunOptions
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.providers.base import (
@@ -43,15 +44,13 @@ async def _run_two_turns(service, session, org_id, ws_id) -> None:
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(ws_id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(ws_id)),
     )
     await finish_run(service, session.id)
     await service.start_run(
         session,
         "second",
-        organization_id=org_id,
-        workspace_id=str(ws_id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(ws_id)),
     )
     await finish_run(service, session.id)
 
@@ -72,8 +71,7 @@ async def test_fork_copies_parts_and_clears_child_session_id(
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
 
@@ -108,8 +106,7 @@ async def test_fork_title_increment_and_fresh_usage(harness_workspace) -> None:
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     await sync_to_async(HarnessSessionRepository.add_usage)(
@@ -183,8 +180,7 @@ async def test_fork_drops_compaction_tail_start_id_outside_prefix(
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
@@ -231,8 +227,9 @@ async def test_edit_truncates_suffix_and_reruns(harness_workspace) -> None:
         session.id,
         message_id=first_user.id,
         prompt="first edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, session.id)
 
@@ -272,7 +269,7 @@ async def test_edit_cancellation_waits_for_commit_outcome(
             session.id,
             message_id=messages_before[0].id,
             prompt="edited",
-            organization_id=session.organization_id,
+            options=EditOptions(organization_id=session.organization_id),
         )
     )
     try:
@@ -361,8 +358,9 @@ async def test_edit_rejects_suffix_permission_and_question(harness_workspace) ->
         session.id,
         message_id=second_user.id,
         prompt="second edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, session.id)
 
@@ -400,8 +398,7 @@ async def test_edit_aborts_and_deletes_suffix_child_session(
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
@@ -430,8 +427,9 @@ async def test_edit_aborts_and_deletes_suffix_child_session(
         session.id,
         message_id=first_user.id,
         prompt="first edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, session.id)
 
@@ -473,8 +471,9 @@ async def test_edit_keeps_prefix_child_session(harness_workspace) -> None:
         session.id,
         message_id=second_user.id,
         prompt="second edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, session.id)
     assert await sync_to_async(HarnessSessionRepository.get_by_id)(child.id) is not None
@@ -488,8 +487,7 @@ async def test_edit_restores_original_title(harness_workspace) -> None:
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     session.refresh_from_db()
@@ -505,8 +503,9 @@ async def test_edit_restores_original_title(harness_workspace) -> None:
         renamed.id,
         message_id=user_msg.id,
         prompt="first edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, renamed.id)
     renamed.refresh_from_db()
@@ -530,11 +529,13 @@ async def test_edit_empty_overrides_are_noop(harness_workspace) -> None:
         session.id,
         message_id=user_msg.id,
         prompt="first edited",
-        mode="",
-        model="   ",
-        reasoning_effort="",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            mode="",
+            model="   ",
+            reasoning_effort="",
+            organization_id=org_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
     session.refresh_from_db()
@@ -574,8 +575,10 @@ async def test_edit_preserves_auto_model_and_effort(
         session.id,
         message_id=user_message.id,
         prompt="edited",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        options=EditOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     # The stubbed run may settle before edit_user_message returns.
     if (task := service.run_registry.get_task(str(session.id))) is not None:
@@ -599,11 +602,13 @@ async def test_edit_applies_mode_model_effort(harness_workspace) -> None:
         session.id,
         message_id=user_msg.id,
         prompt="first edited",
-        mode="plan",
-        model="new-model",
-        reasoning_effort="low",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            mode="plan",
+            model="new-model",
+            reasoning_effort="low",
+            organization_id=org_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
     session.refresh_from_db()
@@ -637,8 +642,9 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
         session.id,
         message_id=first_user.id,
         prompt="first edited",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        options=EditOptions(
+            organization_id=org_id, workspace_id=str(harness_workspace.id)
+        ),
     )
     await finish_run(service, session.id)
     assert len(seen) == 3

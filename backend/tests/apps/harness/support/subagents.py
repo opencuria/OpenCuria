@@ -8,6 +8,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -83,8 +84,10 @@ async def start(service, session):
     assistant = await service.start_run(
         session,
         "parent",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
+        StartRunOptions(
+            organization_id=session.organization_id,
+            workspace_id=str(session.workspace_id),
+        ),
     )
     return assistant, run_task(service, session)
 

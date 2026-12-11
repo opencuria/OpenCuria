@@ -17,6 +17,7 @@ import pytest
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
@@ -223,8 +224,10 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         assistant = await service.start_run(
             session,
             "hello",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
         task = service.run_registry.get_task(str(session.id))
         assert task is not None
@@ -296,8 +299,10 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
         assistant = await service.start_run(
             session,
             "hello",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
         task = service.run_registry.get_task(str(session.id))
         assert task is not None
@@ -348,8 +353,10 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
         assistant = await service.start_run(
             session,
             "hello",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
         task = service.run_registry.get_task(str(session.id))
         assert task is not None

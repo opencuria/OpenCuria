@@ -57,7 +57,7 @@ def _as(ctx: ToolContext, **changes: Any) -> ToolContext:
 def started(monkeypatch) -> list[tuple[str, str]]:
     runs: list[tuple[str, str]] = []
 
-    async def start_run(self, target, prompt, **kwargs):
+    async def start_run(self, target, prompt, options):
         runs.append((target.mode, prompt))
 
     monkeypatch.setattr(HarnessService, "start_run", start_run)

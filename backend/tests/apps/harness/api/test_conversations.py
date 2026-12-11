@@ -12,6 +12,7 @@ from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
@@ -73,11 +74,13 @@ def _complete_assistant(session_id: uuid.UUID, *, when=None) -> None:
 def test_list_conversations_returns_enriched_fields(conv_setup, fake_harness_service):
     """GET /harness/conversations/ returns session + workspace metadata."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="hello harness",
-        model="openrouter/test-model",
-        reasoning_effort="high",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="hello harness",
+            model="openrouter/test-model",
+            reasoning_effort="high",
+        ),
     )
     HarnessSessionRepository.mark_status(session, HarnessSessionStatus.IDLE)
     client = api_client(
@@ -135,14 +138,18 @@ def test_list_conversations_scoped_to_owned_workspaces(
 ):
     """Foreign-owner sessions are excluded from the caller's feed."""
     fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="mine",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="mine",
+        ),
     )
     fake_harness_service.create_session(
-        workspace_id=conv_setup["foreign"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="theirs",
+        NewSession(
+            workspace_id=conv_setup["foreign"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="theirs",
+        ),
     )
     client = api_client(
         user=conv_setup["owner"], org=conv_setup["org"], permissions=READ
@@ -156,9 +163,11 @@ def test_list_conversations_scoped_to_owned_workspaces(
 def test_list_conversations_requires_harness_read(conv_setup, fake_harness_service):
     """Missing harness:read returns 403."""
     fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="perm",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="perm",
+        ),
     )
     client = api_client(
         user=conv_setup["owner"], org=conv_setup["org"], permissions=RUN
@@ -170,9 +179,11 @@ def test_list_conversations_requires_harness_read(conv_setup, fake_harness_servi
 def test_unread_when_idle_with_completed_assistant(conv_setup, fake_harness_service):
     """Idle sessions with assistant work and no last_read_at are unread."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="work done",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="work done",
+        ),
     )
     HarnessSessionRepository.mark_status(session, HarnessSessionStatus.IDLE)
     _complete_assistant(session.id)
@@ -187,9 +198,11 @@ def test_unread_when_idle_with_completed_assistant(conv_setup, fake_harness_serv
 def test_unread_false_when_busy(conv_setup, fake_harness_service):
     """Busy sessions are never unread in the dashboard feed."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="running",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="running",
+        ),
     )
     HarnessSessionRepository.mark_status(session, HarnessSessionStatus.BUSY)
     _complete_assistant(session.id)
@@ -203,9 +216,11 @@ def test_unread_false_when_busy(conv_setup, fake_harness_service):
 def test_unread_false_after_mark_read(conv_setup, fake_harness_service):
     """Mark-read clears unread until new assistant work arrives."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="read me",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="read me",
+        ),
     )
     HarnessSessionRepository.mark_status(session, HarnessSessionStatus.IDLE)
     completed_at = timezone.now()
@@ -239,9 +254,11 @@ def test_mark_read_state_needs_harness_read_and_an_owned_session(
 ):
     """Run-only keys and other owners' sessions cannot change the read state."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup[workspace].id,
-        organization_id=conv_setup["org"].id,
-        prompt="perm",
+        NewSession(
+            workspace_id=conv_setup[workspace].id,
+            organization_id=conv_setup["org"].id,
+            prompt="perm",
+        ),
     )
     client = api_client(
         user=conv_setup["owner"], org=conv_setup["org"], permissions=permissions
@@ -253,9 +270,11 @@ def test_mark_read_state_needs_harness_read_and_an_owned_session(
 def test_manual_unread_true_when_busy(conv_setup, fake_harness_service):
     """Explicit unread stays true even while the session is busy."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="running",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="running",
+        ),
     )
     HarnessSessionRepository.mark_status(session, HarnessSessionStatus.BUSY)
     client = api_client(
@@ -271,9 +290,11 @@ def test_manual_unread_true_when_busy(conv_setup, fake_harness_service):
 def test_needs_attention_permission_and_question(conv_setup, fake_harness_service):
     """Pending gates surface needs_attention and attention_kind on the feed."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="gates",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="gates",
+        ),
     )
     client = api_client(
         user=conv_setup["owner"], org=conv_setup["org"], permissions=READ
@@ -308,9 +329,11 @@ def test_needs_attention_permission_and_question(conv_setup, fake_harness_servic
 def test_needs_attention_maps_child_gate_to_root(conv_setup, fake_harness_service):
     """Subagent pending gates mark the root conversation as needing attention."""
     parent = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="parent",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="parent",
+        ),
     )
     child = HarnessSessionRepository.create(
         workspace_id=conv_setup["owned"].id,
@@ -349,14 +372,18 @@ def test_list_conversations_orders_by_last_message_at_not_updated_at(
 ):
     """Opening a chat must not move it above more recently messaged chats."""
     older = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="older activity",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="older activity",
+        ),
     )
     newer = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="newer activity",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="newer activity",
+        ),
     )
     now = timezone.now()
     HarnessSession.objects.filter(id=older.id).update(
@@ -382,9 +409,11 @@ def test_last_message_at_touches_user_create_and_assistant_complete(
 ):
     """Status changes and assistant shells leave last_message_at alone."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="running",
+        NewSession(
+            workspace_id=conv_setup["owned"].id,
+            organization_id=conv_setup["org"].id,
+            prompt="running",
+        ),
     )
     past = timezone.now() - timedelta(minutes=5)
     HarnessSession.objects.filter(id=session.id).update(last_message_at=past)

@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
-from typing_extensions import Unpack, override
+from typing_extensions import override
 
-from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.services import HarnessService
 from apps.runners.services.composition import RunnerService
@@ -160,9 +160,7 @@ def test_completion_before_link_rechecks_database_not_stale_returned_assistant(
 
     class CompletedBeforeLinkHarness(HarnessStub):
         @override
-        def create_session(
-            self, **request: Unpack[NewSessionRequest]
-        ) -> HarnessSession:
+        def create_session(self, request: NewSession) -> HarnessSession:
             return session
 
         @override
@@ -170,7 +168,7 @@ def test_completion_before_link_rechecks_database_not_stale_returned_assistant(
             self,
             session: HarnessSession,
             prompt: str,
-            **options: Unpack[StartRunOptions],
+            options: StartRunOptions,
         ) -> HarnessMessage:
             await sync_to_async(HarnessMessage.objects.filter(id=assistant.id).update)(
                 completed_at=timezone.now(), finish="stop"

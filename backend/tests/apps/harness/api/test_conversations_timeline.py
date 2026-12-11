@@ -13,6 +13,7 @@ from django.test import Client
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
@@ -85,9 +86,11 @@ def _seed_projected_parts(
     service: HarnessService, api_setup: dict[str, Any], harness_id: str
 ) -> _ProjectedParts:
     session = service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="timeline",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="timeline",
+        ),
     )
     session.harness_id = harness_id
     session.save(update_fields=["harness_id"])
@@ -225,9 +228,11 @@ def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
     _assert_question_preview(client, seed)
     _assert_part_details(client, seed)
     other = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="other session",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="other session",
+        ),
     )
     detail = client.get(f"/api/v1/harness/sessions/{other.id}/parts/{seed.tool.id}")
     assert detail.status_code == 404
@@ -236,29 +241,37 @@ def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
 def test_timeline_includes_descendant_pending_gates(api_setup, fake_harness_service):
     """GET timeline includes child gates, not sibling-tree gates."""
     parent = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="parent",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="parent",
+        ),
     )
     child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="explore",
-        agent_name="explore",
-        parent_id=parent.id,
-        title="Explore backend",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="explore",
+            agent_name="explore",
+            parent_id=parent.id,
+            title="Explore backend",
+        ),
     )
     other_parent = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="other",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="other",
+        ),
     )
     other_child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="other child",
-        agent_name="explore",
-        parent_id=other_parent.id,
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="other child",
+            agent_name="explore",
+            parent_id=other_parent.id,
+        ),
     )
     child_perm = PermissionRequestRepository.create(
         organization_id=api_setup["org"].id,
@@ -309,9 +322,11 @@ def test_timeline_includes_descendant_pending_gates(api_setup, fake_harness_serv
 def _chat_with_turns(api_setup, service, turns: int):
     """A session of *turns* user/assistant pairs at positions 0..2*turns-1."""
     session = service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="seed",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="seed",
+        ),
     )
     HarnessMessage.objects.filter(session_id=session.id).delete()
     for turn in range(turns):

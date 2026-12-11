@@ -14,7 +14,7 @@ from django.utils import timezone
 from pydantic import JsonValue, TypeAdapter
 from typing_extensions import TypedDict
 
-from apps.harness.contracts.runs import NewSessionRequest
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.conversations import ConversationService
@@ -318,31 +318,31 @@ class ScheduledRunLauncher:
         """Create, persist, and admit a chat before exposing cancellation."""
         number = await sync_to_async(self.repository.run_number)(run)
         suffix = f" #{number}"
-        request: NewSessionRequest = {
-            "workspace_id": task.workspace_id,
-            "organization_id": task.organization_id,
-            "prompt": task.prompt,
-            "title": f"{task.name[: 255 - len(suffix)]}{suffix}",
-            "mode": task.mode,
-            "model": task.model or "",
-            "reasoning_effort": task.reasoning_effort or "",
-            "skill_ids": list(task.skill_ids or []),
-            "user_id": task.owner_id,
-        }
-        # create_session defaults to the native engine; forward any other.
-        if task.harness_id != "native":
-            request["harness_id"] = task.harness_id
-        session = await sync_to_async(service.create_session)(**request)
+        request = NewSession(
+            workspace_id=task.workspace_id,
+            organization_id=task.organization_id,
+            prompt=task.prompt,
+            title=f"{task.name[: 255 - len(suffix)]}{suffix}",
+            mode=task.mode,
+            model=task.model or "",
+            reasoning_effort=task.reasoning_effort or "",
+            skill_ids=list(task.skill_ids or []),
+            user_id=task.owner_id,
+            harness_id=task.harness_id,
+        )
+        session = await sync_to_async(service.create_session)(request)
         run = await sync_to_async(self.repository.update_run)(run, session=session)
         try:
             assistant = await service.start_run(
                 session,
                 task.prompt,
-                organization_id=task.organization_id,
-                workspace_id=str(task.workspace_id),
-                user_id=task.owner_id,
-                skill_ids=list(task.skill_ids or []),
-                scheduled=True,
+                StartRunOptions(
+                    organization_id=task.organization_id,
+                    workspace_id=str(task.workspace_id),
+                    user_id=task.owner_id,
+                    skill_ids=list(task.skill_ids or []),
+                    scheduled=True,
+                ),
             )
         except BaseException:
             if run.status == ScheduledTaskRun.Status.CLAIMED.value:

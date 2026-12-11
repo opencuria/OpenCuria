@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import NO_ACTIVE_RUN_CODE
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
@@ -188,9 +189,11 @@ async def _start(service: HarnessService, session, workspace) -> None:
     await service.start_run(
         session,
         "start the work",
-        organization_id=workspace.runner.organization_id,
-        workspace_id=str(workspace.id),
-        user_id=workspace.created_by_id,
+        StartRunOptions(
+            organization_id=workspace.runner.organization_id,
+            workspace_id=str(workspace.id),
+            user_id=workspace.created_by_id,
+        ),
     )
 
 

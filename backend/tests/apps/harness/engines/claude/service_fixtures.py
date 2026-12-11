@@ -8,6 +8,7 @@ from typing import Any
 
 from typing_extensions import override
 
+from apps.harness.contracts.runs import NewSession
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.connections import (
     AuthConfiguration,
@@ -373,13 +374,15 @@ async def new_claude_session(
     )
     service._engine_connections.connection_id = account.id
     return service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt=prompt,
-        mode="build",
-        harness_id=harness_id,
-        connection_id=account.id,
-        user_id=harness_workspace.created_by_id,
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt=prompt,
+            mode="build",
+            harness_id=harness_id,
+            connection_id=account.id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
 
 

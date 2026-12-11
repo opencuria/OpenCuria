@@ -13,6 +13,7 @@ from aiohttp import web
 from typing_extensions import override
 
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
 from apps.plugins.services.runtime_snapshot import (
@@ -240,19 +241,21 @@ class Responses:
 
 def new_session(data, *, prompt="Local test", **kwargs):
     return data.service.create_session(
-        workspace_id=data.workspace.id,
-        organization_id=data.workspace.runner.organization_id,
-        user_id=data.workspace.created_by_id,
-        prompt=prompt,
-        harness_id="codex",
-        model="openrouter/acme/local",
-        **kwargs,
+        NewSession(
+            workspace_id=data.workspace.id,
+            organization_id=data.workspace.runner.organization_id,
+            user_id=data.workspace.created_by_id,
+            prompt=prompt,
+            harness_id="codex",
+            model="openrouter/acme/local",
+            **kwargs,
+        ),
     )
 
 
 async def start(data, session, prompt="Local test"):
     assistant = await data.service.start_run(
-        session, prompt, user_id=data.workspace.created_by_id
+        session, prompt, StartRunOptions(user_id=data.workspace.created_by_id)
     )
     task = data.service.run_registry.get_task(str(session.id))
     return assistant, task

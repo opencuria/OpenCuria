@@ -13,9 +13,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Protocol
 
-from typing_extensions import Unpack
-
-from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.scheduled_messages.service import HarnessDelivery
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -192,7 +190,7 @@ class LaunchHarness(HarnessDelivery, Protocol):
         """Chat list change events."""
         ...
 
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         """Create the run's chat."""
         ...
 
@@ -200,7 +198,7 @@ class LaunchHarness(HarnessDelivery, Protocol):
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions,
     ) -> HarnessMessage:
         """Admit and start the run; return its assistant message."""
         ...

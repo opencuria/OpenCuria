@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.interactions.service import FRONTEND_EVENT_PERMISSION
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -59,8 +60,10 @@ async def test_socket_event_payloads(harness_workspace) -> None:
     await service.start_run(
         session,
         "socket run",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
 
@@ -101,10 +104,12 @@ async def test_conversation_changes_emit_for_lifecycle_mutations(
 
     service = HarnessService(emit=_emit)
     session = await sync_to_async(service.create_session)(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="Create lifecycle session",
-        title="initial title",
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="Create lifecycle session",
+            title="initial title",
+        ),
     )
     await sync_to_async(service.session_settings.update_title)(session.id, "Renamed")
     conversations = ConversationService(events=service.conversation_events)
@@ -188,9 +193,11 @@ async def test_conversation_change_emit_failure_is_best_effort(
 
     service = HarnessService(emit=_broken_emit)
     session = await sync_to_async(service.create_session)(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="Emit failure remains harmless",
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="Emit failure remains harmless",
+        ),
     )
     renamed = await sync_to_async(service.session_settings.update_title)(
         session.id, "Still works"

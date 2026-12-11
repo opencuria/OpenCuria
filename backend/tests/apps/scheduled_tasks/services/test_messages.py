@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
-from typing_extensions import Unpack, override
+from typing_extensions import override
 
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
@@ -83,7 +83,7 @@ class FakeDelivery(HarnessStub):
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions,
     ) -> HarnessMessage:
         if self.start_error is not None:
             raise self.start_error

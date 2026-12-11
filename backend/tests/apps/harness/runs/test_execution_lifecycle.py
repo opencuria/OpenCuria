@@ -12,6 +12,7 @@ import structlog.testing
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.service import PermissionService
@@ -73,8 +74,10 @@ async def test_native_run_reuses_persisted_always_allowlist(
     await service.start_run(
         session,
         "read the guide",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
+        StartRunOptions(
+            organization_id=session.organization_id,
+            workspace_id=str(session.workspace_id),
+        ),
     )
     await finish_run(service, session.id)
 
@@ -102,8 +105,10 @@ async def test_start_run_persists_messages_parts_and_history(
     assistant = await service.start_run(
         session,
         "do the thing",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
 
@@ -161,8 +166,10 @@ async def test_finished_run_publishes_event_and_isolates_receivers(
         assistant = await service.start_run(
             session,
             "hello",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
         background = service.run_registry.get_task(str(session.id))
         if background is not None:
@@ -196,16 +203,20 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
     assistant_first = await service.start_run(
         session,
         "slow run",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await started.wait()
     with pytest.raises(ConflictError, match="active run"):
         await service.start_run(
             session,
             "second run",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
     gate.set()
     await finish_run(service, session.id)
@@ -230,8 +241,10 @@ async def test_start_run_settles_open_text_and_reasoning_parts(
     await service.start_run(
         session,
         "do the thing",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
 
@@ -263,8 +276,10 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
     await service.start_run(
         session,
         "will fail",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await finish_run(service, session.id)
 
@@ -304,8 +319,10 @@ async def test_provider_failures_log_without_a_traceback(
         await service.start_run(
             session,
             "will fail",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
         await finish_run(service, session.id)
 
@@ -400,9 +417,11 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         await service.start_run(
             session,
             "say hello",
-            organization_id=org_id,
-            workspace_id=str(harness_workspace.id),
-            user_id=harness_workspace.created_by_id,
+            StartRunOptions(
+                organization_id=org_id,
+                workspace_id=str(harness_workspace.id),
+                user_id=harness_workspace.created_by_id,
+            ),
         )
         await finish_run(service, session.id)
     except SynchronousOnlyOperation:
@@ -437,8 +456,10 @@ async def test_missing_provider_config_raises(harness_workspace) -> None:
         await service.start_run(
             session,
             "needs config",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+            ),
         )
 
 
@@ -458,8 +479,7 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
     first = await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     busy_first = [
@@ -481,8 +501,7 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
     second = await service.start_run(
         session,
         "second",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     assert str(second.id) != str(first.id)

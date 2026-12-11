@@ -26,8 +26,8 @@ def runs(monkeypatch) -> list[list[str] | None]:
     """Record started runs' skills instead of executing an agent."""
     started: list[list[str] | None] = []
 
-    async def start_run(self, target, prompt, **kwargs):
-        started.append(kwargs["skill_ids"])
+    async def start_run(self, target, prompt, options):
+        started.append(options.skill_ids)
 
     monkeypatch.setattr(HarnessService, "start_run", start_run)
     return started

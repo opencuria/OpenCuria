@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.providers.base import (
     Delta,
     Usage,
@@ -65,17 +66,21 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
     await admission(service).start(
         scheduled_session,
         "scheduled run",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
-        scheduled=True,
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+            scheduled=True,
+        ),
     )
     await asyncio.wait_for(scheduled_started.wait(), timeout=2)
 
     await admission(service).start(
         manual_session,
         "manual chat",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await asyncio.wait_for(manual_started.wait(), timeout=2)
     assert service.is_running(scheduled_session.id)
@@ -117,8 +122,10 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
     await admission(service).start(
         manual_session,
         "manual first",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await asyncio.wait_for(started.wait(), timeout=2)
 
@@ -126,9 +133,11 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
         await admission(service).start(
             scheduled_session,
             "scheduled second",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
-            scheduled=True,
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+                scheduled=True,
+            ),
         )
     assert HarnessMessageRepository.list_for_session(scheduled_session.id) == []
 
@@ -151,9 +160,11 @@ async def test_scheduled_admission_error_returns_session_to_idle(
         await admission(service).start(
             session,
             "scheduled failure",
-            organization_id=harness_workspace.runner.organization_id,
-            workspace_id=str(harness_workspace.id),
-            scheduled=True,
+            StartRunOptions(
+                organization_id=harness_workspace.runner.organization_id,
+                workspace_id=str(harness_workspace.id),
+                scheduled=True,
+            ),
         )
 
     session.refresh_from_db()

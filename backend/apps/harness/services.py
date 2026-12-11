@@ -20,9 +20,12 @@ from asgiref.sync import sync_to_async
 from apps.harness.access.base import AccessorFactory
 from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.contracts.runs import (
+    DEFAULT_EDIT_OPTIONS,
+    DEFAULT_PROVIDER_CHECK,
+    DEFAULT_START_RUN_OPTIONS,
     EditOptions,
-    NewSessionRequest,
-    ProviderCheckOptions,
+    NewSession,
+    ProviderCheck,
     StartRunOptions,
 )
 from apps.harness.contracts.steering import SteerEntry
@@ -93,21 +96,37 @@ class EngineRegistry(Protocol):
 class HarnessSeams(TypedDict, total=False):
     """Collaborators a harness service may be given (tests fake them)."""
 
+    #: Session repository; absent: HarnessSessionRepository.
     sessions: type[HarnessSessionRepository]
+    #: Message repository; absent: HarnessMessageRepository.
     messages: type[HarnessMessageRepository]
+    #: Part repository; absent: HarnessPartRepository.
     parts: type[HarnessPartRepository]
+    #: Todo repository; absent: TodoRepository.
     todos: type[TodoRepository]
+    #: Permission service; absent: PermissionService().
     permissions: PermissionService
+    #: Skill service; absent: PluginSkillService().
     skills: PluginSkillService
+    #: Workspace fences; absent: WorkspaceAdmissionService().
     workspace_admission: WorkspaceAdmissionService
+    #: Plugin runtime; absent: WorkspacePluginRuntimeService().
     plugin_runtime: WorkspacePluginRuntimeService
+    #: Sends frontend events; absent: None (dropped).
     emit: EmitFn | None
+    #: Builds native runners; absent: None (the default runner).
     runner_factory: Callable[..., HarnessRunner] | None
+    #: Builds providers per organization; absent: None (accounts).
     provider_factory: ProviderFactory | None
+    #: Opens a workspace accessor; absent: None (no workspace).
     accessor_factory: AccessorFactory | None
+    #: Stops a session's processes; absent: None (nothing to stop).
     process_cleanup: ProcessCleanup | None
+    #: Engine factories; absent: default_engine_registry() on use.
     engine_registry: EngineRegistry | None
+    #: Engine accounts; absent: EngineConnectionService() on use.
     engine_connections: EngineConnectionService | None
+    #: External run ownership; absent: HarnessRunService() on use.
     run_service: HarnessRunService | None
 
 
@@ -253,9 +272,9 @@ class HarnessService:
 
     # -- session lifecycle ------------------------------------------------
 
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         """Create a session row (prompt persisted on run start)."""
-        return self.collaborators.session_lifecycle().create(**request)
+        return self.collaborators.session_lifecycle().create(request)
 
     async def delete_session(self, session_id: uuid.UUID) -> None:
         """Delete a session only after external process ownership is settled."""
@@ -291,18 +310,18 @@ class HarnessService:
         *,
         message_id: uuid.UUID,
         prompt: str,
-        **options: Unpack[EditOptions],
+        options: EditOptions = DEFAULT_EDIT_OPTIONS,
     ) -> HarnessMessage:
         """Edit a user message, drop the suffix, and rerun with *prompt*."""
         return await self.collaborators.session_lifecycle().edit(
-            session_id, message_id=message_id, prompt=prompt, **options
+            session_id, message_id=message_id, prompt=prompt, options=options
         )
 
     def validate_provider_for_run(
         self,
         organization_id: uuid.UUID,
         session: HarnessSession,
-        **options: Unpack[ProviderCheckOptions],
+        check: ProviderCheck = DEFAULT_PROVIDER_CHECK,
     ) -> str:
         """Ensure provider config and model are present before starting a run.
 
@@ -316,8 +335,8 @@ class HarnessService:
         return self.session_settings.resolve_run_model(
             organization_id,
             session,
-            user_id=options.get("user_id"),
-            account_ids=options.get("account_ids"),
+            user_id=check.user_id,
+            account_ids=check.account_ids,
             check_native_provider=self.provider_factory is None,
         )
 
@@ -345,12 +364,12 @@ class HarnessService:
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
     ) -> HarnessMessage:
         """Admit and start a run of *session* with *prompt*."""
         if self.background.closing:
             raise ConflictError("Agent execution worker is stopping")
-        return await self.collaborators.admission().start(session, prompt, **options)
+        return await self.collaborators.admission().start(session, prompt, options)
 
     def reconcile_recovered_run(
         self, session_id: uuid.UUID | str, assistant_message_id: uuid.UUID | str

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -211,9 +212,11 @@ async def test_http_sse_selection_is_frozen_then_next_turn_uses_new_account(
     answer1 = await service.start_run(
         session,
         "first",
-        organization_id=org.id,
-        workspace_id=str(harness_workspace.id),
-        user_id=provider_member.id,
+        StartRunOptions(
+            organization_id=org.id,
+            workspace_id=str(harness_workspace.id),
+            user_id=provider_member.id,
+        ),
     )
     assert await asyncio.to_thread(local_openrouter.wait_entered, 0)
     await sync_to_async(service_accounts.select_account)(
@@ -225,9 +228,11 @@ async def test_http_sse_selection_is_frozen_then_next_turn_uses_new_account(
     answer2 = await service.start_run(
         session,
         "second",
-        organization_id=org.id,
-        workspace_id=str(harness_workspace.id),
-        user_id=provider_member.id,
+        StartRunOptions(
+            organization_id=org.id,
+            workspace_id=str(harness_workspace.id),
+            user_id=provider_member.id,
+        ),
     )
     assert await asyncio.to_thread(local_openrouter.wait_entered, 1)
     local_openrouter.release(1)
@@ -282,9 +287,11 @@ async def test_http_sse_revocation_aborts_blocked_turn_without_account_fallback(
     answer = await service.start_run(
         session,
         "block",
-        organization_id=org.id,
-        workspace_id=str(harness_workspace.id),
-        user_id=provider_member.id,
+        StartRunOptions(
+            organization_id=org.id,
+            workspace_id=str(harness_workspace.id),
+            user_id=provider_member.id,
+        ),
     )
     assert await asyncio.to_thread(local_openrouter.wait_entered, 0)
     await sync_to_async(service_accounts.delete_account)(
@@ -324,7 +331,9 @@ async def test_membership_removal_aborts_personal_account_response(
     )
     service = HarnessService()
     assistant = await service.start_run(
-        session, "wait for membership revocation", user_id=provider_member.id
+        session,
+        "wait for membership revocation",
+        StartRunOptions(user_id=provider_member.id),
     )
     assert await asyncio.to_thread(local_openrouter.wait_entered, 0)
 
@@ -375,7 +384,7 @@ async def test_unshare_aborts_members_live_response_and_keeps_admin_account(
     )
     service = HarnessService()
     assistant = await service.start_run(
-        session, "wait for revoke", user_id=provider_member.id
+        session, "wait for revoke", StartRunOptions(user_id=provider_member.id)
     )
     for _ in range(100):
         if local_openrouter.requests:
@@ -454,7 +463,9 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
         organization_id=org.id,
         model="openrouter/acme/test-model",
     )
-    answer = await service.start_run(session, "answer", user_id=provider_member.id)
+    answer = await service.start_run(
+        session, "answer", StartRunOptions(user_id=provider_member.id)
+    )
     await asyncio.wait_for(entered.wait(), timeout=8)
     await _wait_run(service, session.id)
     accounts.select_account(org.id, provider_member.id, "openrouter", other.id)
@@ -534,7 +545,9 @@ async def test_persistent_subagent_inherits_root_accounts_after_settings_change(
         organization_id=org.id,
         model="openrouter/acme/test-model",
     )
-    root = await service.start_run(session, "parent", user_id=provider_member.id)
+    root = await service.start_run(
+        session, "parent", StartRunOptions(user_id=provider_member.id)
+    )
     await asyncio.wait_for(entered.wait(), timeout=8)
     await sync_to_async(accounts.select_account)(
         org.id, provider_member.id, "openrouter", second.id

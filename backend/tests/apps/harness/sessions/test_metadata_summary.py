@@ -12,6 +12,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import ProviderConfigService
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
@@ -504,9 +505,11 @@ async def test_run_writes_summary_and_next_run_clears_it(harness_workspace) -> N
         await service.start_run(
             session,
             prompt,
-            organization_id=org_id,
-            workspace_id=str(harness_workspace.id),
-            user_id=harness_workspace.created_by_id,
+            StartRunOptions(
+                organization_id=org_id,
+                workspace_id=str(harness_workspace.id),
+                user_id=harness_workspace.created_by_id,
+            ),
         )
         await finish_run(service, session.id)
 

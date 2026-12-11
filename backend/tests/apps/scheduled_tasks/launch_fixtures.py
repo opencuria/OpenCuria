@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
 
-from typing_extensions import Unpack, override
+from typing_extensions import override
 
-from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.workspace_lifecycle import LaunchFacts
@@ -238,14 +238,14 @@ class HarnessStub:
     def conversation_events(self) -> EventsStub:
         return self.events
 
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         raise _unexpected("create_session")
 
     async def start_run(
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions,
     ) -> HarnessMessage:
         raise _unexpected("start_run")
 
@@ -262,11 +262,11 @@ class StartingHarness(HarnessStub):
     """A harness that creates chats and starts runs without an agent."""
 
     @override
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         return make_session(
-            workspace_id=request["workspace_id"],
-            organization_id=request["organization_id"],
-            title=request.get("title", ""),
+            workspace_id=request.workspace_id,
+            organization_id=request.organization_id,
+            title=request.title,
         )
 
     @override
@@ -274,7 +274,7 @@ class StartingHarness(HarnessStub):
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions,
     ) -> HarnessMessage:
         return make_message(session=session, role="assistant")
 

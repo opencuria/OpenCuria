@@ -15,6 +15,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.access import SessionAccessService
@@ -355,17 +356,19 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         _require_running_workspace(workspace)
         skill_ids = resolve.skill_ids(ctx, args.get("skills"))
         session = service.create_session(
-            workspace_id=workspace.id,
-            organization_id=ctx.organization_id,
-            prompt=args["prompt"],
-            agent_name=mode,
-            harness_id=args.get("engine", "native"),
-            mode=mode,
-            model=args.get("model", ""),
-            reasoning_effort=args.get("reasoning_effort", ""),
-            title=(args.get("title") or "").strip(),
-            skill_ids=skill_ids,
-            user_id=ctx.user.id,
+            NewSession(
+                workspace_id=workspace.id,
+                organization_id=ctx.organization_id,
+                prompt=args["prompt"],
+                agent_name=mode,
+                harness_id=args.get("engine", "native"),
+                mode=mode,
+                model=args.get("model", ""),
+                reasoning_effort=args.get("reasoning_effort", ""),
+                title=(args.get("title") or "").strip(),
+                skill_ids=skill_ids,
+                user_id=ctx.user.id,
+            ),
         )
         return session, workspace
 
@@ -374,10 +377,12 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         await service.start_run(
             session,
             args["prompt"],
-            organization_id=ctx.organization_id,
-            workspace_id=str(workspace.id),
-            user_id=ctx.user.id,
-            skill_ids=list(session.skill_ids or []),
+            StartRunOptions(
+                organization_id=ctx.organization_id,
+                workspace_id=str(workspace.id),
+                user_id=ctx.user.id,
+                skill_ids=list(session.skill_ids or []),
+            ),
         )
     except Exception:
         await ConversationService().discard_empty_chat(session)
@@ -447,10 +452,12 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         await get_harness_service().start_run(
             current,
             args["prompt"],
-            organization_id=ctx.organization_id,
-            workspace_id=str(current.workspace_id),
-            user_id=ctx.user.id,
-            skill_ids=plan.skill_ids,
+            StartRunOptions(
+                organization_id=ctx.organization_id,
+                workspace_id=str(current.workspace_id),
+                user_id=ctx.user.id,
+                skill_ids=plan.skill_ids,
+            ),
         )
     await wait_for_chat(session.id, args.get("wait_seconds", 0))
 

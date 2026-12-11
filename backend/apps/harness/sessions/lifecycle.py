@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, Unpack
+from dataclasses import dataclass, fields
+from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -17,7 +17,12 @@ from django.db import DatabaseError
 
 from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.agents.definitions import get_agent, normalize_mode
-from apps.harness.contracts.runs import EditOptions, NewSessionRequest
+from apps.harness.contracts.runs import (
+    DEFAULT_EDIT_OPTIONS,
+    EditOptions,
+    NewSession,
+    StartRunOptions,
+)
 from apps.harness.engines.catalog import (
     DEFAULT_CLAUDE_EFFORT,
     DEFAULT_CLAUDE_MODEL,
@@ -99,21 +104,9 @@ class _SessionDraft:
     connection_id: uuid.UUID | str | None
 
     @classmethod
-    def from_request(cls, request: NewSessionRequest) -> _SessionDraft:
+    def from_request(cls, request: NewSession) -> _SessionDraft:
         return cls(
-            workspace_id=request["workspace_id"],
-            organization_id=request["organization_id"],
-            prompt=request["prompt"],
-            title=request.get("title", ""),
-            mode=request.get("mode", "build"),
-            agent_name=request.get("agent_name", "build"),
-            model=request.get("model", ""),
-            reasoning_effort=request.get("reasoning_effort", ""),
-            parent_id=request.get("parent_id"),
-            skill_ids=request.get("skill_ids"),
-            user_id=request.get("user_id"),
-            harness_id=request.get("harness_id", "native"),
-            connection_id=request.get("connection_id"),
+            **{item.name: getattr(request, item.name) for item in fields(request)}
         )
 
 
@@ -172,7 +165,7 @@ class SessionLifecycle:
     def __init__(self, ports: SessionLifecyclePorts) -> None:
         self.ports = ports
 
-    def create(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create(self, request: NewSession) -> HarnessSession:
         """Create a session row (prompt persisted on run start)."""
         draft = _SessionDraft.from_request(request)
         self.ports.workspace_admission.ensure_interactions_available(draft.workspace_id)
@@ -342,7 +335,7 @@ class SessionLifecycle:
         self,
         session: HarnessSession,
         message_id: uuid.UUID,
-        **options: Unpack[EditOptions],
+        options: EditOptions = DEFAULT_EDIT_OPTIONS,
     ) -> None:
         """Validate an edit's options and apply them to the unsaved *session*.
 
@@ -350,12 +343,12 @@ class SessionLifecycle:
         prerequisites (including provider-turn admission) have succeeded.
         """
         engine_id = getattr(session, "harness_id", "native")
-        mode = options.get("mode")
+        mode = options.mode
         normalized_mode = (
             normalize_mode(mode) if mode is not None and mode.strip() else None
         )
         normalized_model, normalized_effort = await self._edit_model_effort(
-            session, options.get("model"), options.get("reasoning_effort")
+            session, options.model, options.reasoning_effort
         )
         if engine_id == "claude":
             await sync_to_async(self.ports.resolve_engine_auth)(
@@ -412,9 +405,9 @@ class SessionLifecycle:
     ) -> None:
         """Resolve the edit's skills; external engines also check the bodies."""
         engine_id = getattr(session, "harness_id", "native")
-        skill_ids = options.get("skill_ids")
-        user_id = options.get("user_id")
-        organization_id = options.get("organization_id") or session.organization_id
+        skill_ids = options.skill_ids
+        user_id = options.user_id
+        organization_id = options.organization_id or session.organization_id
         effective_skill_ids = (
             PluginSkillService.normalize_ids(skill_ids)
             if skill_ids is not None
@@ -461,10 +454,10 @@ class SessionLifecycle:
         *,
         message_id: uuid.UUID,
         prompt: str,
-        **options: Unpack[EditOptions],
+        options: EditOptions = DEFAULT_EDIT_OPTIONS,
     ) -> HarnessMessage:
         """Edit a user message, drop the suffix, and rerun with *prompt*."""
-        user_id = options.get("user_id")
+        user_id = options.user_id
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
         ports = self.ports
@@ -484,15 +477,17 @@ class SessionLifecycle:
             message="Only the session owner may edit an external conversation",
         )
         await ports.ensure_external_attempt_reconciled(session, force=True)
-        await self.prepare_edit(session, message_id, **options)
+        await self.prepare_edit(session, message_id, options)
         return await ports.start_run(
             session,
             prompt.strip(),
-            organization_id=options.get("organization_id") or session.organization_id,
-            workspace_id=options.get("workspace_id") or str(session.workspace_id),
-            user_id=user_id,
-            skill_ids=options.get("skill_ids"),
-            edit_message_id=message_id,
+            StartRunOptions(
+                organization_id=options.organization_id or session.organization_id,
+                workspace_id=options.workspace_id or str(session.workspace_id),
+                user_id=user_id,
+                skill_ids=options.skill_ids,
+                edit_message_id=message_id,
+            ),
         )
 
     async def commit_edit(

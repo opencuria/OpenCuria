@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, NoReturn, Protocol, Unpack
+from typing import Any, NoReturn, Protocol
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -69,7 +69,7 @@ class HarnessDelivery(Protocol):
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions,
     ) -> object:
         """Start a turn with *prompt*."""
         ...
@@ -300,10 +300,12 @@ class ScheduledMessageService:
                 await harness.start_run(
                     session,
                     message.prompt,
-                    organization_id=session.organization_id,
-                    workspace_id=str(session.workspace_id),
-                    user_id=message.created_by_id,
-                    skill_ids=list(message.skill_ids or []) or None,
+                    StartRunOptions(
+                        organization_id=session.organization_id,
+                        workspace_id=str(session.workspace_id),
+                        user_id=message.created_by_id,
+                        skill_ids=list(message.skill_ids or []) or None,
+                    ),
                 )
             except ConflictError:
                 if attempt or not await sync_to_async(harness.is_running)(session.id):

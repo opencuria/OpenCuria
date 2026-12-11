@@ -4,6 +4,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -65,9 +66,11 @@ def test_session_mutations_reload_workspace_fence(harness_workspace, action):
         getattr(service, action)(session.id, "plan")
     with pytest.raises(ConflictError):
         HarnessService().create_session(
-            workspace_id=harness_workspace.id,
-            organization_id=session.organization_id,
-            prompt="new chat",
+            NewSession(
+                workspace_id=harness_workspace.id,
+                organization_id=session.organization_id,
+                prompt="new chat",
+            ),
         )
 
 
@@ -267,7 +270,7 @@ async def test_nested_abort_settles_before_capture_and_blocks_child_resume(
         leaf = sessions[-1]
         before = HarnessMessageRepository.list_for_session(leaf.id)
         with pytest.raises(ConflictError, match="capturing image"):
-            await service.start_run(leaf, "resume", max_depth=2)
+            await service.start_run(leaf, "resume", StartRunOptions(max_depth=2))
         assert HarnessMessageRepository.list_for_session(leaf.id) == before
         assert not service.run_registry.records
     finally:

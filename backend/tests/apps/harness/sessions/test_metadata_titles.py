@@ -11,6 +11,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import ProviderConfigService
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.providers.base import Delta, ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -209,7 +210,9 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
         await service.finalize_run(session, kwargs["assistant"])
 
     monkeypatch.setattr(service, "execute_run", immediate_answer)
-    await service.start_run(session, PROMPT, user_id=harness_workspace.created_by_id)
+    await service.start_run(
+        session, PROMPT, StartRunOptions(user_id=harness_workspace.created_by_id)
+    )
     task = service.run_registry.get_task(str(session.id))
     if task is not None:
         await task
@@ -245,7 +248,7 @@ async def test_admission_cancelled_after_title_hold_commit_releases_both_holders
     monkeypatch.setattr(service.provider_turn_service, "add_hold", cancel_after_commit)
     with pytest.raises(asyncio.CancelledError):
         await service.start_run(
-            session, PROMPT, user_id=harness_workspace.created_by_id
+            session, PROMPT, StartRunOptions(user_id=harness_workspace.created_by_id)
         )
 
     turn = await sync_to_async(ProviderTurn.objects.get)(id=turn_ids[0])

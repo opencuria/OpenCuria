@@ -7,6 +7,7 @@ from unittest.mock import Mock, create_autospec
 
 import pytest
 
+from apps.harness.contracts.runs import EditOptions, NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -45,10 +46,13 @@ async def test_external_session_rejects_nonowner_before_writing(
     )
 
     if action == "start":
-        attempt = service.start_run(session, "hello", user_id=user_id)
+        attempt = service.start_run(session, "hello", StartRunOptions(user_id=user_id))
     else:
         attempt = service.edit_user_message(
-            session.id, message_id=uuid.uuid4(), prompt="edit", user_id=user_id
+            session.id,
+            message_id=uuid.uuid4(),
+            prompt="edit",
+            options=EditOptions(user_id=user_id),
         )
     with pytest.raises(AuthenticationError) as caught:
         await attempt
@@ -101,15 +105,19 @@ def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None
     """Users cannot prompt subagent child sessions; root sessions stay open."""
     service, _, _ = make_service()
     parent = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="parent",
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="parent",
+        ),
     )
     child = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="child",
-        parent_id=parent.id,
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="child",
+            parent_id=parent.id,
+        ),
     )
     SessionAccessService.require_user_promptable(parent.parent_id)
     with pytest.raises(ValueError, match="subagent"):

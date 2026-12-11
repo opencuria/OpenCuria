@@ -28,6 +28,7 @@ from apps.harness.access.base import (
 from apps.harness.access.file_types import FileContent
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.runs import NewSession
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine import CodexEngine
@@ -724,10 +725,12 @@ def snapshot(session: object) -> dict[str, Any]:
 
 def create_codex_session(data, **kwargs):
     return data.service.create_session(
-        workspace_id=data.workspace.id,
-        organization_id=data.org,
-        user_id=data.owner.id,
-        prompt="Review this repository",
-        harness_id="codex",
-        **kwargs,
+        NewSession(
+            workspace_id=data.workspace.id,
+            organization_id=data.org,
+            user_id=data.owner.id,
+            prompt="Review this repository",
+            harness_id="codex",
+            **kwargs,
+        ),
     )

@@ -171,7 +171,7 @@ def test_send_now_starts_a_turn_or_steers_the_running_one(
     else:
         assert delivery.steers == []
         assert [
-            (prompt, kwargs["user_id"]) for _, prompt, kwargs in delivery.starts
+            (prompt, options.user_id) for _, prompt, options in delivery.starts
         ] == [("Run the tests", setup.owner.id)]
     assert not HarnessScheduledMessage.objects.exists()
     statuses = [[row["status"] for row in data["messages"]] for _, data, _ in events]

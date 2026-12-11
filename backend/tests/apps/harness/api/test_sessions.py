@@ -12,6 +12,7 @@ from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -104,9 +105,11 @@ def test_double_message_is_409_while_busy(api_setup, monkeypatch, busy_run):
     service = HarnessService(emit=drop_emit)
     monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     session = service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="first",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="first",
+        ),
     )
     busy_run(service, session.id)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
@@ -153,10 +156,12 @@ def test_permission_resolve_via_api(api_setup, fake_harness_service):
 def test_mode_switch_happy_path(api_setup, fake_harness_service):
     """PATCH .../mode switches build->plan on an idle session."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="mode switch",
-        mode="build",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="mode switch",
+            mode="build",
+        ),
     )
     assert session.mode == "build"
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
@@ -177,9 +182,11 @@ def test_mode_switch_happy_path(api_setup, fake_harness_service):
 def test_mode_switch_while_busy_is_409(api_setup, fake_harness_service, busy_run):
     """Mode switch on a session with an active run is rejected with 409."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="mode busy",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="mode busy",
+        ),
     )
     busy_run(fake_harness_service, session.id)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
@@ -194,9 +201,11 @@ def test_mode_switch_while_busy_is_409(api_setup, fake_harness_service, busy_run
 def test_mode_switch_foreign_workspace_is_404(api_setup, fake_harness_service):
     """Owner scoping: mode switch on another user's session reads as not found."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["foreign"].id,
-        organization_id=api_setup["org"].id,
-        prompt="mode foreign",
+        NewSession(
+            workspace_id=api_setup["foreign"].id,
+            organization_id=api_setup["org"].id,
+            prompt="mode foreign",
+        ),
     )
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.patch(
@@ -255,15 +264,19 @@ def test_unavailable_worker_leaves_no_empty_chat(api_setup, monkeypatch):
 def test_followup_message_to_subagent_is_400(api_setup, fake_harness_service):
     """Users cannot send follow-up prompts to a subagent child session."""
     parent = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="parent",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="parent",
+        ),
     )
     child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="child",
-        parent_id=parent.id,
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="child",
+            parent_id=parent.id,
+        ),
     )
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(

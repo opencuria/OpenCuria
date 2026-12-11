@@ -232,8 +232,8 @@ async def test_chat_send_starts_a_turn_and_returns_the_reply(world, monkeypatch)
     session = await sync_to_async(_chat)(world)
     started = []
 
-    async def start_run(self, target, prompt, **kwargs):
-        started.append((target.mode, prompt, kwargs["user_id"]))
+    async def start_run(self, target, prompt, options):
+        started.append((target.mode, prompt, options.user_id))
 
         def reply():
             HarnessMessage.objects.create(
@@ -278,8 +278,8 @@ async def test_chats_need_a_running_workspace(world):
 async def test_chat_start_creates_a_chat_with_skills(world, monkeypatch):
     runs = []
 
-    async def start_run(self, target, prompt, **kwargs):
-        runs.append((prompt, kwargs["skill_ids"]))
+    async def start_run(self, target, prompt, options):
+        runs.append((prompt, options.skill_ids))
 
     monkeypatch.setattr(HarnessService, "start_run", start_run)
     ctx = world.ctx()
@@ -312,7 +312,7 @@ async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
 ):
     runs = []
 
-    async def start_run(self, target, prompt, **kwargs):
+    async def start_run(self, target, prompt, options):
         runs.append((target.model, target.reasoning_effort))
 
     monkeypatch.setattr(HarnessService, "start_run", start_run)

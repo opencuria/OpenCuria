@@ -8,6 +8,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.test import Client
 
+from apps.harness.contracts.runs import EditOptions, ProviderCheck
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.codex.catalog import (
     DEFAULT_CODEX_MODEL,
@@ -108,7 +109,9 @@ def test_create_setters_and_direct_run_reject_provider_switch(codex_setup):
     # Direct mutation followed by admission cannot bypass immutable state binding.
     session.model = "openrouter/openai/test"
     with pytest.raises(ValueError, match="provider cannot be changed"):
-        data.service.validate_provider_for_run(data.org, session, user_id=data.owner.id)
+        data.service.validate_provider_for_run(
+            data.org, session, ProviderCheck(user_id=data.owner.id)
+        )
     session.refresh_from_db()
     assert session.model == "chatgpt/gpt-6-astra"
     assert session.reasoning_effort == "ultra"
@@ -130,8 +133,7 @@ async def test_edit_rejects_cross_provider_before_timeline_mutation(codex_setup)
             session.id,
             message_id=message.id,
             prompt="edited",
-            model="openrouter/openai/test",
-            user_id=data.owner.id,
+            options=EditOptions(model="openrouter/openai/test", user_id=data.owner.id),
         )
     await sync_to_async(message.refresh_from_db)()
     assert message.content == "original"
@@ -202,13 +204,16 @@ def test_children_use_parent_owner_provider_and_captured_account(codex_setup):
     assert computer.model == root.model
     # Follow-up root validation resolves selection afresh; children stay snapshotted.
     with pytest.raises(AuthenticationError):
-        data.service.validate_provider_for_run(data.org, root, user_id=data.owner.id)
+        data.service.validate_provider_for_run(
+            data.org, root, ProviderCheck(user_id=data.owner.id)
+        )
     assert (
         data.service.validate_provider_for_run(
             data.org,
             child,
-            user_id=data.owner.id,
-            account_ids={"chatgpt": str(data.account.id)},
+            ProviderCheck(
+                user_id=data.owner.id, account_ids={"chatgpt": str(data.account.id)}
+            ),
         )
         == root.model
     )

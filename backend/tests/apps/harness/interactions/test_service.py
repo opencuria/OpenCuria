@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from apps.harness.contracts.runs import NewSession
 from apps.harness.interactions.service import InteractionService
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
@@ -252,9 +253,11 @@ async def test_resolve_question_decodes_multi_select_answers(
 
     service = HarnessService()
     session = await sync_to_async(service.create_session)(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="hi",
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="hi",
+        ),
     )
     request = await sync_to_async(QuestionRequestRepository.create)(
         organization_id=session.organization_id,

@@ -10,6 +10,7 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.harness.contracts.runs import EditOptions, NewSession, StartRunOptions
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.execution.service import HarnessFacade
 from apps.harness.models.sessions import HarnessSession
@@ -95,17 +96,19 @@ def _create_session(
     """Create the session row of a new chat in an owned workspace."""
     org_id = get_organization_id(request)
     return service.create_session(
-        workspace_id=common.owned_workspace_id(request, org_id, workspace_id),
-        organization_id=org_id,
-        prompt=payload.prompt,
-        agent_name=payload.agent_name or "build",
-        harness_id=payload.harness_id,
-        connection_id=payload.connection_id,
-        mode=payload.mode or "build",
-        model=payload.model or "",
-        reasoning_effort=payload.reasoning_effort or "",
-        skill_ids=payload.skill_ids or [],
-        user_id=authenticated_user(request).id,
+        NewSession(
+            workspace_id=common.owned_workspace_id(request, org_id, workspace_id),
+            organization_id=org_id,
+            prompt=payload.prompt,
+            agent_name=payload.agent_name or "build",
+            harness_id=payload.harness_id,
+            connection_id=payload.connection_id,
+            mode=payload.mode or "build",
+            model=payload.model or "",
+            reasoning_effort=payload.reasoning_effort or "",
+            skill_ids=payload.skill_ids or [],
+            user_id=authenticated_user(request).id,
+        ),
     )
 
 
@@ -120,10 +123,12 @@ async def _start_first_run(
         await service.start_run(
             session,
             payload.prompt,
-            organization_id=get_organization_id(request),
-            workspace_id=str(session.workspace_id),
-            user_id=authenticated_user(request).id,
-            skill_ids=payload.skill_ids or [],
+            StartRunOptions(
+                organization_id=get_organization_id(request),
+                workspace_id=str(session.workspace_id),
+                user_id=authenticated_user(request).id,
+                skill_ids=payload.skill_ids or [],
+            ),
         )
     except Exception:
         await ConversationService().discard_empty_chat(session)
@@ -186,10 +191,12 @@ async def _send_message(
     await service.start_run(
         session,
         payload.prompt,
-        organization_id=caller.org_id,
-        workspace_id=str(session.workspace_id),
-        user_id=caller.user.id,
-        skill_ids=payload.skill_ids if payload.skill_ids else None,
+        StartRunOptions(
+            organization_id=caller.org_id,
+            workspace_id=str(session.workspace_id),
+            user_id=caller.user.id,
+            skill_ids=payload.skill_ids if payload.skill_ids else None,
+        ),
     )
     return await sync_to_async(common.fresh_session_out)(session.id)
 
@@ -308,13 +315,15 @@ async def _edit_message(
         session.id,
         message_id=message_id,
         prompt=payload.prompt,
-        mode=common.non_empty(payload.mode),
-        model=common.non_empty(payload.model),
-        reasoning_effort=common.non_empty(payload.reasoning_effort),
-        skill_ids=payload.skill_ids if payload.skill_ids else None,
-        organization_id=caller.org_id,
-        workspace_id=str(session.workspace_id),
-        user_id=caller.user.id,
+        options=EditOptions(
+            mode=common.non_empty(payload.mode),
+            model=common.non_empty(payload.model),
+            reasoning_effort=common.non_empty(payload.reasoning_effort),
+            skill_ids=payload.skill_ids if payload.skill_ids else None,
+            organization_id=caller.org_id,
+            workspace_id=str(session.workspace_id),
+            user_id=caller.user.id,
+        ),
     )
     return await sync_to_async(common.fresh_session_out)(session.id)
 

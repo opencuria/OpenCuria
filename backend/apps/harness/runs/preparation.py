@@ -6,13 +6,17 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Unpack
+from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import SubagentConfigService
-from apps.harness.contracts.runs import StartRunOptions
+from apps.harness.contracts.runs import (
+    DEFAULT_START_RUN_OPTIONS,
+    ProviderCheck,
+    StartRunOptions,
+)
 from apps.harness.engines.claude.runtime_state import validate_claude_skills
 from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.providers.model_ref import parse_model_ref
@@ -105,7 +109,7 @@ class _Request:
         cls, options: StartRunOptions, session: HarnessSession, snapshot_owner: object
     ) -> _Request:
         """Resolve the run user; subagents inherit their snapshot owner."""
-        user_id = options.get("user_id")
+        user_id = options.user_id
         run_user_id = user_id
         if snapshot_owner is not _NO_SNAPSHOT_OWNER:
             if (
@@ -119,17 +123,17 @@ class _Request:
             run_user_id = snapshot_owner if isinstance(snapshot_owner, int) else None
         if _engine_id(session) == "codex":
             user_id = run_user_id
-        account_ids = options.get("account_ids")
+        account_ids = options.account_ids
         return cls(
-            organization_id=options.get("organization_id"),
-            workspace_id=options.get("workspace_id", ""),
+            organization_id=options.organization_id,
+            workspace_id=options.workspace_id,
             user_id=user_id,
             run_user_id=run_user_id,
-            skill_ids=options.get("skill_ids"),
-            scheduled=options.get("scheduled", False),
+            skill_ids=options.skill_ids,
+            scheduled=options.scheduled,
             account_ids=dict(account_ids) if account_ids is not None else None,
-            max_depth=options.get("max_depth"),
-            edit_message_id=options.get("edit_message_id"),
+            max_depth=options.max_depth,
+            edit_message_id=options.edit_message_id,
         )
 
 
@@ -143,7 +147,7 @@ class RunPreparation:
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
     ) -> PreparedRun:
         """Validate the request and capture its execution dependencies."""
         if not prompt or not prompt.strip():
@@ -177,8 +181,7 @@ class RunPreparation:
         resolved_model = await sync_to_async(self.ports.validate_provider_for_run)(
             org_id,
             session,
-            user_id=request.run_user_id,
-            account_ids=account_ids,
+            ProviderCheck(user_id=request.run_user_id, account_ids=account_ids),
         )
         resolved_provider, _ = parse_model_ref(resolved_model)
         return PreparedRun(

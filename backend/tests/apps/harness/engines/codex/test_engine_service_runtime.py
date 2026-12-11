@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.harness import tools as harness_tools
+from apps.harness.contracts.runs import NewSession
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.provider_turns import ProviderTurn
@@ -559,11 +560,13 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
         },
     )
     session = data.service.create_session(
-        workspace_id=data.workspace.id,
-        organization_id=account.organization_id,
-        user_id=data.workspace.created_by_id,
-        prompt="Seam only",
-        harness_id="codex",
+        NewSession(
+            workspace_id=data.workspace.id,
+            organization_id=account.organization_id,
+            user_id=data.workspace.created_by_id,
+            prompt="Seam only",
+            harness_id="codex",
+        ),
     )
     calls, uses = [], []
 

@@ -9,6 +9,7 @@ from django.db import DatabaseError
 from structlog.testing import capture_logs
 
 from apps.harness.agent_settings.service import AgentConfigService
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.lifecycle import SessionLifecycle
 from tests.apps.harness.support.helpers import (
@@ -35,10 +36,12 @@ def _lifecycle() -> SessionLifecycle:
 
 def _create(harness_workspace: Any, **fields: Any) -> HarnessSession:
     return _lifecycle().create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="hello",
-        **fields,
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="hello",
+            **fields,
+        ),
     )
 
 
@@ -122,17 +125,21 @@ def test_create_session_child_rejects_hidden_agent(
     """Hidden agents cannot be spawned as subagent child sessions."""
     lifecycle = _lifecycle()
     parent = lifecycle.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="parent",
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=harness_workspace.runner.organization_id,
+            prompt="parent",
+        ),
     )
     with pytest.raises(ValueError, match="subagent child"):
         lifecycle.create(
-            workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
-            prompt="child",
-            parent_id=parent.id,
-            agent_name=hidden_agent,
+            NewSession(
+                workspace_id=harness_workspace.id,
+                organization_id=harness_workspace.runner.organization_id,
+                prompt="child",
+                parent_id=parent.id,
+                agent_name=hidden_agent,
+            ),
         )
 
 
@@ -157,10 +164,12 @@ def test_create_session_uses_agent_effort_unless_explicit(
     )
     lifecycle = _lifecycle()
     session = lifecycle.create(
-        workspace_id=harness_workspace.id,
-        organization_id=org_id,
-        prompt="think hard",
-        mode=agent,
-        reasoning_effort=requested_effort,
+        NewSession(
+            workspace_id=harness_workspace.id,
+            organization_id=org_id,
+            prompt="think hard",
+            mode=agent,
+            reasoning_effort=requested_effort,
+        ),
     )
     assert session.reasoning_effort == expected_effort

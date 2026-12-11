@@ -74,11 +74,11 @@ async def test_delivery_applies_run_options_before_a_new_turn(setup):
     await service.deliver(row, harness=delivery)
 
     assert settings.calls == [("mode", "plan"), ("model", "m-1"), ("effort", "high")]
-    [(session, prompt, kwargs)] = delivery.starts
+    [(session, prompt, options)] = delivery.starts
     assert session.id == setup.session.id
     assert prompt == "Ship it"
-    assert kwargs["skill_ids"] == [skill]
-    assert kwargs["organization_id"] == setup.org.id
+    assert options.skill_ids == [skill]
+    assert options.organization_id == setup.org.id
 
 
 async def test_delivery_switches_path_when_the_run_state_changes(setup):
@@ -93,7 +93,7 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
     assert len(ended.starts) == 1
 
     class StartsMeanwhile(FakeDelivery):
-        async def start_run(self, session, prompt, **kwargs):
+        async def start_run(self, session, prompt, options):
             self.running = True
             raise ConflictError("already has an active run")
 

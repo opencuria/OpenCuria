@@ -16,6 +16,11 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import (
+    DEFAULT_START_RUN_OPTIONS,
+    NewSession,
+    StartRunOptions,
+)
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.models.engine_runs import HarnessRunStatus
@@ -79,8 +84,13 @@ class _FakeClaudeEngine:
 class _CompletedRunHarnessService(HarnessService):
     """Await injected engine tasks so Django's per-request loop stays alive."""
 
-    async def start_run(self, session, prompt, **kwargs):
-        assistant = await super().start_run(session, prompt, **kwargs)
+    async def start_run(
+        self,
+        session,
+        prompt,
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
+    ):
+        assistant = await super().start_run(session, prompt, options)
         task = self.run_registry.get_task(str(session.id))
         if task is not None:
             await task
@@ -338,11 +348,13 @@ async def test_claude_admission_failure_finalizes_the_owned_attempt(
     data = claude_api_setup
     service = data["service"]
     session = service.create_session(
-        workspace_id=data["owned"].id,
-        organization_id=data["org"].id,
-        prompt="fail before execution",
-        harness_id="claude",
-        user_id=data["owner"].id,
+        NewSession(
+            workspace_id=data["owned"].id,
+            organization_id=data["org"].id,
+            prompt="fail before execution",
+            harness_id="claude",
+            user_id=data["owner"].id,
+        ),
     )
 
     def fail_before_execution(**_kwargs: Any) -> None:
@@ -355,7 +367,7 @@ async def test_claude_admission_failure_finalizes_the_owned_attempt(
     expected = asyncio.CancelledError if aborted else RuntimeError
     with pytest.raises(expected):
         await service.start_run(
-            session, "fail before execution", user_id=data["owner"].id
+            session, "fail before execution", StartRunOptions(user_id=data["owner"].id)
         )
 
     attempt = HarnessRunRepository.model.objects.get(session=session)
@@ -400,12 +412,14 @@ async def test_rest_claude_gate_resolution_is_restricted_to_session_owner(
         },
     )
     stranger_session = await sync_to_async(data["service"].create_session)(
-        workspace_id=data["owned"].id,
-        organization_id=data["org"].id,
-        prompt=f"owner-only {gate}",
-        harness_id="claude",
-        connection_id=stranger_connection.id,
-        user_id=data["stranger"].id,
+        NewSession(
+            workspace_id=data["owned"].id,
+            organization_id=data["org"].id,
+            prompt=f"owner-only {gate}",
+            harness_id="claude",
+            connection_id=stranger_connection.id,
+            user_id=data["stranger"].id,
+        ),
     )
     resolver = AsyncMock()
     monkeypatch.setattr(data["service"].interactions, resolver_name, resolver)
@@ -434,12 +448,14 @@ async def test_rest_claude_conflicts_preserve_closing_run_and_session(
     service = data["service"]
     client = data["client"]
     session = await sync_to_async(service.create_session)(
-        workspace_id=data["owned"].id,
-        organization_id=data["org"].id,
-        prompt="active session must survive",
-        harness_id="claude",
-        connection_id=data["connection"].id,
-        user_id=data["owner"].id,
+        NewSession(
+            workspace_id=data["owned"].id,
+            organization_id=data["org"].id,
+            prompt="active session must survive",
+            harness_id="claude",
+            connection_id=data["connection"].id,
+            user_id=data["owner"].id,
+        ),
     )
     await sync_to_async(HarnessSession.objects.filter(id=session.id).update)(
         status=HarnessSessionStatus.BUSY

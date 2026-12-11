@@ -8,6 +8,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from apps.harness.contracts.runs import (
+    DEFAULT_START_RUN_OPTIONS,
+    EditOptions,
+    StartRunOptions,
+)
 from apps.harness.execution.commands import HarnessCommandDispatcher
 from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessSession
@@ -63,7 +68,9 @@ async def test_unchanged_configuration_reaches_execution_once():
             "expected_settings": RunSettingsSnapshot.capture(current).to_payload(),
         },
     )
-    start_run.assert_awaited_once_with(current, prompt="first prompt")
+    start_run.assert_awaited_once_with(
+        current, "first prompt", DEFAULT_START_RUN_OPTIONS
+    )
 
 
 def test_skill_persistence_reread_preserves_captured_engine_but_updated_skills():
@@ -122,8 +129,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
         assistant = await service.start_run(
             current,
             "keep submission settings",
-            user_id=harness_workspace.created_by_id,
-            skill_ids=[],
+            StartRunOptions(user_id=harness_workspace.created_by_id, skill_ids=[]),
         )
         await finish_run(service, current.id)
         assert assistant.model == "fake-model"
@@ -160,11 +166,9 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
             current.id,
             prompt="edit",
             message_id=uuid.uuid4(),
-            user_id=1,
-            mode=None,
-            model=None,
-            reasoning_effort=None,
-            skill_ids=None,
+            options=EditOptions(
+                user_id=1, mode=None, model=None, reasoning_effort=None, skill_ids=None
+            ),
         )
         is result
     )

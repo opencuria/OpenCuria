@@ -13,6 +13,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.contracts.runs import ProviderCheck, StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.preparation import (
@@ -60,7 +61,9 @@ class Ports:
     ) -> PreparedRun:
         """Prepare with a given depth limit (the organization default reads the DB)."""
         options.setdefault("max_depth", 5)
-        return await self.preparation().prepare(session, prompt, **options)
+        return await self.preparation().prepare(
+            session, prompt, StartRunOptions(**options)
+        )
 
 
 def _session(**fields_: Any) -> HarnessSession:
@@ -104,9 +107,7 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
         prepared = await preparation.prepare(
             session,
             "prompt",
-            user_id=42,
-            account_ids={},
-            max_depth=3,
+            StartRunOptions(user_id=42, account_ids={}, max_depth=3),
         )
         assert prepared.session is session
         reconcile.assert_called_once_with(session.id, attempt.assistant_message_id)
@@ -115,9 +116,7 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
             await preparation.prepare(
                 session,
                 "prompt",
-                user_id=42,
-                account_ids={},
-                max_depth=3,
+                StartRunOptions(user_id=42, account_ids={}, max_depth=3),
             )
         reconcile.assert_not_called()
 
@@ -142,7 +141,7 @@ async def test_a_native_run_captures_accounts_skills_depth_and_model(
     ports = Ports()
 
     prepared = await ports.preparation().prepare(
-        session, "hello", user_id=OWNER, workspace_id="ws-1"
+        session, "hello", StartRunOptions(user_id=OWNER, workspace_id="ws-1")
     )
 
     assert prepared.session.id == session.id
@@ -175,8 +174,7 @@ async def test_a_native_run_captures_accounts_skills_depth_and_model(
     ports.validate_provider_for_run.assert_called_once_with(
         session.organization_id,
         prepared.session,
-        user_id=OWNER,
-        account_ids={"openrouter": "acc-1"},
+        ProviderCheck(user_id=OWNER, account_ids={"openrouter": "acc-1"}),
     )
 
 
@@ -403,7 +401,7 @@ async def test_the_depth_must_stay_within_the_limit(depth, refused) -> None:
 
 
 async def test_edit_options_keep_the_sessions_choice_before_provider_defaults() -> None:
-    def fill_defaults(_org, session, **_options):
+    def fill_defaults(_org, session, _check):
         session.model = "openrouter/default"
         session.reasoning_effort = "medium"
         return "openrouter/default"

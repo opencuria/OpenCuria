@@ -6,13 +6,13 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, Unpack
+from typing import Any, TypeVar
 
 import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.contracts.runs import StartRunOptions
+from apps.harness.contracts.runs import DEFAULT_START_RUN_OPTIONS, StartRunOptions
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.runs import RunOwnership
 from apps.harness.models.engine_runs import HarnessRunStatus
@@ -85,7 +85,7 @@ class RunAdmission:
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
     ) -> HarnessMessage:
         """Prepare a run, then admit it under persistent workspace fencing."""
         key = str(session.id)
@@ -99,7 +99,7 @@ class RunAdmission:
         if owner is not None:
             self.ports.run_registry.begin_admission(key, owner)
         try:
-            prepared = await self.preparation.prepare(session, prompt, **options)
+            prepared = await self.preparation.prepare(session, prompt, options)
             return await self._admit(prepared)
         finally:
             # Preparation is owned too: cancellation before message persistence

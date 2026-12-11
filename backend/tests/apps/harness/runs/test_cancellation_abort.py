@@ -12,6 +12,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
@@ -62,8 +63,10 @@ async def test_abort_marks_message_and_parts(harness_workspace, monkeypatch) -> 
     await service.start_run(
         session,
         "hanging run",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        ),
     )
     await asyncio.wait_for(streamed.wait(), timeout=2)
     await wait_for_part(session.id, part_type="reasoning")
@@ -151,8 +154,10 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
     assistant = await service.start_run(
         session,
         "stop this run",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
+        StartRunOptions(
+            organization_id=session.organization_id,
+            workspace_id=str(session.workspace_id),
+        ),
     )
     await asyncio.wait_for(provider.entered.wait(), timeout=2)
     await asyncio.wait_for(service.abort_run(session.id), timeout=2)

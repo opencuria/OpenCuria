@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.media.tool_media import tool_media_path
 from apps.harness.models.sessions import HarnessPart
 from apps.harness.providers.base import (
@@ -56,15 +57,13 @@ async def test_history_built_from_db_not_params(harness_workspace) -> None:
     await service.start_run(
         session,
         "first",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     await service.start_run(
         session,
         "second",
-        organization_id=org_id,
-        workspace_id=str(harness_workspace.id),
+        StartRunOptions(organization_id=org_id, workspace_id=str(harness_workspace.id)),
     )
     await finish_run(service, session.id)
     assert len(seen) == 2

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
@@ -273,7 +274,7 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     assistant = await service.start_run(
         session,
         "keep running",
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(user_id=harness_workspace.created_by_id),
     )
     await asyncio.wait_for(running.wait(), 5)
     await asyncio.wait_for(title_running.wait(), 5)

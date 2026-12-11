@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from typing import Any
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
@@ -54,7 +54,7 @@ class FakeDelivery:
         self.steer_error = steer_error
         self.start_error = start_error
         self.steers: list[tuple[str, int | None]] = []
-        self.starts: list[tuple[HarnessSession, str, dict[str, Any]]] = []
+        self.starts: list[tuple[HarnessSession, str, StartRunOptions]] = []
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         return self.running
@@ -65,8 +65,8 @@ class FakeDelivery:
             raise error
         self.steers.append((prompt, user_id))
 
-    async def start_run(self, session, prompt, **kwargs):
+    async def start_run(self, session, prompt, options):
         if self.start_error is not None:
             error, self.start_error = self.start_error, None
             raise error
-        self.starts.append((session, prompt, kwargs))
+        self.starts.append((session, prompt, options))

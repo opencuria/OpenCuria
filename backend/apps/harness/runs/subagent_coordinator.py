@@ -14,6 +14,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.agents.effort_strategy import resolve_strategy_effort
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
@@ -55,7 +56,9 @@ class SubagentCoordinatorPorts:
 class SubagentScope(TypedDict):
     """The organization a child runs in and its agent configs, if preloaded."""
 
+    #: Organization the child runs in (required).
     organization_id: uuid.UUID
+    #: Preloaded agent configurations; absent or None: read on demand.
     agent_configs: NotRequired[dict[str, dict[str, Any]] | None]
 
 
@@ -169,17 +172,19 @@ class SubagentCoordinator:
         subtask = _Subtask(parent, parent_assistant, subtask_id, route.agent)
         if child is None:
             child = await sync_to_async(self.ports.create_session)(
-                workspace_id=parent.workspace_id,
-                organization_id=parent.organization_id,
-                prompt=args.prompt,
-                agent_name=route.agent,
-                mode=parent.mode,
-                model=route.model,
-                reasoning_effort=effort,
-                title=args.description[:255],
-                parent_id=parent.id,
-                user_id=getattr(parent, "created_by_id", None),
-                skill_ids=list(parent.skill_ids or []),
+                NewSession(
+                    workspace_id=parent.workspace_id,
+                    organization_id=parent.organization_id,
+                    prompt=args.prompt,
+                    agent_name=route.agent,
+                    mode=parent.mode,
+                    model=route.model,
+                    reasoning_effort=effort,
+                    title=args.description[:255],
+                    parent_id=parent.id,
+                    user_id=getattr(parent, "created_by_id", None),
+                    skill_ids=list(parent.skill_ids or []),
+                ),
             )
             resumed = False
         else:
@@ -327,10 +332,12 @@ class SubagentCoordinator:
             started: HarnessMessage = await self.ports.start_run(
                 child,
                 prompt,
-                organization_id=organization_id,
-                workspace_id=str(subtask.parent.workspace_id),
-                max_depth=ctx.max_depth,
-                user_id=getattr(subtask.parent, "created_by_id", None),
+                StartRunOptions(
+                    organization_id=organization_id,
+                    workspace_id=str(subtask.parent.workspace_id),
+                    max_depth=ctx.max_depth,
+                    user_id=getattr(subtask.parent, "created_by_id", None),
+                ),
             )
             assistant = started
             child_task = self.ports.run_registry.get_task(str(child.id))

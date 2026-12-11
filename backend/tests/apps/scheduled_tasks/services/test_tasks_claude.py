@@ -5,9 +5,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from typing_extensions import Unpack, override
+from typing_extensions import override
 
-from apps.harness.contracts.runs import NewSessionRequest
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import HarnessSession
 from apps.plugins.services.skills import PluginSkillService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -147,15 +147,13 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
 
 @pytest.mark.parametrize("name", ["Claude review", "x" * 255])
 def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
-    captured: dict[str, object] = {}
+    captured: list[NewSession] = []
 
     class FakeHarness(StartingHarness):
         @override
-        def create_session(
-            self, **request: Unpack[NewSessionRequest]
-        ) -> HarnessSession:
-            captured.update(request)
-            return super().create_session(**request)
+        def create_session(self, request: NewSession) -> HarnessSession:
+            captured.append(request)
+            return super().create_session(request)
 
     repo = Repository()
     service = ScheduledRunLauncher(
@@ -185,9 +183,11 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
     )
 
     assert result.status == ScheduledTaskRun.Status.RUNNING
-    assert captured["harness_id"] == "claude"
-    assert captured["user_id"] == task.owner_id
-    assert captured["title"] == f"{name[:252]} #3"
+    (request,) = captured
+    assert request.harness_id == "claude"
+    assert request.user_id == task.owner_id
+    assert request.title == f"{name[:252]} #3"
     assert len(f"{name[:252]} #3") <= 255
-    assert "connection_id" not in captured
-    assert "token" not in captured
+    # The scheduled run uses the owner's selected Claude account.
+    assert request.connection_id is None
+    assert "token" not in repr(request)

@@ -4,9 +4,12 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from typing_extensions import Unpack, override
+from typing_extensions import override
 
-from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
+from apps.harness.contracts.runs import (
+    NewSession,
+    StartRunOptions,
+)
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
@@ -147,7 +150,7 @@ class UnexpectedHarness(HarnessStub):
         self.reason = reason
 
     @override
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         pytest.fail(self.reason)
 
 
@@ -186,10 +189,10 @@ async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
             self,
             session: HarnessSession,
             prompt: str,
-            **options: Unpack[StartRunOptions],
+            options: StartRunOptions,
         ) -> HarnessMessage:
             assert session.parent_id is None
-            return await super().start_run(session, prompt, **options)
+            return await super().start_run(session, prompt, options)
 
     task = make_task(prompt="Review changes")
     runner = ResumingRunner(status="stopped")
@@ -371,7 +374,7 @@ async def test_manual_run_skips_busy_workspace_without_changing_schedule():
             self,
             session: HarnessSession,
             prompt: str,
-            **options: Unpack[StartRunOptions],
+            options: StartRunOptions,
         ) -> HarnessMessage:
             raise ConflictError("Another chat is already active in this workspace")
 
@@ -438,19 +441,17 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
 
     class Harness(StartingHarness):
         @override
-        def create_session(
-            self, **request: Unpack[NewSessionRequest]
-        ) -> HarnessSession:
+        def create_session(self, request: NewSession) -> HarnessSession:
             if admission == "create":
                 raise conflict()
-            return super().create_session(**request)
+            return super().create_session(request)
 
         @override
         async def start_run(
             self,
             session: HarnessSession,
             prompt: str,
-            **options: Unpack[StartRunOptions],
+            options: StartRunOptions,
         ) -> HarnessMessage:
             raise conflict()
 

@@ -8,6 +8,7 @@ import uuid
 
 import pytest
 
+from apps.harness.contracts.runs import EditOptions, StartRunOptions
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.models.sessions import (
     HarnessMessage,
@@ -44,8 +45,10 @@ async def test_closing_run_blocks_mutations_until_runner_release(harness_workspa
     assistant = await service.start_run(
         session,
         "leave recovery required",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
     attempt = HarnessRunRepository.model.objects.get(assistant_message=assistant)
@@ -59,8 +62,10 @@ async def test_closing_run_blocks_mutations_until_runner_release(harness_workspa
             session.id,
             message_id=user_message.id,
             prompt="must not destructively edit",
-            organization_id=session.organization_id,
-            user_id=harness_workspace.created_by_id,
+            options=EditOptions(
+                organization_id=session.organization_id,
+                user_id=harness_workspace.created_by_id,
+            ),
         )
     with pytest.raises(ConflictError):
         await service.delete_session(session.id)
@@ -100,8 +105,10 @@ async def test_claude_run_uses_persisted_always_allowlist(harness_workspace):
     await service.start_run(
         session,
         "approve this action always",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     request = None
     for _ in range(50):
@@ -122,8 +129,10 @@ async def test_claude_run_uses_persisted_always_allowlist(harness_workspace):
     assistant = await service.start_run(
         session,
         "reuse the persisted grant",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -160,8 +169,10 @@ async def test_claude_run_still_requests_nonmatching_allowlist_action(
     await service.start_run(
         session,
         "ask for a different path",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     request = None
     for _ in range(50):
@@ -194,8 +205,10 @@ async def test_claude_edit_preflights_inherited_skill_before_deleting_suffix(
         await service.start_run(
             session,
             prompt,
-            organization_id=session.organization_id,
-            user_id=harness_workspace.created_by_id,
+            StartRunOptions(
+                organization_id=session.organization_id,
+                user_id=harness_workspace.created_by_id,
+            ),
         )
         await finished_run(service, session)
 
@@ -214,8 +227,10 @@ async def test_claude_edit_preflights_inherited_skill_before_deleting_suffix(
             session.id,
             message_id=target.id,
             prompt="must not delete history",
-            organization_id=session.organization_id,
-            user_id=harness_workspace.created_by_id,
+            options=EditOptions(
+                organization_id=session.organization_id,
+                user_id=harness_workspace.created_by_id,
+            ),
         )
 
     assert HarnessMessageRepository.list_for_session(session.id) == messages_before
@@ -239,9 +254,11 @@ async def test_claude_run_persists_engine_binding_and_secret_free_result(
     assistant = await service.start_run(
         session,
         "Summarize the repository",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            workspace_id=str(session.workspace_id),
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -273,8 +290,10 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
     first_assistant = await service.start_run(
         session,
         "first prompt",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
     first_assistant.refresh_from_db()
@@ -296,9 +315,11 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
         session.id,
         message_id=user_message.id,
         prompt="edited prompt",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
-        user_id=harness_workspace.created_by_id,
+        options=EditOptions(
+            organization_id=session.organization_id,
+            workspace_id=str(session.workspace_id),
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
     session.refresh_from_db()
@@ -320,8 +341,10 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
     assistant = await service.start_run(
         session,
         "closing result",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
     assistant.refresh_from_db()
@@ -361,8 +384,9 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
     failed_assistant = await failed_service.start_run(
         failed_session,
         "closing error",
-        organization_id=failed_session.organization_id,
-        user_id=user.id,
+        StartRunOptions(
+            organization_id=failed_session.organization_id, user_id=user.id
+        ),
     )
     await finished_run(failed_service, failed_session)
     failed_assistant.refresh_from_db()
@@ -384,8 +408,10 @@ async def test_claude_unconfirmed_cleanup_retains_run_admission(harness_workspac
     assistant = await service.start_run(
         session,
         "cleanup must remain fenced",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -410,8 +436,10 @@ async def test_claude_session_auth_is_owner_bound(harness_workspace):
         await service.start_run(
             session,
             "not the owner",
-            organization_id=session.organization_id,
-            user_id=harness_workspace.created_by_id + 1000,
+            StartRunOptions(
+                organization_id=session.organization_id,
+                user_id=harness_workspace.created_by_id + 1000,
+            ),
         )
     assert HarnessMessageRepository.list_for_session(session.id) == []
 
@@ -434,8 +462,10 @@ async def test_claude_transcript_error_surfaces_safe_recovery_action(
     assistant = await service.start_run(
         session,
         "resume stored conversation",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -458,8 +488,10 @@ async def test_claude_engine_error_is_generic_in_message_and_terminal_attempt(
     assistant = await service.start_run(
         session,
         "fail safely",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -481,8 +513,10 @@ async def test_claude_abort_finishes_attempt_and_child_projection(harness_worksp
     assistant = await service.start_run(
         session,
         "delegate work",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     await finished_run(service, session)
 
@@ -515,8 +549,10 @@ async def test_claude_run_hands_the_steering_channel_to_the_engine(
     await service.start_run(
         session,
         "start working",
-        organization_id=session.organization_id,
-        user_id=harness_workspace.created_by_id,
+        StartRunOptions(
+            organization_id=session.organization_id,
+            user_id=harness_workspace.created_by_id,
+        ),
     )
     entry = await service.steer_run(
         session, "also add tests", user_id=harness_workspace.created_by_id
@@ -555,7 +591,7 @@ async def test_account_revocation_stops_claude_owner_and_releases_attempt(
     )
     session = await new_claude_session(service, harness_workspace)
     assistant = await service.start_run(
-        session, "wait", user_id=harness_workspace.created_by_id
+        session, "wait", StartRunOptions(user_id=harness_workspace.created_by_id)
     )
     owner = run_task(service, session)
     # Account revocation must target a live, bound owner, not engine construction.
@@ -607,7 +643,9 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
         provider="claude-agent",
         payload={"label": "Second", "auth_type": "api_token", "token": "second-token"},
     )
-    await service.start_run(session, "first", user_id=harness_workspace.created_by_id)
+    await service.start_run(
+        session, "first", StartRunOptions(user_id=harness_workspace.created_by_id)
+    )
     await finished_run(service, session)
     session.refresh_from_db()
     resume = session.external_session_id
@@ -618,7 +656,9 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
         "claude-agent",
         second.id,
     )
-    await service.start_run(session, "second", user_id=harness_workspace.created_by_id)
+    await service.start_run(
+        session, "second", StartRunOptions(user_id=harness_workspace.created_by_id)
+    )
     await finished_run(service, session)
     assert registry.created[0][1]["auth_env"] == {
         "ANTHROPIC_API_KEY": "test-claude-token"
@@ -662,7 +702,7 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
 
     monkeypatch.setattr(FakeClaudeEngine, "run", hold_first_run)
     first = await service.start_run(
-        session, "first", user_id=harness_workspace.created_by_id
+        session, "first", StartRunOptions(user_id=harness_workspace.created_by_id)
     )
     owner = run_task(service, session)
     await asyncio.wait_for(feed_ended.wait(), timeout=10)

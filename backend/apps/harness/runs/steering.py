@@ -15,6 +15,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import (
     NO_ACTIVE_RUN_CODE,
     SteerEntry,
@@ -197,9 +198,11 @@ class SteeringService:
             await self.ports.start_run(
                 fresh,
                 "\n\n".join(entry.content for entry in entries),
-                organization_id=fresh.organization_id,
-                workspace_id=str(fresh.workspace_id),
-                user_id=entries[-1].user_id,
+                StartRunOptions(
+                    organization_id=fresh.organization_id,
+                    workspace_id=str(fresh.workspace_id),
+                    user_id=entries[-1].user_id,
+                ),
             )
         except Exception:
             log.exception(

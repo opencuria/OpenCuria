@@ -66,12 +66,12 @@ def test_real_harness_admission_rollback_under_lifecycle_fence(
     )
     created = []
 
-    async def fenced_start(session, prompt, **kwargs):
+    async def fenced_start(session, prompt, options):
         created.append(session.id)
         await sync_to_async(Workspace.objects.filter(pk=schedule.workspace_id).update)(
             active_operation=operation, current_task_id=lifecycle.id
         )
-        return await start(session, prompt, **kwargs)
+        return await start(session, prompt, options)
 
     monkeypatch.setattr(harness, "start_run", fenced_start)
     run = async_to_sync(ScheduledRunLauncher(harness=harness).run_now)(schedule)

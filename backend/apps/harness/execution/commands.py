@@ -6,8 +6,9 @@ import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
-from typing import TYPE_CHECKING, NoReturn, TypeVar, Unpack
+from typing import TYPE_CHECKING, NoReturn, TypeVar
 
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
@@ -27,9 +28,12 @@ from apps.harness.contracts.commands import (
     WithdrawCommand,
 )
 from apps.harness.contracts.runs import (
+    DEFAULT_EDIT_OPTIONS,
+    DEFAULT_PROVIDER_CHECK,
+    DEFAULT_START_RUN_OPTIONS,
     EditOptions,
-    NewSessionRequest,
-    ProviderCheckOptions,
+    NewSession,
+    ProviderCheck,
     StartRunOptions,
 )
 from apps.harness.contracts.steering import SteerEntry
@@ -218,7 +222,9 @@ class HarnessCommandDispatcher:
         session = await self._session(command["session_id"])
         self._require_settings(session, command.get("expected_settings"))
         message = await self.service.start_run(
-            session, prompt=command["prompt"], **command.get("options", {})
+            session,
+            command["prompt"],
+            command.get("options", DEFAULT_START_RUN_OPTIONS),
         )
         return str(message.id)
 
@@ -230,7 +236,7 @@ class HarnessCommandDispatcher:
             session.id,
             message_id=command["message_id"],
             prompt=command["prompt"],
-            **command.get("options", {}),
+            options=command.get("options", DEFAULT_EDIT_OPTIONS),
         )
         return str(message.id)
 
@@ -394,20 +400,18 @@ class RemoteHarnessService:
         self.metadata = reads.metadata
         self.interactions = RemoteInteractions(reads.interactions, self.client)
 
-    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+    def create_session(self, request: NewSession) -> HarnessSession:
         """Create saved conversation metadata without starting an execution task."""
-        return self._reads.create_session(**request)
+        return self._reads.create_session(request)
 
     def validate_provider_for_run(
         self,
         organization_id: uuid.UUID,
         session: HarnessSession,
-        **options: Unpack[ProviderCheckOptions],
+        check: ProviderCheck = DEFAULT_PROVIDER_CHECK,
     ) -> str:
         """Validate saved provider configuration without executing a run."""
-        return self._reads.validate_provider_for_run(
-            organization_id, session, **options
-        )
+        return self._reads.validate_provider_for_run(organization_id, session, check)
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         """Read persisted activity across independent API and execution processes."""
@@ -424,7 +428,7 @@ class RemoteHarnessService:
         self,
         session: HarnessSession,
         prompt: str,
-        **options: Unpack[StartRunOptions],
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
     ) -> HarnessMessage:
         """Persist an execution request before waiting for its assistant message."""
         command: StartCommand = {
@@ -436,7 +440,9 @@ class RemoteHarnessService:
             ),
         }
         return await _message(
-            await self.client.call("start", command, session_id=session.id)
+            await self.client.call(
+                "start", _START.dump_python(command, mode="json"), session_id=session.id
+            )
         )
 
     async def edit_user_message(
@@ -445,7 +451,7 @@ class RemoteHarnessService:
         *,
         message_id: uuid.UUID,
         prompt: str,
-        **options: Unpack[EditOptions],
+        options: EditOptions = DEFAULT_EDIT_OPTIONS,
     ) -> HarnessMessage:
         """Perform edits and reruns under the execution owner's session fences."""
         session = await sync_to_async(self.conversations.get_session)(session_id)
@@ -453,15 +459,15 @@ class RemoteHarnessService:
         # Unspecified edit options refer to submission-time configuration, not
         # to defaults changed while the command waits for execution. Optional
         # API fields use None for an omitted override.
-        merged: EditOptions = {
-            **options,
-            "mode": _chosen(options.get("mode"), captured.mode),
-            "model": _chosen(options.get("model"), captured.model),
-            "reasoning_effort": _chosen(
-                options.get("reasoning_effort"), captured.reasoning_effort
+        merged = replace(
+            options,
+            mode=_chosen(options.mode, captured.mode),
+            model=_chosen(options.model, captured.model),
+            reasoning_effort=_chosen(
+                options.reasoning_effort, captured.reasoning_effort
             ),
-            "skill_ids": _chosen(options.get("skill_ids"), list(captured.skill_ids)),
-        }
+            skill_ids=_chosen(options.skill_ids, list(captured.skill_ids)),
+        )
         command: EditCommand = {
             "session_id": session_id,
             "message_id": message_id,
@@ -470,7 +476,9 @@ class RemoteHarnessService:
             "expected_settings": dict(captured.to_payload()),
         }
         return await _message(
-            await self.client.call("edit", command, session_id=session_id)
+            await self.client.call(
+                "edit", _EDIT.dump_python(command, mode="json"), session_id=session_id
+            )
         )
 
     async def abort_run(self, session_id: uuid.UUID) -> HarnessSession:

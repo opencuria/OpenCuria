@@ -14,6 +14,7 @@ from apps.harness.access.base import MissingAccessor
 from apps.harness.api import common as harness_api
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -205,19 +206,23 @@ async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_ser
     owner = session_setup["owner"]
     org = session_setup["org"]
     session = fake_harness_service.create_session(
-        workspace_id=session_setup["owned"].id,
-        organization_id=org.id,
-        prompt="forked",
-        skill_ids=[skill_id],
-        user_id=owner.id,
+        NewSession(
+            workspace_id=session_setup["owned"].id,
+            organization_id=org.id,
+            prompt="forked",
+            skill_ids=[skill_id],
+            user_id=owner.id,
+        ),
     )
     await fake_harness_service.start_run(
         session,
         "forked",
-        organization_id=org.id,
-        workspace_id=str(session_setup["owned"].id),
-        user_id=owner.id,
-        skill_ids=[skill_id],
+        StartRunOptions(
+            organization_id=org.id,
+            workspace_id=str(session_setup["owned"].id),
+            user_id=owner.id,
+            skill_ids=[skill_id],
+        ),
     )
     source = HarnessMessageRepository.list_for_session(session.id)
     assert [row.role for row in source] == ["user", "assistant"]
@@ -232,9 +237,11 @@ async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_ser
 def test_patch_session_title_happy(session_setup, fake_harness_service, monkeypatch):
     """PATCH session title succeeds without resolving the live run orchestrator."""
     session = fake_harness_service.create_session(
-        workspace_id=session_setup["owned"].id,
-        organization_id=session_setup["org"].id,
-        prompt="rename me",
+        NewSession(
+            workspace_id=session_setup["owned"].id,
+            organization_id=session_setup["org"].id,
+            prompt="rename me",
+        ),
     )
 
     def unexpected_execution() -> None:
@@ -263,9 +270,11 @@ def test_patch_session_needs_run_permission_and_an_owned_session(
 ):
     """Read-only keys and other owners' sessions cannot rename a session."""
     session = fake_harness_service.create_session(
-        workspace_id=session_setup[workspace].id,
-        organization_id=session_setup["org"].id,
-        prompt="perm",
+        NewSession(
+            workspace_id=session_setup[workspace].id,
+            organization_id=session_setup["org"].id,
+            prompt="perm",
+        ),
     )
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=permissions
@@ -281,9 +290,11 @@ def test_patch_session_needs_run_permission_and_an_owned_session(
 def test_delete_session_returns_204(session_setup, fake_harness_service):
     """DELETE removes the session after aborting any active run."""
     session = fake_harness_service.create_session(
-        workspace_id=session_setup["owned"].id,
-        organization_id=session_setup["org"].id,
-        prompt="delete me",
+        NewSession(
+            workspace_id=session_setup["owned"].id,
+            organization_id=session_setup["org"].id,
+            prompt="delete me",
+        ),
     )
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=RUN
@@ -296,9 +307,11 @@ def test_delete_session_returns_204(session_setup, fake_harness_service):
 def test_delete_session_needs_run_not_read(session_setup, fake_harness_service):
     """harness:read alone cannot delete sessions."""
     session = fake_harness_service.create_session(
-        workspace_id=session_setup["owned"].id,
-        organization_id=session_setup["org"].id,
-        prompt="keep",
+        NewSession(
+            workspace_id=session_setup["owned"].id,
+            organization_id=session_setup["org"].id,
+            prompt="keep",
+        ),
     )
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=READ

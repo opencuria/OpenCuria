@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage
 from apps.harness.tools.base import ToolContext, ToolError
@@ -40,9 +41,13 @@ async def test_each_answer_snapshots_current_provider_account(codex_setup):
 
     service.execute_run = execute
     with pytest.raises(AuthenticationError):
-        await service.start_run(session, "foreign", user_id=data.owner.id + 1000)
+        await service.start_run(
+            session, "foreign", StartRunOptions(user_id=data.owner.id + 1000)
+        )
     assert await sync_to_async(HarnessMessage.objects.count)() == 0
-    first = await service.start_run(session, "answer one", user_id=data.owner.id)
+    first = await service.start_run(
+        session, "answer one", StartRunOptions(user_id=data.owner.id)
+    )
     first_task = service.run_registry.get_task(str(session.id))
     await entered.wait()
     second_account = await sync_to_async(data.accounts.save_account)(
@@ -66,7 +71,9 @@ async def test_each_answer_snapshots_current_provider_account(codex_setup):
     await first_task
     entered.clear()
     release.clear()
-    second = await service.start_run(session, "answer two", user_id=data.owner.id)
+    second = await service.start_run(
+        session, "answer two", StartRunOptions(user_id=data.owner.id)
+    )
     second_task = service.run_registry.get_task(str(session.id))
     await entered.wait()
     turn = await sync_to_async(ProviderTurn.objects.get)(assistant_message_id=second.id)
@@ -155,18 +162,18 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
     seen = []
     real_create = data.service.create_session
 
-    def create(**kwargs):
-        seen.append(kwargs)
-        return real_create(**kwargs)
+    def create(request):
+        seen.append(request)
+        return real_create(request)
 
     data.service.create_session = create
     monkeypatch.setattr(
         PluginSkillService, "resolve_bodies", lambda *a, **kw: ["skill body"]
     )
 
-    async def start(child, prompt, **kwargs):
+    async def start(child, prompt, options):
         assert child.harness_id == "codex"
-        assert kwargs["user_id"] == data.owner.id
+        assert options.user_id == data.owner.id
         assert child.skill_ids == parent.skill_ids
         assert child.engine_state == {"provider_id": "chatgpt"}
         assert data.service.provider_turn_context(child)["account_ids"] == snapshot
@@ -196,5 +203,5 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
         organization_id=data.org,
     )
     assert "Codex child done" in result.output
-    assert seen[0]["user_id"] == data.owner.id
-    assert seen[0]["skill_ids"] == parent.skill_ids
+    assert seen[0].user_id == data.owner.id
+    assert seen[0].skill_ids == parent.skill_ids

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import structlog
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import Delta, LLMMessage, ProviderError
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
@@ -393,8 +394,10 @@ async def test_cancellation_after_admission_preserves_or_cancels_child_by_owner(
         service.start_run(
             parent,
             "parent",
-            organization_id=parent.organization_id,
-            workspace_id=str(parent.workspace_id),
+            StartRunOptions(
+                organization_id=parent.organization_id,
+                workspace_id=str(parent.workspace_id),
+            ),
         )
     )
     await checkpoint(emission_entered)
@@ -489,8 +492,10 @@ async def test_direct_root_abort_during_history_admission(
         service.start_run(
             session,
             "parent",
-            organization_id=session.organization_id,
-            workspace_id=str(session.workspace_id),
+            StartRunOptions(
+                organization_id=session.organization_id,
+                workspace_id=str(session.workspace_id),
+            ),
         )
     )
     await checkpoint(entered)
@@ -554,8 +559,10 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
         service.start_run(
             session,
             "parent",
-            organization_id=session.organization_id,
-            workspace_id=str(session.workspace_id),
+            StartRunOptions(
+                organization_id=session.organization_id,
+                workspace_id=str(session.workspace_id),
+            ),
         ),
         TIMEOUT,
     )
@@ -602,8 +609,10 @@ async def test_completed_run_not_rewritten_by_cancelled_busy_emission(
         service.start_run(
             session,
             "parent",
-            organization_id=session.organization_id,
-            workspace_id=str(session.workspace_id),
+            StartRunOptions(
+                organization_id=session.organization_id,
+                workspace_id=str(session.workspace_id),
+            ),
         )
     )
     await checkpoint(busy)

@@ -85,13 +85,15 @@ async def test_native_execution_survives_request_process_exit(
         from pathlib import Path
         import django
         django.setup()
+        from apps.harness.contracts.runs import StartRunOptions
         from apps.harness.services import HarnessService
         from {RemoteHarnessService.__module__} import RemoteHarnessService
         from apps.harness.repositories.sessions import HarnessSessionRepository
         session = HarnessSessionRepository.get_by_id(uuid.UUID(os.environ["TEST_SESSION_ID"]))
         async def main():
             service = RemoteHarnessService(HarnessService())
-            message = await service.start_run(session, "continue after my API exits", organization_id=session.organization_id)
+            options = StartRunOptions(organization_id=session.organization_id)
+            message = await service.start_run(session, "continue after my API exits", options)
             (Path(os.environ["TEST_STATE_DIR"]) / "assistant-id").write_text(str(message.id))
         asyncio.run(main())
     """)

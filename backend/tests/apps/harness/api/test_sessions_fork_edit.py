@@ -12,6 +12,7 @@ from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.interactions import QuestionRequestRepository
@@ -36,9 +37,11 @@ def _seed_two_turns(
 ) -> tuple[HarnessSession, HarnessMessage, HarnessMessage]:
     """Create one session with two persisted user/assistant turns (sync)."""
     session = service.create_session(
-        workspace_id=setup["owned"].id,
-        organization_id=setup["org"].id,
-        prompt="first",
+        NewSession(
+            workspace_id=setup["owned"].id,
+            organization_id=setup["org"].id,
+            prompt="first",
+        ),
     )
     first_user = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
@@ -58,9 +61,11 @@ def _seed_two_turns(
 def _seed_one_turn(service, setup) -> tuple[HarnessSession, HarnessMessage]:
     """Create one session with a single persisted user turn (sync)."""
     session = service.create_session(
-        workspace_id=setup["owned"].id,
-        organization_id=setup["org"].id,
-        prompt="first",
+        NewSession(
+            workspace_id=setup["owned"].id,
+            organization_id=setup["org"].id,
+            prompt="first",
+        ),
     )
     user_msg = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
@@ -108,10 +113,12 @@ def test_fork_child_session_is_400(api_setup, fake_harness_service):
     """Forking a subagent child session is a validation error."""
     parent, _ = _seed_one_turn(fake_harness_service, api_setup)
     child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="child",
-        parent_id=parent.id,
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="child",
+            parent_id=parent.id,
+        ),
     )
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
@@ -142,9 +149,11 @@ def test_fork_unknown_message_id_is_400(api_setup, fake_harness_service):
 def test_fork_foreign_workspace_is_404(api_setup, fake_harness_service):
     """Owner scoping: forking another user's session reads as not found."""
     foreign_session = fake_harness_service.create_session(
-        workspace_id=api_setup["foreign"].id,
-        organization_id=api_setup["org"].id,
-        prompt="foreign",
+        NewSession(
+            workspace_id=api_setup["foreign"].id,
+            organization_id=api_setup["org"].id,
+            prompt="foreign",
+        ),
     )
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
@@ -201,10 +210,12 @@ def test_edit_admission_failure_preserves_existing_state(
     service = fake_harness_service
     session, _, _ = _seed_two_turns(service, api_setup)
     child = service.create_session(
-        workspace_id=session.workspace_id,
-        organization_id=session.organization_id,
-        prompt="child",
-        parent_id=session.id,
+        NewSession(
+            workspace_id=session.workspace_id,
+            organization_id=session.organization_id,
+            prompt="child",
+            parent_id=session.id,
+        ),
     )
     messages = HarnessMessageRepository.list_for_session(session.id)
     HarnessPartRepository.create(
@@ -315,9 +326,11 @@ def test_edit_while_busy_is_409(api_setup, monkeypatch, busy_run):
     service = HarnessService(emit=drop_emit)
     monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     session = service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="first",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="first",
+        ),
     )
     user_msg = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
@@ -378,10 +391,12 @@ def test_edit_child_session_is_400(api_setup, fake_harness_service):
     """Users cannot edit messages inside a subagent child session."""
     parent, _ = _seed_one_turn(fake_harness_service, api_setup)
     child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="child",
-        parent_id=parent.id,
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="child",
+            parent_id=parent.id,
+        ),
     )
     child_msg = HarnessMessageRepository.create(
         session_id=child.id, role="user", content="child prompt"
@@ -399,9 +414,11 @@ def test_edit_child_session_is_400(api_setup, fake_harness_service):
 def test_edit_foreign_workspace_is_404(api_setup, fake_harness_service):
     """Owner scoping: editing another user's session reads as not found."""
     foreign_session = fake_harness_service.create_session(
-        workspace_id=api_setup["foreign"].id,
-        organization_id=api_setup["org"].id,
-        prompt="foreign",
+        NewSession(
+            workspace_id=api_setup["foreign"].id,
+            organization_id=api_setup["org"].id,
+            prompt="foreign",
+        ),
     )
     foreign_msg = HarnessMessageRepository.create(
         session_id=foreign_session.id, role="user", content="foreign prompt"

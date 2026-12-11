@@ -9,6 +9,7 @@ import pytest
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.runs import NewSession
 from apps.harness.contracts.steering import SteeringChannel
 from tests.apps.harness.support.helpers import api_client
 from tests.support.routes import served_by
@@ -43,9 +44,11 @@ def test_steer_queues_message_for_active_run(
 ):
     """POST .../steer queues, lists in the timeline, and can be withdrawn."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="seed",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="seed",
+        ),
     )
     channel = active_run(session)
     client = api_client(
@@ -78,9 +81,11 @@ def test_steer_queues_message_for_active_run(
 def test_steer_without_active_run_is_409(api_setup, fake_harness_service):
     """An idle session cannot be steered; clients fall back to /message."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="seed",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="seed",
+        ),
     )
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
@@ -97,15 +102,19 @@ def test_steer_rejects_empty_subagent_foreign_and_read_only_keys(
 ):
     """Validation, scope and key permission are enforced like /message."""
     session = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="seed",
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="seed",
+        ),
     )
     child = fake_harness_service.create_session(
-        workspace_id=api_setup["owned"].id,
-        organization_id=api_setup["org"].id,
-        prompt="child",
-        parent_id=session.id,
+        NewSession(
+            workspace_id=api_setup["owned"].id,
+            organization_id=api_setup["org"].id,
+            prompt="child",
+            parent_id=session.id,
+        ),
     )
     active_run(session)
     owner = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
