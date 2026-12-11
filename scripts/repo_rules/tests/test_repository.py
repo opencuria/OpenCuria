@@ -19,6 +19,7 @@ from repo_rules import (
     test_layout,
     test_layout_ts,
     test_runners_ts,
+    unpack_options,
 )
 from repo_rules.repository import (
     REPO_ROOT,
@@ -110,6 +111,12 @@ def test_production_ts_modules_keep_no_exports_for_their_tests():
 
 def test_backend_logs_exceptions_without_their_text():
     problems = secret_safe_logs.log_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_keyword_option_types_document_every_key_and_default():
+    problems = unpack_options.option_problems(_texts())
 
     assert not problems, _report(problems)
 
