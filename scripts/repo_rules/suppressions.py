@@ -20,8 +20,10 @@ one, across lines too.
 Always violations: ``# type: ignore``, file-wide ``# ruff: noqa`` /
 ``# flake8: noqa``, Pyright file comments that weaken checking
 (``# pyright: basic``, ``# pyright: reportX=false``), ``@ts-ignore``,
-``@ts-nocheck``, the template directives ``<!-- @vue-ignore -->`` and
+``@ts-nocheck``, the template directives ``<!-- @vue-ignore -->``,
 ``<!-- @vue-skip -->`` (vue-tsc's ``@ts-ignore`` and an unchecked element) and
+``<!-- @vue-generic {T} -->`` (type arguments of a component, which an ``any``
+turns into an escape that no linter reads; templates hold no type arguments) and
 Stryker's disable comments (``Stryker disable [next-line] <mutators>``): they
 take mutants out of the mutation score, like ``# pragma: no mutate``.
 
@@ -82,6 +84,7 @@ FORBIDDEN_KINDS = (
     "ts-nocheck",
     "vue-ignore",
     "vue-skip",
+    "vue-generic",
     "stryker-disable",
 )
 
@@ -159,7 +162,7 @@ _SCRIPT_DIRECTIVES = (
 # vue-tsc's template directives (@vue/language-core 3.2,
 # codegen/template/context.js): an HTML comment matching
 # `^<!--\s*@vue-(?<name>[-\w]+)\b(?<content>[\s\S]*)-->$` before a template
-# node. `@vue-generic` declares type arguments and suppresses nothing.
+# node. `@vue-generic {T}` passes T as the next component's type arguments.
 _VUE_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
 _VUE_DIRECTIVE = re.compile(
     r"\s*@vue-(?P<name>[-\w]+)\b(?P<content>.*)", re.DOTALL | re.ASCII
@@ -168,6 +171,7 @@ _VUE_KINDS = {
     "ignore": "vue-ignore",
     "skip": "vue-skip",
     "expect-error": "vue-expect-error",
+    "generic": "vue-generic",
 }
 _VUE_REASON = re.compile(r"(?::|\s+--)?\s+\w.*", re.DOTALL)
 

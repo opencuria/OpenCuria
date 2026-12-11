@@ -150,10 +150,22 @@ def test_vue_template_directives_count_in_every_comment_vue_tsc_reads():
         (10, "vue-expect-error", True),
         (12, "vue-expect-error", True),
         (14, "vue-expect-error", False),
+        (16, "vue-generic", False),
         (18, "eslint-disable", True),
     ]
     assert str(scan("webapp/src/A.vue", VUE)[2]) == (
         "webapp/src/A.vue:7: vue-ignore never allowed: <!-- @vue-ignore"
+    )
+
+
+def test_vue_generic_type_arguments_are_never_allowed():
+    text = "<template>\n  <!--\n    @vue-generic {any}\n  -->\n  <List :items />\n</template>\n"
+
+    assert [
+        (item.line, item.kind, item.valid) for item in scan("webapp/src/A.vue", text)
+    ] == [(3, "vue-generic", False)]
+    assert str(scan("webapp/src/A.vue", text)[0]) == (
+        "webapp/src/A.vue:3: vue-generic never allowed: <!-- @vue-generic {any}"
     )
 
 
