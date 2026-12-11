@@ -64,7 +64,7 @@ export const VUE_BUDGETS: Linter.RulesRecord = {
 };
 
 const NOT_RUN =
-  "Every test runs: no skipped, focused or todo tests; fix or delete the test.";
+  "Every test runs: no skipped, focused, todo or expected-to-fail tests; fix or delete the test.";
 
 const RESTRICTED_GLOBALS = {
   fetch: "Only packages/client calls fetch; use its REST client.",
@@ -172,11 +172,12 @@ const RE_EXPORT_SELECTORS = [
   },
   {
     // `export const { a } = imported` re-exports members of an existing
-    // object; destructuring a factory call's result stays allowed.
+    // object, `export const { a } = { ...imported }` of a literal that holds
+    // them; destructuring a factory call's result stays allowed.
     selector:
-      "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator:matches([id.type='ObjectPattern'], [id.type='ArrayPattern']):matches([init.type='Identifier'], [init.type='MemberExpression'], [init.expression.type='Identifier'], [init.expression.type='MemberExpression'])",
+      "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator:matches([id.type='ObjectPattern'], [id.type='ArrayPattern']):matches([init.type=/^(Identifier|MemberExpression|ObjectExpression|ArrayExpression)$/], [init.expression.type=/^(Identifier|MemberExpression|ObjectExpression|ArrayExpression)$/])",
     message:
-      "No destructured export of an existing object (`export const { a } = b`): import from the defining module.",
+      "No destructured export of an existing object or a literal (`export const { a } = b`): import from the defining module, or export each name at its declaration.",
   },
 ];
 
@@ -300,18 +301,19 @@ const CONDITIONAL_CALL = [
  * `it.todo`, `test.skipIf(...)`, `it.concurrent.skip`, an `only` or `todo`
  * option, a constant `skip` option and a skip call outside a condition (in a
  * test, a hook or a helper, as a statement, a return value or an arrow's
- * body). A test whose environment lacks a tool may still skip on a condition
- * (`{ skip: !DESKTOP }`, `if (!tool) context.skip(...)`); Jest's `xit`/`fit`
- * globals are RESTRICTED_GLOBALS.
+ * body), and tests whose failure passes (Vitest's `it.fails` and `fails`
+ * option, Jest's `test.failing`). A test whose environment lacks a tool may
+ * still skip on a condition (`{ skip: !DESKTOP }`, `if (!tool)
+ * context.skip(...)`); Jest's `xit`/`fit` globals are RESTRICTED_GLOBALS.
  */
 const NOT_RUN_SELECTORS: readonly SyntaxBan[] = [
   {
-    selector: `MemberExpression[property.name=/^(skip|only|todo|skipIf|runIf)$/]:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}], [object.object.object.name=${TEST_API}])`,
+    selector: `MemberExpression[property.name=/^(skip|only|todo|skipIf|runIf|fails|failing)$/]:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}], [object.object.object.name=${TEST_API}])`,
     message: NOT_RUN,
   },
   {
     selector: [
-      `${TEST_CALL} > ObjectExpression > Property[key.name=/^(only|todo)$/]`,
+      `${TEST_CALL} > ObjectExpression > Property[key.name=/^(only|todo|fails)$/]`,
       `${TEST_CALL} > ObjectExpression > Property[key.name='skip']:matches([value.type='Literal'], [value.type='TemplateLiteral'], [value.type='UnaryExpression'][value.argument.type='Literal'])`,
     ].join(", "),
     message: NOT_RUN,
