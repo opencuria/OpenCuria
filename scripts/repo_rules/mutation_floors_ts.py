@@ -6,9 +6,13 @@ writes the JSON report ``reports/mutation/<target>.json``
 (``TARGETS``). A mutant counts as:
 
 - killed: Killed or Timeout;
-- not scored: CompileError, RuntimeError or Ignored;
+- not scored: CompileError or RuntimeError;
 - equivalent: listed in ``<workspace>/mutation-equivalents.json``; not scored;
-- surviving: Survived or NoCoverage.
+- surviving: Survived or NoCoverage;
+- a problem: Ignored. Stryker leaves a mutant out on request only (a disable
+  comment, ``ignorers``, ``ignoreStatic``, excluded mutators); no config asks
+  for it and a disable comment is a forbidden suppression (``suppressions``),
+  so an Ignored mutant is one the score no longer sees.
 
 Scores, floors and their ratchet are those of :mod:`repo_rules.mutation_floors`
 (``mutation/<target>.json``; groups ``total`` and every mutated file, as a path
@@ -59,7 +63,8 @@ REPORTS_DIR = PurePosixPath("reports/mutation")
 TARGETS = {"client": "packages/client", "webapp": "webapp", "mobile": "mobile"}
 KILLED = frozenset({"Killed", "Timeout"})
 SURVIVING = frozenset({"Survived", "NoCoverage"})
-NOT_SCORED = frozenset({"CompileError", "RuntimeError", "Ignored"})
+NOT_SCORED = frozenset({"CompileError", "RuntimeError"})
+IGNORED = "Ignored"
 
 
 @dataclass(frozen=True)
@@ -148,7 +153,7 @@ def scores(
     """Return the score of ``total`` and of every file with scored mutants."""
     by_group: dict[str, Score] = {}
     for mutant in mutants:
-        if mutant.status in NOT_SCORED or mutant.name in equivalents:
+        if mutant.status in NOT_SCORED | {IGNORED} or mutant.name in equivalents:
             continue
         score = Score(int(mutant.status in KILLED), 1)
         by_group[mutant.file] = by_group.get(mutant.file, Score(0, 0)) + score
@@ -157,10 +162,13 @@ def scores(
 
 
 def run_problems(mutants: list[Mutant]) -> list[str]:
-    """Return the mutants of an unfinished run and statuses this check does not know."""
+    """Return the mutants of an unfinished run, unknown statuses and Ignored ones."""
     known = KILLED | SURVIVING | NOT_SCORED
     return [
-        f"{mutant.name}: status {mutant.status}, the run did not finish"
+        f"{mutant.name}: Ignored, left out of the score (a disable comment or an "
+        "ignorer): remove what ignores it"
+        if mutant.status == IGNORED
+        else f"{mutant.name}: status {mutant.status}, the run did not finish"
         for mutant in mutants
         if mutant.status not in known
     ]

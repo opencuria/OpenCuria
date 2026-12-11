@@ -148,6 +148,19 @@ def test_an_unfinished_run_fails(tmp_path: Path):
     ]
 
 
+def test_an_ignored_mutant_fails_and_is_not_scored(tmp_path: Path):
+    mutants = mutants_of(report({ELEVEN: "Ignored", ALWAYS: "Survived"}), tmp_path)
+
+    assert run_problems(mutants) == [
+        (
+            f"{ELEVEN}: Ignored, left out of the score (a disable comment or an "
+            "ignorer): remove what ignores it"
+        )
+    ]
+    assert scores(mutants, {})["total"] == Score(2, 3)
+    assert survivors(mutants, {}) == [ALWAYS]
+
+
 def test_equivalents_must_still_name_their_surviving_mutation(tmp_path: Path):
     mutants = mutants_of(report({ELEVEN: "Survived", ALWAYS: "Survived"}), tmp_path)
     eleven = ("- return 10;", "+ return 11;")
