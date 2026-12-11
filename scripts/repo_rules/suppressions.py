@@ -7,17 +7,23 @@ Same-line format, a rule (where the tool has rules) and a reason after ``--``::
     # pragma: no cover -- reason
     // eslint-disable-next-line no-console -- reason   (also /* */ and <!-- -->)
     // @ts-expect-error -- reason
+    <!-- @vue-expect-error -- reason -->   (vue-tsc, in a Vue template)
     /* istanbul ignore next -- reason */   (likewise c8, v8 and node:coverage)
 
 A directive counts in every comment form its tool honors (``/** @ts-ignore */``
 silences TypeScript too). Coverage hints count anywhere in a line: Vitest's
 remapper finds ``<name> ignore start``/``stop`` by a text search, so a string
-holding one hides lines from coverage like a comment does.
+holding one hides lines from coverage like a comment does. vue-tsc reads its
+template directives from any HTML comment of a ``.vue`` file that starts with
+one, across lines too.
 
 Always violations: ``# type: ignore``, file-wide ``# ruff: noqa`` /
 ``# flake8: noqa``, Pyright file comments that weaken checking
-(``# pyright: basic``, ``# pyright: reportX=false``), ``@ts-ignore`` and
-``@ts-nocheck``.
+(``# pyright: basic``, ``# pyright: reportX=false``), ``@ts-ignore``,
+``@ts-nocheck``, the template directives ``<!-- @vue-ignore -->`` and
+``<!-- @vue-skip -->`` (vue-tsc's ``@ts-ignore`` and an unchecked element) and
+Stryker's disable comments (``Stryker disable [next-line] <mutators>``): they
+take mutants out of the mutation score, like ``# pragma: no mutate``.
 
 Each project has a committed budget file ``budgets/<project>.json`` with the
 exact count per kind (kinds with no suppression are left out). A count above
@@ -62,6 +68,7 @@ BUDGETED_KINDS = (
     "pragma-no-cover",
     "eslint-disable",
     "ts-expect-error",
+    "vue-expect-error",
     "istanbul-ignore",
     "c8-ignore",
     "v8-ignore",
@@ -73,6 +80,9 @@ FORBIDDEN_KINDS = (
     "pyright-file-config",
     "ts-ignore",
     "ts-nocheck",
+    "vue-ignore",
+    "vue-skip",
+    "stryker-disable",
 )
 
 _REASON = r"\s+--\s+\S.*"
@@ -141,7 +151,25 @@ _SCRIPT_DIRECTIVES = (
     _coverage_hint("c8-ignore", "c8"),
     _coverage_hint("v8-ignore", "v8"),
     _coverage_hint("node-coverage-ignore", "node:coverage"),
+    # Stryker reads `^\s?Stryker (disable|restore) ...` from a comment's text,
+    # so the directive may also start a line inside a block comment.
+    ("stryker-disable", re.compile(r"(?:(?://|/\*+)\s*|^\s*)Stryker disable\b"), None),
 )
+
+# vue-tsc's template directives (@vue/language-core 3.2,
+# codegen/template/context.js): an HTML comment matching
+# `^<!--\s*@vue-(?<name>[-\w]+)\b(?<content>[\s\S]*)-->$` before a template
+# node. `@vue-generic` declares type arguments and suppresses nothing.
+_VUE_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
+_VUE_DIRECTIVE = re.compile(
+    r"\s*@vue-(?P<name>[-\w]+)\b(?P<content>.*)", re.DOTALL | re.ASCII
+)
+_VUE_KINDS = {
+    "ignore": "vue-ignore",
+    "skip": "vue-skip",
+    "expect-error": "vue-expect-error",
+}
+_VUE_REASON = re.compile(r"(?::|\s+--)?\s+\w.*", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -210,6 +238,23 @@ def scan_python(path: str, text: str) -> list[Suppression]:
     return found
 
 
+def scan_vue_template(path: str, text: str) -> list[Suppression]:
+    """Return the vue-tsc directives in the HTML comments of a Vue file."""
+    found: list[Suppression] = []
+    for comment in _VUE_COMMENT.finditer(text):
+        directive = _VUE_DIRECTIVE.fullmatch(comment.group(1))
+        kind = _VUE_KINDS.get(directive.group("name")) if directive else None
+        if directive is None or kind is None:
+            continue
+        at = comment.start(1) + directive.group().index("@")
+        ok = kind in BUDGETED_KINDS and bool(
+            _VUE_REASON.fullmatch(directive["content"])
+        )
+        segment = " ".join(text[comment.start() : comment.end(1)].split())
+        found.append(Suppression(path, text.count("\n", 0, at) + 1, kind, segment, ok))
+    return found
+
+
 def scan_script(path: str, text: str) -> list[Suppression]:
     """Return the suppressions in the comments of a TS, JS or Vue file."""
     found: list[Suppression] = []
@@ -220,6 +265,9 @@ def scan_script(path: str, text: str) -> list[Suppression]:
                 segment = segment.rstrip()
                 ok = valid is not None and valid.fullmatch(segment) is not None
                 found.append(Suppression(path, number, kind, segment, ok))
+    if PurePosixPath(path).suffix == ".vue":
+        found.extend(scan_vue_template(path, text))
+        found.sort(key=lambda item: item.line)
     return found
 
 

@@ -90,6 +90,12 @@ def test_several_directives_in_one_python_comment_count_separately():
         ("/* node:coverage ignore next */", ("node-coverage-ignore", False)),
         ("/* node:coverage ignore next -- platform branch */", ("node-coverage-ignore", True)),
         ('const hint = "v8 ignore start";', ("v8-ignore", False)),
+        ("// Stryker disable next-line all: equivalent", ("stryker-disable", False)),
+        ("const data = parse(); // Stryker disable next-line all: probe", ("stryker-disable", False)),
+        ("/* Stryker disable ConditionalExpression */", ("stryker-disable", False)),
+        ("{/* Stryker disable all */}", ("stryker-disable", False)),
+        ("Stryker disable all", ("stryker-disable", False)),
+        ("//Stryker disable StringLiteral", ("stryker-disable", False)),
     ],
 )  # fmt: skip
 def test_script_suppressions_are_classified(line, expected):
@@ -100,6 +106,59 @@ def test_script_strings_are_not_suppressions():
     text = 'const allow = ["eslint-disable-next-line", "eslint-disable-line"];\n'
 
     assert kinds("eslint.shared.ts", text) == []
+
+
+def test_stryker_restore_and_prose_are_no_disable_comments():
+    text = "// Stryker restore all\nconst tool = 'Stryker disables nothing here';\n"
+
+    assert kinds("packages/client/src/api.ts", text) == []
+
+
+VUE = """\
+<template>
+  <!-- @vue-ignore -->
+  <p>{{ title.toFixed(1) }}</p>
+  <!--@vue-skip-->
+  <p>{{ title.missing }}</p>
+  <!--
+    @vue-ignore
+  -->
+  <p>{{ title.other }}</p>
+  <!-- @vue-expect-error -- the slot props are untyped upstream -->
+  <slot :probe="title.a" />
+  <!-- @vue-expect-error the slot props are untyped upstream -->
+  <slot :probe="title.b" />
+  <!-- @vue-expect-error -->
+  <slot :probe="title.c" />
+  <!-- @vue-generic {T extends string} -->
+  <!-- @vue-ignored is no directive, nor is @vue-ignore later in a comment -->
+  <!-- eslint-disable-next-line vue/no-v-html -- sanitized -->
+  <div v-html="html" />
+</template>
+"""
+
+
+def test_vue_template_directives_count_in_every_comment_vue_tsc_reads():
+    found = [
+        (item.line, item.kind, item.valid) for item in scan("webapp/src/A.vue", VUE)
+    ]
+
+    assert found == [
+        (2, "vue-ignore", False),
+        (4, "vue-skip", False),
+        (7, "vue-ignore", False),
+        (10, "vue-expect-error", True),
+        (12, "vue-expect-error", True),
+        (14, "vue-expect-error", False),
+        (18, "eslint-disable", True),
+    ]
+    assert str(scan("webapp/src/A.vue", VUE)[2]) == (
+        "webapp/src/A.vue:7: vue-ignore never allowed: <!-- @vue-ignore"
+    )
+
+
+def test_vue_template_directives_count_only_in_vue_files():
+    assert kinds("webapp/src/a.ts", "const t = '<!-- @vue-ignore -->';\n") == []
 
 
 def test_files_belong_to_the_longest_matching_project():
