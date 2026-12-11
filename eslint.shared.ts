@@ -170,6 +170,14 @@ const RE_EXPORT_SELECTORS = [
     message:
       "Export at the declaration (`export default function`, `export default {...}`), never a name: import from the defining module.",
   },
+  {
+    // `export const { a } = imported` re-exports members of an existing
+    // object; destructuring a factory call's result stays allowed.
+    selector:
+      "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator:matches([id.type='ObjectPattern'], [id.type='ArrayPattern']):matches([init.type='Identifier'], [init.type='MemberExpression'], [init.expression.type='Identifier'], [init.expression.type='MemberExpression'])",
+    message:
+      "No destructured export of an existing object (`export const { a } = b`): import from the defining module.",
+  },
 ];
 
 const ENUM_SELECTOR = {
@@ -253,32 +261,64 @@ export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
 };
 
 const TEST_API = "/^(it|test|describe|suite|bench)$/";
-const SKIP_CALL =
-  ":matches([callee.name='skip'], [callee.property.name='skip'])";
+/**
+ * A call of the test API: `it(...)`, `it.concurrent(...)`, `it.each(rows)(...)`
+ * and `it.concurrent.for(rows)(...)`.
+ */
+const TEST_CALL = `CallExpression:matches(${[
+  "callee",
+  "callee.object",
+  "callee.object.object",
+  "callee.callee.object",
+  "callee.callee.object.object",
+]
+  .map((path) => `[${path}.name=${TEST_API}]`)
+  .join(", ")})`;
+/**
+ * A skip call without a condition: `skip()`, `context.skip()`, a note only
+ * or a constant condition. Vitest's `context.skip(condition, note)` skips on
+ * a condition; other `skip(count)` APIs take a number.
+ */
+const SKIP_CALL = [
+  "CallExpression:matches([callee.name='skip'], [callee.property.name='skip'])",
+  ":matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=type(string)], [arguments.0.value=true])",
+].join("");
+/** Where a skip call runs on a condition only: an `if` branch, `?:`, `&&`/`||`. */
+const CONDITIONAL_CALL = [
+  "IfStatement > ExpressionStatement > CallExpression",
+  "IfStatement > BlockStatement > ExpressionStatement > CallExpression",
+  "IfStatement > ReturnStatement > CallExpression",
+  "IfStatement > BlockStatement > ReturnStatement > CallExpression",
+  "SwitchCase > ExpressionStatement > CallExpression",
+  "ConditionalExpression > CallExpression.consequent",
+  "ConditionalExpression > CallExpression.alternate",
+  "LogicalExpression > CallExpression.right",
+].join(", ");
 
 /**
  * Tests that do not run (Vitest and Jest): `it.skip`, `describe.only`,
- * `it.todo`, `test.skipIf(...)`, `it.concurrent.skip`, a literal `skip`,
- * `only` or `todo` option and a test that skips itself unconditionally (a
- * `context.skip()` statement of its body). A test whose environment lacks a
- * tool may still skip on a condition (`{ skip: !DESKTOP }`,
- * `if (!tool) context.skip(...)`); Jest's `xit`/`fit` globals are
- * RESTRICTED_GLOBALS.
+ * `it.todo`, `test.skipIf(...)`, `it.concurrent.skip`, an `only` or `todo`
+ * option, a constant `skip` option and a skip call outside a condition (in a
+ * test, a hook or a helper, as a statement, a return value or an arrow's
+ * body). A test whose environment lacks a tool may still skip on a condition
+ * (`{ skip: !DESKTOP }`, `if (!tool) context.skip(...)`); Jest's `xit`/`fit`
+ * globals are RESTRICTED_GLOBALS.
  */
 const NOT_RUN_SELECTORS: readonly SyntaxBan[] = [
   {
-    selector: `MemberExpression[property.name=/^(skip|only|todo|skipIf|runIf)$/]:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}])`,
-    message: NOT_RUN,
-  },
-  {
-    selector: `CallExpression[callee.name=${TEST_API}] > ObjectExpression > Property[key.name=/^(skip|only|todo)$/][value.value=true]`,
+    selector: `MemberExpression[property.name=/^(skip|only|todo|skipIf|runIf)$/]:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}], [object.object.object.name=${TEST_API}])`,
     message: NOT_RUN,
   },
   {
     selector: [
-      `CallExpression[callee.name=${TEST_API}] > :function > BlockStatement > ExpressionStatement > CallExpression${SKIP_CALL}`,
-      `CallExpression[callee.name=${TEST_API}] > :function > CallExpression${SKIP_CALL}`,
+      `${TEST_CALL} > ObjectExpression > Property[key.name=/^(only|todo)$/]`,
+      `${TEST_CALL} > ObjectExpression > Property[key.name='skip']:matches([value.type='Literal'], [value.type='TemplateLiteral'], [value.type='UnaryExpression'][value.argument.type='Literal'])`,
     ].join(", "),
+    message: NOT_RUN,
+  },
+  {
+    // `it.skip(...)` itself is the first selector's.
+    selector: `${SKIP_CALL}:not(${TEST_CALL}, ${CONDITIONAL_CALL})`,
     message: NOT_RUN,
   },
 ];
