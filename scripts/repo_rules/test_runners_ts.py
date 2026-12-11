@@ -326,12 +326,14 @@ def version_problems(texts: Mapping[str, str | None]) -> list[str]:
 
 def _not_collected(workspace: str, path: str, collectors: Sequence[Collector]) -> str:
     relative = path[len(workspace) + 1 :]
-    for collector in collectors:
-        drop = collector.dropped_by(workspace, relative)
-        if drop is not None and any(
-            matches(relative, glob) for glob in collector.globs
-        ):
-            return f"{path}: no test runner of {workspace} collects it (`{drop}` excludes it)"
+    drops = [
+        f"`{drop}` excludes it"
+        for collector in collectors
+        if any(matches(relative, glob) for glob in collector.globs)
+        and (drop := collector.dropped_by(workspace, relative)) is not None
+    ]
+    if drops:
+        return f"{path}: no test runner of {workspace} collects it ({'; '.join(drops)})"
     globs = ", ".join(glob for collector in collectors for glob in collector.globs)
     return (
         f"{path}: no test runner of {workspace} collects it "

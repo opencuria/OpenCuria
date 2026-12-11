@@ -165,7 +165,8 @@ def test_a_test_an_exclusion_drops_fails_with_the_exclusion():
         ),
         (
             "mobile/src/ui/__rsc_tests__/Button.android.test.tsx: no test runner of "
-            "mobile collects it (`\\.android\\.test\\.tsx$` excludes it)"
+            "mobile collects it (`\\.android\\.test\\.tsx$` excludes it; "
+            "`/__rsc_tests__/` excludes it)"
         ),
         (
             "webapp/src/dist/format.test.ts: no test runner of webapp collects it "
