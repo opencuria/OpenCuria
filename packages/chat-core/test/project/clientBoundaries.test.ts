@@ -10,10 +10,13 @@ import { describe, expect, it } from "vitest";
  * named like a chat-core export is a second copy of that rule.
  *
  * Clients import chat-core from its own module paths. ESLint bans every
- * re-export statement, export list and `export default name`; an alias such
- * as `export const name = coreName` (or `= core.name` of a namespace import)
- * would still hide the owner behind a client-local path, so this test bans
- * those too, and `export default` of them in case the ESLint ban moves.
+ * re-export statement, export list, `export default name` and destructured
+ * export of an object; an alias such as `export const name = coreName` (or
+ * `= core.name` of a namespace import) would still hide the owner behind a
+ * client-local path, so this test bans those too, and `export default` and
+ * destructuring of them in case the ESLint ban moves. Prettier formats every
+ * client file, so the patterns follow its layouts: a long declaration wraps
+ * after `=` and inside its type annotation.
  *
  * Browser globals, Hermes syntax and framework imports in chat-core are
  * ESLint (`packageConfigs` runtime "logic") and dependency-cruiser rules.
@@ -32,16 +35,23 @@ const CORE_NAMESPACE = new RegExp(
   String.raw`^[ \t]*import[ \t]+(?:type[ \t]+)?\*[ \t]+as[ \t]+(\w+)[ \t]+from[ \t]*${CORE_SPEC}`,
   "gm",
 );
-/** The optional type annotation of a `const` (`: T`), up to its ` = `. */
-const ANNOTATION = String.raw`(?:[ \t]*:[^\n]*?)?`;
-/** A name or a member of one (`name`, `core.name`): the first name. */
-const NAME = String.raw`(\w+)(?:\.\w+)*`;
 /**
- * `export const alias = name` (typed or not), `export type Alias = Name`
- * (no type arguments) and `export default name`.
+ * The optional type annotation of a `const` (`: T`), up to its `=`. Prettier
+ * wraps a long one over lines (never with a blank line inside); it holds no
+ * `=` but those of `=>`.
+ */
+const ANNOTATION = String.raw`(?:\s*:(?:[^=\n]|=>|\n(?![ \t]*\n))*?)?`;
+/** A name or a member of one (`name`, `core.name`): the first name. */
+const NAME = String.raw`(\w+)(?:\??\.\w+)*`;
+/** A destructuring pattern (`{ a, b: c }`, `[a]`), nested one level deep. */
+const PATTERN = String.raw`\{(?:[^{}]|\{[^{}]*\})*\}|\[[^\]]*\]`;
+/**
+ * `export const alias = name` (typed, destructured, behind `as`, `satisfies`
+ * or `!`, or not), `export type Alias = Name` (no type arguments) and
+ * `export default name`, wrapped after `=` or not.
  */
 const EXPORT_ALIAS = new RegExp(
-  String.raw`^[ \t]*export[ \t]+(?:(?:const[ \t]+\w+${ANNOTATION}|type[ \t]+\w+)[ \t]*=[ \t]*|default[ \t]+)${NAME}[ \t]*;?[ \t]*$`,
+  String.raw`^[ \t]*export\s+(?:(?:const\s+(?:\w+${ANNOTATION}|${PATTERN})|type\s+\w+)\s*=\s*|default\s+)${NAME}!?(?:\s+(?:as|satisfies)\s[^;\n]*)?[ \t]*;?[ \t]*$`,
   "gm",
 );
 
@@ -70,8 +80,11 @@ function coreAliases(source: string): string[] {
     .filter((name) => imported.has(name));
 }
 
-/** A function or an arrow function assigned to a `const` (typed or not). */
-const FUNCTION = String.raw`(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)${ANNOTATION}[ \t]*=[ \t]*(?:async[ \t]*)?\()`;
+/**
+ * A function declaration, or a function or arrow function assigned to a
+ * `const` (typed or not, generic or not, wrapped after `=` or not).
+ */
+const FUNCTION = String.raw`(?:(?:async\s+)?function\s*\*?\s*(\w+)|const\s+(\w+)${ANNOTATION}\s*=\s*(?:async\s*)?(?:function\b|<[^<>]*>\s*\(|\())`;
 /** Top-level function and arrow-function declarations, exported or not. */
 const DEFINITION = new RegExp(
   String.raw`^[ \t]*(?:export[ \t]+)?${FUNCTION}`,
@@ -135,9 +148,14 @@ describe("client boundaries", () => {
     expect(
       definedFunctions(
         "export const run: (value: string) => string = (value) => value\n" +
-          "const other = async (count: number) => count\n",
+          "const other = async (count: number) => count\n" +
+          "export const wrapped: (\n  value: string,\n) => string =\n" +
+          "  (value) => value;\n" +
+          "const generic = <T,>(value: T): T => value\n" +
+          "export const named = function (value: string) {}\n" +
+          "export function* steps() {}\n",
       ),
-    ).toEqual(["run", "other"]);
+    ).toEqual(["run", "other", "wrapped", "generic", "named", "steps"]);
     expect(clientFindings(copiedFunctions(shared))).toEqual([]);
   });
 
@@ -164,6 +182,33 @@ describe("client boundaries", () => {
           "export const b = core.a\nexport type U = core.T\nexport default core.c;\n",
       ),
     ).toEqual(["core", "core", "core"]);
+    expect(
+      coreAliases(
+        "import { a, type T } from '@opencuria/chat-core/x'\n" +
+          "export const aLongNameForTheAlias: typeof a =\n  a;\n" +
+          "export const b: (\n  value: number,\n) => string = a;\n" +
+          "export type ALongNameForTheTypeAlias =\n  T;\n" +
+          "export const c = a satisfies (value: number) => string;\n" +
+          "export const d = a!\n",
+      ),
+    ).toEqual(["a", "a", "T", "a", "a"]);
+    expect(
+      coreAliases(
+        "import * as core from '@opencuria/chat-core/x'\n" +
+          "export const { a } = core\n" +
+          "export const {\n  b: renamed,\n  c,\n} = core;\n" +
+          "export const [first] = core.pairs\n",
+      ),
+    ).toEqual(["core", "core", "core"]);
+    expect(
+      coreAliases(
+        "import { a, makeApi, type T } from '@opencuria/chat-core/x'\n" +
+          "export const { list } = makeApi(a)\n" +
+          "export const b: T =\n  a(1);\n" +
+          "export type U = T<string>\n" +
+          "declare module 'm' {\n  export const c: T\n}\n\nconst d = a\n",
+      ),
+    ).toEqual([]);
     expect(clientFindings(coreAliases)).toEqual([]);
   });
 });
