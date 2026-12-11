@@ -63,6 +63,9 @@ export const VUE_BUDGETS: Linter.RulesRecord = {
   "vue/max-lines-per-block": ["error", { template: 250, script: 400 }],
 };
 
+const NOT_RUN =
+  "Every test runs: no skipped, focused or todo tests; fix or delete the test.";
+
 const RESTRICTED_GLOBALS = {
   fetch: "Only packages/client calls fetch; use its REST client.",
   localStorage:
@@ -72,6 +75,12 @@ const RESTRICTED_GLOBALS = {
   alert: "Use the app's dialogs or toasts instead of blocking browser dialogs.",
   confirm:
     "Use a confirmation dialog component instead of blocking browser dialogs.",
+  // Jest's skipped and focused tests (Vitest has no such globals).
+  xit: NOT_RUN,
+  xtest: NOT_RUN,
+  xdescribe: NOT_RUN,
+  fit: NOT_RUN,
+  fdescribe: NOT_RUN,
 } as const;
 
 export type RestrictedGlobal = keyof typeof RESTRICTED_GLOBALS;
@@ -205,9 +214,40 @@ export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
   "vue/no-restricted-syntax": ["error", ...TYPE_ESCAPE_SELECTORS],
 };
 
+const TEST_API = "/^(it|test|describe|suite|bench)$/";
+const SKIP_CALL =
+  ":matches([callee.name='skip'], [callee.property.name='skip'])";
+
 /**
- * Bans re-exports, enums and type-checker escapes (`as unknown as`, `as never`);
- * only shadcn-vue library folders may re-export.
+ * Tests that do not run (Vitest and Jest): `it.skip`, `describe.only`,
+ * `it.todo`, `test.skipIf(...)`, `it.concurrent.skip`, a literal `skip`,
+ * `only` or `todo` option and a test that skips itself unconditionally (a
+ * `context.skip()` statement of its body). A test whose environment lacks a
+ * tool may still skip on a condition (`{ skip: !DESKTOP }`,
+ * `if (!tool) context.skip(...)`); Jest's `xit`/`fit` globals are
+ * RESTRICTED_GLOBALS.
+ */
+const NOT_RUN_SELECTORS: readonly SyntaxBan[] = [
+  {
+    selector: `MemberExpression[property.name=/^(skip|only|todo|skipIf|runIf)$/]:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}])`,
+    message: NOT_RUN,
+  },
+  {
+    selector: `CallExpression[callee.name=${TEST_API}] > ObjectExpression > Property[key.name=/^(skip|only|todo)$/][value.value=true]`,
+    message: NOT_RUN,
+  },
+  {
+    selector: [
+      `CallExpression[callee.name=${TEST_API}] > :function > BlockStatement > ExpressionStatement > CallExpression${SKIP_CALL}`,
+      `CallExpression[callee.name=${TEST_API}] > :function > CallExpression${SKIP_CALL}`,
+    ].join(", "),
+    message: NOT_RUN,
+  },
+];
+
+/**
+ * Bans re-exports, enums, type-checker escapes (`as unknown as`, `as never`)
+ * and tests that do not run; only shadcn-vue library folders may re-export.
  * `extra` adds bans of a workspace (e.g. syntax Hermes rejects).
  */
 export function restrictedSyntax(
@@ -217,6 +257,7 @@ export function restrictedSyntax(
     ...(options.allowReExports ? [] : RE_EXPORT_SELECTORS),
     ENUM_SELECTOR,
     ...TYPE_ESCAPE_SELECTORS,
+    ...NOT_RUN_SELECTORS,
     ...(options.extra ?? []),
   ];
   return { "no-restricted-syntax": ["error", ...selectors] };
