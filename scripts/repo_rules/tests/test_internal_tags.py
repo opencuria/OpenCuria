@@ -45,16 +45,54 @@ def test_tests_and_shared_test_code_may_tag_their_exports():
     assert tag_problems(texts) == []
 
 
-def test_only_jsdoc_tags_of_script_sources_count():
+def test_every_comment_knip_reads_tags_from_counts():
     texts = {
-        "webapp/src/lib/a.ts": "// @internal is a knip tag\nconst s = '@internal';\n",
+        "webapp/src/lib/a.ts": "  // @internal for its tests\nexport const a = 1;\n",
         "webapp/src/lib/b.ts": "/* @internal */\nexport const b = 1;\n",
+        "webapp/src/lib/c.ts": "/*\n * Kept.\n * @internal\n */\nexport const c = 1;\n",
+    }
+
+    assert tag_problems(texts) == [
+        f"webapp/src/lib/a.ts:1: {ADVICE}",
+        f"webapp/src/lib/b.ts:1: {ADVICE}",
+        f"webapp/src/lib/c.ts:3: {ADVICE}",
+    ]
+
+
+def test_strings_trailing_line_comments_and_other_files_do_not_count():
+    texts = {
+        "webapp/src/lib/a.ts": "const s = '@internal';\nconst t = 1; // @internal\n",
+        "webapp/src/lib/b.ts": "/** @internals and @publicly are other tags */\n",
         "webapp/README.md": TAGGED,
         "backend/static/c.js": TAGGED,
         "webapp/src/lib/deleted.ts": None,
     }
 
     assert tag_problems(texts) == []
+
+
+ALWAYS = (
+    "hides an export from every knip run (@public, @beta and @alias are always "
+    "skipped); export only what other modules use"
+)
+
+
+def test_tags_knip_always_skips_fail_in_every_source_tests_included():
+    texts = {
+        "webapp/src/lib/a.ts": "/** @public */\nexport function a() {}\n",
+        "packages/chat-core/src/b.ts": "// @beta\nexport const b = 1;\n",
+        "mobile/src/c.test.tsx": "/** Kept. @alias */\nexport const c = 1;\n",
+        "packages/client/src/client.fixtures.ts": "/** @internal @public */\n",
+        "knip.ts": "/* @alias */\nexport default {};\n",
+    }
+
+    assert tag_problems(texts) == [
+        f"knip.ts:1: @alias {ALWAYS}",
+        f"mobile/src/c.test.tsx:1: @alias {ALWAYS}",
+        f"packages/chat-core/src/b.ts:1: @beta {ALWAYS}",
+        f"packages/client/src/client.fixtures.ts:1: @public {ALWAYS}",
+        f"webapp/src/lib/a.ts:1: @public {ALWAYS}",
+    ]
 
 
 def test_production_sources_are_workspace_and_root_scripts():
