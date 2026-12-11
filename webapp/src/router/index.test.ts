@@ -20,7 +20,7 @@ vi.mock('@/views/WorkspacesView.vue', () => page)
 vi.mock('@/views/ScheduledTasksView.vue', () => page)
 vi.mock('@/views/WorkspaceDetailView.vue', () => page)
 
-const { default: router } = await import('./index')
+const { router } = await import('./index')
 
 /** The path a navigation to `path` ends on. */
 async function land(path: string): Promise<string> {

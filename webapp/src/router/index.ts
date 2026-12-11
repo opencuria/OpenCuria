@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
-const router = createRouter({
+export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     // ---- Public routes (no auth required) ----
@@ -93,5 +93,3 @@ router.beforeEach(async (to) => {
   // If route requires auth and user is not authenticated → login
   return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
 })
-
-export default router

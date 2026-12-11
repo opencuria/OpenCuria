@@ -153,6 +153,14 @@ const RE_EXPORT_SELECTORS = [
     message:
       "Export at the declaration (`export function`, `export const`), never an import.",
   },
+  {
+    // `export default name` re-exports an import (or a local) under a new
+    // module path; ambient `declare module` blocks are no Program children.
+    selector:
+      "Program > ExportDefaultDeclaration > :matches(Identifier, MemberExpression), Program > ExportDefaultDeclaration > :matches(TSAsExpression, TSSatisfiesExpression, TSNonNullExpression) > :matches(Identifier, MemberExpression)",
+    message:
+      "Export at the declaration (`export default function`, `export default {...}`), never a name: import from the defining module.",
+  },
 ];
 
 const ENUM_SELECTOR = {

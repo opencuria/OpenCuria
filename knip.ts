@@ -36,7 +36,7 @@ function appRuntimePackages(): RegExp {
   return new RegExp(`^(?:${names.join("|")})$`);
 }
 
-const config: KnipConfig = {
+export default {
   treatConfigHintsAsErrors: true,
   treatTagHintsAsErrors: true,
   ignore: ["**/generated/**"],
@@ -114,6 +114,4 @@ const config: KnipConfig = {
       ignoreBinaries: ["gdbus"],
     },
   },
-};
-
-export default config;
+} satisfies KnipConfig;

@@ -10,9 +10,10 @@ import { describe, expect, it } from "vitest";
  * named like a chat-core export is a second copy of that rule.
  *
  * Clients import chat-core from its own module paths. ESLint bans every
- * re-export statement and export list; an alias such as
- * `export const name = coreName` would still hide the owner behind a
- * client-local path, so this test bans those too.
+ * re-export statement, export list and `export default name`; an alias such
+ * as `export const name = coreName` (or `= core.name` of a namespace import)
+ * would still hide the owner behind a client-local path, so this test bans
+ * those too, and `export default` of them in case the ESLint ban moves.
  *
  * Browser globals, Hermes syntax and framework imports in chat-core are
  * ESLint (`packageConfigs` runtime "logic") and dependency-cruiser rules.
@@ -26,14 +27,21 @@ const CORE_IMPORT = new RegExp(
   String.raw`^[ \t]*import[ \t]+(?:type[ \t]+)?\{([^}]*)\}[ \t]*from[ \t]*${CORE_SPEC}`,
   "gm",
 );
+/** `import * as core from "@opencuria/chat-core/..."`: the namespace name. */
+const CORE_NAMESPACE = new RegExp(
+  String.raw`^[ \t]*import[ \t]+(?:type[ \t]+)?\*[ \t]+as[ \t]+(\w+)[ \t]+from[ \t]*${CORE_SPEC}`,
+  "gm",
+);
 /** The optional type annotation of a `const` (`: T`), up to its ` = `. */
 const ANNOTATION = String.raw`(?:[ \t]*:[^\n]*?)?`;
+/** A name or a member of one (`name`, `core.name`): the first name. */
+const NAME = String.raw`(\w+)(?:\.\w+)*`;
 /**
- * `export const alias = name` (typed or not) and `export type Alias = Name`
- * (no type arguments).
+ * `export const alias = name` (typed or not), `export type Alias = Name`
+ * (no type arguments) and `export default name`.
  */
 const EXPORT_ALIAS = new RegExp(
-  String.raw`^[ \t]*export[ \t]+(?:const[ \t]+\w+${ANNOTATION}|type[ \t]+\w+)[ \t]*=[ \t]*(\w+)[ \t]*;?[ \t]*$`,
+  String.raw`^[ \t]*export[ \t]+(?:(?:const[ \t]+\w+${ANNOTATION}|type[ \t]+\w+)[ \t]*=[ \t]*|default[ \t]+)${NAME}[ \t]*;?[ \t]*$`,
   "gm",
 );
 
@@ -51,11 +59,12 @@ function importedNames(list: string): string[] {
 
 /** Exported aliases of names imported from chat-core. */
 function coreAliases(source: string): string[] {
-  const imported = new Set(
-    [...source.matchAll(CORE_IMPORT)].flatMap((match) =>
+  const imported = new Set([
+    ...[...source.matchAll(CORE_IMPORT)].flatMap((match) =>
       importedNames(match[1] ?? ""),
     ),
-  );
+    ...[...source.matchAll(CORE_NAMESPACE)].map((match) => match[1] ?? ""),
+  ]);
   return [...source.matchAll(EXPORT_ALIAS)]
     .map((match) => match[1] ?? "")
     .filter((name) => imported.has(name));
@@ -144,6 +153,17 @@ describe("client boundaries", () => {
           "export const b: typeof a = a\nexport type U = T\n",
       ),
     ).toEqual(["a", "T"]);
+    expect(
+      coreAliases(
+        "import { a } from '@opencuria/chat-core/x'\nexport default a\n",
+      ),
+    ).toEqual(["a"]);
+    expect(
+      coreAliases(
+        "import * as core from '@opencuria/chat-core/x'\n" +
+          "export const b = core.a\nexport type U = core.T\nexport default core.c;\n",
+      ),
+    ).toEqual(["core", "core", "core"]);
     expect(clientFindings(coreAliases)).toEqual([]);
   });
 });
