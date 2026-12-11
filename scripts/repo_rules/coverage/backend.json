@@ -7,7 +7,7 @@
   ],
   "floors": {
     "apps": 93,
-    "apps/accounts": 97,
+    "apps/accounts": 98,
     "apps/credentials": 92,
     "apps/harness": 92,
     "apps/harness/*": 95,
@@ -19,7 +19,7 @@
     "apps/harness/computer_use": 89,
     "apps/harness/contracts": 99,
     "apps/harness/engines": 90,
-    "apps/harness/execution": 85,
+    "apps/harness/execution": 87,
     "apps/harness/interactions": 91,
     "apps/harness/mcp_client": 91,
     "apps/harness/media": 93,
