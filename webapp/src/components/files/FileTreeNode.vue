@@ -114,7 +114,7 @@ function handleDrop(e: DragEvent): void {
         :depth="depth + 1"
         :workspace-id="workspaceId"
         @select="emit('select', $event)"
-        @contextmenu="(e: MouseEvent, n: FileNode) => emit('contextmenu', e, n)"
+        @contextmenu="(e, n) => emit('contextmenu', e, n)"
       />
     </template>
 

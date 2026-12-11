@@ -205,7 +205,9 @@ interface SyntaxBan {
 
 /**
  * What typescript-eslint's script rules ban and a Vue template expression
- * could still hold: typescript-eslint never sees templates.
+ * could still hold: typescript-eslint never sees templates. Template
+ * traversal does not enter binding annotations or type arguments, so those
+ * are banned whole: an `any` inside them would pass every other selector.
  */
 const TEMPLATE_TYPE_ESCAPE_SELECTORS: readonly SyntaxBan[] = [
   ...TYPE_ESCAPE_SELECTORS,
@@ -213,6 +215,18 @@ const TEMPLATE_TYPE_ESCAPE_SELECTORS: readonly SyntaxBan[] = [
     selector: "TSAnyKeyword",
     message:
       "No `any` in a template (no-explicit-any cannot see it): type the value in `<script>`.",
+  },
+  {
+    selector:
+      ":matches(Identifier, ObjectPattern, ArrayPattern, RestElement, AssignmentPattern)[typeAnnotation]",
+    message:
+      "No type annotation on a template binding (ESLint cannot read it): the emits type a handler's parameters, or move a typed handler to `<script>`.",
+  },
+  {
+    selector:
+      ":matches(CallExpression, NewExpression, TaggedTemplateExpression)[typeArguments], TSInstantiationExpression",
+    message:
+      "No type arguments in a template (ESLint cannot read them): call a typed function of `<script>`.",
   },
   {
     selector: "TSNonNullExpression",
