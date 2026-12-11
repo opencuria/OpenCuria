@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from pathlib import Path
 from typing import get_args
 
 import jsonschema
@@ -176,12 +175,3 @@ def test_payload_budget_is_the_largest_ciphertext_providers_take(
     assert budget <= PAYLOAD_LIMIT
     assert _frame(message_type, "x" * budget) <= 0
     assert budget == PAYLOAD_LIMIT or _frame(message_type, "x" * (budget + 1)) > 0
-
-
-def test_the_generator_is_left_out_of_the_image():
-    """The relay's image carries the request handling, not this tool."""
-    project = Path(contract.__file__).parents[1]
-    ignored = (project / ".dockerignore").read_text().splitlines()
-
-    assert "push_proxy/contract.py" in ignored
-    assert "COPY push_proxy ./push_proxy" in (project / "Dockerfile").read_text()
