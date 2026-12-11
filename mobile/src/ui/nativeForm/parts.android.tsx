@@ -382,7 +382,7 @@ export function RowSupportingText({
 }
 
 /** A plain Material icon in ink, when one is bundled. */
-export function LeadingIcon({
+function LeadingIcon({
   symbol,
 }: {
   symbol?: string;

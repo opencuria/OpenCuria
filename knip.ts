@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { KnipConfig } from "knip";
 
 /** Escapes a package name for a regular expression. */
@@ -36,6 +36,33 @@ function appRuntimePackages(): RegExp {
   return new RegExp(`^(?:${names.join("|")})$`);
 }
 
+/**
+ * Mobile platform variants with a default file (`X.android.tsx` next to
+ * `X.tsx`), as production entries. Imports name the default path (`./X`) and
+ * Metro picks the variant by platform, so no import reaches the variant; its
+ * exports are the default file's (mobile/test/project/platformVariants.test.ts).
+ * A variant without a default file is imported by its own path, so knip
+ * reaches it and reports its unused exports and an unused file.
+ */
+function pairedPlatformVariants(): string[] {
+  const sources = new URL("mobile/src/", import.meta.url);
+  const files = new Set(
+    readdirSync(sources, { recursive: true, encoding: "utf8" }).map(
+      (path) => `src/${path.replaceAll("\\", "/")}`,
+    ),
+  );
+  return [...files]
+    .filter((path) => {
+      const base = /^(.+)\.(?:ios|android)\.tsx?$/.exec(path)?.[1];
+      return (
+        base !== undefined &&
+        (files.has(`${base}.ts`) || files.has(`${base}.tsx`))
+      );
+    })
+    .sort()
+    .map((path) => `${path}!`);
+}
+
 export default {
   treatConfigHintsAsErrors: true,
   treatTagHintsAsErrors: true,
@@ -61,7 +88,7 @@ export default {
     },
     mobile: {
       entry: [
-        "src/**/*.android.{ts,tsx}!",
+        ...pairedPlatformVariants(),
         // Writes src/components/fileIconSvgs.generated.ts, which the app ships:
         // part of the production graph, unlike the other scripts.
         "scripts/generate-file-icons.mjs!",

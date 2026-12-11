@@ -15,7 +15,6 @@ import {
   AccessoryButton,
   HeroColumn,
   HeroTitle,
-  LeadingIcon,
   RowHeadline,
   RowSupportingText,
   Spinner,
@@ -287,7 +286,7 @@ describe("HeroColumn and HeroTitle (Android)", () => {
   });
 });
 
-describe("RowHeadline, RowSupportingText and LeadingIcon (Android)", () => {
+describe("RowHeadline and RowSupportingText (Android)", () => {
   it("leads the label with a bundled icon and quiets a disabled row", () => {
     show(
       <ListItem>
@@ -331,12 +330,15 @@ describe("RowHeadline, RowSupportingText and LeadingIcon (Android)", () => {
 
   it("draws no leading icon for a symbol without a bundled one", () => {
     show(
-      <Column>
-        <LeadingIcon symbol="hare" />
-        <LeadingIcon />
-      </Column>,
+      <ListItem>
+        <RowHeadline label="Speed" symbol="hare" />
+      </ListItem>,
     );
     expect(nativeViews({ size: 24 })).toHaveLength(0);
+    expect(first(nativeViews({ text: "Speed" }))).toHaveProp(
+      "color",
+      light.text,
+    );
   });
 });
 

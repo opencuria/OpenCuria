@@ -2,7 +2,7 @@ import { requireNativeView } from "expo";
 import type { ViewProps } from "react-native";
 
 /** One toolbar action: an overflow entry, or an icon in the bar when `icon` is set. */
-export interface NativeToolbarMenuItem {
+interface NativeToolbarMenuItem {
   id: string;
   title: string;
   enabled: boolean;
