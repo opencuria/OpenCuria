@@ -1,4 +1,15 @@
-from repo_rules.test_runners_ts import Runner, expand_braces, problems, runner_globs
+import json
+
+from repo_rules.test_runners_ts import (
+    VITEST_VERSION,
+    Runner,
+    expand_braces,
+    jest_collectors,
+    js_strings,
+    problems,
+    runner_globs,
+    vitest_excludes,
+)
 
 WEBAPP = """export default defineConfig({
   test: {
@@ -7,9 +18,15 @@ WEBAPP = """export default defineConfig({
   },
 })
 """
-JEST = """module.exports = {
+JEST = """const shared = { coveragePathIgnorePatterns: ["/test/"] };
+module.exports = {
   projects: [
-    { displayName: "ios", testMatch: ["<rootDir>/src/**/*.test.tsx"] },
+    {
+      ...shared,
+      displayName: "ios",
+      testMatch: ["<rootDir>/src/**/*.test.tsx"],
+      testPathIgnorePatterns: ["/node_modules/", String.raw`\\.android\\.test\\.tsx$`],
+    },
     { displayName: "android", testMatch: ["<rootDir>/src/**/*.android.test.tsx"] },
   ],
 };
@@ -29,6 +46,9 @@ CONFIGS = {
     "packages/client/vitest.config.ts": PACKAGE,
     "packages/computer-use/vitest.config.ts": COMPUTER_USE,
     "packages/computer-use/package.json": MANIFEST,
+    "package-lock.json": json.dumps(
+        {"packages": {"node_modules/vitest": {"version": VITEST_VERSION}}}
+    ),
 }
 
 
@@ -53,6 +73,120 @@ def test_globs_come_from_every_array_under_the_key():
     ) == [
         "src/**/*.test.tsx",
         "src/**/*.android.test.tsx",
+    ]
+
+
+def test_brackets_inside_strings_do_not_end_an_array():
+    config = (
+        'export default { test: { include: ["src/**/*.[jt]s", "test/*.test.ts"] } }'
+    )
+
+    assert runner_globs(Runner("webapp/vitest.config.ts", "include"), config) == [
+        "src/**/*.[jt]s",
+        "test/*.test.ts",
+    ]
+
+
+def test_jest_projects_keep_their_own_ignore_patterns():
+    ios, android = jest_collectors(
+        Runner("mobile/jest.config.cjs", "testMatch", "<rootDir>/"), JEST
+    )
+
+    assert ios.globs == ("src/**/*.test.tsx",)
+    assert ios.ignored == ("/node_modules/", r"\.android\.test\.tsx$")
+    assert ios.dropped_by("mobile", "src/ui/A.android.test.tsx") == (
+        r"\.android\.test\.tsx$"
+    )
+    assert android.ignored == ("/node_modules/", "/__rsc_tests__/")
+    assert android.collects("mobile", "src/ui/A.android.test.tsx")
+
+
+def test_ignore_arrays_outside_a_project_apply_to_every_project():
+    config = """const shared = { modulePathIgnorePatterns: ["<rootDir>/src/old/"] };
+module.exports = { projects: [{ ...shared, testMatch: ["<rootDir>/src/**/*.test.tsx"] }] };
+"""
+
+    (project,) = jest_collectors(
+        Runner("mobile/jest.config.cjs", "testMatch", "<rootDir>/"), config
+    )
+
+    assert project.dropped_by("mobile", "src/old/A.test.tsx") == "<rootDir>/src/old/"
+    assert project.collects("mobile", "src/new/A.test.tsx")
+
+
+def test_an_exclude_of_the_shared_vitest_settings_applies_to_every_config():
+    texts = {
+        **CONFIGS,
+        "vitest.shared.ts": "export const test = { exclude: ['**/slow/**'] };\n",
+        "packages/client/test/slow/api.test.ts": "",
+    }
+
+    assert problems(texts) == [
+        (
+            "packages/client/test/slow/api.test.ts: no test runner of packages/client "
+            "collects it (`**/slow/**` excludes it)"
+        )
+    ]
+
+
+def test_vitest_drops_its_default_exclude_and_the_config_s_own():
+    excludes = vitest_excludes(
+        "export default { test: { exclude: ['**/archive/**'] } }"
+    )
+
+    assert "**/eslint.config.*" in excludes
+    assert "**/.idea/**" in excludes
+    assert excludes[-1] == "**/archive/**"
+
+
+def test_javascript_strings_are_read_with_their_escapes():
+    source = """["/node_modules/", "/testUtils\\\\.", String.raw`\\.fixtures\\.tsx?$`, 'a\\'b']"""
+
+    assert js_strings(source) == [
+        "/node_modules/",
+        r"/testUtils\.",
+        r"\.fixtures\.tsx?$",
+        "a'b",
+    ]
+
+
+def test_a_test_an_exclusion_drops_fails_with_the_exclusion():
+    texts = {
+        **CONFIGS,
+        "mobile/eslint.config.test.ts": "",
+        "webapp/src/dist/format.test.ts": "",
+        "mobile/src/ui/__rsc_tests__/Button.android.test.tsx": "",
+    }
+
+    assert problems(texts) == [
+        (
+            "mobile/eslint.config.test.ts: no test runner of mobile collects it "
+            "(`**/eslint.config.*` excludes it)"
+        ),
+        (
+            "mobile/src/ui/__rsc_tests__/Button.android.test.tsx: no test runner of "
+            "mobile collects it (`\\.android\\.test\\.tsx$` excludes it)"
+        ),
+        (
+            "webapp/src/dist/format.test.ts: no test runner of webapp collects it "
+            "(`**/dist/**` excludes it)"
+        ),
+    ]
+
+
+def test_another_locked_vitest_fails_until_its_defaults_are_copied():
+    texts = {
+        **CONFIGS,
+        "package-lock.json": json.dumps(
+            {"packages": {"node_modules/vitest": {"version": "4.0.0"}}}
+        ),
+    }
+
+    assert problems(texts) == [
+        (
+            "package-lock.json: vitest is 4.0.0, VITEST_DEFAULT_EXCLUDE is Vitest "
+            f"{VITEST_VERSION}'s; copy the new defaultExclude and update both"
+        )
     ]
 
 
@@ -98,12 +232,23 @@ def test_a_runner_whose_globs_cannot_be_read_fails():
         **CONFIGS,
         "webapp/vitest.config.ts": "export default defineConfig({ test: {} })\n",
         "packages/computer-use/package.json": '{"scripts": {"test": "vitest run"}}\n',
+        "mobile/jest.config.cjs": JEST.replace("/node_modules/", "/(node_modules/"),
     }
     del texts["packages/client/vitest.config.ts"]
 
     assert problems(texts) == [
-        "webapp/vitest.config.ts: cannot read its test globs (`include: [...]`)",
-        "packages/client/vitest.config.ts: cannot read its test globs (`include: [...]`)",
+        (
+            "webapp/vitest.config.ts: cannot read its test globs (`include: [...]`) "
+            "and exclusions"
+        ),
+        (
+            "mobile/jest.config.cjs: cannot read its test globs (`testMatch: [...]`) "
+            "and exclusions"
+        ),
+        (
+            "packages/client/vitest.config.ts: cannot read its test globs "
+            "(`include: [...]`) and exclusions"
+        ),
         (
             "packages/computer-use/package.json: cannot read the command "
             "`unittest discover -s test/native`"
