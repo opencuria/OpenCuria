@@ -22,14 +22,24 @@ if TYPE_CHECKING:
 
 
 class AdmittedTurn(TypedDict):
-    """One admitted turn handed from admission to its execution task."""
+    """One admitted turn handed from admission to its execution task.
 
+    Every key is required.
+    """
+
+    #: The admitted session (required).
     session: HarnessSession
+    #: The turn's prompt (required).
     prompt: str
+    #: Provider history before the prompt (required).
     history: list[LLMMessage]
+    #: The persisted assistant shell (required).
     assistant: HarnessMessage
+    #: Organization of the run (required).
     organization_id: uuid.UUID
+    #: Subagent depth of the session (required).
     depth: int
+    #: Deepest subagent level allowed (required).
     max_depth: int
 
 

@@ -26,7 +26,8 @@ from .codex.catalog import (
 class CodexAccountScope(TypedDict, total=False):
     """Which accounts a Codex configuration is validated against."""
 
-    #: Provider the conversation is bound to (switching is rejected).
+    #: Provider the conversation is bound to (switching is rejected); absent:
+    #: None (not bound yet).
     provider: str | None
     #: Explicit per-run account snapshot; absent means current selection.
     account_ids: dict[str, str] | None

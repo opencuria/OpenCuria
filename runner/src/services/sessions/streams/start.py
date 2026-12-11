@@ -32,16 +32,22 @@ logger = structlog.get_logger(__name__)
 class ProcessStreamOptions(TypedDict, total=False):
     """Optional fields of a process stream request; each is validated here."""
 
+    #: Working directory in the guest; absent or None: "/workspace".
     workdir: str | None
+    #: Explicit environment (validated); absent: none (least privilege).
     env: object
+    #: Managed-process owner token; absent: an unmanaged stream.
     owner: object
+    #: Isolation profile name; absent: none.
     process_profile: object
 
 
 class TcpStreamOptions(TypedDict, total=False):
     """TLS options of a TCP stream request."""
 
+    #: Wrap the connection in TLS; absent: False.
     tls: bool
+    #: TLS server name; absent or None: the target host.
     server_hostname: str | None
 
 

@@ -233,10 +233,15 @@ def _patch_projection(output: str) -> tuple[list[dict[str, Any]], int, int]:
 class PartDisplayFields(TypedDict, total=False):
     """The full part fields a display projection is built from."""
 
+    #: Part title; absent: "".
     title: str
+    #: Tool call id; absent: "".
     call_id: str
+    #: Tool arguments; absent: None.
     input_data: object
+    #: Tool output text; absent or None: "".
     output: str
+    #: Part metadata; absent: None.
     meta_data: object
 
 

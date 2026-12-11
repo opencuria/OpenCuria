@@ -41,25 +41,38 @@ class EditedRunOptions:
 
 
 class ForkFields(TypedDict):
-    """Columns of a new root session; only the workspace scope is required."""
+    """Columns of a new root session; defaults are applied in ``_session_columns``."""
 
+    #: Workspace of the session (required).
     workspace_id: uuid.UUID
+    #: Organization of the session (required).
     organization_id: uuid.UUID
+    #: Title; absent: "".
     title: NotRequired[str]
+    #: Agent mode; absent: "build".
     mode: NotRequired[str]
+    #: Agent; absent: "build".
     agent_name: NotRequired[str]
+    #: Model reference; absent: "" (Auto).
     model: NotRequired[str]
+    #: Reasoning effort; absent: "".
     reasoning_effort: NotRequired[str]
+    #: Selected skills; absent or None: [].
     skill_ids: NotRequired[list[str] | None]
+    #: Engine id; absent or "": "native".
     harness_id: NotRequired[str]
+    #: Creator; absent: None.
     created_by_id: NotRequired[int | None]
+    #: External engine transcript id; absent: "".
     external_session_id: NotRequired[str]
+    #: External engine state; absent or None: {}.
     engine_state: NotRequired[dict[str, Any] | None]
 
 
 class SessionFields(ForkFields):
     """Columns of a new session; ``parent_id`` makes it a child session."""
 
+    #: Parent of a child session; absent: None (a root session).
     parent_id: NotRequired[uuid.UUID | None]
 
 

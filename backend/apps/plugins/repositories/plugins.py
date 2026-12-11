@@ -42,10 +42,15 @@ class NewPlugin:
 class PluginFields(TypedDict, total=False):
     """Mutable plugin metadata; omitted (or None) fields stay."""
 
+    #: Display name; absent or None: unchanged.
     name: str
+    #: Unique slug; absent or None: unchanged.
     slug: str
+    #: Description; absent or None: unchanged.
     description: str
+    #: Whether the plugin may be used; absent or None: unchanged.
     enabled: bool
+    #: Whether members see it; absent or None: unchanged.
     published: bool
 
 

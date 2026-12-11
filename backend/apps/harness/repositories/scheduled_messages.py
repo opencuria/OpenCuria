@@ -21,15 +21,23 @@ OPEN_STATUSES = (Status.PENDING, Status.FAILED)
 
 
 class NewScheduledMessage(TypedDict):
-    """A pending message and the run options it is sent with."""
+    """A pending message and the run options it is sent with (all keys required)."""
 
+    #: Chat the message is sent to (required).
     session_id: uuid.UUID
+    #: User who scheduled it (required).
     created_by_id: int
+    #: Message text (required).
     prompt: str
+    #: Agent mode of the run, "" keeps the chat's (required).
     mode: str
+    #: Model of the run, "" keeps the chat's (required).
     model: str
+    #: Reasoning effort of the run, "" keeps the chat's (required).
     reasoning_effort: str
+    #: Skills of the run, empty keeps the chat's (required).
     skill_ids: list[str]
+    #: When to send it (required).
     send_at: datetime
 
 

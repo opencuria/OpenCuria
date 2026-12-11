@@ -16,13 +16,19 @@ from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
 
 class NewProviderAccount(TypedDict):
-    """A provider account to create; ``user_id`` None shares it org-wide."""
+    """A provider account to create (all keys required)."""
 
+    #: Owning organization (required).
     organization_id: uuid.UUID
+    #: Owner; None shares the account org-wide (required).
     user_id: int | None
+    #: Provider id (required).
     provider: str
+    #: Display label (required).
     label: str
+    #: Stored secret of the account, None if it has none (required).
     credential_id: uuid.UUID | None
+    #: Provider settings such as a base URL (required).
     config: dict[str, Any]
 
 

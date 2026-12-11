@@ -14,13 +14,21 @@ from . import models as perm_models
 class NewPermissionRequest(TypedDict):
     """A pending permission request and the call that asked for it."""
 
+    #: Organization of the session (required).
     organization_id: uuid.UUID
+    #: Session whose run asks (required).
     session_id: uuid.UUID
+    #: Tool that needs the permission (required).
     tool: str
+    #: Permission pattern the user decides on (required).
     pattern: str
+    #: Workspace of the session; absent: None.
     workspace_id: NotRequired[uuid.UUID | None]
+    #: Short description shown to the user; absent: "".
     title: NotRequired[str]
+    #: Assistant message of the call; absent: None.
     message_id: NotRequired[uuid.UUID | None]
+    #: Tool call that asked; absent: "".
     call_id: NotRequired[str]
 
 
@@ -39,10 +47,10 @@ class PermissionRequestRepository:
             workspace_id=request.get("workspace_id"),
             session_id=request["session_id"],
             message_id=request.get("message_id"),
-            call_id=request.get("call_id") or "",
+            call_id=request.get("call_id", ""),
             tool=request["tool"],
             pattern=request["pattern"],
-            title=request.get("title") or "",
+            title=request.get("title", ""),
         )
 
     @staticmethod

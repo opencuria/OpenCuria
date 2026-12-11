@@ -35,15 +35,26 @@ class NativeRunReadiness(Protocol):
 
 
 class ScheduledRunRequest(TypedDict):
-    """An unattended run's stored engine selection and its owner's scope."""
+    """An unattended run's stored engine selection and its owner's scope.
 
+    Every key is required.
+    """
+
+    #: Organization of the task (required).
     organization_id: uuid.UUID
+    #: Task owner whose accounts and skills apply (required).
     owner_id: int
+    #: Workspace the run uses (required).
     workspace_id: uuid.UUID
+    #: Agent mode (required).
     mode: str
+    #: Engine id (required).
     harness_id: str
+    #: Model reference, "" for Auto (required).
     model: str
+    #: Reasoning effort, "" for the default (required).
     reasoning_effort: str
+    #: Selected skills (required).
     skill_ids: list[str]
 
 

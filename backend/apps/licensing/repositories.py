@@ -48,28 +48,41 @@ _RUNNING = Q(
 class PolicyValues(TypedDict, total=False):
     """Validated policy fields to store; absent fields stay unchanged."""
 
+    #: License model (WindowsLicenseMode); absent: unchanged.
     mode: str
+    #: KMS host or host:port, "" uses DNS discovery; absent: unchanged.
     kms_host: str
+    #: Seats of the per-user license; absent: unchanged.
     user_license_seats: int
+    #: Running Windows workspaces allowed (None: unlimited); absent: unchanged.
     max_running: int | None
 
 
 class NewProductKey(TypedDict):
-    """Fields of a product key to insert; the key is already encrypted."""
+    """A product key to insert (all keys required); the key is already encrypted."""
 
+    #: Owning organization (required).
     organization_id: uuid.UUID
+    #: Display label (required).
     label: str
+    #: The Fernet-encrypted product key (required).
     encrypted_key: str
+    #: Last characters shown to admins (required).
     key_suffix: str
+    #: Digest that detects duplicates (required).
     fingerprint: str
+    #: Activations the key allows (required).
     seats: int
+    #: Admin who added the key (required).
     created_by: User
 
 
 class ProductKeyValues(TypedDict, total=False):
-    """Validated label/seat changes of a product key."""
+    """Validated label/seat changes of a product key; absent keys stay unchanged."""
 
+    #: Display label; absent: unchanged.
     label: str
+    #: Activations the key allows; absent: unchanged.
     seats: int
 
 

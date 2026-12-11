@@ -88,10 +88,15 @@ _STATUS_ERRORS: dict[int, tuple[str, int]] = {
 class _RequestOptions(TypedDict, total=False):
     """The parts of one provider request besides method and URL."""
 
+    #: Request headers; absent: none.
     headers: dict[str, str]
+    #: Query parameters; absent: none.
     params: dict[str, str]
+    #: JSON body; absent: none.
     json: dict[str, object]
+    #: Form fields; absent: none.
     data: dict[str, object]
+    #: Multipart files (name, bytes, content type); absent: none.
     files: dict[str, tuple[str, bytes, str]]
 
 

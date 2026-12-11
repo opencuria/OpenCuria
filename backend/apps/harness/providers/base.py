@@ -81,13 +81,13 @@ class ProviderError(Exception):
 class HttpErrorContext(TypedDict, total=False):
     """HTTP response context a provider error may carry."""
 
-    #: HTTP status code, if known.
+    #: HTTP status code; absent: None (unknown).
     status_code: int | None
-    #: Response headers (lowercased names).
+    #: Response headers (lowercased names); absent: none.
     response_headers: dict[str, str] | None
-    #: Truncated raw response body for classification.
+    #: Truncated raw response body for classification; absent: "".
     response_body: str
-    #: Provider retry hint (``None`` when unknown).
+    #: Provider retry hint; absent: None (unknown).
     is_retryable: bool | None
 
 

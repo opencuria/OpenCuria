@@ -81,13 +81,19 @@ class NewGrantValues(TypedDict):
 
 
 class GrantFields(TypedDict, total=False):
-    """Credential columns a grant write may change."""
+    """Credential columns a grant write may change; absent keys keep their value."""
 
+    #: Credential name; absent: unchanged.
     name: str
+    #: MCP server URL the grant belongs to; absent: unchanged.
     oauth_server_url: str
+    #: Protected resource the token is bound to; absent: unchanged.
     oauth_resource: str
+    #: Client registration at the authorization server; absent: unchanged.
     oauth_registration: McpOAuthClientRegistration
+    #: Grant state (connected, ...); absent: unchanged.
     oauth_status: str
+    #: Fernet-encrypted token set; absent: unchanged.
     encrypted_value: str
 
 

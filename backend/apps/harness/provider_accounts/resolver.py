@@ -50,7 +50,9 @@ FreshCredentials = Callable[..., Awaitable[dict[str, Any]]]
 class RefreshOptions(TypedDict, total=False):
     """How a ChatGPT adapter asks for fresh tokens after a rejection."""
 
+    #: The access token the provider rejected; absent: None.
     rejected_access_token: str | None
+    #: Refresh even without a rejected token; absent: False.
     force: bool
 
 

@@ -38,17 +38,24 @@ TITLE_GENERATION_TIMEOUT_SECONDS = 60
 class TurnAuthority(TypedDict, total=False):
     """The provider-turn hold and account scope a metadata job runs under."""
 
+    #: Provider turn whose hold the job uses; absent: None (none).
     provider_turn_id: uuid.UUID | str | None
+    #: Provider accounts per provider; absent: None (current selection).
     account_ids: dict[str, str] | None
+    #: User the job acts for; absent: None.
     initiated_by_id: int | None
 
 
 class MetadataSeams(TypedDict, total=False):
     """Collaborators a metadata service may be given (defaults otherwise)."""
 
+    #: Session repository; absent: HarnessSessionRepository.
     sessions: type[HarnessSessionRepository]
+    #: Message repository; absent: HarnessMessageRepository.
     messages: type[HarnessMessageRepository]
+    #: Provider turn service; absent: ProviderTurnService().
     turns: ProviderTurnService
+    #: Builds a provider per organization; absent: None (the resolver).
     provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
 
 

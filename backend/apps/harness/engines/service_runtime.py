@@ -34,43 +34,61 @@ EngineFactory = Callable[..., HarnessEngine]
 class _EngineOptions(TypedDict, total=False):
     """Ports every engine accepts."""
 
+    #: Tool registry of the run (required).
     tools: Required[ToolRegistry]
+    #: Receives the engine's events; absent: None (dropped).
     emit: EmitCallback | None
 
 
 class NativeEngineOptions(_EngineOptions, total=False):
     """Options of the built-in harness loop (the workspace is optional)."""
 
+    #: Workspace of the run; absent: None (no workspace tools).
     accessor: WorkspaceAccessor
+    #: Resolves the run's model and provider (required).
     model_resolver: Required[ModelResolver]
+    #: Provider request options; absent or None: ChatOptions().
     chat_options: ChatOptions | None
 
 
 class _ExternalEngineOptions(_EngineOptions, total=False):
     """Options of the CLI engines that continue an external transcript."""
 
+    #: Workspace the CLI runs in (required).
     accessor: Required[WorkspaceAccessor]
+    #: Transcript to continue; absent: "" (a new one).
     external_session_id: str
+    #: Saved engine state; absent: None.
     engine_state: Mapping[str, object] | None
+    #: Receives the new transcript binding; absent: None.
     on_binding: BindingCallback | None
+    #: Receives subagent events; absent: None.
     on_child_event: ChildEventCallback | None
+    #: Receives process ownership changes; absent: None.
     on_owner: OwnerCallback | None
+    #: Permission evaluator of the run; absent: None (engine default).
     evaluator: PermissionEvaluator | None
+    #: Reasoning effort; absent: "high" (Claude) or "low" (Codex).
     effort: str
 
 
 class ClaudeEngineOptions(_ExternalEngineOptions, total=False):
     """Options of the Claude Code engine."""
 
+    #: Credential environment of the CLI; absent or None: {}.
     auth_env: Mapping[str, str] | None
+    #: Transcript store; absent: None.
     session_store: SessionStore | None
 
 
 class CodexEngineOptions(_ExternalEngineOptions, total=False):
     """Options of the Codex engine."""
 
+    #: Account credentials of the run (required).
     auth: Required[CodexAuthConfiguration]
+    #: Refreshes rejected credentials; absent: None.
     refresh_auth: AuthRefresh | None
+    #: Checkpoint store; absent: None.
     session_store: CheckpointStore | None
 
 

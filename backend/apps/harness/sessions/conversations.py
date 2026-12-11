@@ -79,13 +79,21 @@ def _attention(*, has_permission: bool, has_question: bool) -> SessionAttention:
 class ConversationSeams(TypedDict, total=False):
     """Collaborators a conversation service may be given (defaults otherwise)."""
 
+    #: Session repository; absent: HarnessSessionRepository.
     sessions: type[HarnessSessionRepository]
+    #: Message repository; absent: HarnessMessageRepository.
     messages: type[HarnessMessageRepository]
+    #: Part repository; absent: HarnessPartRepository.
     parts: type[HarnessPartRepository]
+    #: Todo repository; absent: TodoRepository.
     todos: type[TodoRepository]
+    #: Permission requests; absent: PermissionRequestRepository.
     permission_requests: type[PermissionRequestRepository]
+    #: Question requests; absent: QuestionRequestRepository.
     questions: type[QuestionRequestRepository]
+    #: Chat list events; absent: ConversationEvents().
     events: ConversationEvents
+    #: Workspace fences; absent: WorkspaceAdmissionService().
     workspace_admission: WorkspaceAdmissionService
 
 

@@ -43,17 +43,26 @@ class RunIdentity(Protocol):
 
 
 class ExternalRuntimeRequest(TypedDict):
-    """What a durable external run supplies to resolve its engine runtime."""
+    """What a durable external run supplies to resolve its engine runtime.
 
+    Every key is required.
+    """
+
+    #: Records the provider account the run uses (required).
     register_provider_use: ProviderUseRecorder
+    #: Resolves the Claude account's credentials (required).
     resolve_engine_auth: ClaudeAuthResolver
+    #: External engine id, "claude" or "codex" (required).
     engine_id: str
+    #: The run's session (required).
     session: HarnessSession
+    #: Organization of the run (required).
     organization_id: uuid.UUID
-    #: The run's captured context (account selection, initiator, provider turn).
+    #: The run's captured context: accounts, initiator, provider turn (required).
     context: Mapping[str, Any]
+    #: The durable run attempt this worker owns (required).
     ownership: RunIdentity
-    #: Raises once this worker no longer owns the run.
+    #: Raises once this worker no longer owns the run (required).
     ensure_current: Callable[[], Awaitable[None]]
 
 

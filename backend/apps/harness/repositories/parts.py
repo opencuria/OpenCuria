@@ -30,14 +30,24 @@ FORK_COPY_BATCH_SIZE = 50
 
 
 class PartFields(TypedDict):
-    """Columns of a new part shell; only ``type`` is required."""
+    """Columns of a new part shell; only ``type`` is required.
 
+    ``create`` applies the defaults.
+    """
+
+    #: Part type (required).
     type: str
+    #: Part state; absent: "pending".
     state: NotRequired[str]
+    #: Tool call id; absent: "".
     call_id: NotRequired[str]
+    #: Part title; absent: "".
     title: NotRequired[str]
+    #: Tool arguments; absent or None: {}.
     input: NotRequired[JsonObject | None]
+    #: Tool output text; absent: "".
     output: NotRequired[str]
+    #: Part metadata (normalized by prepare_meta); absent: None.
     meta: NotRequired[JsonObject | None]
 
 

@@ -13,11 +13,17 @@ from apps.harness.models.interactions import QuestionRequest, QuestionRequestSta
 class NewQuestionRequest(TypedDict):
     """A pending question request and where the agent asked it."""
 
+    #: Organization of the session (required).
     organization_id: uuid.UUID
+    #: Session whose run asks (required).
     session_id: uuid.UUID
+    #: The questions to answer (required).
     questions: list[dict[str, object]]
+    #: Workspace of the session; absent: None.
     workspace_id: NotRequired[uuid.UUID | None]
+    #: Assistant message of the call; absent: None.
     message_id: NotRequired[uuid.UUID | None]
+    #: Tool call that asked; absent: "".
     call_id: NotRequired[str]
 
 
@@ -34,8 +40,8 @@ class QuestionRequestRepository:
             workspace_id=request.get("workspace_id"),
             session_id=request["session_id"],
             message_id=request.get("message_id"),
-            call_id=request.get("call_id") or "",
-            questions=list(request["questions"] or []),
+            call_id=request.get("call_id", ""),
+            questions=list(request["questions"]),
         )
 
     @staticmethod

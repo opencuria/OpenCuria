@@ -35,14 +35,21 @@ from apps.harness.repositories.positions import atomic_with_retries, next_positi
 
 
 class MessageFields(TypedDict):
-    """Optional columns of a new message shell."""
+    """Optional columns of a new message shell; defaults are applied in ``create``."""
 
+    #: Message text; absent or None: "".
     content: NotRequired[str]
+    #: Model that answers; absent: "".
     model: NotRequired[str]
+    #: Reasoning effort of the turn; absent: "".
     reasoning_effort: NotRequired[str]
+    #: Provider of the model; absent: "".
     provider: NotRequired[str]
+    #: Skills of the turn; absent or None: [].
     skill_ids: NotRequired[list[str] | None]
+    #: Engine id; absent or "": "native".
     harness_id: NotRequired[str]
+    #: Engine metadata; absent or None: {}.
     engine_meta: NotRequired[JsonObject | None]
 
 

@@ -72,9 +72,13 @@ async def publish_assistant_run_finished(
 class StatusIdentity(TypedDict, total=False):
     """The turn a status belongs to; missing ids come from the run context."""
 
+    #: Model of the turn; absent: the session's model.
     model: str
+    #: Assistant message id; absent: the context's message_id.
     assistant_id: str
+    #: User message id; absent: the context's user_message_id.
     user_message_id: str
+    #: The run context the missing ids come from; absent or None: {}.
     context: dict[str, Any] | None
 
 

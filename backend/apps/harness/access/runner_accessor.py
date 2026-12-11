@@ -145,10 +145,15 @@ def _normalize_command(command: list[str] | str) -> list[str] | str:
 class AccessorOptions(TypedDict, total=False):
     """Optional runner wiring of an accessor (tests pass only what they use)."""
 
+    #: RPC timeout in seconds; absent: DEFAULT_TIMEOUT.
     default_timeout: float
+    #: Reads the desktop size; absent: None (no desktop).
     desktop_geometry: Callable[[], Awaitable[tuple[int, int]]] | None
+    #: Acknowledged Socket.IO call; absent: None (stream control fails closed).
     call: CallFn | None
+    #: Receives a stream's stderr bytes; absent: None (dropped).
     on_stderr: Callable[[str, bytes], None] | None
+    #: Guest platform of the workspace; absent: LINUX_GUEST.
     guest: GuestPlatform
 
 

@@ -15,15 +15,26 @@ from common.utils import decrypt_value, encrypt_value
 
 
 class NewOAuthFlow(TypedDict):
-    """A device-code login to persist; device material is encrypted at rest."""
+    """A device-code login to persist (all keys required).
 
+    Device material is encrypted at rest.
+    """
+
+    #: Organization the login runs in (required).
     organization_id: uuid.UUID
+    #: User who started the login (required).
     user_id: int
+    #: Account to update, None to create one (required).
     target_account_id: uuid.UUID | None
+    #: Label of the account to create (required).
     label: str
+    #: Whether a created account is shared org-wide (required).
     shared: bool
+    #: Provider's device authorization id, encrypted at rest (required).
     device_auth_id: str
+    #: Code the user enters at the provider (required).
     user_code: str
+    #: Seconds between token polls (required).
     interval: int
 
 

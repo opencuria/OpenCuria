@@ -76,19 +76,28 @@ class OwnedCheckpoint:
 class AssistantShell(TypedDict):
     """How an owned attempt's assistant turn looks when it stops."""
 
+    #: Finish reason of the assistant turn (required).
     finish: str
+    #: Error text shown on the turn; absent: "".
     error: NotRequired[str]
+    #: Final assistant text; absent or None: unchanged.
     assistant_content: NotRequired[str | None]
+    #: Engine metadata of the turn; absent or None: unchanged.
     engine_meta: NotRequired[dict[str, Any] | None]
 
 
 class TurnOutcome(AssistantShell):
     """How an owned attempt ends: run status, assistant turn and session totals."""
 
+    #: Final run status (required).
     status: str
+    #: Token totals to add to the session; absent or None: none.
     session_usage: NotRequired[dict[str, int] | None]
+    #: Cost to add with session_usage; absent or None: 0.0.
     session_cost: NotRequired[float]
+    #: Unflushed text appended to the last part; absent: "".
     tail_remainder: NotRequired[str]
+    #: Engine state keys to merge; absent or None: none.
     engine_state_updates: NotRequired[dict[str, Any] | None]
 
 
