@@ -207,7 +207,7 @@ onUnmounted(() => {
         :git-actions-enabled="tab.kind === 'diff' && !tab.dirty"
         :busy="tab.busy || tab.saving || tab.loading"
         class="min-h-0 flex-1"
-        @update:model-value="store.updateContent(tab!.id, $event)"
+        @update:model-value="tab && store.updateContent(tab.id, $event)"
         @save="save"
         @stage="applyChange('stage', $event)"
         @discard="applyChange('revert', $event)"

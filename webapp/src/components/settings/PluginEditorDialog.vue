@@ -290,11 +290,12 @@ async function save(): Promise<void> {
             <PluginSkillEditor
               v-for="(skill, index) in form.skills"
               :key="skill.uid"
-              v-model="form.skills[index]!"
+              :model-value="skill"
               :open="isExpanded(skill.uid)"
               :index="index"
               :errors="entryErrors(shownErrors, skillLabel(index))"
               :disabled="submitting"
+              @update:model-value="(value) => (form.skills[index] = value)"
               @update:open="setExpanded(skill.uid, $event)"
               @remove="form.skills.splice(index, 1)"
             />
@@ -331,7 +332,7 @@ async function save(): Promise<void> {
             <PluginMcpServerEditor
               v-for="(server, index) in form.mcps"
               :key="server.uid"
-              v-model="form.mcps[index]!"
+              :model-value="server"
               :open="isExpanded(server.uid)"
               :index="index"
               :errors="entryErrors(shownErrors, mcpLabel(server, index))"
@@ -339,6 +340,7 @@ async function save(): Promise<void> {
               :services="services"
               :credentials="valueCredentials"
               :disabled="submitting"
+              @update:model-value="(value) => (form.mcps[index] = value)"
               @update:open="setExpanded(server.uid, $event)"
               @remove="form.mcps.splice(index, 1)"
             />
@@ -367,12 +369,13 @@ async function save(): Promise<void> {
               <PluginRequirementEditor
                 v-for="(req, index) in form.requirements"
                 :key="req.uid"
-                v-model="form.requirements[index]!"
+                :model-value="req"
                 :index="index"
                 :services="services"
                 :credentials="credentialsOf(req.serviceId)"
                 :errors="entryErrors(shownErrors, requirementLabel(req, index))"
                 :disabled="submitting"
+                @update:model-value="(value) => (form.requirements[index] = value)"
                 @service="setRequirement(req.uid, $event)"
                 @credential="setRequirementCredential(req.uid, $event)"
                 @remove="form.requirements.splice(index, 1)"

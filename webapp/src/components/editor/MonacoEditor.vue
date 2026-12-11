@@ -63,7 +63,9 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const changes = ref<MonacoChangeRange[]>([])
 const selection = ref<MonacoLineSelection | null>(null)
-const actionPositions = ref<{ index: number; top: number; left: number }[]>([])
+const actionPositions = ref<
+  { index: number; top: number; left: number; change: MonacoChangeRange }[]
+>([])
 const selectedChanges = computed(() => {
   const current = selection.value
   return current ? changes.value.filter((change) => monacoSelectionOverlaps(change, current)) : []
@@ -122,7 +124,7 @@ function refreshPositions(): void {
         modified.getTopForLineNumber(line) -
         modified.getScrollTop()
       return top >= editorBounds.top - hostBounds.top && top + 22 < hostBounds.height
-        ? [{ index, top, left }]
+        ? [{ index, top, left, change }]
         : []
     })
   })
@@ -425,7 +427,7 @@ defineExpose({ focus: () => modifiedEditor()?.focus() })
             :disabled="busy"
             :title="staged ? 'Unstage change' : 'Stage change'"
             :aria-label="staged ? 'Unstage change' : 'Stage change'"
-            @click="action('stage', changes[position.index]!)"
+            @click="action('stage', position.change)"
             ><Minus v-if="staged" class="size-3.5" /><Plus v-else class="size-3.5"
           /></Button>
           <Button
@@ -436,7 +438,7 @@ defineExpose({ focus: () => modifiedEditor()?.focus() })
             :disabled="busy"
             title="Revert change"
             aria-label="Revert change"
-            @click="action('discard', changes[position.index]!)"
+            @click="action('discard', position.change)"
             ><Undo2 class="size-3.5"
           /></Button>
         </div>

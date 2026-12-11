@@ -179,8 +179,9 @@ const ENUM_SELECTOR = {
 
 /**
  * Type assertions that switch the checker off instead of narrowing a value
- * (`as any` is no-explicit-any's): build a typed value, a typed test double or
- * narrow the input instead.
+ * (`as any` is no-explicit-any's in `<script>`, TEMPLATE_TYPE_ESCAPE_SELECTORS'
+ * in a Vue template): build a typed value, a typed test double or narrow the
+ * input instead.
  */
 const TYPE_ESCAPE_SELECTORS = [
   {
@@ -203,6 +204,29 @@ interface SyntaxBan {
 }
 
 /**
+ * What typescript-eslint's script rules ban and a Vue template expression
+ * could still hold: typescript-eslint never sees templates.
+ */
+const TEMPLATE_TYPE_ESCAPE_SELECTORS: readonly SyntaxBan[] = [
+  ...TYPE_ESCAPE_SELECTORS,
+  {
+    selector: "TSAnyKeyword",
+    message:
+      "No `any` in a template (no-explicit-any cannot see it): type the value in `<script>`.",
+  },
+  {
+    selector: "TSNonNullExpression",
+    message:
+      "No non-null assertion in a template (no-non-null-assertion cannot see it): narrow with `v-if` or a computed value.",
+  },
+  {
+    selector: "TSTypeAssertion",
+    message:
+      "No `<T>value` assertion in a template: `as` only, as consistent-type-assertions asks in `<script>`.",
+  },
+];
+
+/**
  * The script bans a Vue template expression can break as well: the core rules
  * see only `<script>`, eslint-plugin-vue's `vue/*` twins see the template.
  * Templates may call `console` (a Vue template global) and hold TypeScript
@@ -211,7 +235,7 @@ interface SyntaxBan {
  */
 export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
   "vue/no-console": "error",
-  "vue/no-restricted-syntax": ["error", ...TYPE_ESCAPE_SELECTORS],
+  "vue/no-restricted-syntax": ["error", ...TEMPLATE_TYPE_ESCAPE_SELECTORS],
 };
 
 const TEST_API = "/^(it|test|describe|suite|bench)$/";

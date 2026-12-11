@@ -253,7 +253,7 @@ function openWorkspace() {
           variant="outline"
           size="sm"
           :disabled="buildPending"
-          @click="emit('rebuild', image!.definition_id!)"
+          @click="image?.definition_id && emit('rebuild', image.definition_id)"
           ><RotateCw />Build new generation</Button
         >
         <DropdownMenu v-if="image && image.status !== 'deleted'">
@@ -265,17 +265,20 @@ function openWorkspace() {
           <DropdownMenuContent align="end">
             <DropdownMenuItem
               class="text-destructive"
-              @select="emit('delete', { target_type: 'image', target_id: image!.id }, image!.name)"
+              @select="
+                image && emit('delete', { target_type: 'image', target_id: image.id }, image.name)
+              "
               ><Trash2 />Delete this generation</DropdownMenuItem
             >
             <template v-if="image.build_job_id && currentRunnerDefault(image)"
               ><DropdownMenuSeparator /><DropdownMenuItem
                 class="text-destructive"
                 @select="
+                  image?.build_job_id &&
                   emit(
                     'delete',
-                    { target_type: 'assignment', target_id: image!.build_job_id! },
-                    image!.definition_name || image!.name,
+                    { target_type: 'assignment', target_id: image.build_job_id },
+                    image.definition_name || image.name,
                   )
                 "
                 >Delete runner assignment (all generations)</DropdownMenuItem

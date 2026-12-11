@@ -189,7 +189,9 @@ function availabilityNote(plugin: Plugin): string {
                   : `Release ${selectedPlugin.name}`
               "
               :data-testid="`plugin-toggle-${selectedPlugin.id}`"
-              @update:model-value="(value) => handleToggle(selectedPlugin!, Boolean(value))"
+              @update:model-value="
+                (value) => selectedPlugin && handleToggle(selectedPlugin, Boolean(value))
+              "
             />
           </label>
           <template v-if="selectedPlugin.editable">
@@ -197,7 +199,7 @@ function availabilityNote(plugin: Plugin): string {
               variant="outline"
               size="sm"
               data-testid="plugin-edit-detail"
-              @click="openEdit(selectedPlugin!)"
+              @click="selectedPlugin && openEdit(selectedPlugin)"
               ><Pencil /> Edit</Button
             >
             <Button

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import HarnessContextSheet from '@/components/chat/HarnessContextSheet.vue'
 import HarnessMentionSheet from '@/components/chat/HarnessMentionSheet.vue'
 import HarnessNoticeSheet from '@/components/chat/HarnessNoticeSheet.vue'
@@ -36,6 +36,8 @@ const emit = defineEmits<{
 }>()
 
 const todoOpen = ref(false)
+/** The topmost sheet: the only interactive one. */
+const topSheet = computed(() => props.sheets[0])
 
 watch(
   () => props.sheets,
@@ -70,38 +72,38 @@ function peekOffset(index: number): number {
       <div
         class="relative rounded-t-xl border border-b-0 border-border bg-card shadow-lg"
         data-testid="composer-sheet-top"
-        :data-sheet-kind="sheets[0]?.kind"
+        :data-sheet-kind="topSheet?.kind"
       >
-        <template v-if="sheets[0]?.kind === 'mention' && sheets[0]?.mention">
+        <template v-if="topSheet?.kind === 'mention' && topSheet?.mention">
           <HarnessMentionSheet
-            :candidates="sheets[0].mention!.candidates"
-            :active-index="sheets[0].mention!.activeIndex"
+            :candidates="topSheet.mention.candidates"
+            :active-index="topSheet.mention.activeIndex"
             @select="emit('mention-select', $event)"
             @hover="emit('mention-hover', $event)"
           />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'processes'">
+        <template v-else-if="topSheet?.kind === 'processes'">
           <HarnessProcessSheet @close="emit('close-processes')" />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'question' && sheets[0]?.questions">
+        <template v-else-if="topSheet?.kind === 'question' && topSheet?.questions">
           <HarnessQuestionSheet
-            :requests="sheets[0].questions!"
+            :requests="topSheet.questions"
             :submitting="questionSubmitting"
             @submit="(requestId, answers) => emit('question-submit', requestId, answers)"
             @skip="(requestId) => emit('question-skip', requestId)"
           />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'permission' && sheets[0]?.permissions">
+        <template v-else-if="topSheet?.kind === 'permission' && topSheet?.permissions">
           <HarnessPermissionSheet
-            :requests="sheets[0].permissions!"
+            :requests="topSheet.permissions"
             :resolving="permissionResolving"
             @resolve="(requestId, response) => emit('resolve', requestId, response)"
           />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'queue'">
+        <template v-else-if="topSheet?.kind === 'queue'">
           <HarnessQueueSheet
-            :steers="sheets[0].queue ?? []"
-            :scheduled="sheets[0].scheduled ?? []"
+            :steers="topSheet.queue ?? []"
+            :scheduled="topSheet.scheduled ?? []"
             :send-disabled="scheduledSendDisabled"
             @withdraw="(steerId) => emit('withdraw-steer', steerId)"
             @send-scheduled="(messageId) => emit('send-scheduled', messageId)"
@@ -109,17 +111,17 @@ function peekOffset(index: number): number {
             @reschedule-scheduled="(messageId, at) => emit('reschedule-scheduled', messageId, at)"
           />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'notice' && sheets[0]?.notice">
+        <template v-else-if="topSheet?.kind === 'notice' && topSheet?.notice">
           <HarnessNoticeSheet
-            :notice="sheets[0].notice!"
+            :notice="topSheet.notice"
             @dismiss="(messageId) => emit('dismiss-notice', messageId)"
           />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'context' && sheets[0]?.context">
-          <HarnessContextSheet :context="sheets[0].context!" @close="emit('close-context')" />
+        <template v-else-if="topSheet?.kind === 'context' && topSheet?.context">
+          <HarnessContextSheet :context="topSheet.context" @close="emit('close-context')" />
         </template>
-        <template v-else-if="sheets[0]?.kind === 'todos' && sheets[0]?.todos">
-          <HarnessTodoSheet v-model:open="todoOpen" :todos="sheets[0].todos!" />
+        <template v-else-if="topSheet?.kind === 'todos' && topSheet?.todos">
+          <HarnessTodoSheet v-model:open="todoOpen" :todos="topSheet.todos" />
         </template>
       </div>
     </div>

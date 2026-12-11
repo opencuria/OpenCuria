@@ -79,13 +79,13 @@ function copyRefName(name: string): void {
 
 <template>
   <span
-    v-if="group.isHead"
+    v-if="group.isHead && group.local"
     class="inline-flex h-[18px] shrink-0 items-center gap-0.5 overflow-hidden rounded-[5px] border px-1 text-[11px] leading-[16px]"
     :style="badgeStyle"
-    :data-testid="`git-ref-tag-${group.local!.name}`"
+    :data-testid="`git-ref-tag-${group.local.name}`"
   >
     <GitBranch :size="10" class="shrink-0" />
-    <span class="truncate">{{ group.local!.name }}</span>
+    <span class="truncate">{{ group.local.name }}</span>
   </span>
   <DropdownMenu v-else>
     <DropdownMenuTrigger as-child>
