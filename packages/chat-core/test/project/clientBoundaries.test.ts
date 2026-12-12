@@ -24,10 +24,13 @@ import {
  * re-export statement, export list, `export default name` and destructured
  * export of an object; an exported alias (`export const name = coreName`,
  * `= core.name` of a namespace import, an object, array or class that holds
- * them, a member of such a literal, or a module-level alias of them) would
+ * them, a member of such a literal, a module-level alias of them, or an
+ * exported binding they are assigned to: `name = coreName`,
+ * `name.member = coreName`, `[name] = [coreName]`, a pattern default) would
  * still hide the owner behind a client-local path, so this test bans those
  * too, and the ESLint-banned forms in case that ban moves. A call's result
- * is the callee's value, not an alias (`makeApi(coreName)`).
+ * is the callee's value, not an alias (`makeApi(coreName)`,
+ * `Object.assign(name, { coreName })`).
  *
  * The sources are read with the TypeScript parser
  * (clientBoundaries.fixtures.ts, clientAliases.fixtures.ts), so layout,
