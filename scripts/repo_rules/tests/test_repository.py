@@ -12,6 +12,7 @@ from repo_rules import (
     layout_imports,
     prettier_scope,
     ruff_ignores,
+    runner_flags,
     scope,
     secret_safe_logs,
     shipped_runtime,
@@ -201,6 +202,12 @@ def test_prettier_checks_every_script_file_type():
 
 def test_every_ts_test_file_is_collected_by_a_test_runner():
     problems = test_runners_ts.problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_no_command_hands_a_test_runner_an_argument_that_changes_the_run():
+    problems = runner_flags.problems(_texts())
 
     assert not problems, _report(problems)
 
