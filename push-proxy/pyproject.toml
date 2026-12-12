@@ -58,9 +58,9 @@ known_first_party = ["push_proxy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Unknown markers and settings fail, and so does an xfail test that passes.
-# pytest-randomly shuffles the order with a printed seed (-p randomly
-# --randomly-seed=<seed> repeats a run).
-addopts = ["--strict-markers", "--strict-config"]
+# pytest-randomly shuffles the order with a printed seed (--randomly-seed=<seed>
+# repeats a run); "-p randomly" fails the run where the plugin is missing.
+addopts = ["--strict-markers", "--strict-config", "-p", "randomly"]
 xfail_strict = true
 # Every warning fails its test.
 filterwarnings = ["error"]
