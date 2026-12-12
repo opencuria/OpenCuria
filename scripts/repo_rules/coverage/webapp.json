@@ -11,7 +11,7 @@
     "src/components:functions": 81,
     "src/components:lines": 85,
     "src/components:statements": 83,
-    "src/composables:branches": 82,
+    "src/composables:branches": 83,
     "src/composables:functions": 93,
     "src/composables:lines": 94,
     "src/composables:statements": 91,

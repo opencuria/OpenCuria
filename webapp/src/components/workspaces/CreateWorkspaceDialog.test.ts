@@ -1,5 +1,5 @@
 import { nextTick } from 'vue'
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
@@ -22,6 +22,10 @@ type DialogState = ComponentPublicInstance & {
   pluginSelectionValid: boolean
   handleSubmit: () => Promise<void>
 }
+
+// A dialog left mounted re-renders when its loads settle, also after the
+// file's environment is gone (a late `v-model` hook then warns).
+enableAutoUnmount(afterEach)
 
 function dialogState(wrapper: VueWrapper): DialogState {
   return wrapper.vm as DialogState
