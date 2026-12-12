@@ -90,6 +90,12 @@ def test_every_ruff_per_file_ignore_still_suppresses_something():
     assert not problems, _report(problems)
 
 
+def test_projects_keep_every_ruff_rule_in_the_shared_configuration():
+    problems = ruff_ignores.project_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
 def test_every_eslint_owner_exemption_names_files_that_use_it():
     found = [
         exemption

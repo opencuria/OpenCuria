@@ -1,0 +1,4 @@
+# scripts/ run on the Python 3 that setup-dev.sh builds every venv from (CI: 3.12);
+# the backend needs 3.11, so scripts may use its standard library (tomllib).
+extend = "../ruff.toml"
+target-version = "py311"

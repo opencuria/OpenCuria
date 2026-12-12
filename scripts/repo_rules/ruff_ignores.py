@@ -7,7 +7,13 @@ An entry that ignores only TID251 (banned APIs) is an owner: the comment above
 it names the API it owns (``# httpx.Client/AsyncClient: <reason>``; a group of
 owners shares the comment above the first), and its findings may only concern
 that API, so an owner can neither go stale nor quietly start using another
-banned API.
+banned API. Only rules the shared selection enables count: an ignore of a rule
+no project selects suppresses nothing.
+
+Each project's own Ruff configuration (``pyproject.toml`` ``[tool.ruff]`` or a
+``ruff.toml`` below the root) extends the shared file and may set only its
+target version, its first-party packages and excludes of migrations, so every
+rule, budget and ignore lives in ``ruff.toml``.
 """
 
 from __future__ import annotations
@@ -16,9 +22,11 @@ import json
 import re
 import shutil
 import sysconfig
-from collections.abc import Iterable, Sequence
+import tomllib
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any, cast
 
 from repo_rules.repository import REPO_ROOT, matches, run_program
 
@@ -26,6 +34,14 @@ RUFF_CONFIG = "ruff.toml"
 #: The folders Ruff lints with configurations that extend ``ruff.toml``.
 RUFF_ROOTS = ("backend", "runner", "push-proxy", "scripts")
 OWNED_RULE = "TID251"
+#: Ruff's selection where a configuration names none.
+RUFF_DEFAULTS = ("E4", "E7", "E9", "F")
+#: The settings a project's Ruff configuration may hold (dotted TOML keys).
+PROJECT_KEYS = frozenset(
+    {"extend", "target-version", "extend-exclude", "lint.isort.known-first-party"}
+)
+#: What a project may exclude on top of the shared excludes: Django migrations.
+_MIGRATIONS = re.compile(r"(?:\*\*?/)*\*?/?migrations/\*\*?")
 
 _ENTRY = re.compile(r'^"(?P<pattern>[^"]+)"\s*=')
 _OWNER_COMMENT = re.compile(r"^#\s*(?P<apis>[A-Za-z_][\w.]*(?:/[A-Za-z_][\w.]*)*):\s")
@@ -98,6 +114,62 @@ def _selects(rule: str, code: str) -> bool:
     return re.fullmatch(re.escape(rule) + r"\d*", code) is not None
 
 
+def selection(config_text: str) -> Callable[[str], bool]:
+    """Return whether the shared ``ruff.toml`` enables a finding's rule code.
+
+    A code is enabled when a ``select``/``extend-select`` prefix covers it and
+    no ``ignore`` prefix does (Ruff's prefix semantics: ``D`` covers ``D103``).
+    """
+    lint = tomllib.loads(config_text).get("lint", {})
+    chosen = [*lint.get("select", RUFF_DEFAULTS), *lint.get("extend-select", [])]
+    ignored = list(lint.get("ignore", []))
+
+    def enabled(code: str) -> bool:
+        return any(_selects(rule, code) for rule in chosen) and not any(
+            _selects(rule, code) for rule in ignored
+        )
+
+    return enabled
+
+
+def _leaves(table: Mapping[str, Any], prefix: str = "") -> Iterable[tuple[str, Any]]:
+    """Yield the dotted keys of a TOML table with their values."""
+    for key, value in table.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            yield from _leaves(cast("dict[str, Any]", value), f"{name}.")
+        else:
+            yield name, value
+
+
+def project_config_problems(path: str, ruff: Mapping[str, Any]) -> list[str]:
+    """Return the settings of a project's Ruff configuration beyond PROJECT_KEYS.
+
+    *ruff* is the parsed ``[tool.ruff]`` table of a ``pyproject.toml`` (or a
+    whole project ``ruff.toml``) at repository path *path*; it must extend the
+    shared ``ruff.toml``.
+    """
+    problems: list[str] = []
+    folder = PurePosixPath(path).parent
+    depth = len(folder.parts)
+    expected = "/".join([".."] * depth + [RUFF_CONFIG])
+    if ruff.get("extend") != expected:
+        problems.append(f"{path}: Ruff must extend {expected!r}")
+    for key, value in _leaves(ruff):
+        if key not in PROJECT_KEYS:
+            problems.append(
+                f"{path}: Ruff setting {key!r} belongs in {RUFF_CONFIG} "
+                f"(projects set only {sorted(PROJECT_KEYS)})"
+            )
+        elif key == "extend-exclude":
+            problems.extend(
+                f"{path}: extend-exclude {pattern!r} is not a migrations folder"
+                for pattern in value
+                if not _MIGRATIONS.fullmatch(str(pattern))
+            )
+    return problems
+
+
 def ignore_problems(
     ignores: Iterable[PerFileIgnore], findings: Sequence[Finding], files: Sequence[str]
 ) -> list[str]:
@@ -135,10 +207,33 @@ def _owner_problems(
     ]
 
 
+def project_problems(texts: Mapping[str, str | None]) -> list[str]:
+    """Check every project Ruff configuration among the tracked *texts*.
+
+    Project configurations are ``ruff.toml``/``.ruff.toml`` files below the root
+    and the ``[tool.ruff]`` table of any ``pyproject.toml``.
+    """
+    problems: list[str] = []
+    for path, text in sorted(texts.items()):
+        name = PurePosixPath(path).name
+        if text is None or path == RUFF_CONFIG:
+            continue
+        if name in {"ruff.toml", ".ruff.toml"}:
+            problems.extend(project_config_problems(path, tomllib.loads(text)))
+        elif name == "pyproject.toml":
+            ruff = tomllib.loads(text).get("tool", {}).get("ruff")
+            if ruff is not None:
+                problems.extend(project_config_problems(path, ruff))
+    return problems
+
+
 def ruff_findings(
     codes: Iterable[str], root: Path = REPO_ROOT, folders: Sequence[str] = RUFF_ROOTS
 ) -> list[Finding]:
-    """Run Ruff over *folders* for *codes*, with every per-file ignore removed."""
+    """Run Ruff over *folders* for *codes*, with every per-file ignore removed.
+
+    Only findings of rules the shared configuration enables are returned.
+    """
     ruff = shutil.which("ruff", path=sysconfig.get_path("scripts")) or shutil.which(
         "ruff"
     )
@@ -159,6 +254,8 @@ def ruff_findings(
     run = run_program(argv, root)
     if run.returncode != 0:
         raise RuntimeError(run.stderr.decode("utf-8", "replace"))
+    # --select turns the codes on even where the configuration does not.
+    enabled = selection((root / RUFF_CONFIG).read_text(encoding="utf-8"))
     return [
         Finding(
             Path(item["filename"]).resolve().relative_to(root).as_posix(),
@@ -166,4 +263,5 @@ def ruff_findings(
             item["message"],
         )
         for item in json.loads(run.stdout)
+        if enabled(item["code"])
     ]

@@ -5,7 +5,10 @@ from repo_rules.ruff_ignores import (
     PerFileIgnore,
     ignore_problems,
     per_file_ignores,
+    project_config_problems,
+    project_problems,
     ruff_findings,
+    selection,
 )
 
 CONFIG = """\
@@ -92,6 +95,8 @@ def test_owners_use_only_the_api_their_comment_names():
 def test_ruff_reports_what_the_per_file_ignores_would_hide(tmp_path: Path):
     (tmp_path / "ruff.toml").write_text(
         'target-version = "py310"\n'
+        "[lint]\n"
+        'select = ["TID"]\n'
         "[lint.per-file-ignores]\n"
         '"backend/owner.py" = ["TID251"]\n'
         "[lint.flake8-tidy-imports.banned-api]\n"
@@ -105,4 +110,118 @@ def test_ruff_reports_what_the_per_file_ignores_would_hide(tmp_path: Path):
 
     assert findings == [
         Finding("backend/owner.py", "TID251", "`pickle` is banned: Unsafe.")
+    ]
+
+
+def test_only_rules_the_shared_selection_enables_count(tmp_path: Path):
+    (tmp_path / "ruff.toml").write_text(
+        'target-version = "py310"\n'
+        "[lint]\n"
+        'select = ["S", "PLR0911"]\n'
+        'ignore = ["S105"]\n'
+        "[lint.per-file-ignores]\n"
+        '"**/tests/**" = ["S101", "S105", "PLR2004"]\n',
+        encoding="utf-8",
+    )
+    tests = tmp_path / "app" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_x.py").write_text(
+        'PASSWORD = "hunter2"\n\n\ndef test_x(value):\n    assert value == 3\n',
+        encoding="utf-8",
+    )
+    ignores = per_file_ignores((tmp_path / "ruff.toml").read_text(encoding="utf-8"))
+
+    findings = ruff_findings({"S101", "S105", "PLR2004"}, tmp_path, ["app"])
+
+    assert [f.code for f in findings] == ["S101"]
+    assert ignore_problems(ignores, findings, ["app/tests/test_x.py"]) == [
+        "ruff.toml: '**/tests/**' ignores S105, which reports nothing there; drop it",
+        "ruff.toml: '**/tests/**' ignores PLR2004, which reports nothing there; drop it",
+    ]
+
+
+def test_the_selection_follows_ruff_prefixes():
+    enabled = selection(
+        '[lint]\nselect = ["D", "C90", "PLR0911"]\nextend-select = ["S"]\n'
+        'ignore = ["D105", "S1"]\n'
+    )
+
+    assert [enabled(code) for code in ("D103", "D105", "C901", "PLR0911")] == [
+        True,
+        False,
+        True,
+        True,
+    ]
+    assert [enabled(code) for code in ("PLR2004", "S105", "S603", "DJ001")] == [
+        False,
+        False,
+        True,
+        False,
+    ]
+
+
+def test_projects_only_extend_the_shared_configuration():
+    good = {
+        "extend": "../ruff.toml",
+        "target-version": "py311",
+        "extend-exclude": ["*/migrations/*"],
+        "lint": {"isort": {"known-first-party": ["apps"]}},
+    }
+    assert project_config_problems("backend/pyproject.toml", good) == []
+    assert (
+        project_config_problems("packages/x/ruff.toml", {"extend": "../../ruff.toml"})
+        == []
+    )
+
+    loose = {
+        "extend": "ruff.toml",
+        "extend-exclude": ["*/migrations/*", "src/old_dir/*"],
+        "lint": {
+            "extend-ignore": ["C901"],
+            "extend-per-file-ignores": {"src/main.py": ["S603"]},
+            "mccabe": {"max-complexity": 20},
+        },
+    }
+
+    assert project_config_problems("runner/pyproject.toml", loose) == [
+        "runner/pyproject.toml: Ruff must extend '../ruff.toml'",
+        "runner/pyproject.toml: extend-exclude 'src/old_dir/*' is not a migrations folder",
+        (
+            "runner/pyproject.toml: Ruff setting 'lint.extend-ignore' belongs in "
+            "ruff.toml (projects set only ['extend', 'extend-exclude', "
+            "'lint.isort.known-first-party', 'target-version'])"
+        ),
+        (
+            "runner/pyproject.toml: Ruff setting 'lint.extend-per-file-ignores.src/main.py' "
+            "belongs in ruff.toml (projects set only ['extend', 'extend-exclude', "
+            "'lint.isort.known-first-party', 'target-version'])"
+        ),
+        (
+            "runner/pyproject.toml: Ruff setting 'lint.mccabe.max-complexity' belongs in "
+            "ruff.toml (projects set only ['extend', 'extend-exclude', "
+            "'lint.isort.known-first-party', 'target-version'])"
+        ),
+    ]
+
+
+def test_project_configurations_are_found_in_pyproject_and_ruff_files():
+    texts = {
+        "ruff.toml": "[lint]\nselect = []\n",
+        "a/pyproject.toml": '[tool.ruff]\nextend = "../ruff.toml"\nline-length = 100\n',
+        "b/pyproject.toml": '[tool.pytest.ini_options]\naddopts = ["-q"]\n',
+        "c/d/.ruff.toml": 'extend = "../../ruff.toml"\n',
+        "e/ruff.toml": 'extend = "../ruff.toml"\n[lint]\nignore = ["D"]\n',
+    }
+
+    assert project_problems(texts) == [
+        (
+            "a/pyproject.toml: Ruff setting 'line-length' belongs in ruff.toml "
+            "(projects set only ['extend', 'extend-exclude', "
+            "'lint.isort.known-first-party', 'target-version'])"
+        ),
+        (
+            "e/ruff.toml: Ruff setting 'lint.ignore' belongs in ruff.toml "
+            "(projects set only ['extend', 'extend-exclude', "
+            "'lint.isort.known-first-party', 'target-version'])"
+        ),
     ]
