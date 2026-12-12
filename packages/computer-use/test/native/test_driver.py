@@ -17,11 +17,9 @@ class SessionTests(unittest.TestCase):
             b"unix:path=/run/user/0/at-spi/bus_1\0" if name == "AT_SPI_BUS" else None
         )
         with patch.dict(os.environ, {"AT_SPI_BUS_ADDRESS": "unix:path=/explicit"}):
-            self.assertEqual(
-                driver._atspi_addresses(),
-                ["unix:path=/explicit", "unix:path=/run/user/0/at-spi/bus_1"],
-            )
+            assert driver._atspi_addresses() == [
+                "unix:path=/explicit",
+                "unix:path=/run/user/0/at-spi/bus_1",
+            ]
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(
-                driver._atspi_addresses(), ["unix:path=/run/user/0/at-spi/bus_1"]
-            )
+            assert driver._atspi_addresses() == ["unix:path=/run/user/0/at-spi/bus_1"]

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Generic, TypeVar
 from unittest.mock import MagicMock, patch
+
+E = TypeVar("E", bound=BaseException)
 
 
 def load_driver() -> SimpleNamespace:
@@ -28,6 +33,36 @@ def load_driver() -> SimpleNamespace:
                 )
             }
         )
+
+
+class Raised(Generic[E]):
+    """What a ``raises`` block raised."""
+
+    def __init__(self) -> None:
+        self.caught: E | None = None
+
+    @property
+    def exception(self) -> E:
+        """The exception the block raised."""
+        if self.caught is None:
+            raise AssertionError("the block raised nothing yet")
+        return self.caught
+
+
+@contextlib.contextmanager
+def raises(kind: type[E]) -> Iterator[Raised[E]]:
+    """Expect *kind* from the block, like ``assertRaises`` without a test case.
+
+    The suite runs on the standard library's unittest (the guests' Python has
+    no pytest), so it has no ``pytest.raises``.
+    """
+    raised: Raised[E] = Raised()
+    try:
+        yield raised
+    except kind as error:
+        raised.caught = error
+    else:
+        raise AssertionError(f"{kind.__name__} was not raised")
 
 
 native = load_driver()
@@ -89,96 +124,120 @@ class FakeBus:
         self, bus, path, interface, method, args=None, signature=None, timeout=3000
     ):
         self.calls += 1
-        if path == ROOT and bus == native.common.REGISTRY:
-            return ([(BUS, ROOT)],)
         if path == ROOT:
-            if method == "GetChildren":
-                return ([(BUS, frame) for frame in self.frames],)
-            if method == "Get" and args[1] == "ToolkitName":
-                return ("GTK",)
+            answer = self._root_call(bus, method, args)
+            if answer is not None:
+                return answer
         node = self.objects.get(path)
         if node is None:
             raise RuntimeError(
                 "GDBus.Error:org.freedesktop.DBus.Error.UnknownObject: gone"
             )
+        handlers = {
+            "GetChildren": self._children,
+            "GetRoleName": lambda _path, node, _args: (node.get("role", "panel"),),
+            "GetState": lambda _path, node, _args: (
+                bits(*node.get("states", ["enabled", "visible", "showing"])),
+            ),
+            "GetAttributes": lambda _path, _node, _args: ({},),
+            "GetInterfaces": self._interfaces,
+            "GetRelationSet": self._relations,
+            "GetExtents": self._extents,
+            "GetAccessibleAtPoint": self._at_point,
+            "GetName": self._action_name,
+            "DoAction": self._do_action,
+            "GetText": lambda _path, node, args: (
+                node.get("text", "")[args[0] : args[1]],
+            ),
+            "SetTextContents": self._set_text,
+            "Get": self._property,
+        }
+        handler = handlers.get(method)
+        if handler is None:
+            raise RuntimeError(f"unsupported {method} {args}")
+        return handler(path, node, args)
+
+    def _root_call(self, bus, method, args):
+        """The desktop root: the registry lists this bus, the bus its frames."""
+        if bus == native.common.REGISTRY:
+            return ([(BUS, ROOT)],)
         if method == "GetChildren":
-            return ([(BUS, child) for child in node.get("children", [])],)
-        if method == "GetRoleName":
-            return (node.get("role", "panel"),)
-        if method == "GetState":
-            return (bits(*node.get("states", ["enabled", "visible", "showing"])),)
-        if method == "GetAttributes":
-            return ({},)
-        if method == "GetInterfaces":
-            derived = (
-                ["Accessible"]
-                + (["Action"] if "actions" in node else [])
-                + (["Text"] if "text" in node else [])
-            )
-            return (
-                [f"org.a11y.atspi.{name}" for name in node.get("interfaces", derived)],
-            )
-        if method == "GetRelationSet":
-            return (
-                [
-                    (
-                        native.common.LABELLED_BY,
-                        [(BUS, label) for label in node.get("labels", [])],
-                    )
-                ],
-            )
-        if method == "GetExtents":
-            if args[0] == native.common.WINDOW and "window_extents" in node:
-                return (node["window_extents"],)
-            return (node.get("extents", (0, 0, 0, 0)),)
-        if method == "GetAccessibleAtPoint":
-            px, py = args[0], args[1]
-            for child in node.get("children", []):
-                cx, cy, cw, ch = self.objects[child].get("extents", (0, 0, 0, 0))
-                if cx <= px < cx + cw and cy <= py < cy + ch:
-                    return ((BUS, child),)
-            return ((BUS, "/org/a11y/atspi/null"),)
-        if method == "GetName":
-            actions = node.get("actions", [])
-            if args[0] >= len(actions):
-                raise RuntimeError("no such action")
-            return (actions[args[0]],)
-        if method == "DoAction":
-            self.actions.append((path, args[0]))
-            return (True,)
-        if method == "GetText":
-            return (node.get("text", "")[args[0] : args[1]],)
-        if method == "SetTextContents":
-            node["text"] = args[0]
-            return (True,)
-        if method == "Get":
-            name = args[1]
-            if name == "Name":
-                return (node.get("name", ""),)
-            if name == "ChildCount":
-                return (node.get("count", len(node.get("children", []))),)
-            if name == "Description":
-                return (node.get("description", ""),)
-            if name == "NActions":
-                if "actions" not in node:
-                    raise RuntimeError("no action interface")
-                return (len(node["actions"]),)
-            if name == "CharacterCount":
-                if "text" not in node:
-                    raise RuntimeError("no text interface")
-                return (len(node["text"]),)
-            if name in node.get("numbers", {}):
-                return (node["numbers"][name],)
-        raise RuntimeError(f"unsupported {method} {args}")
+            return ([(BUS, frame) for frame in self.frames],)
+        if method == "Get" and args[1] == "ToolkitName":
+            return ("GTK",)
+        return None
+
+    def _children(self, _path, node, _args):
+        return ([(BUS, child) for child in node.get("children", [])],)
+
+    def _interfaces(self, _path, node, _args):
+        derived = (
+            ["Accessible"]
+            + (["Action"] if "actions" in node else [])
+            + (["Text"] if "text" in node else [])
+        )
+        return ([f"org.a11y.atspi.{name}" for name in node.get("interfaces", derived)],)
+
+    def _relations(self, _path, node, _args):
+        labels = [(BUS, label) for label in node.get("labels", [])]
+        return ([(native.common.LABELLED_BY, labels)],)
+
+    def _extents(self, _path, node, args):
+        if args[0] == native.common.WINDOW and "window_extents" in node:
+            return (node["window_extents"],)
+        return (node.get("extents", (0, 0, 0, 0)),)
+
+    def _at_point(self, _path, node, args):
+        px, py = args[0], args[1]
+        for child in node.get("children", []):
+            cx, cy, cw, ch = self.objects[child].get("extents", (0, 0, 0, 0))
+            if cx <= px < cx + cw and cy <= py < cy + ch:
+                return ((BUS, child),)
+        return ((BUS, "/org/a11y/atspi/null"),)
+
+    def _action_name(self, _path, node, args):
+        actions = node.get("actions", [])
+        if args[0] >= len(actions):
+            raise RuntimeError("no such action")
+        return (actions[args[0]],)
+
+    def _do_action(self, path, _node, args):
+        self.actions.append((path, args[0]))
+        return (True,)
+
+    def _set_text(self, _path, node, args):
+        node["text"] = args[0]
+        return (True,)
+
+    def _property(self, _path, node, args):
+        name = args[1]
+        if name == "NActions" and "actions" not in node:
+            raise RuntimeError("no action interface")
+        if name == "CharacterCount" and "text" not in node:
+            raise RuntimeError("no text interface")
+        values = {
+            "Name": lambda: node.get("name", ""),
+            "ChildCount": lambda: node.get("count", len(node.get("children", []))),
+            "Description": lambda: node.get("description", ""),
+            "NActions": lambda: len(node["actions"]),
+            "CharacterCount": lambda: len(node["text"]),
+        }
+        if name in values:
+            return (values[name](),)
+        if name in node.get("numbers", {}):
+            return (node["numbers"][name],)
+        raise RuntimeError(f"unsupported Get {args}")
 
     def many(self, requests, timeout=3000):
-        results = []
-        for bus, path, interface, method, args, signature in requests:
-            try:
-                results.append(self.call(bus, path, interface, method, args, signature))
-            except Exception as exc:  # noqa: BLE001 -- mirrors the real batch API
-                results.append(exc)
-        return results
+        return [self._result(request) for request in requests]
+
+    def _result(self, request):
+        """One answer of a batch: the result, or the error the call raised."""
+        bus, path, interface, method, args, signature = request
+        try:
+            return self.call(bus, path, interface, method, args, signature)
+        except Exception as exc:  # noqa: BLE001 -- mirrors the real batch API
+            return exc
 
 
 def driver_for(objects: dict[str, dict], frames: list[str] | None = None) -> tuple:

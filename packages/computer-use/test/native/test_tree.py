@@ -35,7 +35,7 @@ class WindowRootTests(unittest.TestCase):
             "/a": {"role": "frame", "name": "Other", "extents": (500, 500, 100, 100)},
             "/b": {"role": "dialog", "name": "Dialog", "extents": (10, 20, 400, 300)},
         })  # fmt: skip
-        self.assertEqual(ax_root(self.driver, self.metadata), (BUS, "/b"))
+        assert ax_root(self.driver, self.metadata) == (BUS, "/b")
 
     def test_another_process_is_never_bound(self):
         self.frames(
@@ -48,7 +48,7 @@ class WindowRootTests(unittest.TestCase):
             }
         )
         self.driver.atspi.process = 99
-        self.assertIsNone(ax_root(self.driver, self.metadata))
+        assert ax_root(self.driver, self.metadata) is None
 
     def test_a_leaked_identical_frame_loses_to_the_newest(self):
         frame = {"role": "dialog", "name": "Dialog", "extents": (10, 20, 400, 300)}
@@ -56,9 +56,9 @@ class WindowRootTests(unittest.TestCase):
             "/org/a11y/atspi/accessible/10": dict(frame),
             "/org/a11y/atspi/accessible/99": dict(frame),
         })  # fmt: skip
-        self.assertEqual(
-            ax_root(self.driver, self.metadata),
-            (BUS, "/org/a11y/atspi/accessible/99"),
+        assert ax_root(self.driver, self.metadata) == (
+            BUS,
+            "/org/a11y/atspi/accessible/99",
         )
 
     def test_unrelated_frames_are_ambiguous(self):
@@ -67,7 +67,7 @@ class WindowRootTests(unittest.TestCase):
             "/y": {"role": "dialog", "name": "Dialog", "extents": (10, 20, 400, 300)},
         })  # fmt: skip
         self.driver._list_windows = lambda: [{**self.metadata}]
-        self.assertIsNone(ax_root(self.driver, self.metadata))
+        assert ax_root(self.driver, self.metadata) is None
 
     def test_identical_windows_match_frames_by_focus_or_creation_order(self):
         shown = ["enabled", "visible", "showing"]
@@ -78,12 +78,12 @@ class WindowRootTests(unittest.TestCase):
         first = {**self.metadata, "focused": False}
         second = {**first, "id": first["id"] + 5}
         self.driver._list_windows = lambda: [second, first]
-        self.assertEqual(ax_root(self.driver, first), (BUS, "/x"))
-        self.assertEqual(ax_root(self.driver, second), (BUS, "/y"))
+        assert ax_root(self.driver, first) == (BUS, "/x")
+        assert ax_root(self.driver, second) == (BUS, "/y")
         # The focused one owns the active frame.
         self.driver.atspi.objects["/y"]["states"].append("active")
         focused = {**first, "focused": True}
-        self.assertEqual(ax_root(self.driver, focused), (BUS, "/y"))
+        assert ax_root(self.driver, focused) == (BUS, "/y")
 
     def test_dormant_chromium_apps_are_activated_before_matching(self):
         driver, _ = driver_for(
@@ -119,7 +119,7 @@ class WindowRootTests(unittest.TestCase):
             "height": 600,
         }
         with patch.object(time, "sleep"):
-            self.assertEqual(ax_root(driver, metadata), (BUS, "/f"))
+            assert ax_root(driver, metadata) == (BUS, "/f")
 
 
 class MirrorTests(unittest.IsolatedAsyncioTestCase):
@@ -133,12 +133,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             node["name"]: node["id"]
             for node in (await driver._tree(bound, {"fresh": True}))["nodes"]
         }
-        self.assertEqual(first, second)
+        assert first == second
         entry = next(
             n for n in (await driver._tree(bound, {}))["nodes"] if n["role"] == "entry"
         )
-        self.assertIn("editable", entry["states"])
-        self.assertIn("focusable", entry["states"])
+        assert "editable" in entry["states"]
+        assert "focusable" in entry["states"]
 
     async def test_incremental_updates_reread_only_changed_subtrees(self):
         objects = form()
@@ -153,13 +153,11 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         result = await driver._tree(bound, {})
         incremental = driver.atspi.calls
         text = tree_text(result)
-        self.assertIn("text 3 remaining", text)
-        self.assertIn("Value: fresh", text)
+        assert "text 3 remaining" in text
+        assert "Value: fresh" in text
         driver.atspi.calls = 0
         await driver._tree(bound, {"fresh": True})
-        self.assertLess(
-            incremental, driver.atspi.calls / 2
-        )  # not a full walk of the window
+        assert incremental < driver.atspi.calls / 2  # not a full walk of the window
 
     async def test_acting_rereads_the_enclosing_region_without_events(self):
         objects = {
@@ -195,7 +193,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             for n in (await driver._tree(bound, {}))["nodes"]
             if n["role"] == "table cell"
         ]
-        self.assertEqual(names, ["Bach", "Smith"])
+        assert names == ["Bach", "Smith"]
 
     async def test_defunct_objects_reread_their_parent(self):
         objects = form()
@@ -210,7 +208,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             "defunct": {"/wrap"},
             "overflow": False,
         }
-        self.assertIn("heading Next page", tree_text(await driver._tree(bound, {})))
+        assert "heading Next page" in tree_text(await driver._tree(bound, {}))
 
     async def test_unknown_document_load_forces_a_full_read(self):
         objects = form()
@@ -224,7 +222,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             "documents": {"/late-doc"},
             "overflow": False,
         }
-        self.assertIn("Late content", tree_text(await driver._tree(bound, {})))
+        assert "Late content" in tree_text(await driver._tree(bound, {}))
 
     async def test_untrusted_toolkits_are_read_completely(self):
         objects = form()
@@ -233,7 +231,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         await driver._tree(bound, {})
         objects["/doc"]["children"].append("/silent")
         objects["/silent"] = {"role": "heading", "name": "No event"}
-        self.assertIn("No event", tree_text(await driver._tree(bound, {})))
+        assert "No event" in tree_text(await driver._tree(bound, {}))
 
     async def test_virtual_containers_are_probed_not_enumerated(self):
         cells = {
@@ -274,6 +272,6 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
         driver.atspi.call = call
         text = tree_text(await driver._tree(bound, {}))
-        self.assertIn("table [visible part: 1 of 1073741824 children]", text)
-        self.assertIn("table cell A1, Value: 7", text)
-        self.assertNotIn("B2", text)
+        assert "table [visible part: 1 of 1073741824 children]" in text
+        assert "table cell A1, Value: 7" in text
+        assert "B2" not in text

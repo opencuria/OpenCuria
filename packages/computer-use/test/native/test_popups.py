@@ -40,11 +40,11 @@ class PopupTests(unittest.IsolatedAsyncioTestCase):
         )
         tree = await driver._tree(bound, {})
         text = tree_text(tree)
-        self.assertIn("menu item Rename...", text)
-        self.assertLess(text.index("hallo.txt"), text.index("Rename..."))
+        assert "menu item Rename..." in text
+        assert text.index("hallo.txt") < text.index("Rename...")
         rename = next(n for n in tree["nodes"] if n["name"] == "Rename...")
-        self.assertTrue(rename.get("popup"))
+        assert rename.get("popup")
         # Without the popup only the window remains.
         driver.atspi.frames = ["/f", "/closed"]
         text = tree_text(await driver._tree(bound, {}))
-        self.assertNotIn("Rename", text)
+        assert "Rename" not in text

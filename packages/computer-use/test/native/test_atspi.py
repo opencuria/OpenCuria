@@ -82,11 +82,11 @@ class EventTests(unittest.TestCase):
         atspi._event(None, ":1.5", "/b", "", "PropertyChange")
         atspi._event(None, ":1.5", "/doc", "", "LoadComplete")
         changes = atspi.take(":1.5")
-        self.assertIn("/a", changes["structure"])
-        self.assertIn("/b", changes["props"])
-        self.assertEqual(changes["documents"], {"/doc"})
-        self.assertGreater(atspi.activity[":1.5"], 0)
-        self.assertEqual(atspi.take(":1.5")["structure"], set())
+        assert "/a" in changes["structure"]
+        assert "/b" in changes["props"]
+        assert changes["documents"] == {"/doc"}
+        assert atspi.activity[":1.5"] > 0
+        assert atspi.take(":1.5")["structure"] == set()
 
     def test_state_changes_track_focus_dead_objects_and_finished_loads(self):
         atspi = bus()
@@ -94,18 +94,18 @@ class EventTests(unittest.TestCase):
         atspi._event(None, ":1.5", "/old", "", "StateChanged", state("defunct", 1))
         atspi._event(None, ":1.5", "/doc", "", "StateChanged", state("busy", 0))
         atspi._event(None, ":1.5", "/x", "", "StateChanged", state("focused", 0))
-        self.assertEqual(atspi.focused[":1.5"], "/entry")
+        assert atspi.focused[":1.5"] == "/entry"
         changes = atspi.take(":1.5")
-        self.assertEqual(changes["defunct"], {"/old"})
-        self.assertIn("/doc", changes["structure"])
+        assert changes["defunct"] == {"/old"}
+        assert "/doc" in changes["structure"]
 
     def test_too_many_changes_overflow_into_a_full_reread(self):
         atspi = bus()
         for index in range(4002):
             atspi._event(None, ":1.5", f"/n{index}", "", "PropertyChange")
         changes = atspi.take(":1.5")
-        self.assertTrue(changes["overflow"])
-        self.assertLessEqual(len(changes["props"]), 4001)
+        assert changes["overflow"]
+        assert len(changes["props"]) <= 4001
 
 
 class RequestTests(unittest.TestCase):
@@ -117,40 +117,35 @@ class RequestTests(unittest.TestCase):
                 (":1.5", "/b", "i", "GetName", ("x",), "(s)"),
             ]
         )
-        self.assertEqual(results[0], ("GetRole", 0))
-        self.assertIsInstance(results[1], RuntimeError)
-        self.assertEqual(atspi.connection.calls[1], ("GetName", ("(s)", ("x",))))
+        assert results[0] == ("GetRole", 0)
+        assert isinstance(results[1], RuntimeError)
+        assert atspi.connection.calls[1] == ("GetName", ("(s)", ("x",)))
 
     def test_listening_subscribes_and_registers_every_event_once(self):
         atspi = bus()
         atspi.listen()
         atspi.listen()
         connection = atspi.connection
-        self.assertEqual(len(connection.subscribed), 3)
-        self.assertEqual(
-            [call for call in connection.calls if call[0] == "RegisterEvent"],
-            [
-                ("RegisterEvent", ("(sass)", (event, [], "")))
-                for event in AtspiBus.EVENTS
-            ],
-        )
+        assert len(connection.subscribed) == 3
+        assert [call for call in connection.calls if call[0] == "RegisterEvent"] == [
+            ("RegisterEvent", ("(sass)", (event, [], ""))) for event in AtspiBus.EVENTS
+        ]
         atspi.unlisten()
         atspi.unlisten()
-        self.assertEqual(connection.unsubscribed, [1, 2, 3])
-        self.assertEqual(
-            sum(call[0] == "DeregisterEvent" for call in connection.calls),
-            len(AtspiBus.EVENTS),
+        assert connection.unsubscribed == [1, 2, 3]
+        assert sum(call[0] == "DeregisterEvent" for call in connection.calls) == len(
+            AtspiBus.EVENTS
         )
-        self.assertFalse(atspi.listening)
+        assert not atspi.listening
 
     def test_process_ids_are_cached_and_hidden_ones_are_none(self):
         atspi = bus()
-        self.assertEqual(atspi.pid(":1.5"), 4242)
+        assert atspi.pid(":1.5") == 4242
         atspi.connection.fail.add("GetConnectionUnixProcessID")
-        self.assertEqual(atspi.pid(":1.5"), 4242)
-        self.assertIsNone(atspi.pid(":1.6"))
+        assert atspi.pid(":1.5") == 4242
+        assert atspi.pid(":1.6") is None
         atspi.connection.fail.clear()
-        self.assertIsNone(atspi.pid(":1.6"))
+        assert atspi.pid(":1.6") is None
 
 
 if __name__ == "__main__":

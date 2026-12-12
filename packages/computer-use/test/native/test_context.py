@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 
 from driver_fixtures import driver_for, tree_text
@@ -62,9 +63,9 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         }
         driver, bound = driver_for(objects)
         text = tree_text(await driver._tree(bound, {}))
-        self.assertIn("radio button (unchecked) Context: Contains ads › Yes", text)
-        self.assertIn("radio button (checked) Context: Contains ads › No", text)
-        self.assertIn("text (settable) App name, Value: 1.0", text)
+        assert "radio button (unchecked) Context: Contains ads \u203a Yes" in text
+        assert "radio button (checked) Context: Contains ads \u203a No" in text
+        assert "text (settable) App name, Value: 1.0" in text
 
     async def test_values_inside_a_control_box_do_not_label_it(self):
         objects = {
@@ -117,11 +118,11 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         objects["/row"]["children"].append("/radio")
         driver, bound = driver_for(objects)
         text = tree_text(await driver._tree(bound, {}))
-        self.assertRegex(text, r"combo box \([^)]*settable\) Context: Subjects")
-        self.assertNotIn("Context: Maths", text)
-        self.assertIn(
-            "radio button (unchecked) Description: Google Find what you need\n",
-            text + "\n",
+        assert re.search(r"combo box \([^)]*settable\) Context: Subjects", text)
+        assert "Context: Maths" not in text
+        assert (
+            "radio button (unchecked) Description: Google Find what you need\n"
+            in text + "\n"
         )
 
     async def test_text_right_of_a_checkbox_labels_it(self):
@@ -167,5 +168,5 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         }
         driver, bound = driver_for(objects)
         text = tree_text(await driver._tree(bound, {}))
-        self.assertIn("check box (unchecked) Context: checkbox 1", text)
-        self.assertIn("check box (checked) Context: checkbox 2", text)
+        assert "check box (unchecked) Context: checkbox 1" in text
+        assert "check box (checked) Context: checkbox 2" in text

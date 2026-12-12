@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from driver_fixtures import native
+from driver_fixtures import native, raises
 
 
 class FileTests(unittest.TestCase):
@@ -16,10 +16,11 @@ class FileTests(unittest.TestCase):
             first, second = Path(folder, "a.png"), Path(folder, "b c.txt")
             first.write_text("1")
             second.write_text("2")
-            with self.assertRaises(native.common.DriverError):
+            with raises(native.common.DriverError):
                 driver._paths([str(first), f"{folder}/missing.png"])
             staged = driver._stage(driver._paths([str(first), str(second)]))
-            self.assertEqual(
-                sorted(p.name for p in Path(staged).iterdir()), ["a.png", "b c.txt"]
-            )
-            self.assertEqual(Path(staged, "b c.txt").read_text(), "2")
+            assert sorted(p.name for p in Path(staged).iterdir()) == [
+                "a.png",
+                "b c.txt",
+            ]
+            assert Path(staged, "b c.txt").read_text() == "2"
