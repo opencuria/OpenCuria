@@ -295,7 +295,12 @@ def _workspace_collectors(
 def _test_files(texts: Mapping[str, str | None]) -> Iterator[tuple[str, str]]:
     for path in sorted(texts):
         workspace = workspace_of(path)
-        if workspace in RUNNERS and is_test(path) and not _JVM.search(path):
+        if (
+            workspace is not None
+            and workspace in RUNNERS
+            and is_test(path)
+            and not _JVM.search(path)
+        ):
             yield workspace, path
 
 

@@ -136,7 +136,7 @@ jobs:
           # The ratchet check compares with the merge base of the change.
           fetch-depth: 0
       # scripts/ has no requirements of its own: the push proxy's dev tools (the
-      # smallest venv) bring pytest and the pinned Ruff.
+      # smallest venv) bring pytest and the pinned Ruff and Pyright.
       - uses: ./.github/actions/python-project
         with:
           project: push-proxy
@@ -144,6 +144,9 @@ jobs:
         run: push-proxy/.venv/bin/ruff check scripts
       - name: Ruff format over scripts/
         run: push-proxy/.venv/bin/ruff format --check scripts
+      - name: Pyright over scripts/
+        working-directory: scripts
+        run: ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python
       - name: Repository rules (sizes, words, suppressions, test layout, floors)
         run: push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
       - name: Ratchets against the base (budgets, floors, strict lists, contracts, exceptions)

@@ -91,7 +91,8 @@ def run_pip_audit(requirements_file: Path) -> dict[str, Any]:
 
 def find_ghsa_alias(vulnerability: dict[str, Any]) -> str | None:
     """Return the GitHub advisory id of a pip-audit vulnerability, if any."""
-    candidates = [vulnerability.get("id"), *(vulnerability.get("aliases") or [])]
+    aliases: list[object] = vulnerability.get("aliases") or []
+    candidates: list[object] = [vulnerability.get("id"), *aliases]
     for candidate in candidates:
         if isinstance(candidate, str) and GHSA_ALIAS_PATTERN.match(candidate):
             return candidate

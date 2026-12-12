@@ -1,0 +1,46 @@
+# Type checking of the repository's own scripts: the repository rules, the
+# contract generators and the CI helpers (stdlib only, Python 3.11 like
+# ruff.toml). Ruff's settings live in ruff.toml; the rules' tests run with
+# repo_rules/pytest.ini.
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass one whose environment
+# has the repository rules' test tools (pytest), e.g.
+#   push-proxy/.venv/bin/pyright --pythonpath push-proxy/.venv/bin/python
+include = ["."]
+exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
+pythonVersion = "3.11"
+# Ratchet: modules checked in strict mode; only ever add.
+strict = ["*.py", "contracts", "repo_rules/*.py"]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "repo_rules/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]

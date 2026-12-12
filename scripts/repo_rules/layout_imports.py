@@ -139,7 +139,7 @@ def _helpers(tree: Tree, path: str, names: Iterable[str]) -> list[str]:
     project = project_of(path)
     if project is None:
         return []
-    helpers = []
+    helpers: list[str] = []
     for name in names:
         if name.startswith("tests."):
             module = f"{project.name}/{name.replace('.', '/')}"
@@ -154,7 +154,7 @@ def _conftests(tree: Tree, path: str) -> list[str]:
     project = project_of(path)
     if project is None:
         return []
-    found = []
+    found: list[str] = []
     folder = posixpath.dirname(path)
     while (
         folder.startswith(f"{project.name}/{TESTS}")
@@ -173,7 +173,7 @@ def _fixture_name(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     """
     for item in node.decorator_list:
         call = item if isinstance(item, ast.Call) else None
-        target = item.func if call else item
+        target = call.func if call else item
         if (_dotted(target) or "").rpartition(".")[2] != "fixture":
             continue
         for keyword in call.keywords if call else ():

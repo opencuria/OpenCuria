@@ -162,7 +162,7 @@ def typescript_generated_problems(texts: Mapping[str, str | None]) -> list[str]:
     }
     source = texts.get(TYPESCRIPT_LIST) or ""
     match = _SOURCES.search(source)
-    listed = set(_STRING.findall(match.group("body"))) if match else set()
+    listed = set[str](_STRING.findall(match.group("body"))) if match else set[str]()
     ignored = {
         line.strip()
         for line in (texts.get(PRETTIER_IGNORE) or "").splitlines()

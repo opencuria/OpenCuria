@@ -39,7 +39,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -308,23 +308,31 @@ def direction_lines(direction: str, entries: Json, seen: set[str]) -> list[str]:
     return lines
 
 
-def is_name_sets(value: object) -> bool:
-    """Whether a constant maps names to sets of names (JSON arrays of strings)."""
-    return isinstance(value, dict) and all(
-        isinstance(names, list) and all(isinstance(item, str) for item in names)
-        for names in value.values()
-    )
+def name_sets(value: object) -> dict[str, list[str]] | None:
+    """Return a constant that maps names to sets of names (JSON string arrays)."""
+    if not isinstance(value, dict):
+        return None
+    sets: dict[str, list[str]] = {}
+    for key, names in cast("dict[object, object]", value).items():
+        if not isinstance(key, str) or not isinstance(names, list):
+            return None
+        items = cast("list[object]", names)
+        if not all(isinstance(item, str) for item in items):
+            return None
+        sets[key] = [str(item) for item in items]
+    return sets
 
 
 def constant_definition(name: str, value: object) -> str:
     """Render one contract constant; name-set maps become read-only frozensets."""
-    if not is_name_sets(value):
+    sets = name_sets(value)
+    if sets is None:
         return f"{name}: Final = {value!r}\n"
     entries = "".join(
         f"\n        {json.dumps(key)}: frozenset({{{', '.join(map(json.dumps, names))}}}),"
         if names
         else f"\n        {json.dumps(key)}: frozenset(),"
-        for key, names in value.items()
+        for key, names in sets.items()
     )
     return (
         f"{name}: Final[Mapping[str, frozenset[str]]] = MappingProxyType(\n"
@@ -335,7 +343,7 @@ def constant_definition(name: str, value: object) -> str:
 def name_set_imports(body: str, document: Json) -> str:
     """Add the imports name-set constants need to a generated module."""
     constants: Json = document.get("x-constants", {})
-    if not any(is_name_sets(item["value"]) for item in constants.values()):
+    if not any(name_sets(item["value"]) is not None for item in constants.values()):
         return body
     body = add_imports(body, "collections.abc", {"Mapping"})
     return body.replace(
@@ -420,9 +428,10 @@ def placeholders(value: object) -> set[str]:
     if isinstance(value, str):
         return set(PLACEHOLDER.findall(value))
     if isinstance(value, dict):
-        return placeholders(list(value.values()))
+        return placeholders(list(cast("dict[object, object]", value).values()))
     if isinstance(value, list):
-        return set[str]().union(*(placeholders(item) for item in value))
+        items = cast("list[object]", value)
+        return set[str]().union(*(placeholders(item) for item in items))
     return set()
 
 
@@ -431,9 +440,10 @@ def substitute(value: object, values: dict[str, str]) -> object:
     if isinstance(value, str):
         return PLACEHOLDER.sub(lambda found: values[found.group(1)], value)
     if isinstance(value, list):
-        return [substitute(item, values) for item in value]
+        return [substitute(item, values) for item in cast("list[object]", value)]
     if isinstance(value, dict):
-        return {key: substitute(item, values) for key, item in value.items()}
+        mapping = cast("dict[object, object]", value)
+        return {key: substitute(item, values) for key, item in mapping.items()}
     return value
 
 

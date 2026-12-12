@@ -1,5 +1,6 @@
 import ast
 import textwrap
+from collections.abc import Mapping
 
 import pytest
 
@@ -8,7 +9,7 @@ from repo_rules.mutation_skips import functions, module_problems, problems
 MODULE = "pkg/mod.py"
 
 
-def check(source: str, codes: dict[str, object] | None = None) -> list[str]:
+def check(source: str, codes: Mapping[str, object] | None = None) -> list[str]:
     return module_problems(MODULE, textwrap.dedent(source), codes)
 
 

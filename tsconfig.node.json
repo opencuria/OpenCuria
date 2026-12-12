@@ -7,7 +7,9 @@
     "moduleResolution": "Bundler",
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "scripts/**/*.mjs"]
 }

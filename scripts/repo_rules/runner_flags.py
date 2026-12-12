@@ -44,7 +44,9 @@ class Arguments:
 
     subcommands: frozenset[str] = frozenset()
     flags: frozenset[str] = frozenset()
-    valued: Mapping[str, re.Pattern[str]] = field(default_factory=dict)
+    valued: Mapping[str, re.Pattern[str]] = field(
+        default_factory=dict[str, re.Pattern[str]]
+    )
     positional: re.Pattern[str] | None = None
 
 

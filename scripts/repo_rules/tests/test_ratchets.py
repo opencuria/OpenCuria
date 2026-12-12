@@ -390,6 +390,16 @@ def test_every_check_runs_over_the_whole_change():
     assert problems_of(change(before, before)) == []
 
 
+def test_the_scripts_pyright_settings_are_ratcheted_too():
+    config = "scripts/pyproject.toml"
+    before = {config: '[tool.pyright]\nstrict = ["repo_rules/*.py"]\n'}
+    after = {config: "[tool.pyright]\nstrict = []\n", "scripts/repo_rules/a.py": ""}
+
+    assert problems_of(change(before, after)) == [
+        f"{config}: scripts/repo_rules/a.py left the Pyright strict list"
+    ]
+
+
 @pytest.mark.parametrize(
     ("texts", "reasons"),
     [

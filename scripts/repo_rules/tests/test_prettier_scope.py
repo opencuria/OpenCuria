@@ -5,7 +5,7 @@ from repo_rules.prettier_scope import globbed_suffixes, problems
 SCRIPTS = "ts,tsx,mts,cts,js,jsx,mjs,cjs,vue"
 FULL = (
     f'prettier --check "*.{{{SCRIPTS}}}" '
-    f'"{{webapp,mobile,packages}}/**/*.{{{SCRIPTS},css}}"'
+    f'"{{webapp,mobile,packages,scripts}}/**/*.{{{SCRIPTS},css}}"'
 )
 
 
@@ -32,7 +32,7 @@ def test_a_script_suffix_left_out_fails():
         "package.json: format:check leaves .cts, .mts out of *.{...}",
         (
             "package.json: format:check leaves .cts, .mts out of "
-            "{webapp,mobile,packages}/**/*.{...}"
+            "{webapp,mobile,packages,scripts}/**/*.{...}"
         ),
     ]
 

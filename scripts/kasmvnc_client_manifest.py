@@ -85,7 +85,7 @@ def build_manifest(
 
 def main() -> None:
     """Parse arguments and print the manifest as JSON."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--client", choices=sorted(_PATTERNS), default="kasmvnc")
     parser.add_argument("version", help="Client release, e.g. 1.3.3")
     parser.add_argument("www", type=Path, help="Extracted client directory")

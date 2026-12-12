@@ -241,7 +241,8 @@ def interfaces(modules: Mapping[str, _Module]) -> dict[str, set[str]]:
             if isinstance(statement, ast.Assign | ast.AnnAssign):
                 members = _union_members(statement.value)
                 if len(members) > 1 and members <= classes.keys():
-                    shared = set.intersection(*(_methods(classes[m]) for m in members))
+                    first, *rest = (_methods(classes[m]) for m in members)
+                    shared = first.intersection(*rest)
                     for member in members:
                         found.setdefault(member, set()).update(shared)
     return found

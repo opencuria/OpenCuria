@@ -1,4 +1,4 @@
-"""Prettier checks every script file of the root and the TypeScript workspaces.
+"""Prettier checks every script file of the root, the workspaces and scripts/.
 
 ``npm run format:check`` names its files by glob in the root package.json; a
 script extension the globs leave out (``.mts``, ``.cts``, ``.jsx``) is never
@@ -16,9 +16,10 @@ from typing import cast
 
 from repo_rules.suppressions import SCRIPT_SUFFIXES
 
-# Root files, and every file of these workspace folders.
+# Root files, and every file of the TypeScript workspaces and scripts/ (the
+# contract generators).
 ROOT_GLOB = "*"
-WORKSPACES_GLOB = "{webapp,mobile,packages}/**/*"
+WORKSPACES_GLOB = "{webapp,mobile,packages,scripts}/**/*"
 STYLE_SUFFIXES = frozenset({".css"})
 
 _GLOB = re.compile(r"""["']([^"']+)\.\{([\w,]+)\}["']""")

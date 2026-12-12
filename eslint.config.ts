@@ -9,9 +9,10 @@ import {
 } from "./eslint.shared";
 
 // The repository root's own TypeScript (tsconfig.node.json): the shared ESLint,
-// knip and Vitest configs and the Vitest setup. Each workspace lints itself.
+// knip and Vitest configs, the Vitest setup and the contract generators in
+// scripts/. Each workspace lints itself.
 export default defineConfig(
-  globalIgnores(["*/"]),
+  globalIgnores(["*/", "!scripts/"]),
   ...baseConfigs,
   ...typeScriptConfigs({
     project: "./tsconfig.node.json",

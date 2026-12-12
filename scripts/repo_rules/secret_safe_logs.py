@@ -342,7 +342,9 @@ class _FieldVisitor(ast.NodeVisitor):
     safe_functions: frozenset[str]
     scopes: list[dict[str, bool]] = field(default_factory=lambda: [{}])
     functions: list[dict[str, bool]] = field(default_factory=lambda: [{}])
-    found: list[tuple[int, str, str, str]] = field(default_factory=list)
+    found: list[tuple[int, str, str, str]] = field(
+        default_factory=list[tuple[int, str, str, str]]
+    )
 
     def _foreign(self, name: str) -> bool:
         """Whether *name* is an exception whose text is not own."""

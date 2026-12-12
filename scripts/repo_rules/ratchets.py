@@ -52,6 +52,8 @@ from repo_rules.ruff_ignores import per_file_ignores, selection
 
 RELAX = re.compile(r"^\s*RATCHET-RELAX:\s*(?P<reason>\S.*)$", re.MULTILINE)
 PYTHON_PROJECTS = ("backend", "runner", "push-proxy")
+#: Folders whose pyproject.toml configures Pyright.
+PYRIGHT_PROJECTS = (*PYTHON_PROJECTS, "scripts")
 #: Where the floor groups of each coverage/mutation floors file live.
 FLOOR_ROOTS: Mapping[str, str] = {
     "backend": "backend",
@@ -594,7 +596,7 @@ def problems_of(change: Change) -> list[str]:
         *floor_problems(
             change, "mutation", below("scripts/repo_rules/mutation/", ".json")
         ),
-        *pyright_problems(change, PYTHON_PROJECTS),
+        *pyright_problems(change, PYRIGHT_PROJECTS),
         *import_contract_problems(change, PYTHON_PROJECTS),
         *ruff_problems(change),
         *tsconfig_problems(change),
