@@ -46,6 +46,7 @@ type FunctionNode = Extract<
       | "ArrowFunctionExpression";
   }
 >;
+type CallNode = Extract<EsNode, { type: "CallExpression" }>;
 /** A member read off a value: its name (null: not known) and the read. */
 interface MemberRead {
   readonly name: string | null;
@@ -471,7 +472,7 @@ class EnvironmentReads {
     if (isWritten(at, parent)) return [];
     const member = memberRead(at, parent);
     if (member !== null) return this.#member(kind, member, at);
-    const target = boundTo(at, parent);
+    const target = boundTo(at, parent) ?? this.#parameterFor(at, parent);
     if (target !== null) return this.#bound(kind, target, at);
     return this.#reads(kind, at, parent) ? [at] : [];
   }
@@ -542,17 +543,68 @@ class EnvironmentReads {
         : stringValue(value);
     if (text) return ABSOLUTE_PATH.test(text);
     const starts =
-      value.type === "Identifier" ? [this.#initOf(value)] : pathStarts(value);
+      value.type === "Identifier" ? this.#valuesOf(value) : pathStarts(value);
     return starts.some((start) => this.#absolute(start, depth + 1));
   }
 
-  /** The value a variable is declared with (`const ROOT = "/etc"`). */
-  #initOf(identifier: EsNode): EsNode | null {
+  /**
+   * The values a name may hold: a variable's declared value
+   * (`const ROOT = "/etc"`), a parameter's default and the arguments of the
+   * file's calls of its function (`filesIn("/etc")`).
+   */
+  #valuesOf(identifier: EsNode): (EsNode | null | undefined)[] {
     const definition = this.#variableOf(identifier)?.defs[0];
-    if (definition?.type !== "Variable") return null;
-    return definition.node.id === definition.name
-      ? (definition.node.init ?? null)
-      : null;
+    if (definition?.type === "Variable")
+      return definition.node.id === definition.name
+        ? [definition.node.init]
+        : [];
+    if (definition?.type !== "Parameter") return [];
+    const { node: fn, name } = definition;
+    const index = fn.params.findIndex(
+      (param) =>
+        param === name ||
+        (param.type === "AssignmentPattern" && param.left === name),
+    );
+    const param = fn.params[index];
+    return [
+      param?.type === "AssignmentPattern" ? param.right : undefined,
+      ...this.#callsOf(fn).map((call) => call.arguments[index]),
+    ];
+  }
+
+  /** The file's calls of a function (`f(...)` of `function f` or `const f = ...`). */
+  #callsOf(fn: EsNode): CallNode[] {
+    const holder = fn.type === "FunctionDeclaration" ? fn : bindingHolder(fn);
+    if (holder?.type !== fn.type && holder?.type !== "VariableDeclarator")
+      return [];
+    return this.#sourceCode
+      .getDeclaredVariables(holder)
+      .flatMap(({ references }) => references)
+      .flatMap(({ identifier }) => {
+        const parent = parentOf(identifier);
+        return parent?.type === "CallExpression" && parent.callee === identifier
+          ? [parent]
+          : [];
+      });
+  }
+
+  /** The parameter of a function of the file a value is handed to (`probe(fs)`). */
+  #parameterFor(value: EsNode, parent: EsNode | null): EsNode | null {
+    if (parent?.type !== "CallExpression" || parent.callee === value)
+      return null;
+    const fn = this.#functionOf(parent.callee);
+    const index = parent.arguments.findIndex((argument) => argument === value);
+    const param = fn?.params[index];
+    return param?.type === "AssignmentPattern" ? param.left : (param ?? null);
+  }
+
+  /** The function of the file a name holds (`function f` or `const f = () => ...`). */
+  #functionOf(callee: EsNode): FunctionNode | null {
+    const definition = this.#variableOf(callee)?.defs[0];
+    let value: EsNode | null | undefined = null;
+    if (definition?.type === "Variable") value = definition.node.init;
+    else if (definition?.type === "FunctionName") value = definition.node;
+    return value && isFunction(value) ? value : null;
   }
 
   #variableOf(identifier: EsNode): Scope.Variable | null {
@@ -607,7 +659,7 @@ function uses(reference: Scope.Reference): boolean {
 }
 
 /** The node a function value ends in (a declarator, a class, an export). */
-function bindingHolder(fn: FunctionNode): Node | null {
+function bindingHolder(fn: EsNode): Node | null {
   let holder = parentOf(fn);
   while (holder && VALUE_HOLDERS.has(holder.type)) holder = parentOf(holder);
   return holder;

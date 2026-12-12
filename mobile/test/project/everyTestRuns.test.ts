@@ -640,8 +640,10 @@ const ENVIRONMENT = "opencuria/collection-reads-no-environment";
 /** The lines where test files' rules (testRules) report reading the environment. */
 function environmentReads(code: string): number[] {
   const linter = new Linter({ configType: "flat" });
-  return linter
-    .verify(code, [testRules], "probe.test.mjs")
+  const messages = linter.verify(code, [testRules], "probe.test.mjs");
+  // A snippet that does not parse would report nothing.
+  expect(messages.filter(({ fatal }) => fatal)).toEqual([]);
+  return messages
     .filter(({ ruleId }) => ruleId === ENVIRONMENT)
     .map(({ line }) => line);
 }
@@ -700,8 +702,12 @@ const { access } = promises;
 const probed = access("tool");
 const { Platform } = ReactNative;
 const ios = Platform.OS === "ios";
+function filesIn(directory) { return readdirSync(directory); }
+const keys = filesIn("/etc/ssl");
+function probe(files) { return files.existsSync("tool"); }
+const probedTool = probe(fs);
 `),
-    ).toEqual([4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 20, 22]);
+    ).toEqual([4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 20, 22, 23, 25]);
   });
 
   it("leaves what tests and hooks read and the repository's files", () => {
