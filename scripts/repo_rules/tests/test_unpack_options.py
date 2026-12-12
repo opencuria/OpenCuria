@@ -133,3 +133,71 @@ def test_a_base_outside_the_project_is_reported():
 
 def test_the_shipped_entries_carry_reasons():
     assert all(entry.reason.strip() for entry in THIRD_PARTY)
+
+
+DOCUMENTED = """\
+from typing import TypedDict
+
+
+class Fields(TypedDict):
+    #: Title of the row (required).
+    title: str
+"""
+INTERFACES = """\
+from abc import ABC, ABCMeta
+from typing import Protocol, Unpack
+
+from .options import Fields
+
+
+class Port(Protocol):
+    def start(self, **fields: Unpack[Fields]) -> None: ...
+
+
+class Store(ABC):
+    def save(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+
+class Meta(metaclass=ABCMeta):
+    def put(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+
+class Local:
+    def __init__(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+    def run(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+    def local_only(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+
+class Remote:
+    def run(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+
+class Single:
+    def run(self, **fields: Unpack[Fields]) -> None:
+        del fields
+
+
+Facade = Local | Remote
+Maybe = Single | None
+"""
+
+
+def test_interface_methods_take_no_unpacked_options():
+    texts = {OPTIONS_PATH: DOCUMENTED, PATH: INTERFACES}
+
+    advice = "it takes one frozen dataclass, not **options: Unpack[...] (SPEC 2)"
+    assert _problems(texts) == [
+        f"{PATH}:8: Port.start is an interface method; {advice}",
+        f"{PATH}:12: Store.save is an interface method; {advice}",
+        f"{PATH}:17: Meta.put is an interface method; {advice}",
+        f"{PATH}:25: Local.run is an interface method; {advice}",
+        f"{PATH}:33: Remote.run is an interface method; {advice}",
+    ]

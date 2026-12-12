@@ -10,7 +10,10 @@ of an optional key (``NotRequired``, or a ``total=False`` key not marked
 ``Required``) must name its default after the word "absent" (``#: ...;
 absent: None.``). A third-party options type (an override of a library method
 must keep the library's signature) is listed in ``THIRD_PARTY`` with a reason;
-a stale entry fails.
+a stale entry fails. No method of an interface takes such options: a
+``Protocol`` or ``ABC`` class, or a project class that a module-level union of
+project classes names (interchangeable implementations such as
+``HarnessFacade``).
 """
 
 from __future__ import annotations
@@ -187,18 +190,99 @@ def _typeddict_problems(
         yield from _typeddict_problems(modules, *resolved, seen)
 
 
+_INTERFACE_BASES = frozenset({"Protocol", "ABC"})
+
+
+def _union_members(value: ast.expr | None) -> set[str]:
+    """Return the names a ``A | B | C`` expression joins, else nothing."""
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
+        left, right = _union_members(value.left), _union_members(value.right)
+        return left | right if left and right else set()
+    return {value.id} if isinstance(value, ast.Name) else set()
+
+
+def _is_interface_class(node: ast.ClassDef) -> bool:
+    bases = {ast.unparse(base).split("[")[0].split(".")[-1] for base in node.bases}
+    meta = any(
+        keyword.arg == "metaclass"
+        and ast.unparse(keyword.value).split(".")[-1] == "ABCMeta"
+        for keyword in node.keywords
+    )
+    return bool(bases & _INTERFACE_BASES) or meta
+
+
+def _methods(node: ast.ClassDef) -> set[str]:
+    return {
+        item.name
+        for item in node.body
+        if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+        and not (item.name.startswith("__") and item.name.endswith("__"))
+    }
+
+
+def interfaces(modules: Mapping[str, _Module]) -> dict[str, set[str]]:
+    """Return the interface methods of the project's classes, by class name.
+
+    Every method of a Protocol or an ABC, and the methods that all members of
+    a module-level union of two or more project classes share; dunder methods
+    (construction) are no interface methods.
+    """
+    classes = {
+        name: node
+        for module in modules.values()
+        for name, node in _classes(module).items()
+    }
+    found: dict[str, set[str]] = {}
+    for module in modules.values():
+        for node in ast.walk(module.tree):
+            if isinstance(node, ast.ClassDef) and _is_interface_class(node):
+                found.setdefault(node.name, set()).update(_methods(node))
+        for statement in module.tree.body:
+            if isinstance(statement, ast.Assign | ast.AnnAssign):
+                members = _union_members(statement.value)
+                if len(members) > 1 and members <= classes.keys():
+                    shared = set.intersection(*(_methods(classes[m]) for m in members))
+                    for member in members:
+                        found.setdefault(member, set()).update(shared)
+    return found
+
+
+def _interface_problems(
+    module: _Module, methods: Mapping[str, set[str]]
+) -> Iterator[str]:
+    """Yield every interface method of *module* that takes Unpack options."""
+    for node in ast.walk(module.tree):
+        if not isinstance(node, ast.ClassDef) or node.name not in methods:
+            continue
+        for method in node.body:
+            if (
+                isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef)
+                and method.name in methods[node.name]
+                and any(True for _ in _unpacked_in(method))
+            ):
+                yield (
+                    f"{module.path}:{method.lineno}: {node.name}.{method.name} is an "
+                    "interface method; it takes one frozen dataclass, not "
+                    "**options: Unpack[...] (SPEC 2)"
+                )
+
+
+def _unpacked_in(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[str]:
+    """Yield the type name of the function's ``**kwargs: Unpack[T]``, if any."""
+    kwarg = node.args.kwarg
+    annotation = kwarg.annotation if kwarg is not None else None
+    if (
+        isinstance(annotation, ast.Subscript)
+        and ast.unparse(annotation.value).split(".")[-1] == "Unpack"
+    ):
+        yield ast.unparse(annotation.slice)
+
+
 def _unpacked(module: _Module) -> Iterator[tuple[int, str]]:
     """Yield line and type name of every ``**kwargs: Unpack[T]`` parameter."""
     for node in ast.walk(module.tree):
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        kwarg = node.args.kwarg
-        annotation = kwarg.annotation if kwarg is not None else None
-        if (
-            isinstance(annotation, ast.Subscript)
-            and ast.unparse(annotation.value).split(".")[-1] == "Unpack"
-        ):
-            yield node.lineno, ast.unparse(annotation.slice)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield from ((node.lineno, name) for name in _unpacked_in(node))
 
 
 def option_problems(
@@ -211,7 +295,9 @@ def option_problems(
     used: set[tuple[str, str]] = set()
     problems: list[str] = []
     seen: set[str] = set()
+    interface_names = interfaces(modules)
     for module in sorted(modules.values(), key=lambda item: item.path):
+        problems.extend(_interface_problems(module, interface_names))
         for line, name in _unpacked(module):
             if (module.path, name) in allowed:
                 used.add((module.path, name))
