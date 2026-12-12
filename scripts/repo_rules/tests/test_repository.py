@@ -21,6 +21,7 @@ from repo_rules import (
     test_layout_ts,
     test_runners_ts,
     unpack_options,
+    vulture_ignores,
 )
 from repo_rules.repository import (
     REPO_ROOT,
@@ -92,6 +93,13 @@ def test_every_ruff_per_file_ignore_still_suppresses_something():
 
 def test_projects_keep_every_ruff_rule_in_the_shared_configuration():
     problems = ruff_ignores.project_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+@pytest.mark.parametrize("project", vulture_ignores.PROJECTS)
+def test_every_vulture_ignore_still_hides_something(project: str):
+    problems = vulture_ignores.project_problems(project)
 
     assert not problems, _report(problems)
 

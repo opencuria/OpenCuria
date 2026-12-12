@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["CompositionConfig"]
+
 
 class CompositionConfig(AppConfig):
     """Registers the process entry points that compose the bounded contexts.

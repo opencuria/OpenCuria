@@ -2,6 +2,9 @@
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["NotificationsConfig"]
+
 
 class NotificationsConfig(AppConfig):
     """Connect mobile delivery to the harness's public lifecycle events."""

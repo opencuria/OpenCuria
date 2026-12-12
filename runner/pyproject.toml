@@ -263,18 +263,19 @@ paths = ["src"]
 # protocol, also the backend's half.
 exclude = ["*/generated/*"]
 min_confidence = 60
-# Entry points registered by decorator: Socket.IO handlers (Connection._on),
-# the typer CLI commands and pydantic validators.
-ignore_decorators = ["@*._on", "@*.event", "@*.command", "@field_validator", "@model_validator"]
-# pydantic-settings model_config and the cls of classmethod validators,
-# sqlite3's row_factory, and the runner->backend wire fields serialized with
-# dataclasses.asdict (inventory) or built as TypedDict literals (metrics).
+# Entry points registered by decorator: Socket.IO handlers, the typer CLI
+# commands and pydantic validators. repo_rules.vulture_ignores fails for an
+# entry that hides nothing.
+ignore_decorators = ["@*.event", "@*.command", "@field_validator", "@model_validator"]
+# pydantic-settings model_config, sqlite3's row_factory, and the
+# runner->backend wire fields serialized with dataclasses.asdict (inventory)
+# or built as TypedDict literals (metrics).
 ignore_names = [
-  "model_config", "cls",
+  "model_config",
   "row_factory",
   "aliases", "allocated_bytes", "collected_at", "foreign_resource_count",
-  "logical_bytes", "min_disk_size_gb", "provenance", "reclaimable_bytes",
-  "shared_bytes", "virtual_bytes", "virtual_size_bytes",
+  "logical_bytes", "provenance", "reclaimable_bytes",
+  "shared_bytes", "virtual_bytes",
   "cpu_usage_percent", "disk_total_bytes", "ram_total_bytes", "ram_used_bytes",
   "timestamp",
 ]

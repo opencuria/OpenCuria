@@ -2,6 +2,9 @@
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["MobileAppsConfig"]
+
 
 class MobileAppsConfig(AppConfig):
     """Expo apps agents publish to their user's OpenCuria mobile app."""

@@ -10,8 +10,14 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 
 from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.domains.git_operations import GitOperationsService
+from apps.runners.services.domains.process_rpc import ProcessRpc
+from apps.runners.services.domains.stream_transport import StreamTransportService
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
-from apps.runners.services.infra.runner_transport import HARNESS_REPLY_EVENTS
+from apps.runners.services.infra.runner_transport import (
+    HARNESS_REPLY_EVENTS,
+    RunnerTransportService,
+)
 from common.generated import realtime_runner as protocol
 from common.runner_reply_relay import ReplyRouting, RunnerReplyRelay
 
@@ -34,12 +40,24 @@ STREAM_REPLY_EVENTS = (
     protocol.WORKSPACE_STREAM_CLOSED,
 )
 
-#: Owning domain service and its reply handler, per reply event name.
+#: Owning domain service and its reply handler, per reply event name (handler
+#: names come from the classes, so a renamed handler fails at import).
 RUNNER_REPLY_METHODS: dict[str, tuple[str, str]] = {
-    **dict.fromkeys(HARNESS_REPLY_EVENTS, ("runner_transport", "handle_harness_reply")),
-    protocol.GIT_OPERATION_RESULT: ("git_operations", "handle_git_reply"),
-    **dict.fromkeys(_PROCESS_REPLY_EVENTS, ("process_rpc", "handle_reply")),
-    **dict.fromkeys(STREAM_REPLY_EVENTS, ("stream_transport", "handle_stream_reply")),
+    **dict.fromkeys(
+        HARNESS_REPLY_EVENTS,
+        ("runner_transport", RunnerTransportService.handle_harness_reply.__name__),
+    ),
+    protocol.GIT_OPERATION_RESULT: (
+        "git_operations",
+        GitOperationsService.handle_git_reply.__name__,
+    ),
+    **dict.fromkeys(
+        _PROCESS_REPLY_EVENTS, ("process_rpc", ProcessRpc.handle_reply.__name__)
+    ),
+    **dict.fromkeys(
+        STREAM_REPLY_EVENTS,
+        ("stream_transport", StreamTransportService.handle_stream_reply.__name__),
+    ),
 }
 
 

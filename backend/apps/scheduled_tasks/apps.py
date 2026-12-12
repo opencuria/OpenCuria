@@ -2,6 +2,9 @@
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["ScheduledTasksConfig"]
+
 
 class ScheduledTasksConfig(AppConfig):
     """Scheduled prompts that start harness runs and keep their history."""

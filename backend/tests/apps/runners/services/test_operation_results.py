@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tomllib
 import uuid
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -19,7 +21,7 @@ from apps.runners.repositories.lifecycle import (
     TaskRepository,
 )
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.operation_results import apply_result
+from apps.runners.services.operation_results import RESULT_METHODS, apply_result
 from apps.runners.services.runner_diagnostics import FAILED
 
 pytestmark = pytest.mark.django_db
@@ -178,3 +180,13 @@ def test_late_failure_needs_finished_known_execution(
         # Runner text is never shown; an uncoded known failure gets the fallback.
         assert task.error == FAILED
         assert workspace.lifecycle_diagnostic == FAILED
+
+
+def test_vulture_ignores_no_handler_name_the_result_table_does_not_dispatch() -> None:
+    """A handler dropped from RESULT_METHODS loses its vulture ignore with it."""
+    pyproject = Path(__file__).resolve().parents[4] / "pyproject.toml"
+    config = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["vulture"]
+    ignored = {name for name in config["ignore_names"] if name.startswith("handle_")}
+
+    assert ignored
+    assert ignored <= {route.method for route in RESULT_METHODS.values()}

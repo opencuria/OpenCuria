@@ -7,6 +7,9 @@ from django.db.models.signals import pre_migrate
 
 from common.migration_guard import refuse_unknown_migrations
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["AccountsConfig"]
+
 
 class AccountsConfig(AppConfig):
     """Configuration for the accounts app (the custom user model)."""

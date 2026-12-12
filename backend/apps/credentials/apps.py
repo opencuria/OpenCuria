@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["CredentialsConfig"]
+
 
 class CredentialsConfig(AppConfig):
     """Configuration for the credentials app."""

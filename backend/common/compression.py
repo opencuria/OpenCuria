@@ -16,6 +16,9 @@ from django.http.response import HttpResponseBase
 from django.utils.cache import patch_vary_headers
 from django.utils.deprecation import MiddlewareMixin
 
+# Django loads the middleware by its dotted path (MIDDLEWARE).
+__all__ = ["MIN_COMPRESSED_BYTES", "JsonGzipMiddleware"]
+
 #: Smaller bodies cost more to compress than they save on the wire.
 MIN_COMPRESSED_BYTES = 1024
 #: Level 5 is nearly as small as 9 on JSON, at roughly a third of the CPU time.

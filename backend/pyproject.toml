@@ -797,41 +797,46 @@ exclude = [
 ]
 min_confidence = 60
 # Entry points registered by decorator: Ninja routes and exception handlers,
-# Django signal receivers and admin registrations, Socket.IO handlers, MCP
-# tools and server handlers, pydantic validators and serializers, and
-# overrides of base-class or protocol methods (typing_extensions.override).
+# admin registrations, MCP tools and server handlers, pydantic validators and
+# serializers, and overrides of base-class or protocol methods
+# (typing_extensions.override). repo_rules.vulture_ignores fails for an entry
+# that hides nothing.
 ignore_decorators = [
-  "@*.get", "@*.post", "@*.put", "@*.patch", "@*.delete", "@*.api_operation",
+  "@*.get", "@*.post", "@*.put", "@*.patch", "@*.delete",
   "@*.exception_handler",
-  "@receiver", "@admin.register", "@admin.display", "@admin.action",
-  "@*.on", "@*.event",
+  "@admin.register",
   "@tool", "@*.list_tools", "@*.call_tool",
-  "@field_validator", "@model_validator", "@field_serializer", "@model_serializer",
+  "@field_validator", "@model_validator", "@model_serializer",
   "@override",
 ]
-# Names frameworks look up: AppConfig subclasses, MIDDLEWARE classes and
-# their process_response hook, the Claude SDK Transport hooks the SDK calls
-# (read_messages, end_input), management commands, the createsuperuser hook of
-# the user manager, the LOGGING_CONFIG callable (configure_logging), the URL
-# and ASGI roots, pydantic model_config, Ninja's
+# Names frameworks look up: the middleware hook process_response, the Claude
+# SDK Transport hooks the SDK calls (read_messages, end_input), management
+# commands, the createsuperuser hook of the user manager, the LOGGING_CONFIG
+# callable (configure_logging), the URL root, pydantic model_config, Ninja's
 # APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
-# httpx transports, Django's connection close_at, and runner result/reply
-# handlers dispatched by name (RESULT_METHODS, RUNNER_REPLY_METHODS).
+# httpx transports, Django's connection close_at, and the runner result
+# handlers apply_result dispatches by name (operation_results.RESULT_METHODS,
+# held to that table by tests/apps/runners/services/test_operation_results.py;
+# AppConfigs and the middleware are named in their modules' __all__).
 # Then data that only reflection reads: model fields written on instances and
 # read through ORM lookups and API schemas, and fields serialized by schema or
 # asdict (license view keys, file link URLs, push message dates, question
-# tool arguments).
+# tool arguments). repo_rules.vulture_ignores fails for an entry that hides
+# nothing.
 ignore_names = [
-  "*Config", "*Middleware", "process_response", "default_auto_field",
-  "verbose_name", "ready", "end_input", "read_messages",
-  "Command", "help", "handle", "add_arguments", "create_superuser",
+  "process_response", "default_auto_field",
+  "verbose_name", "end_input", "read_messages",
+  "Command", "help", "add_arguments", "create_superuser",
   "configure_logging",
-  "urlpatterns", "application",
+  "urlpatterns",
   "model_config",
   "param_name",
-  "requires_request_body", "requires_response_body",
+  "requires_response_body",
   "_pool", "close_at",
-  "handle_*",
+  "handle_build_result", "handle_capture_result", "handle_credentials_injected",
+  "handle_image_instance_deleted", "handle_workspace_created",
+  "handle_workspace_removed", "handle_workspace_resumed",
+  "handle_workspace_stopped", "handle_workspace_updated",
   "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
   "pending_generation", "resolved_at", "revoked_account_id",
   "dismissal_date", "download_url", "multiple", "product_keys", "stale_date",

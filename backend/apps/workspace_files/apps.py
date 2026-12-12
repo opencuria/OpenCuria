@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["WorkspaceFilesConfig"]
+
 
 class WorkspaceFilesConfig(AppConfig):
     """Configuration for the workspace files app (no models)."""

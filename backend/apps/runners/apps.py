@@ -5,6 +5,9 @@ from __future__ import annotations
 from django.apps import AppConfig
 from django.db.models.signals import post_migrate
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["RunnersConfig"]
+
 
 class RunnersConfig(AppConfig):
     """Guard plugin credentials and seed the global image recipes."""
