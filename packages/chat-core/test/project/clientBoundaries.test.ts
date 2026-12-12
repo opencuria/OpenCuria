@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { aliasesOf, coreAliases } from "./clientAliases.fixtures";
 import {
   CLIENTS,
   GROUPS,
-  aliasesOf,
   clientFindings,
   copiedFunctions,
-  coreAliases,
   definedFunctions,
   sharedFunctions,
 } from "./clientBoundaries.fixtures";
@@ -30,8 +29,8 @@ import {
  * is the callee's value, not an alias (`makeApi(coreName)`).
  *
  * The sources are read with the TypeScript parser
- * (clientBoundaries.fixtures.ts), so layout, comments and names do not
- * matter.
+ * (clientBoundaries.fixtures.ts, clientAliases.fixtures.ts), so layout,
+ * comments and names do not matter.
  *
  * Browser globals, Hermes syntax and framework imports in chat-core are
  * ESLint (`packageConfigs` runtime "logic") and dependency-cruiser rules.
@@ -306,6 +305,18 @@ describe("client boundaries", () => {
           "export const i = {\n  run(value: number) {\n    return a(value);\n  },\n}.run;\n",
       ),
     ).toEqual(["a as c", "a as d", "a as e", "b as f", "a as g", "b as g"]);
+  });
+
+  it("reads an alias assigned to an exported variable", () => {
+    expect(
+      aliases(
+        "import { a } from '@opencuria/chat-core/x'\n" +
+          "export let b = String;\nb = a;\n" +
+          "export let c: typeof a | undefined;\n" +
+          "export function init(): void {\n  c ??= a;\n}\n" +
+          "export let d = 1;\nd = 2;\n",
+      ),
+    ).toEqual(["a as b", "a as c"]);
   });
 
   it("leaves calls, code and local names alone", () => {

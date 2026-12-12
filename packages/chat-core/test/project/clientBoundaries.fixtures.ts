@@ -2,19 +2,19 @@ import { readdirSync, readFileSync } from "node:fs";
 import ts from "typescript";
 
 /**
- * How clientBoundaries.test.ts reads chat-core and its clients: every source
- * (a `.vue` file's `<script>` blocks) with the TypeScript parser, so layout,
- * comments and names do not matter.
+ * How clientBoundaries.test.ts reads chat-core and its clients (every source,
+ * a `.vue` file's `<script>` blocks, with the TypeScript parser, so layout,
+ * comments and names do not matter) and finds the functions a client
+ * defines; clientAliases.fixtures.ts finds its aliases of chat-core.
  */
 const REPO = new URL("../../../../", import.meta.url);
 const CORE_SOURCES = new URL("packages/chat-core/src/", REPO);
 const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
 
-const CORE_MODULE = /^@opencuria\/chat-core(?:\/|$)/;
 const SCRIPT_BLOCK = /<script\b([^>]*)>([\s\S]*?)<\/script>/g;
 
 /** A source's TypeScript: a `.vue` file's `<script>` blocks, other files whole. */
-function parse(path: string, text: string): ts.SourceFile[] {
+export function parse(path: string, text: string): ts.SourceFile[] {
   const scripts = path.endsWith(".vue")
     ? [...text.matchAll(SCRIPT_BLOCK)].map((match) => ({
         tsx: /\blang=["']tsx["']/.test(match[1] ?? ""),
@@ -35,14 +35,14 @@ function parse(path: string, text: string): ts.SourceFile[] {
   );
 }
 
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
+export function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return (
     ts.canHaveModifiers(node) &&
     (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === kind)
   );
 }
 
-function isExported(node: ts.Node): boolean {
+export function isExported(node: ts.Node): boolean {
   return hasModifier(node, ts.SyntaxKind.ExportKeyword);
 }
 
@@ -66,7 +66,7 @@ function isWrapper(node: ts.Expression): node is Wrapper {
 }
 
 /** The expression without parentheses, assertions, `satisfies` and `await`. */
-function unwrap(node: ts.Expression): ts.Expression {
+export function unwrap(node: ts.Expression): ts.Expression {
   return isWrapper(node) ? unwrap(node.expression) : node;
 }
 
@@ -82,7 +82,7 @@ const RIGHT_OPERAND = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.EqualsToken,
 ]);
 /** Operators that give their left side a value (`=`, `||=`, `&&=`, `??=`). */
-const ASSIGNMENTS = new Set<ts.SyntaxKind>([
+export const ASSIGNMENTS = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.EqualsToken,
   ts.SyntaxKind.BarBarEqualsToken,
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
@@ -93,7 +93,7 @@ const ASSIGNMENTS = new Set<ts.SyntaxKind>([
  * The expressions a value may come from: both branches of `?:`, both
  * operands of `&&`, `||` and `??`, the right operand of `,` and `=`.
  */
-function valueSources(node: ts.Expression): ts.Expression[] {
+export function valueSources(node: ts.Expression): ts.Expression[] {
   const value = unwrap(node);
   if (ts.isConditionalExpression(value)) {
     return [...valueSources(value.whenTrue), ...valueSources(value.whenFalse)];
@@ -120,9 +120,11 @@ function staticName(
     : name.text;
 }
 
-type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+export type MemberAccess =
+  | ts.PropertyAccessExpression
+  | ts.ElementAccessExpression;
 
-function isMemberAccess(node: ts.Expression): node is MemberAccess {
+export function isMemberAccess(node: ts.Expression): node is MemberAccess {
   return (
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
   );
@@ -180,7 +182,7 @@ function literalMember(
 }
 
 /** What a member of an object or array literal reads (`{ a: x }.a`, `[x][0]`). */
-function readLiteral(access: MemberAccess): LiteralPart | undefined {
+export function readLiteral(access: MemberAccess): LiteralPart | undefined {
   const base = unwrap(access.expression);
   return ts.isObjectLiteralExpression(base) || ts.isArrayLiteralExpression(base)
     ? literalMember(base, memberKey(access))
@@ -260,319 +262,12 @@ function isFunctionValue(node: ts.Expression): boolean {
 }
 
 /** The names a binding declares (`a`, `{ a, b: c }`, `[a, ...rest]`). */
-function boundNames(name: ts.BindingName): string[] {
+export function boundNames(name: ts.BindingName): string[] {
   if (ts.isIdentifier(name)) return [name.text];
   const elements: readonly ts.ArrayBindingElement[] = name.elements;
   return elements.flatMap((element) =>
     ts.isBindingElement(element) ? boundNames(element.name) : [],
   );
-}
-
-function entityRoot(name: ts.EntityName): string {
-  return ts.isIdentifier(name) ? name.text : entityRoot(name.left);
-}
-
-/** The module path of a chat-core module specifier. */
-function coreModule(node: ts.Node | undefined): string | undefined {
-  return node !== undefined &&
-    ts.isStringLiteralLike(node) &&
-    CORE_MODULE.test(node.text)
-    ? node.text
-    : undefined;
-}
-
-/** Chat-core binding names: local name -> the chat-core import it reads. */
-type Bindings = ReadonlyMap<string, string>;
-
-/**
- * What a member read exposes: the literal's member it reads (`{ a: x }.a`),
- * else everything its object exposes (`core.a`, `{ ...core }.a`).
- */
-function memberExposed(access: MemberAccess, bindings: Bindings): string[] {
-  const member = readLiteral(access);
-  if (member === undefined) return exposed(access.expression, bindings);
-  return ts.isMethodDeclaration(member) ? [] : exposed(member, bindings);
-}
-
-/**
- * The chat-core imports a value reads without a call (`a`, `core.a`,
- * `core["a"]`, a member of a literal holding them) or the chat-core module
- * it loads (`import("...")`, `require("...")`).
- */
-function coreRoots(node: ts.Expression, bindings: Bindings): string[] {
-  const value = unwrap(node);
-  if (isMemberAccess(value)) return memberExposed(value, bindings);
-  const root = ts.isIdentifier(value)
-    ? bindings.get(value.text)
-    : loadedModule(value);
-  return root === undefined ? [] : [root];
-}
-
-/** The chat-core module `import("...")` or `require("...")` loads. */
-function loadedModule(value: ts.Expression): string | undefined {
-  if (!ts.isCallExpression(value)) return undefined;
-  const loads =
-    value.expression.kind === ts.SyntaxKind.ImportKeyword ||
-    (ts.isIdentifier(value.expression) && value.expression.text === "require");
-  return loads ? coreModule(value.arguments[0]) : undefined;
-}
-
-/**
- * The chat-core imports a value exposes: read directly, or held by an
- * object, array or class it builds. Methods and accessors run code.
- */
-function exposed(node: ts.Expression, bindings: Bindings): string[] {
-  return valueSources(node).flatMap((value) => {
-    if (ts.isObjectLiteralExpression(value)) {
-      return value.properties.flatMap((property) =>
-        propertyExposed(property, bindings),
-      );
-    }
-    if (ts.isArrayLiteralExpression(value)) {
-      return value.elements.flatMap((element) =>
-        exposed(
-          ts.isSpreadElement(element) ? element.expression : element,
-          bindings,
-        ),
-      );
-    }
-    if (ts.isClassExpression(value)) return classExposed(value, bindings);
-    return coreRoots(value, bindings);
-  });
-}
-
-function propertyExposed(
-  property: ts.ObjectLiteralElementLike,
-  bindings: Bindings,
-): string[] {
-  if (ts.isPropertyAssignment(property)) {
-    return exposed(property.initializer, bindings);
-  }
-  if (ts.isShorthandPropertyAssignment(property)) {
-    return exposed(property.name, bindings);
-  }
-  return ts.isSpreadAssignment(property)
-    ? exposed(property.expression, bindings)
-    : [];
-}
-
-/** What a class holds in its (static or instance) property initializers. */
-function classExposed(
-  node: ts.ClassLikeDeclaration,
-  bindings: Bindings,
-): string[] {
-  return node.members.flatMap((member) =>
-    ts.isPropertyDeclaration(member) && member.initializer !== undefined
-      ? exposed(member.initializer, bindings)
-      : [],
-  );
-}
-
-/** `import name = require("@opencuria/chat-core/...")`: the name. */
-function requiredName(statement: ts.ImportEqualsDeclaration): string[] {
-  const reference = statement.moduleReference;
-  return ts.isExternalModuleReference(reference) &&
-    coreModule(reference.expression) !== undefined
-    ? [statement.name.text]
-    : [];
-}
-
-/** Local names of a chat-core import (default, named, namespace, `= require`). */
-function importedNames(statement: ts.Statement): string[] {
-  if (ts.isImportEqualsDeclaration(statement)) {
-    return requiredName(statement);
-  }
-  if (
-    !ts.isImportDeclaration(statement) ||
-    coreModule(statement.moduleSpecifier) === undefined
-  ) {
-    return [];
-  }
-  const clause = statement.importClause;
-  const named = clause?.namedBindings;
-  const names = clause?.name === undefined ? [] : [clause.name.text];
-  if (named === undefined) return names;
-  return ts.isNamespaceImport(named)
-    ? [...names, named.name.text]
-    : [...names, ...named.elements.map((element) => element.name.text)];
-}
-
-/** Binds the names a module-level declaration aliases a chat-core import to. */
-function bindAliases(
-  declarator: ts.VariableDeclaration,
-  bindings: Map<string, string>,
-): void {
-  const [root] =
-    declarator.initializer === undefined
-      ? []
-      : exposed(declarator.initializer, bindings);
-  if (root === undefined) return;
-  for (const name of boundNames(declarator.name)) {
-    if (!bindings.has(name)) bindings.set(name, root);
-  }
-}
-
-/** A module's chat-core imports and the module-level names that alias them. */
-function coreBindings(files: readonly ts.SourceFile[]): Bindings {
-  const statements = files.flatMap((file) => [...file.statements]);
-  const bindings = new Map(
-    statements.flatMap(importedNames).map((name) => [name, name]),
-  );
-  const declarators = statements.flatMap((statement) =>
-    ts.isVariableStatement(statement)
-      ? [...statement.declarationList.declarations]
-      : [],
-  );
-  let known = -1;
-  while (known !== bindings.size) {
-    known = bindings.size;
-    for (const declarator of declarators) bindAliases(declarator, bindings);
-  }
-  return bindings;
-}
-
-/** An exported name and the chat-core import (or module) it aliases. */
-type Alias = readonly [exported: string, root: string];
-
-function variableAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
-  if (!ts.isVariableStatement(statement)) return [];
-  return statement.declarationList.declarations.flatMap((declarator) => {
-    const roots =
-      declarator.initializer === undefined
-        ? []
-        : exposed(declarator.initializer, bindings);
-    const names = boundNames(declarator.name);
-    return roots.flatMap((root) => names.map((name): Alias => [name, root]));
-  });
-}
-
-function classAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
-  if (!ts.isClassDeclaration(statement)) return [];
-  const name = statement.name?.text ?? "default";
-  return classExposed(statement, bindings).map((root): Alias => [name, root]);
-}
-
-/** `type U = T`, `type U = core.T` (type arguments make a new type). */
-function typeAliasRoot(
-  type: ts.TypeNode,
-  bindings: Bindings,
-): string | undefined {
-  if (ts.isParenthesizedTypeNode(type))
-    return typeAliasRoot(type.type, bindings);
-  return ts.isTypeReferenceNode(type) && type.typeArguments === undefined
-    ? bindings.get(entityRoot(type.typeName))
-    : undefined;
-}
-
-function typeAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
-  if (!ts.isTypeAliasDeclaration(statement)) return [];
-  const root = typeAliasRoot(statement.type, bindings);
-  return root === undefined ? [] : [[statement.name.text, root]];
-}
-
-/** `export import name = core.name` and `export import name = require(...)`. */
-function importEqualsAliases(
-  statement: ts.Statement,
-  bindings: Bindings,
-): Alias[] {
-  if (!ts.isImportEqualsDeclaration(statement)) return [];
-  const reference = statement.moduleReference;
-  const root = ts.isExternalModuleReference(reference)
-    ? coreModule(reference.expression)
-    : bindings.get(entityRoot(reference));
-  return root === undefined ? [] : [[statement.name.text, root]];
-}
-
-/** `export namespace N { export const a = core.a }`; ambient blocks hold no values. */
-function namespaceAliases(
-  statement: ts.Statement,
-  bindings: Bindings,
-): Alias[] {
-  if (!ts.isModuleDeclaration(statement)) return [];
-  const body = statement.body;
-  if (
-    hasModifier(statement, ts.SyntaxKind.DeclareKeyword) ||
-    body === undefined ||
-    !ts.isModuleBlock(body)
-  ) {
-    return [];
-  }
-  const prefix = statement.name.text;
-  return body.statements
-    .flatMap((inner) => statementAliases(inner, bindings))
-    .map(([name, root]): Alias => [`${prefix}.${name}`, root]);
-}
-
-const DECLARATION_ALIASES = [
-  variableAliases,
-  classAliases,
-  typeAliases,
-  importEqualsAliases,
-  namespaceAliases,
-];
-
-/** `export { a as b }` of a chat-core import or an alias of one. */
-function localExportAliases(
-  node: ts.ExportDeclaration,
-  bindings: Bindings,
-): Alias[] {
-  const clause = node.exportClause;
-  if (clause === undefined || !ts.isNamedExports(clause)) return [];
-  return clause.elements.flatMap((element): Alias[] => {
-    const root = bindings.get((element.propertyName ?? element.name).text);
-    return root === undefined ? [] : [[element.name.text, root]];
-  });
-}
-
-/** `export ... from "@opencuria/chat-core/..."` in every form. */
-function reExportAliases(node: ts.ExportDeclaration): Alias[] {
-  const module = coreModule(node.moduleSpecifier);
-  const clause = node.exportClause;
-  if (module === undefined) return [];
-  if (clause === undefined) return [["*", module]];
-  if (ts.isNamespaceExport(clause)) return [[clause.name.text, module]];
-  return clause.elements.map(
-    (element): Alias => [
-      element.name.text,
-      (element.propertyName ?? element.name).text,
-    ],
-  );
-}
-
-/** The aliases a module-level statement exports, in every export form. */
-function statementAliases(
-  statement: ts.Statement,
-  bindings: Bindings,
-): Alias[] {
-  if (ts.isExportAssignment(statement)) {
-    const name = statement.isExportEquals === true ? "export=" : "default";
-    return exposed(statement.expression, bindings).map(
-      (root): Alias => [name, root],
-    );
-  }
-  if (ts.isExportDeclaration(statement)) {
-    return statement.moduleSpecifier === undefined
-      ? localExportAliases(statement, bindings)
-      : reExportAliases(statement);
-  }
-  return isExported(statement)
-    ? DECLARATION_ALIASES.flatMap((aliases) => aliases(statement, bindings))
-    : [];
-}
-
-/** Exported aliases of chat-core, as `<chat-core import> as <exported name>`. */
-export function aliasesOf(files: readonly ts.SourceFile[]): string[] {
-  const bindings = coreBindings(files);
-  const aliases = files.flatMap((file) =>
-    file.statements.flatMap((statement) =>
-      statementAliases(statement, bindings),
-    ),
-  );
-  return [...new Set(aliases.map(([name, root]) => `${root} as ${name}`))];
-}
-
-export function coreAliases(path: string, text: string): string[] {
-  return aliasesOf(parse(path, text));
 }
 
 /** A name a node gives a value, and that value. */
