@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 from driver_fixtures import driver_for, form, tree_text
 
@@ -25,7 +26,7 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         assert "push button List View" in text  # visible control in hidden container
 
     async def test_truncation_is_reported(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {
                 "role": "frame",
                 "name": "Big",
@@ -42,7 +43,7 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pages_of_unselected_tabs_are_folded_but_queryable(self):
         shown = ["enabled", "visible", "showing"]
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "dialog", "name": "Preferences", "children": ["/tabs"]},
             "/tabs": {"role": "page tab list", "children": ["/view", "/editor"]},
             "/view": {
@@ -89,7 +90,7 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         assert "Enable automatic indentation" in folded
 
     async def test_footnotes_and_image_links_take_one_line(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "document web", "name": "Article", "children": ["/p"]},
             "/p": {"role": "paragraph", "children": ["/t", "/sup", "/photo"]},
             "/t": {"role": "static", "name": "Born in London"},
@@ -118,7 +119,7 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         assert "link Portrait" in text
 
     async def test_gtk4_sensitive_controls_are_not_disabled(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Calc", "children": ["/b"]},
             "/b": {
                 "role": "button",
@@ -135,7 +136,7 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         assert "disabled" not in node["states"]
 
     async def test_hidden_containers_keep_only_named_operable_controls(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Dialog", "children": ["/popover"]},
             "/popover": {
                 "role": "panel",

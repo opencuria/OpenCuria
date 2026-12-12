@@ -23,7 +23,7 @@ class KeyboardTests(unittest.IsolatedAsyncioTestCase):
         connection.get_keyboard_mapping.return_value = [(1,), (1,), (0, 0), (1,), (0,)]
         driver.connection = connection
         sent = []
-        driver._send_key = lambda _bound, code, pressed, state, shift=False: (
+        driver._send_key = lambda _bound, code, state, *, pressed, shift=False: (
             sent.append((code, pressed, state))
         )
         with patch.object(asyncio, "sleep", new_callable=AsyncMock):
@@ -40,6 +40,7 @@ class PasteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.driver = native.driver.LinuxDriver.__new__(native.driver.LinuxDriver)
         self.driver.connection = Mock()
+        self.driver.atspi = None
         self.driver._press = AsyncMock()
         self.bound = native.common.BoundWindow(Mock())
         self.clipboard = Mock()

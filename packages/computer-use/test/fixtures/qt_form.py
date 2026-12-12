@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 from PyQt5.QtCore import QTimer
@@ -63,7 +64,10 @@ grid.addWidget(status, 9, 0, 1, 3)
 
 def choose() -> None:
     files, _ = QFileDialog.getOpenFileNames(
-        window, "Choose screenshots", "/tmp", options=QFileDialog.DontUseNativeDialog
+        window,
+        "Choose screenshots",
+        tempfile.gettempdir(),
+        options=QFileDialog.DontUseNativeDialog,
     )
     chosen[:] = files
     status.setText(f"Chose {len(files)}")

@@ -1,0 +1,11 @@
+# unittest discover -s test/native imports these tests, driver_fixtures and the
+# driver's modules (native/) as top-level modules (no package).
+extend = "../../../../ruff.toml"
+target-version = "py38"
+
+[lint.isort]
+known-first-party = [
+  "actions", "atspi", "common", "context", "desktop", "driver", "driver_fixtures",
+  "elements", "files", "input_events", "linux", "observation", "popups",
+  "presentation", "tree", "windows",
+]

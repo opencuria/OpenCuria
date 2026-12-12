@@ -1,0 +1,4 @@
+# Programs the desktop tests start (python3 test/fixtures/<name>.py), not a
+# package; they run on the test desktop's system Python like the driver.
+extend = "../../../../ruff.toml"
+target-version = "py38"

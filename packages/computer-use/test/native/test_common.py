@@ -14,53 +14,53 @@ common = native.common
 
 class TextTests(unittest.TestCase):
     def test_clean_drops_object_placeholders_and_extra_whitespace(self):
-        assert common._clean(f"Save{common.OBJECT}  as\n file") == "Save as file"
-        assert common._clean("  a\n\n b\xa0 ", multiline=True) == "a\n\n b"
-        assert common._clean(None) == ""
-        assert common._clean(0) == ""
-        assert common._clean(42) == "42"
+        assert common.clean_text(f"Save{common.OBJECT}  as\n file") == "Save as file"
+        assert common.clean_text("  a\n\n b\xa0 ", multiline=True) == "a\n\n b"
+        assert common.clean_text(None) == ""
+        assert common.clean_text(0) == ""
+        assert common.clean_text(42) == "42"
 
     def test_short_keeps_short_text_and_counts_cut_text(self):
-        assert common._short("abc", limit=3) == "abc"
-        assert common._short("abcdef", limit=3) == "abc… (6 chars)"
+        assert common.shorten("abc", limit=3) == "abc"
+        assert common.shorten("abcdef", limit=3) == "abc… (6 chars)"
 
     def test_number_prints_numbers_compactly_and_keeps_other_values(self):
-        assert common._number("2.50") == "2.5"
-        assert common._number(3) == "3"
-        assert common._number(None) == "None"
-        assert common._number("n/a") == "n/a"
+        assert common.format_number("2.50") == "2.5"
+        assert common.format_number(3) == "3"
+        assert common.format_number(None) == "None"
+        assert common.format_number("n/a") == "n/a"
 
 
 class StateTests(unittest.TestCase):
     def test_states_join_both_words_of_a_get_state_reply(self):
         reply = [bits("focused", "required")]
-        states = common._states(reply)
-        assert common._has(states, "focused")
-        assert common._has(states, "required")
-        assert not common._has(states, "checked")
-        assert common._states([[5]]) == 5
+        states = common.state_bits(reply)
+        assert common.has_state(states, "focused")
+        assert common.has_state(states, "required")
+        assert not common.has_state(states, "checked")
+        assert common.state_bits([[5]]) == 5
 
     def test_failed_or_empty_replies_have_no_states(self):
-        assert common._states(RuntimeError("gone")) == 0
-        assert common._states(None) == 0
-        assert common._states([]) == 0
+        assert common.state_bits(RuntimeError("gone")) == 0
+        assert common.state_bits(None) == 0
+        assert common.state_bits([]) == 0
 
 
 class RoleTests(unittest.TestCase):
     def test_roles_get_one_name_across_toolkits(self):
         gtk4, shared = next(iter(common.GTK4_ROLES.items()))
-        assert common._role(gtk4) == shared
-        assert common._role("push button") == "push button"
-        assert common._role("") == "unknown"
-        assert common._role(None) == "unknown"
+        assert common.role_name(gtk4) == shared
+        assert common.role_name("push button") == "push button"
+        assert common.role_name("") == "unknown"
+        assert common.role_name(None) == "unknown"
 
 
 class ReplyTests(unittest.TestCase):
     def test_ok_rejects_missing_and_failed_replies(self):
-        assert common._ok(0)
-        assert common._ok("")
-        assert not common._ok(None)
-        assert not common._ok(RuntimeError("timeout"))
+        assert common.answered(0)
+        assert common.answered("")
+        assert not common.answered(None)
+        assert not common.answered(RuntimeError("timeout"))
 
     def test_driver_errors_carry_their_code(self):
         error = common.DriverError("NO_ELEMENT", "Element 3 is gone")

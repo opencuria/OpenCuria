@@ -5,10 +5,10 @@ from __future__ import annotations
 import contextlib
 import importlib
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 from unittest.mock import MagicMock, patch
 
 E = TypeVar("E", bound=BaseException)
@@ -17,7 +17,10 @@ E = TypeVar("E", bound=BaseException)
 def load_driver() -> SimpleNamespace:
     """Load the driver modules without a display or optional native packages."""
     sys.path.insert(0, str(Path(__file__).parents[2] / "native"))
-    dependencies = {name: MagicMock() for name in ("structlog", "PIL", "Xlib")}
+    dependencies = {
+        name: MagicMock()
+        for name in ("structlog", "PIL", "Xlib", "Xlib.ext", "gi", "gi.repository")
+    }
     with patch.dict(sys.modules, dependencies):
         return SimpleNamespace(
             **{
@@ -50,7 +53,7 @@ class Raised(Generic[E]):
 
 
 @contextlib.contextmanager
-def raises(kind: type[E]) -> Iterator[Raised[E]]:
+def raises(kind: type[E]) -> Generator[Raised[E], None, None]:
     """Expect *kind* from the block, like ``assertRaises`` without a test case.
 
     The suite runs on the standard library's unittest (the guests' Python has
@@ -82,14 +85,14 @@ class FakeBus:
     """An in-memory AT-SPI application tree with the driver's call surface."""
 
     def __init__(
-        self, objects: dict[str, dict], frames: list[str], pid: int = 42
+        self, objects: dict[str, dict[str, Any]], frames: list[str], pid: int = 42
     ) -> None:
         self.objects = objects
         self.frames = frames
         self.process = pid
         self.listening = True
         self.activity: dict[str, float] = {}
-        self.changes: dict[str, dict] = {}
+        self.changes: dict[str, dict[str, Any]] = {}
         self.focused: dict[str, str] = {}
         self.actions: list[tuple[str, int]] = []
         self.calls = 0
@@ -97,7 +100,7 @@ class FakeBus:
     def pump(self) -> None:
         pass
 
-    def take(self, bus: str) -> dict:
+    def take(self, bus: str) -> dict[str, Any]:
         return self.changes.pop(bus, None) or {
             "structure": set(),
             "props": set(),
@@ -116,13 +119,27 @@ class FakeBus:
     def pid(self, bus: str) -> int:
         return self.process
 
-    def get(self, bus, path, interface, name):
-        properties = native.common.PROPERTIES
-        return self.call(bus, path, properties, "Get", (interface, name))[0]
+    def _get(self, bus, path, interface, name) -> Any:
+        request = native.common.Request(
+            bus, path, native.common.PROPERTIES, "Get", (interface, name), "(ss)"
+        )
+        return self.call(request)[0]
 
-    def call(
-        self, bus, path, interface, method, args=None, signature=None, timeout=3000
-    ):
+    def get_int(self, bus, path, interface, name):
+        return int(self._get(bus, path, interface, name))
+
+    def get_float(self, bus, path, interface, name):
+        return float(self._get(bus, path, interface, name))
+
+    def get_text(self, bus, path, interface, name):
+        return str(self._get(bus, path, interface, name))
+
+    def get_object(self, bus, path, interface, name):
+        value = self._get(bus, path, interface, name)
+        return (str(value[0]), str(value[1])) if value else None
+
+    def call(self, request, timeout=3000):
+        bus, path, _interface, method, args, _signature = request
         self.calls += 1
         if path == ROOT:
             answer = self._root_call(bus, method, args)
@@ -233,14 +250,15 @@ class FakeBus:
 
     def _result(self, request):
         """One answer of a batch: the result, or the error the call raised."""
-        bus, path, interface, method, args, signature = request
         try:
-            return self.call(bus, path, interface, method, args, signature)
+            return self.call(request)
         except Exception as exc:  # noqa: BLE001 -- mirrors the real batch API
             return exc
 
 
-def driver_for(objects: dict[str, dict], frames: list[str] | None = None) -> tuple:
+def driver_for(
+    objects: dict[str, dict[str, Any]], frames: list[str] | None = None
+) -> tuple[Any, Any]:
     """A driver bound to window 7 whose AT-SPI bus serves ``objects``."""
     driver = native.driver.LinuxDriver.__new__(native.driver.LinuxDriver)
     driver.atspi = FakeBus(objects, frames or ["/f"])
@@ -269,11 +287,15 @@ def driver_for(objects: dict[str, dict], frames: list[str] | None = None) -> tup
     bound = native.common.BoundWindow(SimpleNamespace(id=7))
     bound.root = (BUS, "/f")
     bound.ax_observed = True
-    driver._root_for = lambda _bound: bound.root
+
+    async def root_for(_bound):
+        return bound.root
+
+    driver._root_for = root_for
     return driver, bound
 
 
-def form() -> dict[str, dict]:
+def form() -> dict[str, dict[str, Any]]:
     """A web form with a labelled entry, a button, a combo box and a table."""
     return {
         "/f": {
@@ -349,7 +371,7 @@ def form() -> dict[str, dict]:
     }
 
 
-def tree_text(result: dict) -> str:
+def tree_text(result: dict[str, Any]) -> str:
     """The tree result as indented ``<id> <line>`` rows."""
     return "\n".join(
         "\t" * node["depth"] + f"{node['id']} {node['line']}"

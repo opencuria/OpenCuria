@@ -9,7 +9,7 @@ names it in its `app` argument, the one value agent code passes freely.
 import json
 import os
 import sys
-import time
+import threading
 from typing import Any
 
 Request = dict[str, Any]
@@ -48,13 +48,18 @@ def fail(request: Request, args: dict[str, Any]) -> None:
     answer(reply)
 
 
+def pause(seconds: float) -> None:
+    """Answer late, like a slow driver (this fake serves one request at a time)."""
+    threading.Event().wait(seconds)
+
+
 def split(request: Request) -> None:
     """Answer in two writes, after a stray reply and one without an id."""
     answer({"id": request["id"] + 1000, "ok": True, "output": {}})
     answer({"ok": True, "output": {}})
     line = json.dumps({"id": request["id"], "ok": True, "output": {"split": True}})
     send(line[:10])
-    time.sleep(0.05)
+    pause(0.05)
     send(line[10:] + "\n")
 
 
@@ -94,7 +99,7 @@ def handle(request: Request) -> None:
     elif name == "split":
         split(request)
     elif name == "slow":
-        time.sleep(0.5)
+        pause(0.5)
         echo(request)
     else:
         echo(request)

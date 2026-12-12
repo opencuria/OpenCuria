@@ -25,7 +25,7 @@ from pathlib import Path
 
 from repo_rules.repository import REPO_ROOT, run_program
 
-PROJECTS = ("backend", "runner", "push-proxy")
+PROJECTS = ("backend", "runner", "push-proxy", "packages/computer-use")
 #: Excludes that only drop generated code and migrations (no source to judge).
 _GENERATED = re.compile(r"(?:^|/)(?:generated|migrations)(?:/|$)")
 _FINDING = re.compile(

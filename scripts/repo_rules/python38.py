@@ -76,7 +76,7 @@ PY38_BUILTINS = _names(
 PY38_STDLIB = {
     "__future__": _names("annotations"),
     "asyncio": _names(
-        "create_subprocess_exec create_task get_running_loop run sleep "
+        "TimeoutError create_subprocess_exec create_task get_running_loop run sleep "
         "start_unix_server subprocess wait_for"
     ),
     "base64": _names("b64decode b64encode"),
@@ -123,10 +123,12 @@ PY38_STDLIB = {
     "subprocess": _names("DEVNULL PIPE Popen TimeoutExpired check_output run"),
     "sys": _names("argv exit platform stderr stdin stdout"),
     "tarfile": _names("open"),
-    "tempfile": _names("TemporaryDirectory TemporaryFile mkdtemp mkstemp"),
+    "tempfile": _names("TemporaryDirectory TemporaryFile gettempdir mkdtemp mkstemp"),
     "threading": _names("Event Thread"),
     "time": _names("monotonic sleep time"),
-    "typing": _names("Any Callable IO TYPE_CHECKING TypedDict"),
+    "typing": _names(
+        "Any Callable IO NamedTuple Protocol TYPE_CHECKING TypeVar TypedDict"
+    ),
     "urllib": _names(""),
     "urllib.parse": _names("quote"),
     "uuid": _names("uuid4"),

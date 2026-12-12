@@ -33,7 +33,7 @@ from repo_rules.repository import REPO_ROOT, matches, run_program
 
 RUFF_CONFIG = "ruff.toml"
 #: The folders Ruff lints with configurations that extend ``ruff.toml``.
-RUFF_ROOTS = ("backend", "runner", "push-proxy", "scripts")
+RUFF_ROOTS = ("backend", "runner", "push-proxy", "scripts", "packages/computer-use")
 OWNED_RULE = "TID251"
 #: Ruff's selection where a configuration names none.
 RUFF_DEFAULTS = ("E4", "E7", "E9", "F")

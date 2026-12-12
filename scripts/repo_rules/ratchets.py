@@ -53,7 +53,7 @@ from repo_rules.ruff_ignores import per_file_ignores, selection
 RELAX = re.compile(r"^\s*RATCHET-RELAX:\s*(?P<reason>\S.*)$", re.MULTILINE)
 PYTHON_PROJECTS = ("backend", "runner", "push-proxy")
 #: Folders whose pyproject.toml configures Pyright.
-PYRIGHT_PROJECTS = (*PYTHON_PROJECTS, "scripts")
+PYRIGHT_PROJECTS = (*PYTHON_PROJECTS, "scripts", "packages/computer-use")
 #: Where the floor groups of each coverage/mutation floors file live.
 FLOOR_ROOTS: Mapping[str, str] = {
     "backend": "backend",

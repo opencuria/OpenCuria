@@ -6,7 +6,7 @@ name: Python project
 description: Create <project>/.venv from the project's requirements-dev.txt.
 inputs:
   project:
-    description: Project directory (backend, runner or push-proxy).
+    description: Project directory (backend, runner, push-proxy or packages/computer-use).
     required: true
   system-packages:
     description: Space-separated apt packages to install first.

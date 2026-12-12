@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-import time
+import asyncio
 import unittest
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from driver_fixtures import BUS, ROOT, driver_for, form, native, tree_text
 
 
-def ax_root(driver, metadata: dict) -> tuple[str, str] | None:
-    return native.driver.LinuxDriver._ax_root(driver, metadata)
+def ax_root(driver, metadata: dict[str, Any]) -> tuple[str, str] | None:
+    return asyncio.run(native.driver.LinuxDriver._ax_root(driver, metadata))
 
 
 class WindowRootTests(unittest.TestCase):
     def setUp(self):
         self.driver, _ = driver_for({})
-        self.metadata = {
+        self.metadata: dict[str, Any] = {
             "id": 1,
             "pid": 42,
             "title": "Dialog",
@@ -87,15 +88,14 @@ class WindowRootTests(unittest.TestCase):
 
     def test_dormant_chromium_apps_are_activated_before_matching(self):
         driver, _ = driver_for(
-            {"/f": {"role": "frame", "name": "Chrome", "extents": (0, 0, 800, 600)}},
-            frames=[],
+            {"/f": {"role": "frame", "name": "Chrome", "extents": (0, 0, 800, 600)}}
         )
         bus = driver.atspi
+        bus.frames = []  # dormant: no windows until its attributes are read
         original = bus.call
 
-        def call(
-            bus_name, path, interface, method, args=None, signature=None, timeout=3000
-        ):
+        def call(request, timeout=3000):
+            bus_name, path, _interface, method, _args, _signature = request
             if path == ROOT and bus_name == BUS and method == "GetAttributes":
                 bus.frames = ["/f"]
                 return ({},)
@@ -106,7 +106,7 @@ class WindowRootTests(unittest.TestCase):
                 and not bus.frames
             ):
                 return ([(BUS, "/org/a11y/atspi/null")],)
-            return original(bus_name, path, interface, method, args, signature, timeout)
+            return original(request, timeout)
 
         bus.call = call
         metadata = {
@@ -118,8 +118,9 @@ class WindowRootTests(unittest.TestCase):
             "width": 800,
             "height": 600,
         }
-        with patch.object(time, "sleep"):
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep:
             assert ax_root(driver, metadata) == (BUS, "/f")
+        sleep.assert_awaited_once_with(0.3)
 
 
 class MirrorTests(unittest.IsolatedAsyncioTestCase):
@@ -160,7 +161,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         assert incremental < driver.atspi.calls / 2  # not a full walk of the window
 
     async def test_acting_rereads_the_enclosing_region_without_events(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Page", "children": ["/doc"]},
             "/doc": {
                 "role": "document web",
@@ -244,7 +245,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             for r in range(3)
             for c in range(2)
         }
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {
                 "role": "frame",
                 "name": "Sheet",
@@ -263,12 +264,10 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         driver, bound = driver_for(objects)
         original = driver.atspi.call
 
-        def call(
-            bus_name, path, interface, method, args=None, signature=None, timeout=3000
-        ):
-            if path == "/sheet" and method == "GetChildren":
+        def call(request, timeout=3000):
+            if request.path == "/sheet" and request.method == "GetChildren":
                 raise AssertionError("a huge virtual container must not be enumerated")
-            return original(bus_name, path, interface, method, args, signature, timeout)
+            return original(request, timeout)
 
         driver.atspi.call = call
         text = tree_text(await driver._tree(bound, {}))

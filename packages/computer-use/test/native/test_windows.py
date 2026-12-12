@@ -41,6 +41,9 @@ class FakeWindow:
     def query_tree(self):
         return SimpleNamespace(parent=self.parent)
 
+    def translate_coords(self, _window, x, y):
+        return SimpleNamespace(x=x + 10, y=y + 20)
+
 
 #: Atoms that are property values; property names stay their own atoms.
 ATOMS = {"_NET_WM_STATE_MODAL": 101, "_NET_WM_WINDOW_TYPE_DIALOG": 102}
@@ -49,7 +52,6 @@ ATOMS = {"_NET_WM_STATE_MODAL": 101, "_NET_WM_WINDOW_TYPE_DIALOG": 102}
 def driver(active=None):
     """A driver over a fake X root."""
     root = FakeWindow(1, properties={"_NET_ACTIVE_WINDOW": active})
-    root.translate_coords = lambda _window, x, y: SimpleNamespace(x=x + 10, y=y + 20)
     connection = SimpleNamespace(
         intern_atom=lambda name: ATOMS.get(name, name),
         get_atom_name=lambda atom: {v: k for k, v in ATOMS.items()}[atom],
@@ -60,7 +62,14 @@ def driver(active=None):
 
 def call(method, target, *args):
     """Run a mixin method on a fake driver, its helpers bound to the same driver."""
-    for name in ("_property", "_geometry", "_metadata", "_focused"):
+    for name in (
+        "_property",
+        "_numbers",
+        "_text_property",
+        "_geometry",
+        "_metadata",
+        "_focused",
+    ):
         setattr(target, name, getattr(Mixin, name).__get__(target))
     return getattr(Mixin, method)(target, *args)
 

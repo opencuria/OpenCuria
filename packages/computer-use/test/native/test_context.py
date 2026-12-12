@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 import unittest
+from typing import Any
 
 from driver_fixtures import driver_for, tree_text
 
 
 class ContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_labels_name_controls_and_layout_gives_context(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {
                 "role": "frame",
                 "name": "GTK",
@@ -68,7 +69,7 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         assert "text (settable) App name, Value: 1.0" in text
 
     async def test_values_inside_a_control_box_do_not_label_it(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {
                 "role": "frame",
                 "name": "Form",
@@ -126,7 +127,7 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_text_right_of_a_checkbox_labels_it(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {
                 "role": "frame",
                 "name": "Form",

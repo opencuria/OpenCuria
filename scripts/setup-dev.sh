@@ -101,6 +101,7 @@ install_system_deps
 setup_python_component backend
 setup_python_component runner
 setup_python_component push-proxy
+setup_python_component packages/computer-use
 install_node_deps
 write_backend_env
 run_backend_migrations

@@ -103,6 +103,7 @@ relevant to your change:
 # floors need every test to run: backend needs the Codex test runtime
 # (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
 # runner needs genisoimage and a writable /workspace
+# in packages/computer-use/ (the Linux driver): Ruff, Ruff format, Pyright, vulture as above
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 (cd scripts && ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python)

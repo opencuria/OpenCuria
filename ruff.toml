@@ -51,6 +51,16 @@ ignore = [
   # Tests of the owners below and fakes standing in for them (MockTransport):
   "TID251",  # httpx.Client/AsyncClient, libvirt, urllib.request, logging.getLogger: owners
 ]
+# The Computer Use driver's unittest suite (the guests' Python has no pytest) and
+# the programs its desktop tests start.
+"packages/computer-use/test/**" = [
+  "S101",    # assert is how the tests check
+  "ANN",
+  "D",
+  "SLF001",  # white-box assertions on internals
+  "FBT",
+  "ARG",     # fakes implement the driver's call surface
+]
 "**/conftest.py" = [
   "S101", "PLR0913", "ANN", "D", "PLC0415", "SLF001", "ARG", "S106",
   "TID251",  # httpx.AsyncClient, libvirt, logging.getLogger: fixtures of their owners

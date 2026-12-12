@@ -14,14 +14,17 @@ import json
 import os
 import signal
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from common import MAX_LINE, DriverError, in_thread, log
 from driver import LinuxDriver
 
+if TYPE_CHECKING:
+    from types import FrameType
+
 
 def error_reply(exc: BaseException) -> dict[str, Any]:
-    """An actionable protocol error; raw D-Bus failures are explained."""
+    """Return an actionable protocol error; raw D-Bus failures are explained."""
     code, message = getattr(exc, "code", None), str(exc)
     if not isinstance(exc, DriverError) and any(
         name in f"{type(exc).__name__} {message}"
@@ -58,6 +61,10 @@ def error_reply(exc: BaseException) -> dict[str, Any]:
     }
 
 
+def _terminate(_signal: int, _frame: FrameType | None) -> None:
+    sys.exit(0)
+
+
 async def main() -> None:
     """Serve JSON lines until EOF, releasing native input on every exit path."""
     # Third-party X11/GI libraries can write directly to stdout. Keep the
@@ -68,10 +75,10 @@ async def main() -> None:
     )
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     driver: LinuxDriver | None = None
-    pump: asyncio.Task | None = None
+    pump: asyncio.Task[None] | None = None
     try:
         driver = LinuxDriver()
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        signal.signal(signal.SIGTERM, _terminate)
         pump = asyncio.create_task(driver.pump_events())
         while True:
             line = await in_thread(sys.stdin.buffer.readline, MAX_LINE + 1)

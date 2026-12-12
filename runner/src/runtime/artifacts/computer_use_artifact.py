@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
-VERSION = "0.3.14"
+VERSION = "0.3.15"
 NODE_VERSION = "22.23.2"
 NODE_PINS = {
     "linux-x64": (
@@ -41,6 +41,7 @@ FILES = frozenset(
         "atspi.py",
         "common.py",
         "context.py",
+        "desktop.py",
         "driver.py",
         "elements.py",
         "files.py",
