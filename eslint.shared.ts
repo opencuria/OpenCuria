@@ -331,6 +331,13 @@ const TEST_API_SHAPE =
   "In tests, it/test/describe/suite/bench name only the test API, imported under those names, and are only called or chained (`it.each(...)`): no alias, local of that name, `extend` or computed member, so the not-run bans read every test.";
 const TEST_OPTIONS =
   "Test options are an object literal with plain keys, a timeout a number literal, so the not-run bans read them.";
+const TEST_BODY =
+  "Every test and suite has a body (a function literal): without one it runs nothing and passes.";
+/**
+ * Calls of the test API without a body of their own: builders of a test
+ * function or fixture, and `todo` (NOT_RUN_SELECTORS ban it already).
+ */
+const BODILESS_CALLS = "/^(each|for|skipIf|runIf|extend|scoped|todo)$/";
 const TEST_MODULES = ":matches([value='vitest'], [value='@jest/globals'])";
 /** A member of the test API, up to three levels: `it.each`, `it.concurrent.skip`. */
 const TEST_MEMBER = `MemberExpression:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}], [object.object.object.name=${TEST_API}])`;
@@ -344,8 +351,9 @@ const CHAINED =
  * a renamed, namespace or run-time import, an extended API
  * (`test.extend(...)`), a computed member (`it["fails"]`) or options held by
  * a variable, a spread or a computed key would hide a skipped, focused or
- * expected-to-fail test from them. Test files only: production code may use
- * the names (`pattern.test(value)`, a `describe` resolver).
+ * expected-to-fail test from them; a test without a body runs nothing. Test
+ * files only: production code may use the names (`pattern.test(value)`, a
+ * `describe` resolver).
  */
 const TEST_API_SELECTORS: readonly SyntaxBan[] = [
   {
@@ -398,6 +406,11 @@ const TEST_API_SELECTORS: readonly SyntaxBan[] = [
   {
     selector: `${TEST_CALL} > ObjectExpression > :matches(SpreadElement, Property[computed=true], Property[key.type!='Identifier'])`,
     message: TEST_OPTIONS,
+  },
+  {
+    // Vitest runs `it("name")` as an empty test that passes.
+    selector: `${TEST_CALL}:not([callee.property.name=${BODILESS_CALLS}], [arguments.1.type=/^(ArrowFunctionExpression|FunctionExpression)$/], [arguments.2.type=/^(ArrowFunctionExpression|FunctionExpression)$/])`,
+    message: TEST_BODY,
   },
 ];
 
