@@ -888,8 +888,10 @@ output = "coverage.json"
 [tool.mutmut]
 # Mutation testing of the security-critical modules (nightly workflow
 # .github/workflows/mutation.yml): API-key scopes and authentication, the
-# Fernet and token helpers, provider account secrets, public egress, harness
-# permissions and notification encryption/VAPID, each with its own tests.
+# Fernet and token helpers, provider account secrets, public egress (also the
+# MCP OAuth endpoint guard and the pinned transport of OAuth-bound MCP
+# servers), harness permissions and notification encryption/VAPID, each with
+# its own tests.
 # Equivalent mutants: mutation-equivalents.json; score floors:
 # scripts/repo_rules/mutation/backend.json. These tests need no data
 # migration, so --nomigrations builds each mutant's test database in under a
@@ -908,7 +910,9 @@ only_mutate = [
   "apps/accounts/auth_backends.py",
   "apps/accounts/models.py",
   "apps/accounts/services/api_keys.py",
+  "apps/credentials/oauth/transport.py",
   "apps/credentials/services/provider_secrets.py",
+  "apps/harness/mcp_client/public_http.py",
   "apps/harness/permissions/*",
   "apps/harness/providers/egress.py",
   "apps/notifications/encryption.py",
@@ -925,7 +929,12 @@ pytest_add_cli_args_test_selection = [
   "tests/apps/accounts/test_auth_backends_login_limits.py",
   "tests/apps/accounts/test_auth_backends_password.py",
   "tests/apps/accounts/test_models.py",
+  "tests/apps/credentials/oauth/test_flow_deadlines.py",
+  "tests/apps/credentials/oauth/test_transport.py",
+  "tests/apps/credentials/oauth/test_transport_endpoints.py",
   "tests/apps/credentials/services/test_provider_secrets.py",
+  "tests/apps/harness/mcp_client/test_public_http.py",
+  "tests/apps/harness/mcp_client/test_public_http_oauth.py",
   "tests/apps/harness/permissions",
   "tests/apps/harness/providers/test_egress.py",
   "tests/apps/harness/providers/test_egress_bodies.py",

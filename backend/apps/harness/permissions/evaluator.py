@@ -81,10 +81,7 @@ def _matches(pattern: str, value: str) -> bool:
     ``**`` behaves like ``*`` (matches across ``/`` too, since
     fnmatch already treats ``/`` as an ordinary character).
     """
-    normalized = _normalize_pattern(pattern)
-    if normalized == "*":
-        return True
-    return fnmatch.fnmatchcase(value, normalized)
+    return fnmatch.fnmatchcase(value, _normalize_pattern(pattern))
 
 
 def _validate_decision(decision: str, *, where: str) -> Decision:

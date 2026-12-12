@@ -118,6 +118,6 @@ class PermissionService:
         for pattern in (*patterns, *global_patterns):
             if is_permission_scope(pattern):
                 continue
-            if fnmatch.fnmatchcase(action, pattern) or pattern in (action, "*"):
+            if fnmatch.fnmatchcase(action, pattern) or pattern == action:
                 return True
         return False

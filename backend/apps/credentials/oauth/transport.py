@@ -82,37 +82,41 @@ def _public_addresses(host: str, port: int) -> tuple[str, ...]:
         raise OAuthError("OAuth endpoint host could not be resolved") from None
 
 
-def _is_https_endpoint(
-    url: str, parsed: ParseResult, *, oauth_server_url: bool
-) -> bool:
-    """Whether *url* is HTTPS with a host and neither userinfo nor fragment.
+def _https_host(url: str, parsed: ParseResult, *, oauth_server_url: bool) -> str | None:
+    """Return the host of an HTTPS *url* without userinfo and fragment, else None.
 
-    An MCP server URL (*oauth_server_url*) must carry no query either.
+    Userinfo always ends in ``@``. An MCP server URL (*oauth_server_url*) must
+    carry no query either, not even an empty one.
     """
-    if parsed.scheme != "https" or not parsed.hostname:
-        return False
-    if parsed.username or parsed.password or "@" in parsed.netloc or parsed.fragment:
-        return False
-    return not (oauth_server_url and (parsed.query or "?" in url or "#" in url))
+    host = parsed.hostname
+    if parsed.scheme != "https" or not host or "@" in parsed.netloc or parsed.fragment:
+        return None
+    if oauth_server_url and (parsed.query or "?" in url or "#" in url):
+        return None
+    return host
 
 
 def validate_endpoint(
     url: str, *, oauth_server_url: bool = False
 ) -> tuple[str, tuple[str, ...]]:
-    """Validate HTTPS syntax and resolve only public addresses before connecting."""
+    """Validate HTTPS syntax and resolve only public addresses before connecting.
+
+    Returns *url* and the checked addresses of its host (port 443 unless the
+    URL names one; port 0 is invalid).
+    """
     if not url or any(ord(char) < 0x21 for char in url):
         raise OAuthError("OAuth endpoint URL is invalid")
     parsed = urlparse(url)
-    if not _is_https_endpoint(url, parsed, oauth_server_url=oauth_server_url):
+    host = _https_host(url, parsed, oauth_server_url=oauth_server_url)
+    if host is None:
         raise OAuthError("OAuth endpoints must be valid HTTPS URLs")
     try:
-        port = parsed.port or 443
+        port = parsed.port
     except ValueError:
         raise OAuthError("OAuth endpoint URL is invalid") from None
-    if not 1 <= port <= 65535:
+    if port == 0:
         raise OAuthError("OAuth endpoint URL is invalid")
-    addresses = _public_addresses(parsed.hostname or "", port)
-    return url, addresses
+    return url, _public_addresses(host, port or 443)
 
 
 def request(

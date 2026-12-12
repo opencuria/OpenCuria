@@ -97,9 +97,9 @@ def build_public_http_client(
 ) -> httpx.AsyncClient:
     """Build a backend client bound to *origin*'s checked addresses.
 
-    No redirects, no proxies from the environment and no cookie jar shared
-    across clients. Header names and values are checked against CRLF
-    injection like on the workspace transport.
+    No redirects and no proxies from the environment; each client has its own
+    cookie jar (httpx's default). Header names and values are checked against
+    CRLF injection like on the workspace transport.
     """
     return httpx.AsyncClient(
         transport=_PinnedOriginTransport(origin),
@@ -107,7 +107,6 @@ def build_public_http_client(
         timeout=timeout or httpx.Timeout(30.0, read=300.0),
         follow_redirects=False,
         trust_env=False,
-        cookies=httpx.Cookies(),
     )
 
 
