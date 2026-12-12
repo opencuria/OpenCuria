@@ -106,8 +106,9 @@ const INVALID_REPLIES = [
   ["a reply that is no object", "array"],
   ["a successful reply without an output object", "scalar"],
 ];
-for (const [kind, op] of INVALID_REPLIES)
-  test(`${kind} fails the request and the next request starts a new driver`, async () => {
+test.for(INVALID_REPLIES)(
+  "%s fails the request and the next request starts a new driver",
+  async ([, op]) => {
     const { native, CuaError } = await client();
     const before = (await native.request("echo"))["pid"];
     await assert.rejects(
@@ -126,7 +127,8 @@ for (const [kind, op] of INVALID_REPLIES)
         "pid"
       ];
     assert.notEqual(after, before);
-  });
+  },
+);
 
 test("an oversized reply is refused", async () => {
   const { native, CuaError } = await client();

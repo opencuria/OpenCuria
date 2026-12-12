@@ -398,74 +398,72 @@ test(
   },
 );
 
-for (const toolkit of ["GTK", "Qt"]) {
-  test(
-    `real ${toolkit}: a whole form by queries, layout contexts and its file dialog`,
-    { timeout: 120000 },
-    async (context) => {
-      context.skip(!desktop, NEEDS_DESKTOP);
-      if (toolkit === "Qt" && !hasPyQt()) context.skip("Install python3-pyqt5");
-      const values = await environment();
-      const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);
-      onTestFinished(() => rm(folder, { recursive: true, force: true }));
-      await writeFile(`${folder}/one.txt`, "1");
-      await mkdir(`${folder}/other`);
-      await writeFile(`${folder}/other/two.txt`, "2");
-      const title = `OpenCuria ${toolkit} form ${String(process.pid)}`;
-      const result = `${folder}/result.json`;
-      launch(
-        "/usr/bin/python3",
-        [fixture(toolkit === "GTK" ? "gtk_form.py" : "qt_form.py")],
-        { ...values, CUA_TEST_TITLE: title, CUA_TEST_RESULT: result },
-      );
-      const js = await session(values);
+test.for(["GTK", "Qt"])(
+  "real %s: a whole form by queries, layout contexts and its file dialog",
+  { timeout: 120000 },
+  async (toolkit, context) => {
+    context.skip(!desktop, NEEDS_DESKTOP);
+    if (toolkit === "Qt" && !hasPyQt()) context.skip("Install python3-pyqt5");
+    const values = await environment();
+    const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    await writeFile(`${folder}/one.txt`, "1");
+    await mkdir(`${folder}/other`);
+    await writeFile(`${folder}/other/two.txt`, "2");
+    const title = `OpenCuria ${toolkit} form ${String(process.pid)}`;
+    const result = `${folder}/result.json`;
+    launch(
+      "/usr/bin/python3",
+      [fixture(toolkit === "GTK" ? "gtk_form.py" : "qt_form.py")],
+      { ...values, CUA_TEST_TITLE: title, CUA_TEST_RESULT: result },
+    );
+    const js = await session(values);
+    await js(
+      `var app; for (let i = 0; i < 100 && !app; i++) { try { app = await cua.getApp(${JSON.stringify(title)}, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await app.waitFor({ role: 'button', name: 'Save form' });`,
+    );
+    const radios = await js(`await app.find({ role: 'radio' });`);
+    assert.match(radios, /Context: Contains ads › Yes/);
+    const text = await js(`nodeRepl.write(JSON.stringify([
+    await app.setValue({ name: 'App name' }, 'Meine App äöü'),
+    await app.setValue({ role: 'combobox' }, 'Deutsch'),
+    await app.setValue({ name: 'I agree' }, true),
+    await app.setValue({ name: 'Amount' }, 42),
+    await app.setValue({ role: 'radio', context: 'Contains ads › Yes' }, true),
+    await app.setValue({ name: 'Notes' }, 'Zeile 1\\nZeile 2 ✅'),
+  ]));`);
+    assert.equal(
+      text,
+      '[{"value":"Meine App äöü"},{"value":"Deutsch"},{"checked":true},{"value":42},{"checked":true},{"value":"Zeile 1\\nZeile 2 ✅"}]',
+    );
+    await js(
+      `await app.click({ name: 'Load data' }); await app.waitFor('Loaded 3 items', { timeoutMs: 8000 });`,
+    );
+    if (toolkit === "GTK")
       await js(
-        `var app; for (let i = 0; i < 100 && !app; i++) { try { app = await cua.getApp(${JSON.stringify(title)}, { emit: false }); } catch { await new Promise(r => setTimeout(r, 200)); } } await app.waitFor({ role: 'button', name: 'Save form' });`,
+        `await app.chooseFiles(${JSON.stringify(`${folder}/one.txt`)}, { trigger: { role: 'push button', name: '(None)' } });`,
       );
-      const radios = await js(`await app.find({ role: 'radio' });`);
-      assert.match(radios, /Context: Contains ads › Yes/);
-      const text = await js(`nodeRepl.write(JSON.stringify([
-      await app.setValue({ name: 'App name' }, 'Meine App äöü'),
-      await app.setValue({ role: 'combobox' }, 'Deutsch'),
-      await app.setValue({ name: 'I agree' }, true),
-      await app.setValue({ name: 'Amount' }, 42),
-      await app.setValue({ role: 'radio', context: 'Contains ads › Yes' }, true),
-      await app.setValue({ name: 'Notes' }, 'Zeile 1\\nZeile 2 ✅'),
-    ]));`);
-      assert.equal(
-        text,
-        '[{"value":"Meine App äöü"},{"value":"Deutsch"},{"checked":true},{"value":42},{"checked":true},{"value":"Zeile 1\\nZeile 2 ✅"}]',
-      );
+    else
       await js(
-        `await app.click({ name: 'Load data' }); await app.waitFor('Loaded 3 items', { timeoutMs: 8000 });`,
+        `await app.chooseFiles(${JSON.stringify([`${folder}/one.txt`, `${folder}/other/two.txt`])}, { trigger: { name: 'Choose files' } }); await app.waitFor('Chose 2');`,
       );
-      if (toolkit === "GTK")
-        await js(
-          `await app.chooseFiles(${JSON.stringify(`${folder}/one.txt`)}, { trigger: { role: 'push button', name: '(None)' } });`,
-        );
-      else
-        await js(
-          `await app.chooseFiles(${JSON.stringify([`${folder}/one.txt`, `${folder}/other/two.txt`])}, { trigger: { name: 'Choose files' } }); await app.waitFor('Chose 2');`,
-        );
-      await js(
-        `await app.click({ name: 'Save form' }); await app.waitFor({ name: 'Saved' });`,
-      );
-      const saved = JSON.parse(await readFile(result, "utf8"));
-      assert.deepEqual(
-        { ...saved, document: undefined, files: undefined },
-        {
-          name: "Meine App äöü",
-          language: "Deutsch",
-          agree: true,
-          amount: 42,
-          ads: "yes",
-          notes: "Zeile 1\nZeile 2 ✅",
-          document: undefined,
-          files: undefined,
-        },
-      );
-      if (toolkit === "GTK") assert.equal(saved.document, `${folder}/one.txt`);
-      else assert.deepEqual([...saved.files].sort(), ["one.txt", "two.txt"]); // the dialog decides the order
-    },
-  );
-}
+    await js(
+      `await app.click({ name: 'Save form' }); await app.waitFor({ name: 'Saved' });`,
+    );
+    const saved = JSON.parse(await readFile(result, "utf8"));
+    assert.deepEqual(
+      { ...saved, document: undefined, files: undefined },
+      {
+        name: "Meine App äöü",
+        language: "Deutsch",
+        agree: true,
+        amount: 42,
+        ads: "yes",
+        notes: "Zeile 1\nZeile 2 ✅",
+        document: undefined,
+        files: undefined,
+      },
+    );
+    if (toolkit === "GTK") assert.equal(saved.document, `${folder}/one.txt`);
+    else assert.deepEqual([...saved.files].sort(), ["one.txt", "two.txt"]); // the dialog decides the order
+  },
+);

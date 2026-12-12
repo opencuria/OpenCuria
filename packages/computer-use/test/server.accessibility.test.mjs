@@ -325,26 +325,24 @@ async function chromeMode({ mode, directory, chrome, environment }) {
     await saveScreenshot(js, process.env["CUA_TEST_CHROME_SCREENSHOT"], saved);
 }
 
-/** @type {[mode: "manual" | "agent", window: string][]} */
+/** @type {[window: string, mode: "manual" | "agent"][]} */
 const CHROME_MODES = [
-  ["manual", "a manually opened window exposes"],
-  ["agent", "an agent-launched window exposes"],
+  ["a manually opened window exposes", "manual"],
+  ["an agent-launched window exposes", "agent"],
 ];
-for (const [mode, window] of CHROME_MODES) {
-  test(
-    `real Chrome: ${window} working web AX controls without CDP or force flags`,
-    { timeout: 90000 },
-    async (context) => {
-      context.skip(!DESKTOP, NEEDS_DESKTOP);
-      const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-chrome-`);
-      const environment = await desktopEnvironment();
-      const chrome =
-        process.env["CUA_TEST_CHROME"] ?? "/usr/bin/google-chrome-stable";
-      onTestFinished(() => removeDirectory(directory));
-      await chromeMode({ mode, directory, chrome, environment });
-    },
-  );
-}
+test.for(CHROME_MODES)(
+  "real Chrome: %s working web AX controls without CDP or force flags",
+  { timeout: 90000 },
+  async ([, mode], context) => {
+    context.skip(!DESKTOP, NEEDS_DESKTOP);
+    const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-chrome-`);
+    const environment = await desktopEnvironment();
+    const chrome =
+      process.env["CUA_TEST_CHROME"] ?? "/usr/bin/google-chrome-stable";
+    onTestFinished(() => removeDirectory(directory));
+    await chromeMode({ mode, directory, chrome, environment });
+  },
+);
 
 test(
   "real Qt: pre-existing native window exposes actionable AX controls",
