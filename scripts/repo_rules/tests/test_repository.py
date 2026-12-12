@@ -23,6 +23,7 @@ from repo_rules import (
     test_layout_ts,
     test_runners_ts,
     test_skips,
+    tsconfig_strictness,
     unpack_options,
     vulture_ignores,
 )
@@ -73,6 +74,17 @@ def test_the_typescript_tools_skip_exactly_the_generated_folders():
 
 def test_hand_written_declaration_files_are_listed():
     problems = declaration_files.declaration_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_every_tsconfig_keeps_the_strictest_options():
+    texts = _texts()
+
+    problems = [
+        *tsconfig_strictness.tsconfig_problems(texts),
+        *tsconfig_strictness.script_problems(texts),
+    ]
 
     assert not problems, _report(problems)
 
