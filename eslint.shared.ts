@@ -30,7 +30,7 @@ const JS_FILES = ["**/*.{js,mjs,cjs}"];
 const GENERATED_FILES = "**/generated/**";
 
 /** Tests and test-only support code (fixtures, mocks, harness setup). */
-const TEST_FILES = [
+export const TEST_FILES = [
   "**/*.test.{ts,tsx,mts,js,mjs,cjs}",
   "**/*.fixtures.{ts,tsx}",
   "**/test/**",
@@ -38,6 +38,20 @@ const TEST_FILES = [
   "**/testUtils.{ts,tsx}",
   "**/test-vite.config.ts",
 ];
+
+/**
+ * typescript-eslint's `no-unsafe-*` rules (part of strictTypeChecked).
+ * `@vue/eslint-config-typescript` turns them off for every webapp file
+ * (`allowComponentTypeUnsafety`), because typescript-eslint cannot read the
+ * types of `.vue` modules; the webapp turns them on again where it can.
+ */
+export const NO_UNSAFE_RULES: Linter.RulesRecord = {
+  "@typescript-eslint/no-unsafe-argument": "error",
+  "@typescript-eslint/no-unsafe-assignment": "error",
+  "@typescript-eslint/no-unsafe-call": "error",
+  "@typescript-eslint/no-unsafe-member-access": "error",
+  "@typescript-eslint/no-unsafe-return": "error",
+};
 
 /** Workspace names apps and packages must never import (see restrictedImports). */
 export const APP_PACKAGES = {

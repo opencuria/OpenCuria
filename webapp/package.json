@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@fontsource-variable/noto-sans": "^5.2.10",
-    "@lucide/vue": "1.43.0",
+    "@lucide/vue": "1.91.0",
     "@opencuria/chat-core": "0.0.0",
     "@opencuria/client": "0.0.0",
     "@tailwindcss/vite": "^4.1.18",
