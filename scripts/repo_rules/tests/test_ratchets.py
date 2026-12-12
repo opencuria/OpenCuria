@@ -329,7 +329,7 @@ xfail_strict = true
 [tool.vulture]
 ignore_names = ["ready", "handle_*"]
 [tool.coverage.run]
-omit = ["*/legacy_free/*"]
+omit = ["*/vendor_copy/*"]
 [tool.deptry.per_rule_ignores]
 DEP002 = ["uvicorn", "requests"]
 [tool.pytest.ini_options]
@@ -344,7 +344,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
     assert allowlist_problems(pair, ["backend"]) == [
         f"{module}: ALLOWLIST allows 'b.py'",
         f"{PYPROJECT}: tool.vulture.ignore_names adds 'handle_*'",
-        f"{PYPROJECT}: tool.coverage.run.omit adds '*/legacy_free/*'",
+        f"{PYPROJECT}: tool.coverage.run.omit adds '*/vendor_copy/*'",
         f"{PYPROJECT}: tool.pytest.ini_options.addopts drops '--strict-markers'",
         f"{PYPROJECT}: deptry DEP002 ignores 'requests'",
         f"{PYPROJECT}: filterwarnings adds 'ignore::DeprecationWarning'",
