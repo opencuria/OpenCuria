@@ -9,7 +9,7 @@
   ],
   "floors": {
     "src": 88,
-    "src/*": 87,
+    "src/*": 88,
     "src/generated": 100,
     "src/interfaces": 94,
     "src/interfaces/*": 97,
