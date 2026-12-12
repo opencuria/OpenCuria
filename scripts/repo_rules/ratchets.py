@@ -85,6 +85,7 @@ ALLOWLISTS = (
     ("scripts/repo_rules/test_layout_ts.py", "ELSEWHERE"),
     ("scripts/repo_rules/coverage_floors_ts.py", "UNLOADED"),
     ("scripts/repo_rules/secret_safe_logs.py", "FULL_TEXT"),
+    ("scripts/repo_rules/declaration_files.py", "DECLARATIONS"),
 )
 #: pyproject.toml lists that may only shrink (allowlists) or only grow.
 SHRINKING_LISTS = (

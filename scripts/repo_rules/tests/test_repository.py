@@ -5,6 +5,7 @@ import functools
 import pytest
 
 from repo_rules import (
+    declaration_files,
     duplicates,
     eslint_owners,
     file_size,
@@ -64,6 +65,12 @@ def test_the_out_of_scope_list_is_current():
 
 def test_the_typescript_tools_skip_exactly_the_generated_folders():
     problems = scope.typescript_generated_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_hand_written_declaration_files_are_listed():
+    problems = declaration_files.declaration_problems(_texts())
 
     assert not problems, _report(problems)
 
