@@ -339,8 +339,8 @@ describe("SavedChatWriter", () => {
       messages: [],
     });
     const saved = account();
-    const describe = vi.fn(() => conversation("child"));
-    const stop = new SavedChatWriter(chat, saved, describe).start();
+    const describeChat = vi.fn(() => conversation("child"));
+    const stop = new SavedChatWriter(chat, saved, describeChat).start();
     chat.update({ loading: true, messages: [message("m1")] });
     vi.advanceTimersByTime(SAVE_DELAY_MS);
     expect(saved.saveChat).not.toHaveBeenCalled();
@@ -351,7 +351,7 @@ describe("SavedChatWriter", () => {
       expect.objectContaining({ session: child }),
       null,
     );
-    expect(describe).not.toHaveBeenCalled();
+    expect(describeChat).not.toHaveBeenCalled();
     stop();
   });
 });

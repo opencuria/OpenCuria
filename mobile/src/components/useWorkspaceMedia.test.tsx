@@ -333,7 +333,7 @@ describe("useWorkspaceMedia: failures", () => {
 describe("useWorkspaceMedia: files above the autoload size", () => {
   /** A resolver that describes files of the given sizes before reading. */
   function describedResolver(sizes: Record<string, number>) {
-    const describe = jest.fn((path: string) =>
+    const describeMedia = jest.fn((path: string) =>
       Promise.resolve(
         path in sizes
           ? { size: sizes[path] ?? 0, thumbnailUrl: `https://t.test${path}` }
@@ -342,9 +342,9 @@ describe("useWorkspaceMedia: files above the autoload size", () => {
     );
     const resolve: ChatMediaResolver = Object.assign(
       jest.fn((path: string) => Promise.resolve(`file://${path}`)),
-      { describe },
+      { describe: describeMedia },
     );
-    return { resolve, describe };
+    return { resolve, describeMedia };
   }
 
   it("loads small and undescribed files at once", async () => {

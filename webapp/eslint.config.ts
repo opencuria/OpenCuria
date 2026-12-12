@@ -16,7 +16,7 @@ import {
   formattingOff,
   restrictedGlobals,
   restrictedSyntax,
-  testRelaxations,
+  testRules,
 } from '../eslint.shared'
 
 // `allowComponentTypeUnsafety` keeps its default (true): typescript-eslint cannot
@@ -80,6 +80,6 @@ export default defineConfigWithVueTs(
     rules: { 'vue/no-v-html': 'off' },
   },
 
-  testRelaxations,
+  testRules,
   formattingOff,
 )

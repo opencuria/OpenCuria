@@ -45,15 +45,15 @@ const pictures = Array.from({ length: 12 }, (_, index) =>
 
 /** Files of 20 MiB: above the autoload size, they wait for a tap. */
 function largeFiles() {
-  const describe = jest.fn<
+  const describeMedia = jest.fn<
     Promise<{ size: number; thumbnailUrl: string }>,
     [string]
   >(() => Promise.resolve({ size: 20 * MEBIBYTE, thumbnailUrl: "" }));
   const resolve: ChatMediaResolver = Object.assign(
     jest.fn((path: string) => Promise.resolve(`file://${path}`)),
-    { describe },
+    { describe: describeMedia },
   );
-  return { resolve, describe };
+  return { resolve, describeMedia };
 }
 
 const flush = async () => {
@@ -78,10 +78,10 @@ describe("useViewerMedia", () => {
   }
 
   it("loads the shown picture, its neighbors and the visible thumbnails", async () => {
-    const { resolve, describe } = largeFiles();
+    const { resolve, describeMedia } = largeFiles();
     const hook = viewerMedia(5, resolve);
     await flush();
-    const described = describe.mock.calls
+    const described = describeMedia.mock.calls
       .map(([path]: [string]) => path)
       .sort();
     // Thumbnails 1..9 (5 ± 4) include the neighbors 4 and 6.
@@ -99,26 +99,26 @@ describe("useViewerMedia", () => {
   });
 
   it("loads more thumbnails as their strip scrolls", async () => {
-    const { resolve, describe } = largeFiles();
+    const { resolve, describeMedia } = largeFiles();
     const hook = viewerMedia(0, resolve);
     await flush();
-    expect(describe).not.toHaveBeenCalledWith("/p10.png");
+    expect(describeMedia).not.toHaveBeenCalledWith("/p10.png");
     act(() => {
       hook.result.current.setThumbRange([6, 11]);
     });
     await flush();
-    expect(describe).toHaveBeenCalledWith("/p10.png");
+    expect(describeMedia).toHaveBeenCalledWith("/p10.png");
   });
 
   it("loads the neighbors of a picture the thumbnail strip does not show", async () => {
-    const { resolve, describe } = largeFiles();
+    const { resolve, describeMedia } = largeFiles();
     const hook = viewerMedia(0, resolve);
     await flush();
-    describe.mockClear();
+    describeMedia.mockClear();
     // The strip still shows 0..4 while the viewer jumps to 10.
     hook.rerender({ index: 10 });
     await flush();
-    expect(describe.mock.calls.map(([path]) => path).sort()).toEqual([
+    expect(describeMedia.mock.calls.map(([path]) => path).sort()).toEqual([
       "/p10.png",
       "/p11.png",
       "/p9.png",
@@ -126,7 +126,7 @@ describe("useViewerMedia", () => {
   });
 
   it("loads only the neighbors of a single picture", async () => {
-    const { resolve, describe } = largeFiles();
+    const { resolve, describeMedia } = largeFiles();
     renderHook(() =>
       useViewerMedia({
         items: [image("/only.png")],
@@ -136,7 +136,7 @@ describe("useViewerMedia", () => {
       }),
     );
     await flush();
-    expect(describe.mock.calls).toEqual([["/only.png"]]);
+    expect(describeMedia.mock.calls).toEqual([["/only.png"]]);
   });
 
   it("shows web pictures directly and fails what it cannot load", () => {

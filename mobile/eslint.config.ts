@@ -8,7 +8,7 @@ import {
   architectureRules,
   baseConfigs,
   formattingOff,
-  testRelaxations,
+  testRules,
   typeScriptConfigs,
 } from "../eslint.shared";
 
@@ -110,6 +110,6 @@ export default defineConfig(
   },
 
   ...architectureRules([APP_PACKAGES.webapp]),
-  testRelaxations,
+  testRules,
   formattingOff,
 );

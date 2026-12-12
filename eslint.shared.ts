@@ -263,8 +263,8 @@ export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
 
 const TEST_API = "/^(it|test|describe|suite|bench)$/";
 /**
- * A call of the test API: `it(...)`, `it.concurrent(...)`, `it.each(rows)(...)`
- * and `it.concurrent.for(rows)(...)`.
+ * A call of the test API: `it(...)`, `it.concurrent(...)`, `it.each(rows)(...)`,
+ * `it.concurrent.for(rows)(...)` and ``it.each`table`(...)``.
  */
 const TEST_CALL = `CallExpression:matches(${[
   "callee",
@@ -272,6 +272,8 @@ const TEST_CALL = `CallExpression:matches(${[
   "callee.object.object",
   "callee.callee.object",
   "callee.callee.object.object",
+  "callee.tag.object",
+  "callee.tag.object.object",
 ]
   .map((path) => `[${path}.name=${TEST_API}]`)
   .join(", ")})`;
@@ -325,19 +327,99 @@ const NOT_RUN_SELECTORS: readonly SyntaxBan[] = [
   },
 ];
 
+const TEST_API_SHAPE =
+  "In tests, it/test/describe/suite/bench name only the test API, imported under those names, and are only called or chained (`it.each(...)`): no alias, local of that name, `extend` or computed member, so the not-run bans read every test.";
+const TEST_OPTIONS =
+  "Test options are an object literal with plain keys, a timeout a number literal, so the not-run bans read them.";
+const TEST_MODULES = ":matches([value='vitest'], [value='@jest/globals'])";
+/** A member of the test API, up to three levels: `it.each`, `it.concurrent.skip`. */
+const TEST_MEMBER = `MemberExpression:matches([object.name=${TEST_API}], [object.object.name=${TEST_API}], [object.object.object.name=${TEST_API}])`;
+/** Where a test API expression is used as the API: called, chained or tagged. */
+const CHAINED =
+  "CallExpression > .callee, MemberExpression > .object, TaggedTemplateExpression > .tag";
+
+/**
+ * Tests use the test API in the forms NOT_RUN_SELECTORS read: by its own
+ * names, called or chained, with literal options. An alias (`const t = it`),
+ * a renamed, namespace or run-time import, an extended API
+ * (`test.extend(...)`), a computed member (`it["fails"]`) or options held by
+ * a variable, a spread or a computed key would hide a skipped, focused or
+ * expected-to-fail test from them. Test files only: production code may use
+ * the names (`pattern.test(value)`, a `describe` resolver).
+ */
+const TEST_API_SELECTORS: readonly SyntaxBan[] = [
+  {
+    selector: `Identifier[name=${TEST_API}]:not(${[
+      "CallExpression > .callee",
+      "MemberExpression > .object",
+      "MemberExpression[computed=false] > .property",
+      "Property[computed=false] > .key",
+      "MethodDefinition[computed=false] > .key",
+      "PropertyDefinition[computed=false] > .key",
+      "TSPropertySignature[computed=false] > .key",
+      "TSMethodSignature[computed=false] > .key",
+      "ImportSpecifier > *",
+      "TSQualifiedName > .right",
+      "TSTypeQuery > .exprName",
+    ].join(", ")})`,
+    message: TEST_API_SHAPE,
+  },
+  {
+    // A member chain of the test API ends in a call: `it.concurrent` alone is
+    // an alias.
+    selector: `${TEST_MEMBER}:not(${CHAINED})`,
+    message: TEST_API_SHAPE,
+  },
+  {
+    // `it.each(rows)` and ``it.each`table` `` make a test function: call it.
+    selector: [
+      `CallExpression:matches([callee.object.name=${TEST_API}], [callee.object.object.name=${TEST_API}])[callee.property.name=/^(each|for|skipIf|runIf)$/]:not(${CHAINED})`,
+      `TaggedTemplateExpression:matches([tag.object.name=${TEST_API}], [tag.object.object.name=${TEST_API}]):not(${CHAINED})`,
+    ].join(", "),
+    message: TEST_API_SHAPE,
+  },
+  {
+    selector: `${TEST_MEMBER}:matches([property.name='extend'], [computed=true])`,
+    message: TEST_API_SHAPE,
+  },
+  {
+    selector: [
+      `ImportDeclaration:matches([source.value='vitest'], [source.value='@jest/globals']) > :matches(ImportNamespaceSpecifier, ImportDefaultSpecifier, ImportSpecifier[imported.name=${TEST_API}]:not([local.name=${TEST_API}]))`,
+      `CallExpression[callee.name='require'] > Literal.arguments${TEST_MODULES}`,
+      `ImportExpression > Literal.source${TEST_MODULES}`,
+      `MemberExpression[property.name=${TEST_API}]:matches([object.name='globalThis'], [object.name='global'], [object.name='window'], [object.name='self'])`,
+    ].join(", "),
+    message: TEST_API_SHAPE,
+  },
+  {
+    selector: `${TEST_CALL} > .arguments:not(:first-child):not(ObjectExpression, ArrowFunctionExpression, FunctionExpression, Literal[value=type(number)])`,
+    message: TEST_OPTIONS,
+  },
+  {
+    selector: `${TEST_CALL} > ObjectExpression > :matches(SpreadElement, Property[computed=true], Property[key.type!='Identifier'])`,
+    message: TEST_OPTIONS,
+  },
+];
+
 /**
  * Bans re-exports, enums, type-checker escapes (`as unknown as`, `as never`)
  * and tests that do not run; only shadcn-vue library folders may re-export.
- * `extra` adds bans of a workspace (e.g. syntax Hermes rejects).
+ * `tests` adds the test-API bans of test files, `extra` bans of a workspace
+ * (e.g. syntax Hermes rejects).
  */
 export function restrictedSyntax(
-  options: { allowReExports?: boolean; extra?: readonly SyntaxBan[] } = {},
+  options: {
+    allowReExports?: boolean;
+    tests?: boolean;
+    extra?: readonly SyntaxBan[];
+  } = {},
 ): Linter.RulesRecord {
   const selectors = [
     ...(options.allowReExports ? [] : RE_EXPORT_SELECTORS),
     ENUM_SELECTOR,
     ...TYPE_ESCAPE_SELECTORS,
     ...NOT_RUN_SELECTORS,
+    ...(options.tests ? TEST_API_SELECTORS : []),
     ...(options.extra ?? []),
   ];
   return { "no-restricted-syntax": ["error", ...selectors] };
@@ -476,14 +558,17 @@ export function typeScriptConfigs(
 }
 
 /**
- * Tests are exempt from the function length budget (the file budget bounds
- * them) and may call `require()`: `jest.mock` factories are hoisted above the
- * imports, so they load their modules with `require`.
+ * Tests get the test-API bans on top of the shared syntax bans (place this
+ * after every block that sets no-restricted-syntax), are exempt from the
+ * function length budget (the file budget bounds them) and may call
+ * `require()`: `jest.mock` factories are hoisted above the imports, so they
+ * load their modules with `require`.
  */
-export const testRelaxations: Linter.Config = {
-  name: "shared/test-relaxations",
+export const testRules: Linter.Config = {
+  name: "shared/tests",
   files: TEST_FILES,
   rules: {
+    ...restrictedSyntax({ tests: true }),
     "max-lines-per-function": "off",
     "@typescript-eslint/no-require-imports": "off",
   },
@@ -546,7 +631,7 @@ export function packageConfigs(
         ...(hermes ? restrictedSyntax({ extra: HERMES_SYNTAX_SELECTORS }) : {}),
       },
     },
-    testRelaxations,
+    testRules,
     formattingOff,
   ];
 }
