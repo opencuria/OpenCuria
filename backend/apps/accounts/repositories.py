@@ -53,6 +53,35 @@ class UserRepository:
         return User.objects.create_user(email=email, password=None, **profile)
 
     @staticmethod
+    def ensure_superuser(email: str, password: str) -> User:
+        """Return the user with *email* as staff and superuser.
+
+        A new user is created with *password*; an existing one gets it when it
+        is not empty.
+        """
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={"username": email, "is_staff": True, "is_superuser": True},
+        )
+        if created:
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            return user
+        updated: list[str] = []
+        if not user.is_staff:
+            user.is_staff = True
+            updated.append("is_staff")
+        if not user.is_superuser:
+            user.is_superuser = True
+            updated.append("is_superuser")
+        if password:
+            user.set_password(password)
+            updated.append("password")
+        if updated:
+            user.save(update_fields=updated)
+        return user
+
+    @staticmethod
     def update_profile(user: User, **fields: str) -> User:
         """Persist only the supplied profile changes."""
         for field, value in fields.items():

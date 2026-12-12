@@ -71,6 +71,19 @@ class RunnerRepository:
         )
 
     @staticmethod
+    def ensure(*, organization: Organization, name: str, api_token_hash: str) -> Runner:
+        """Return the runner *name* of *organization* with exactly *api_token_hash*."""
+        runner, created = Runner.objects.get_or_create(
+            organization=organization,
+            name=name,
+            defaults={"api_token_hash": api_token_hash},
+        )
+        if not created and runner.api_token_hash != api_token_hash:
+            runner.api_token_hash = api_token_hash
+            runner.save(update_fields=["api_token_hash"])
+        return runner
+
+    @staticmethod
     def set_online(
         runner: Runner,
         *,

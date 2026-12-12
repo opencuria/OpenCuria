@@ -107,6 +107,18 @@ class RunnerLifecycleService:
         )
         return runner, token
 
+    def ensure_runner(
+        self, *, name: str, organization: Organization, token: str
+    ) -> Runner:
+        """Return the runner *name* of *organization*, authenticated by *token*.
+
+        A deployment's bootstrap names the token (install.sh hands it to the
+        runner it installs); an existing runner of that name takes it over.
+        """
+        return self.runners.ensure(
+            organization=organization, name=name, api_token_hash=hash_token(token)
+        )
+
     def rotate_runner_token(self, runner_id: uuid.UUID) -> tuple[Runner, str, str]:
         """Replace the runner's API token; the old one stops working at once.
 

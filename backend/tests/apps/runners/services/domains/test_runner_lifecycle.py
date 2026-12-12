@@ -23,6 +23,7 @@ from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
 from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
+from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import create_user, create_workspace
 
@@ -229,3 +230,17 @@ async def test_recovery_inspects_only_interventions_on_connected_online_runners(
         )
     else:
         transport.emit.assert_not_awaited()
+
+
+def test_the_bootstrap_runner_is_created_or_takes_the_named_token() -> None:
+    org = Organization.objects.create(name="Boot", slug="boot")
+    lifecycle = RunnerService().runner_lifecycle
+
+    runner = lifecycle.ensure_runner(name="local", organization=org, token="first")
+    assert runner.api_token_hash == hash_token("first")
+
+    same = lifecycle.ensure_runner(name="local", organization=org, token="second")
+    runner.refresh_from_db()
+    assert same.pk == runner.pk
+    assert runner.api_token_hash == hash_token("second")
+    assert Runner.objects.filter(organization=org).count() == 1

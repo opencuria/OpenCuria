@@ -118,6 +118,18 @@ class MembershipRepository:
         )
 
     @staticmethod
+    def ensure_admin(user: User, organization: Organization) -> None:
+        """Make *user* an admin of *organization*, adding the membership if needed."""
+        Membership.objects.get_or_create(
+            user=user,
+            organization=organization,
+            defaults={"role": MembershipRole.ADMIN},
+        )
+        Membership.objects.filter(user=user, organization=organization).exclude(
+            role=MembershipRole.ADMIN
+        ).update(role=MembershipRole.ADMIN)
+
+    @staticmethod
     def list_active_for_organization(org_id: uuid.UUID) -> list[Membership]:
         """List memberships of active users with the user loaded."""
         return list(

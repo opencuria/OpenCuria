@@ -27,11 +27,13 @@ REPOSITORY_ONLY_APPS = {
     "apps.accounts",
     "apps.credentials",
     "apps.harness",
+    "apps.licensing",
     "apps.mcp_app",
     "apps.mobile_apps",
     "apps.notifications",
     "apps.organizations",
     "apps.plugins",
+    "apps.runners",
     "apps.scheduled_tasks",
     "apps.workspace_files",
 }
@@ -156,7 +158,8 @@ def groups(trees: dict[str, ast.Module]) -> Graph:
         "adapters": routers
         | {"apps.accounts.api_auth"}
         | {m for m in trees if _within(m, {"apps.mcp_app"})}
-        | {m for m in trees if _is_realtime_adapter(m)},
+        | {m for m in trees if _is_realtime_adapter(m)}
+        | {m for m in trees if ".management.commands." in m},
         "repository_only": {
             m
             for m in trees

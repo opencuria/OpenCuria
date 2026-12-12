@@ -67,3 +67,25 @@ def test_non_members_have_no_membership(org_member):
     assert service.get_active_membership(outsider.id, org.id) is None
     with pytest.raises(AuthenticationError, match="Active organization membership"):
         service.require_active_membership(outsider.id, org.id)
+
+
+@pytest.mark.django_db
+def test_the_bootstrap_organization_is_created_or_gets_its_admin():
+    service = OrganizationService()
+    owner = create_user(email="owner@test.local", password="secret")
+    other = create_user(email="other@test.local", password="secret")
+
+    created = service.ensure_admin_organization(name="Default Org", user=owner)
+    assert created.slug == "default-org"
+    assert service.get_user_role(owner, created.id) == MembershipRole.ADMIN
+
+    Membership.objects.create(
+        user=other, organization=created, role=MembershipRole.MEMBER
+    )
+    again = service.ensure_admin_organization(name="Default  Org", user=other)
+    assert again == created
+    assert service.get_user_role(other, created.id) == MembershipRole.ADMIN
+    stranger = create_user(email="stranger@test.local", password="secret")
+    service.ensure_admin_organization(name="default org", user=stranger)
+    assert service.get_user_role(stranger, created.id) == MembershipRole.ADMIN
+    assert Organization.objects.filter(slug="default-org").count() == 1

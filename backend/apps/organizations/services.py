@@ -231,6 +231,18 @@ class OrganizationService:
             raise AuthenticationError("Active organization membership required")
         return membership
 
+    def ensure_admin_organization(self, *, name: str, user: User) -> Organization:
+        """Return the organization named *name* with *user* as an admin.
+
+        It is created (with *user* as its admin) when no organization has the
+        slug of *name*.
+        """
+        organization = self.organizations.get_by_slug(self.slug_for(name))
+        if organization is None:
+            return self.create_organization(name=name, user=user)
+        self.memberships.ensure_admin(user, organization)
+        return organization
+
     @staticmethod
     def slug_for(name: str) -> str:
         """Return the URL-safe slug of an organization name."""
