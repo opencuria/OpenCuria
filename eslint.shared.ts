@@ -700,6 +700,9 @@ export function packageConfigs(
       "dist/**",
       "third_party/**",
       "coverage/**",
+      // A package's git-ignored Python venv (scripts/setup-dev.sh creates
+      // packages/computer-use/.venv; the pip pyright in it ships JavaScript).
+      "**/.venv/**",
       ...generatedIn(relative(import.meta.dirname, tsconfigRootDir)),
     ]),
     ...baseConfigs,

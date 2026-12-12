@@ -404,6 +404,9 @@ module.exports = {
         "^mobile/(android|ios)/",
         "^mobile/modules/[^/]+/(android|ios|Vendor|cpp|scripts)/",
         "^packages/computer-use/(native|third_party)/",
+        // git-ignored Python venvs (setup-dev.sh creates packages/computer-use/.venv,
+        // whose pip pyright ships JavaScript).
+        String.raw`(^|/)\.venv/`,
       ],
     },
     tsPreCompilationDeps: true,
