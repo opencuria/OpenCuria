@@ -253,18 +253,50 @@ class Conftest:
         return names, requested
 
 
-def _requested(tree: ast.Module) -> set[str]:
-    """Return the fixture names a test module may request.
+#: Calls whose string arguments name fixtures.
+_FIXTURE_CALLS = frozenset({"usefixtures", "getfixturevalue"})
 
-    The parameters of its functions and its strings (``usefixtures``,
-    indirect parametrization).
-    """
+
+def _strings(nodes: Iterable[ast.expr]) -> set[str]:
     return {
-        item.arg if isinstance(item, ast.arg) else str(item.value)
-        for item in ast.walk(tree)
-        if isinstance(item, ast.arg)
-        or (isinstance(item, ast.Constant) and isinstance(item.value, str))
+        node.value
+        for node in nodes
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
+
+
+def _call_requests(call: ast.Call) -> set[str]:
+    """Return the fixture names a call requests.
+
+    ``usefixtures`` and ``getfixturevalue`` name them in their arguments, an
+    indirect ``parametrize`` in its argument names.
+    """
+    func = call.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    if name in _FIXTURE_CALLS:
+        return _strings(call.args)
+    indirect = any(keyword.arg == "indirect" for keyword in call.keywords)
+    if name == "parametrize" and indirect and call.args:
+        return {
+            part.strip() for text in _strings(call.args[:1]) for part in text.split(",")
+        }
+    return set()
+
+
+def _requested(tree: ast.Module) -> set[str]:
+    """Return the fixture names a test module requests.
+
+    The parameters of its functions, the names ``usefixtures`` and
+    ``request.getfixturevalue`` take and those of indirect parametrization;
+    another string that equals a fixture name requests nothing.
+    """
+    names: set[str] = set()
+    for item in ast.walk(tree):
+        if isinstance(item, ast.arg):
+            names.add(item.arg)
+        elif isinstance(item, ast.Call):
+            names |= _call_requests(item)
+    return names
 
 
 class Fixtures:

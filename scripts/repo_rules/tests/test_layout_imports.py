@@ -132,8 +132,32 @@ def test_a_conftest_counts_through_the_fixtures_a_test_requests():
             "@pytest.mark.usefixtures('made_store')\n"
             "def test_marked():\n    pass\n"
         ),
+        "test_store_lookup.py": (
+            "def test_lookup(request):\n"
+            "    assert request.getfixturevalue('made_store')\n"
+        ),
+        "test_store_indirect.py": (
+            "import pytest\n\n\n"
+            "@pytest.mark.parametrize('made_store, size', [(1, 2)], indirect=['made_store'])\n"
+            "def test_indirect(made_store, size):\n    assert size\n"
+        ),
     }
     assert not _import_problems(**tests)
+
+
+def test_a_string_that_equals_a_fixture_name_requests_nothing():
+    tests = {
+        "conftest.py": CONFTEST,
+        "test_store_named.py": (
+            "def test_named():\n    assert 'made_store' != 'store_pair'\n"
+        ),
+    }
+    assert _import_problems(**tests) == [
+        (
+            "runner/tests/services/test_store_named.py: does not import "
+            "src.services.store, the module it is named after"
+        )
+    ]
 
 
 def test_conftest_imports_and_autouse_fixtures_reference_nothing():
