@@ -16,6 +16,7 @@ from tests.support.harness import (
     harness_interface,
     harness_payload,
 )
+from tests.support.logs import rendered_logs
 
 
 class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -456,3 +457,21 @@ async def test_failed_editor_calls_answer_a_coded_failure() -> None:
     assert refused["code"] == "file_write_failed"
     assert "content" in refused["message"]
     save.assert_not_awaited()
+
+
+async def test_an_off_contract_editor_read_never_logs_the_file_content() -> None:
+    service, _, handlers = _rig()
+    secret = "SECRET-FILE-CONTENT-41f2"
+    # An answer off the contract: the validation error quotes the offending
+    # value, here the file content.
+    service.read_editor.return_value = {"ok": secret}
+    with rendered_logs() as output:
+        read = await handlers["files:editor_read"](
+            {"workspace_id": str(WORKSPACE), "path": "/workspace/a"}
+        )
+
+    assert read["ok"] is False
+    assert read["code"] == "file_read_failed"
+    assert secret not in str(read)
+    assert "files_editor_read_failed" in output.getvalue()
+    assert secret not in output.getvalue()
