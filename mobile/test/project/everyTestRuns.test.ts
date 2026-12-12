@@ -1,12 +1,22 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import { Linter } from "eslint";
 import { afterEach, describe, expect, it } from "vitest";
-import { createVitest } from "vitest/node";
+import { createVitest, resolveConfig } from "vitest/node";
+import { restrictedSyntax } from "../../../eslint.shared";
 import { sharedTest } from "../../../vitest.shared";
 
 /**
@@ -16,7 +26,9 @@ import { sharedTest } from "../../../vitest.shared";
  * vitest.shared.ts) and test/setup.notRun.cjs (both Jest projects) read what
  * the runner collected, so the forms ESLint cannot see (an alias of the test
  * API, the global object, a run-time import) fail too. Each case runs the
- * real runner over throwaway test files.
+ * real runner over throwaway test files. A test the runner never got (one
+ * registered on a condition) is ESLint's (eslint.shared.ts testRules), an
+ * empty table of cases the setups' (Jest's own).
  */
 const REPOSITORY = fileURLToPath(new URL("../../../", import.meta.url));
 const MOBILE = join(REPOSITORY, "mobile");
@@ -87,7 +99,7 @@ async function vitestRun(
   }
   const failed = process.exitCode === 1;
   process.exitCode = exitCode;
-  return { failed, output: out.text() };
+  return { failed, output: stripVTControlCharacters(out.text()) };
 }
 
 const PASSING = `it("passes", () => { expect(1).toBe(1); });\n`;
@@ -138,27 +150,69 @@ it("skips itself", (context) => { context.skip(true, "no reason"); });
     ]);
   });
 
-  it("fails a test marked to fail while it runs and a test kept from running", async () => {
+  it("fails a test marked to fail while the file runs and a test kept from running", async () => {
     const run = await vitestRun({
       "records.test.mjs": `
-it("marks itself to fail", (context) => {
-  context.task.fails = true;
-  expect(1).toBe(2);
+describe("in order", { shuffle: false }, () => {
+  it("marks itself to fail", (context) => {
+    context.task.fails = true;
+    expect(1).toBe(2);
+  });
+  it("marks itself to fail once it failed", (context) => {
+    context.onTestFailed(() => { Object.assign(context.task, { fails: true }); });
+    expect(1).toBe(2);
+  });
+  it("redefines its mark", (context) => {
+    Object.defineProperty(context.task, "fails", { value: true });
+    expect(1).toBe(2);
+  });
+  it("marks a later test to fail", (context) => {
+    for (const task of context.task.suite.tasks)
+      if (task.name === "is marked by another") task.fails = true;
+  });
+  it("is marked by another", () => { expect(1).toBe(2); });
+  it("keeps the next test from running", (context) => {
+    for (const task of context.task.suite.tasks)
+      if (task.name === "never runs") task.mode = "skip";
+  });
+  it("never runs", () => { expect(1).toBe(2); });
 });
-it("keeps the next test from running", (context) => {
-  for (const task of context.task.file.tasks)
-    if (task.name === "never runs") task.mode = "skip";
-});
-it("never runs", () => { expect(1).toBe(2); });
 `,
     });
     expect(run.failed).toBe(true);
-    expect(run.output).toMatch(
-      /marks itself to fail[^\n]*\n[^\n]*A test marked to fail passes when it fails/,
-    );
+    expect(run.output).toContain("Tests  5 failed | 1 passed (7)");
     expect(run.output).toContain(
-      "records.test.mjs > never runs: never ran, although collected to run",
+      "records.test.mjs > in order > never runs: never ran, although collected to run",
     );
+    expect(run.output).toMatch(
+      /FAIL {2}records\.test\.mjs > in order > marks itself to fail once it failed\n(?:.*\n)*?Error: A test marked to fail passes when it fails/,
+    );
+    for (const name of ["marks itself to fail", "marks a later test to fail"])
+      expect(run.output).toContain(
+        `FAIL  records.test.mjs > in order > ${name}\nError: A test marked to fail passes when it fails`,
+      );
+    expect(run.output).toContain(
+      "FAIL  records.test.mjs > in order > redefines its mark\nTypeError: Cannot redefine property: fails",
+    );
+  });
+
+  it("fails a test or suite table that registers no test", async () => {
+    const run = await vitestRun({
+      "rows.test.mjs": `${PASSING}
+it.each([1, 2])("case %s", (row) => { expect(row).toBeGreaterThan(0); });
+describe.for([1])("suite %s", (row) => {
+  it.concurrent.for([[row]])("case %s", ([value]) => { expect(value).toBe(1); });
+});
+`,
+      "each.test.mjs": `${PASSING}\nit.each([])("case %s", () => { expect(1).toBe(2); });\n`,
+      "for.test.mjs": `${PASSING}\nit.concurrent.for([])("case %s", () => { expect(1).toBe(2); });\n`,
+      "suites.test.mjs": `${PASSING}\ndescribe.each([])("suite %s", () => { it("inside", () => { expect(1).toBe(2); }); });\n`,
+    });
+    expect(run.failed).toBe(true);
+    for (const table of ["it.each", "it.for", "describe.each"])
+      expect(run.output).toContain(`${table}(...) got an empty table`);
+    expect(run.output).toContain("Test Files  3 failed | 1 passed (4)");
+    expect(run.output).toContain("Tests  4 passed (4)");
   });
 
   it("passes a listed run-time skip and fails a listed name no test has", async () => {
@@ -214,7 +268,10 @@ async function jestRun(
 ): Promise<RunResult> {
   const root = await project({
     ...files,
-    "setup.cjs": `require(${JSON.stringify(JEST_GUARD)}).forbidExpectedFailures(globalThis);\n`,
+    "setup.cjs": `const NotRun = require(${JSON.stringify(JEST_GUARD)});
+NotRun.forbidExpectedFailures(globalThis);
+NotRun.lockExpectedFailures(globalThis);
+`,
   });
   roots.push(root);
   const config = {
@@ -262,7 +319,7 @@ describe("Jest (test/setup.notRun.cjs in both projects)", () => {
     expect(setups).toHaveLength(2);
     const common = await readFile(join(MOBILE, "test/setup.cjs"), "utf8");
     expect(common).toContain(
-      'require("./setup.notRun.cjs").forbidExpectedFailures(globalThis);',
+      'const NotRun = require("./setup.notRun.cjs");\nNotRun.forbidExpectedFailures(globalThis);\nNotRun.lockExpectedFailures(globalThis);',
     );
     for (const setup of setups)
       expect(
@@ -311,6 +368,24 @@ describe.skip("a skipped suite", () => {
     ]);
   });
 
+  it("fails a test whose record is marked failing while the file runs", async () => {
+    const run = await jestRun({
+      "record.test.cjs": `${JEST_PASSING}
+const state = Object.getOwnPropertySymbols(globalThis).find(
+  (symbol) => symbol.description === "JEST_STATE_SYMBOL",
+);
+test("marks its record failing", () => {
+  globalThis[state].currentlyRunningTest.failing = true;
+  expect(1).toBe(2);
+});
+`,
+    });
+    expect(run.failed).toBe(true);
+    expect(run.output).toMatch(
+      new RegExp(`● marks its record failing\\n\\n *${EXPECTED_FAILURE}`),
+    );
+  });
+
   it("checks only the selected tests when a name filter skips the rest", async () => {
     const files = {
       "filtered.test.cjs": `${JEST_PASSING}
@@ -327,5 +402,119 @@ test.skip("a skipped test", () => { expect(1).toBe(2); });
     const run = await jestRun({ "plain.test.cjs": JEST_PASSING });
     expect(run.failed).toBe(false);
     expect(run.output).not.toContain("Every test must run");
+  });
+});
+
+describe("Vitest configs (vitest.shared.ts)", () => {
+  it("each runs the console guard first and the not-run reporter", async () => {
+    const workspaces = [
+      "webapp",
+      "mobile",
+      ...(await readdir(join(REPOSITORY, "packages"), { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map(({ name }) => `packages/${name}`),
+    ];
+    const configs: string[] = [];
+    for (const workspace of workspaces) {
+      const config = join(REPOSITORY, workspace, "vitest.config.ts");
+      const names = await readdir(join(REPOSITORY, workspace));
+      if (!names.includes("vitest.config.ts")) continue;
+      configs.push(workspace);
+      const { vitestConfig } = await resolveConfig({ config, watch: false });
+      expect(vitestConfig.setupFiles[0]).toBe(
+        join(REPOSITORY, "vitest.setup.ts"),
+      );
+      expect(
+        vitestConfig.reporters.map((reporter) =>
+          Array.isArray(reporter) ? reporter[0] : reporter.constructor.name,
+        ),
+      ).toContain("NotRunReporter");
+    }
+    expect(configs).toEqual([
+      "webapp",
+      "mobile",
+      "packages/chat-core",
+      "packages/client",
+      "packages/computer-use",
+    ]);
+  });
+});
+
+const REGISTERED =
+  "Register each test and suite by a statement of its module or its suite's body";
+const SUITE_BODY = "A suite body declares and registers only";
+
+/** What ESLint's shared test rules report in a test file, by line. */
+function registrationProblems(code: string): string[] {
+  const linter = new Linter({ configType: "flat" });
+  const config = [{ rules: restrictedSyntax({ tests: true }) }];
+  return linter
+    .verify(code, config, "probe.test.mjs")
+    .map(({ line, message }) => {
+      const ban = message.startsWith(REGISTERED)
+        ? "registered on a condition"
+        : message.startsWith(SUITE_BODY)
+          ? "control flow in a suite body"
+          : message;
+      return `${String(line)}: ${ban}`;
+    });
+}
+
+describe("ESLint (eslint.shared.ts testRules): every test is registered", () => {
+  it("passes tests and suites registered by statements of the module or a suite body", () => {
+    expect(
+      registrationProblems(`
+describe("a suite", () => {
+  const rows = [1];
+  function double(value) { return value * 2; }
+  beforeEach(() => {});
+  it("a test", () => { if (double(1) === 2) expect(1).toBe(1); });
+  it.each(rows)("case %s", (row) => { expect(row).toBe(1); });
+  describe.for(rows)("suite %s", (row) => {
+    it.concurrent("inside", () => { expect(row).toBe(1); });
+  });
+});
+it("a module test", () => { expect(1).toBe(1); });
+`),
+    ).toEqual([]);
+  });
+
+  it("fails a test registered on a condition, in a loop or in a helper", () => {
+    expect(
+      registrationProblems(`
+if (process.env.TOOL !== undefined) {
+  it("needs a tool", () => { expect(1).toBe(2); });
+}
+process.env.TOOL && it("needs a tool too", () => { expect(1).toBe(2); });
+for (const tool of TOOLS) describe(tool, () => {});
+TOOLS.forEach((tool) => { it(tool, () => {}); });
+function register() { it("in a helper", () => {}); }
+beforeAll(() => { it("in a hook", () => {}); });
+`),
+    ).toEqual(
+      [3, 5, 6, 7, 8, 9].map(
+        (line) => `${String(line)}: registered on a condition`,
+      ),
+    );
+  });
+
+  it("fails a suite body with control flow", () => {
+    expect(
+      registrationProblems(`
+describe("needs a tool", () => {
+  if (process.env.TOOL === undefined) return;
+  it("uses it", () => { expect(1).toBe(2); });
+});
+describe("branches", () => {
+  try {
+    it("in a try", () => {});
+  } catch {}
+});
+`),
+    ).toEqual([
+      "3: control flow in a suite body",
+      "7: control flow in a suite body",
+      "8: registered on a condition",
+    ]);
   });
 });

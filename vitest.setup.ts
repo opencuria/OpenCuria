@@ -13,9 +13,24 @@
  * that replaces a method with anything but a spy fails as well, and so does
  * one that leaves a mock that swallows the output (`vi.fn()` without an
  * implementation; a spy that calls through still reaches the guard).
+ *
+ * It also keeps every test of the file to its collected `fails` mark and
+ * fails a test table (`each`, `for`) that registers no test, the two ways a
+ * test hides from vitest.notRun.ts while the file runs.
  */
 import { format } from "node:util";
-import { afterAll, afterEach, beforeEach, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  test,
+  vi,
+  type RunnerTask,
+  type RunnerTestCase,
+} from "vitest";
+import { getCurrentSuite } from "vitest/suite";
 
 type Guarded = "error" | "warn";
 
@@ -99,18 +114,84 @@ afterAll(() => {
   });
 });
 
+const EXPECTED_FAILURE =
+  "A test marked to fail passes when it fails, so a broken behaviour would pass: write a test that passes (vitest.notRun.ts).";
+
 /**
- * A test marked to fail while it runs (`context.task.fails = true`, which
- * the not-run reporter cannot see: it reads the mark as collected) would
- * pass by failing. Each test's last finish hook clears the mark and fails
- * the test instead.
+ * Keeps a test's `fails` mark as collected, which the not-run reporter
+ * reads: a mark set while the file runs (`context.task.fails = true` in the
+ * test, a hook or an `onTestFailed` handler, or on another test) would turn
+ * a failure into a pass unseen. Setting it throws, so that test fails, and
+ * the property cannot be redefined.
  */
-beforeEach((context) => {
-  context.onTestFinished(() => {
-    if (context.task.fails !== true) return;
-    Object.assign(context.task, { fails: false });
-    throw new Error(
-      "A test marked to fail passes when it fails, so a broken behaviour would pass: write a test that passes (vitest.notRun.ts).",
-    );
+function lockExpectedFailure(testCase: RunnerTestCase): void {
+  const collected = testCase.fails;
+  Object.defineProperty(testCase, "fails", {
+    configurable: false,
+    enumerable: true,
+    get: () => collected,
+    set: (value: unknown) => {
+      if (value !== undefined && value !== false)
+        throw new Error(EXPECTED_FAILURE);
+    },
   });
+}
+
+function lockExpectedFailures(tasks: readonly RunnerTask[]): void {
+  for (const task of tasks)
+    if (task.type === "suite") lockExpectedFailures(task.tasks);
+    else lockExpectedFailure(task);
+}
+
+// The setup's hook comes first, before any hook or test of the file runs.
+beforeAll((file) => {
+  lockExpectedFailures(file.tasks);
 });
+
+type Callable = (...values: unknown[]) => unknown;
+
+function isCallable(value: unknown): value is Callable {
+  return typeof value === "function";
+}
+
+const GUARDED = Symbol.for("opencuria.vitest.tableGuard");
+
+/** `each`/`for` of the test API, failing like Jest's on an empty table. */
+function guardedTable(table: Callable, name: string): Callable {
+  function guarded(this: unknown, ...rows: unknown[]): unknown {
+    const register: unknown = Reflect.apply(table, this, rows);
+    if (!isCallable(register)) return register;
+    return (...registration: unknown[]): void => {
+      const { tasks } = getCurrentSuite();
+      const before = tasks.length;
+      Reflect.apply(register, undefined, registration);
+      if (tasks.length === before)
+        throw new Error(
+          `${name}(...) got an empty table: it registers no test, and no runner reports a test it never got. Give it at least one case.`,
+        );
+    };
+  }
+  return Object.assign(guarded, { [GUARDED]: true });
+}
+
+/**
+ * A test or suite table that registers nothing (`it.each(rows)` over rows
+ * that are empty where the tests run) hides its tests from every runner and
+ * reporter: Vitest registers no test for an empty table (Jest throws). The
+ * API's chains (`it.concurrent`, `describe.skip`) copy their members from
+ * its base function (`fn`) when they are made, so guarding the API and its
+ * base guards every chain.
+ */
+function guardTables(api: object, name: string): void {
+  const base: unknown = Reflect.get(api, "fn");
+  const holders = isCallable(base) ? [api, base] : [api];
+  for (const holder of holders)
+    for (const member of ["each", "for"]) {
+      const table: unknown = Reflect.get(holder, member);
+      if (isCallable(table) && !(GUARDED in table))
+        Reflect.set(holder, member, guardedTable(table, `${name}.${member}`));
+    }
+}
+
+guardTables(test, "it");
+guardTables(describe, "describe");

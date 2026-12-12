@@ -18,8 +18,11 @@
  *   that names no test of a module the run collected fails too;
  * - a test collected to run that never ran fails the run.
  *
- * A mark set while the test runs (`context.task.fails = true`) never
- * reaches the reporter: vitest.setup.ts fails such a test itself.
+ * A mark set while the file runs (`context.task.fails = true`) would never
+ * reach the reporter: vitest.setup.ts keeps every test to its collected
+ * mark (setting one fails that test). A test never registered (on a
+ * condition, over an empty table) reaches no runner: ESLint's registration
+ * bans (eslint.shared.ts) and vitest.setup.ts's table guard fail those.
  *
  * A run filtered by test name (`-t`, Stryker's per-mutant runs) or line
  * skips the other tests on purpose, so then only collected skips go

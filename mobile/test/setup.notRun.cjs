@@ -13,7 +13,9 @@
 //   file: every `failing` of the global test functions (`test.failing`,
 //   `it.only.failing`, `test.concurrent.failing`, `xit.failing`, `.each`)
 //   throws, which fails the file. The test API is the same functions
-//   wherever a test gets it from (`@jest/globals`, an alias).
+//   wherever a test gets it from (`@jest/globals`, an alias). Its
+//   lockExpectedFailures(globalThis) keeps every test's record to that:
+//   setting a `failing` mark while the file runs throws.
 const { relative } = require("node:path");
 
 const MESSAGE =
@@ -26,6 +28,19 @@ function expectedFailure() {
   };
   banned.each = () => banned;
   return banned;
+}
+
+/** Keeps a test record's `failing` mark as collected: setting it throws. */
+function lockFailing(record) {
+  const collected = record.failing;
+  Object.defineProperty(record, "failing", {
+    configurable: false,
+    enumerable: true,
+    get: () => collected,
+    set: (value) => {
+      if (value !== undefined && value !== false) throw new Error(MESSAGE);
+    },
+  });
 }
 
 class NotRunReporter {
@@ -51,6 +66,30 @@ class NotRunReporter {
       }
     };
     visit(scope, 0);
+  }
+
+  /**
+   * Keeps every test of the file to its collected `failing` mark. Jest gives
+   * a test no handle on its record, but jest-circus keeps its state on the
+   * global object, where a test could reach the record and mark it while it
+   * runs; the root hook locks every record before any test runs.
+   */
+  static lockExpectedFailures(scope) {
+    const state = Object.getOwnPropertySymbols(scope).find(
+      (symbol) => symbol.description === "JEST_STATE_SYMBOL",
+    );
+    if (state === undefined)
+      throw new Error(
+        "jest-circus keeps its state elsewhere now: update lockExpectedFailures (test/setup.notRun.cjs).",
+      );
+    const lock = (block) => {
+      for (const child of block.children)
+        if (child.type === "test") lockFailing(child);
+        else lock(child);
+    };
+    scope.beforeAll(() => {
+      lock(scope[state].rootDescribeBlock);
+    });
   }
 
   onTestResult(_test, testResult) {

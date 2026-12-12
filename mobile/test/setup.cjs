@@ -1,8 +1,11 @@
 require("react-native-gesture-handler/jestSetup");
 require("react-native-reanimated").setUpTests();
 
-// No test passes by failing: every `failing` of the test API throws.
-require("./setup.notRun.cjs").forbidExpectedFailures(globalThis);
+// No test passes by failing: every `failing` of the test API throws, and so
+// does marking a test's record while the file runs.
+const NotRun = require("./setup.notRun.cjs");
+NotRun.forbidExpectedFailures(globalThis);
+NotRun.lockExpectedFailures(globalThis);
 
 // jest-expo's image loader answers callbacks; React Native asks for promises
 // (`Image.getSize`), so its stand-in answers like the native module.

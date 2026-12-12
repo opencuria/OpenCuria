@@ -263,25 +263,30 @@ export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
 
 const TEST_API = "/^(it|test|describe|suite|bench)$/";
 /**
- * A call of the test API, through up to three members (TEST_API_SELECTORS ban
- * longer chains in tests): `it(...)`, `it.concurrent(...)`,
- * `it.each(rows)(...)`, `it.concurrent.for(rows)(...)` and
- * ``it.each`table`(...)``.
+ * A call of the test API (`names`), through up to three members
+ * (TEST_API_SELECTORS ban longer chains in tests): `it(...)`,
+ * `it.concurrent(...)`, `it.each(rows)(...)`, `it.concurrent.for(rows)(...)`
+ * and ``it.each`table`(...)``.
  */
-const TEST_CALL = `CallExpression:matches(${[
-  "callee",
-  "callee.object",
-  "callee.object.object",
-  "callee.object.object.object",
-  "callee.callee.object",
-  "callee.callee.object.object",
-  "callee.callee.object.object.object",
-  "callee.tag.object",
-  "callee.tag.object.object",
-  "callee.tag.object.object.object",
-]
-  .map((path) => `[${path}.name=${TEST_API}]`)
-  .join(", ")})`;
+function apiCall(names: string): string {
+  return `CallExpression:matches(${[
+    "callee",
+    "callee.object",
+    "callee.object.object",
+    "callee.object.object.object",
+    "callee.callee.object",
+    "callee.callee.object.object",
+    "callee.callee.object.object.object",
+    "callee.tag.object",
+    "callee.tag.object.object",
+    "callee.tag.object.object.object",
+  ]
+    .map((path) => `[${path}.name=${names}]`)
+    .join(", ")})`;
+}
+const TEST_CALL = apiCall(TEST_API);
+/** The body of a suite: `describe("...", () => { <here> })`, `describe.each(rows)(...)`. */
+const SUITE_BODY = `${apiCall("/^(describe|suite)$/")} > :function > BlockStatement`;
 /**
  * A skip call without a condition: `skip()`, `context.skip()`, a note only
  * or a constant condition. Vitest's `context.skip(condition, note)` skips on
@@ -426,10 +431,45 @@ const TEST_API_SELECTORS: readonly SyntaxBan[] = [
 ];
 
 /**
+ * Every test and suite is registered whatever the environment: a test
+ * registered on a condition (`if (DESKTOP) it(...)`, `cond && it(...)`, a
+ * loop over rows, a helper called on a condition) never runs where the
+ * condition fails, and no runner or not-run reporter can report a test it
+ * never got. So a registration is a statement of its module or of its
+ * suite's body, and a suite body holds no control flow (an early `return`
+ * would drop what follows). Rows of cases go to `.each`/`.for`, which fail
+ * on an empty table (vitest.setup.ts; Jest's own); a test that needs what CI
+ * lacks skips itself at run time (vitest.notRun.ts `runtimeSkips`).
+ */
+const REGISTRATION_SELECTORS: readonly SyntaxBan[] = [
+  {
+    selector: `${TEST_CALL}:not(${[
+      "CallExpression > .callee",
+      "Program > ExpressionStatement > .expression",
+      `${SUITE_BODY} > ExpressionStatement > .expression`,
+    ].join(", ")})`,
+    message:
+      "Register each test and suite by a statement of its module or its suite's body, never under `if`, `?:`, `&&`, a loop, `try` or in a helper: a test registered on a condition never runs where it fails, and no runner reports a test it never got. Rows of cases go to `.each`/`.for`.",
+  },
+  {
+    selector: `${SUITE_BODY} > :not(${[
+      "ExpressionStatement",
+      "VariableDeclaration",
+      "FunctionDeclaration",
+      "ClassDeclaration",
+      "TSTypeAliasDeclaration",
+      "TSInterfaceDeclaration",
+    ].join(", ")})`,
+    message:
+      "A suite body declares and registers only (no `if`, `return`, loop or `try`): tests after an early return are never registered, and no runner reports a test it never got.",
+  },
+];
+
+/**
  * Bans re-exports, enums, type-checker escapes (`as unknown as`, `as never`)
  * and tests that do not run; only shadcn-vue library folders may re-export.
- * `tests` adds the test-API bans of test files, `extra` bans of a workspace
- * (e.g. syntax Hermes rejects).
+ * `tests` adds the test-API and registration bans of test files, `extra`
+ * bans of a workspace (e.g. syntax Hermes rejects).
  */
 export function restrictedSyntax(
   options: {
@@ -443,7 +483,9 @@ export function restrictedSyntax(
     ENUM_SELECTOR,
     ...TYPE_ESCAPE_SELECTORS,
     ...NOT_RUN_SELECTORS,
-    ...(options.tests ? TEST_API_SELECTORS : []),
+    ...(options.tests
+      ? [...TEST_API_SELECTORS, ...REGISTRATION_SELECTORS]
+      : []),
     ...(options.extra ?? []),
   ];
   return { "no-restricted-syntax": ["error", ...selectors] };
