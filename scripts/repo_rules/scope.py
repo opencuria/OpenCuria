@@ -6,12 +6,16 @@ Every entry must match at least one tracked file, so the list cannot go stale.
 
 Generated contract modules are listed per output directory instead of a
 ``**/generated/**`` glob: a hand-written folder named ``generated`` stays in
-scope.
+scope. The TypeScript tools skip the same folders: ``generated.ts`` lists the
+generated output folders that hold TypeScript (ESLint, knip and coverage take
+it from there) and ``.prettierignore`` names each. Single generated files
+(``*.generated.ts``) are written to pass the linters and stay checked.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from repo_rules.repository import matches
@@ -136,3 +140,47 @@ def scope_problems(
         if not any(matches(path, entry.pattern) for path in paths):
             problems.append(f"{entry.pattern}: stale entry, it matches no tracked file")
     return problems
+
+
+TYPESCRIPT_LIST = "generated.ts"
+PRETTIER_IGNORE = ".prettierignore"
+_TYPESCRIPT = re.compile(r"\.[cm]?tsx?$")
+_SOURCES = re.compile(r"GENERATED_SOURCES[^=]*=\s*\[(?P<body>[^\]]*)\]")
+_STRING = re.compile(r"""["']([^"']+)["']""")
+
+
+def typescript_generated_problems(texts: Mapping[str, str | None]) -> list[str]:
+    """Return how the TypeScript tools' generated folders differ from this list."""
+    expected = {
+        entry.pattern
+        for entry in OUT_OF_SCOPE
+        if entry.kind == "generated"
+        and entry.pattern.endswith("/**")
+        and any(
+            _TYPESCRIPT.search(path) and matches(path, entry.pattern) for path in texts
+        )
+    }
+    source = texts.get(TYPESCRIPT_LIST) or ""
+    match = _SOURCES.search(source)
+    listed = set(_STRING.findall(match.group("body"))) if match else set()
+    ignored = {
+        line.strip()
+        for line in (texts.get(PRETTIER_IGNORE) or "").splitlines()
+        if "generated" in line and not line.lstrip().startswith("#")
+    }
+    folders = {pattern.removesuffix("**") for pattern in expected}
+    return [
+        *(
+            f"{TYPESCRIPT_LIST}: GENERATED_SOURCES lacks {p}"
+            for p in sorted(expected - listed)
+        ),
+        *(
+            f"{TYPESCRIPT_LIST}: {p} is no generated entry of scope.py"
+            for p in sorted(listed - expected)
+        ),
+        *(f"{PRETTIER_IGNORE}: add {p}" for p in sorted(folders - ignored)),
+        *(
+            f"{PRETTIER_IGNORE}: {p} is no generated folder of scope.py"
+            for p in sorted(ignored - folders)
+        ),
+    ]

@@ -10,8 +10,10 @@
  *   sources into `coverage/coverage-summary.json`, which
  *   `scripts/repo_rules/coverage_floors_ts.py` holds to its floors.
  */
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { coverageConfigDefaults, type ViteUserConfig } from "vitest/config";
+import { generatedIn } from "./generated";
 import { NotRunReporter, type RuntimeSkips } from "./vitest.notRun";
 
 const FAIL_ON_CONSOLE = fileURLToPath(
@@ -27,9 +29,8 @@ const VITEST_REPORTERS =
     ? ["default", "github-actions"]
     : ["default"];
 
-/** Test helpers next to the sources and generated code: never measured. */
+/** Test helpers next to the sources: never measured (generated code neither). */
 const NOT_MEASURED = [
-  "**/generated/**",
   "**/*.fixtures.{ts,tsx}",
   "**/testUtils.*",
   "**/test-mocks/**",
@@ -51,6 +52,8 @@ interface SharedTestOptions {
    * between them.
    */
   allMeasured?: boolean;
+  /** Generated sources (relative to the Vitest root): never measured. */
+  generated?: string[];
   /** Where the coverage reports go (relative to the Vitest root). */
   reports?: string;
   /** The workspace's own setup files, after the console guard. */
@@ -80,6 +83,7 @@ export function sharedTest(options: SharedTestOptions) {
       exclude: [
         ...coverageConfigDefaults.exclude,
         ...NOT_MEASURED,
+        ...(options.generated ?? []),
         ...Object.keys(options.unmeasured ?? {}),
       ],
       reporter: ["text-summary", "json-summary"],
@@ -108,10 +112,17 @@ export function packageConfig(
   configUrl: string,
   { unmeasured = {}, runtimeSkips = {}, ...options }: PackageTestOptions,
 ): ViteUserConfig {
+  const root = fileURLToPath(new URL(".", configUrl));
+  const generated = generatedIn(relative(import.meta.dirname, root));
   return {
-    root: fileURLToPath(new URL(".", configUrl)),
+    root,
     test: {
-      ...sharedTest({ measured: ["src/**"], unmeasured, runtimeSkips }),
+      ...sharedTest({
+        measured: ["src/**"],
+        unmeasured,
+        runtimeSkips,
+        generated,
+      }),
       environment: "node",
       ...options,
     },

@@ -1,4 +1,9 @@
-from repo_rules.scope import ScopeEntry, in_scope, scope_problems
+from repo_rules.scope import (
+    ScopeEntry,
+    in_scope,
+    scope_problems,
+    typescript_generated_problems,
+)
 
 
 def test_generated_and_vendored_files_are_out_of_scope():
@@ -37,4 +42,25 @@ def test_entries_need_a_known_kind_a_reason_and_a_tracked_file():
         "b/**: unknown kind 'handmade'",
         "c/**: an out-of-scope entry needs a reason",
         "gone/**: stale entry, it matches no tracked file",
+    ]
+
+
+def test_the_typescript_tools_skip_the_generated_folders_of_the_list():
+    entries = "packages/chat-core/src/generated/**"
+    texts = {
+        "generated.ts": f'export const GENERATED_SOURCES = [\n  "{entries}",\n];\n',
+        ".prettierignore": "**/coverage/\npackages/chat-core/src/generated/\n",
+        "packages/chat-core/src/generated/realtime.ts": "",
+        "backend/common/generated/realtime_runner.py": "",
+    }
+
+    assert typescript_generated_problems(texts) == []
+
+    texts[".prettierignore"] = "# generated\n**/generated/**\n"
+    texts["generated.ts"] = 'GENERATED_SOURCES = ["**/generated/**"];'
+    assert typescript_generated_problems(texts) == [
+        f"generated.ts: GENERATED_SOURCES lacks {entries}",
+        "generated.ts: **/generated/** is no generated entry of scope.py",
+        ".prettierignore: add packages/chat-core/src/generated/",
+        ".prettierignore: **/generated/** is no generated folder of scope.py",
     ]

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import type { KnipConfig } from "knip";
+import { GENERATED_SOURCES } from "./generated";
 
 /** Escapes a package name for a regular expression. */
 function literal(name: string): string {
@@ -66,7 +67,7 @@ function pairedPlatformVariants(): string[] {
 export default {
   treatConfigHintsAsErrors: true,
   treatTagHintsAsErrors: true,
-  ignore: ["**/generated/**"],
+  ignore: [...GENERATED_SOURCES],
   workspaces: {
     ".": {
       includeEntryExports: true,

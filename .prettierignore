@@ -4,5 +4,5 @@ mobile/expo-env.d.ts
 mobile/modules/*/android/build/
 mobile/modules/*/android/.gradle/
 **/coverage/
-# Generated contract modules (the generated-files glob of eslint.shared.ts).
-**/generated/**
+# Generated contract modules (GENERATED_SOURCES of generated.ts).
+packages/chat-core/src/generated/

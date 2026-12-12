@@ -62,6 +62,12 @@ def test_the_out_of_scope_list_is_current():
     assert not problems, _report(problems)
 
 
+def test_the_typescript_tools_skip_exactly_the_generated_folders():
+    problems = scope.typescript_generated_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
 def test_tracked_code_files_stay_within_the_size_budget():
     sizes = {
         path: count_lines(text)

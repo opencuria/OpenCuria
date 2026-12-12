@@ -11,7 +11,9 @@ import { globalIgnores } from "eslint/config";
 import prettier from "eslint-config-prettier/flat";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import { relative } from "node:path";
 import { collectionPlugin } from "./eslint.collection";
+import { generatedIn } from "./generated";
 
 /** typescript-eslint presets every workspace applies to its TypeScript and Vue files. */
 export const TYPE_SCRIPT_PRESETS = [
@@ -21,13 +23,6 @@ export const TYPE_SCRIPT_PRESETS = [
 
 const TS_FILES = ["**/*.{ts,tsx,mts,cts}"];
 const JS_FILES = ["**/*.{js,mjs,cjs}"];
-
-/**
- * Modules generated from `contracts/` (their drift checks regenerate them):
- * the one glob formatters and linters skip. `.prettierignore` and `knip.ts`
- * list the same pattern.
- */
-const GENERATED_FILES = "**/generated/**";
 
 /** Tests and test-only support code (fixtures, mocks, harness setup). */
 export const TEST_FILES = [
@@ -705,7 +700,7 @@ export function packageConfigs(
       "dist/**",
       "third_party/**",
       "coverage/**",
-      GENERATED_FILES,
+      ...generatedIn(relative(import.meta.dirname, tsconfigRootDir)),
     ]),
     ...baseConfigs,
     ...typeScriptConfigs({ projectService: true, tsconfigRootDir }),
