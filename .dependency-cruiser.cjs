@@ -22,6 +22,14 @@ const TESTS = [
   String.raw`/testUtils\.tsx?$`,
   String.raw`/test-vite\.config\.ts$`,
 ];
+/**
+ * The published-app inspector: native code injects it into apps as text, so
+ * nothing imports it (no-orphans exempts it; a rename or removal fails here).
+ */
+const APP_INSPECTOR =
+  "mobile/modules/opencuria-app-runtime/inspector/app-inspector.js";
+if (!fs.existsSync(path.join(__dirname, APP_INSPECTOR)))
+  throw new Error(`${APP_INSPECTOR} is gone: drop its no-orphans exemption`);
 /** Build and lint tooling that runs in Node, not in a shipped app or package. */
 const TOOLING = [
   String.raw`(^|/)[^/]+\.config\.[cm]?[jt]s$`,
@@ -86,6 +94,23 @@ function layerRules(name, layers) {
     from: { path: layer.path, pathNot: TESTS },
     to: { path: layers.slice(0, index + 1).map((above) => above.path) },
   }));
+}
+
+/**
+ * Every module below `root` (tests aside) lies in one of `layers`, so a new
+ * folder joins a layer instead of escaping every layer rule: nothing outside
+ * the layers imports or is imported (no-orphans catches the rest).
+ */
+function layerMembershipRules(name, root, layers) {
+  const outside = {
+    path: root,
+    pathNot: [...layers.map((layer) => layer.path), ...TESTS],
+  };
+  const comment = `Every module below ${root} belongs to a layer of ${name}.`;
+  return [
+    { name, comment, severity: "error", from: outside, to: {} },
+    { name, comment, severity: "error", from: {}, to: outside },
+  ];
 }
 
 const WEBAPP_LAYERS = [
@@ -163,7 +188,7 @@ module.exports = {
         pathNot: [
           String.raw`(^|/)[^/]+\.config\.[cm]?[jt]s$`,
           String.raw`\.d\.ts$`,
-          String.raw`^mobile/modules/opencuria-app-runtime/inspector/app-inspector\.js$`,
+          `^${escape(APP_INSPECTOR)}$`,
           "^mobile/src/platform/test-mocks/",
         ],
       },
@@ -287,6 +312,11 @@ module.exports = {
       to: { dependencyTypes: ["core"] },
     },
     ...layerRules("webapp-layers", WEBAPP_LAYERS),
+    ...layerMembershipRules(
+      "webapp-layer-members",
+      "^webapp/src/",
+      WEBAPP_LAYERS,
+    ),
     {
       name: "webapp-ui-library-is-a-leaf",
       comment: "shadcn-vue components only use each other and lib/utils.",
@@ -302,6 +332,11 @@ module.exports = {
       },
     },
     ...layerRules("mobile-layers", MOBILE_LAYERS),
+    ...layerMembershipRules(
+      "mobile-layer-members",
+      String.raw`^mobile/(src/|app/|index\.ts$)`,
+      MOBILE_LAYERS,
+    ),
     {
       name: "mobile-ios-code-stays-on-ios",
       comment:
