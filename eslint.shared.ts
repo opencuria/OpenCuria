@@ -11,6 +11,7 @@ import { globalIgnores } from "eslint/config";
 import prettier from "eslint-config-prettier/flat";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import { collectionPlugin } from "./eslint.collection";
 
 /** typescript-eslint presets every workspace applies to its TypeScript and Vue files. */
 export const TYPE_SCRIPT_PRESETS = [
@@ -438,8 +439,11 @@ const TEST_API_SELECTORS: readonly SyntaxBan[] = [
  * never got. So a registration is a statement of its module or of its
  * suite's body, and a suite body holds no control flow (an early `return`
  * would drop what follows). Rows of cases go to `.each`/`.for`, which fail
- * on an empty table (vitest.setup.ts; Jest's own); a test that needs what CI
- * lacks skips itself at run time (vitest.notRun.ts `runtimeSkips`).
+ * on an empty table (vitest.setup.ts; Jest's own) and never depend on the
+ * environment (eslint.collection.ts); a test that needs what CI lacks skips
+ * itself at run time (vitest.notRun.ts `runtimeSkips`). Tests run in random
+ * order (vitest.shared.ts, Jest's `randomize`), so a test that needs another's
+ * leftovers fails on some seed: no suite or test opts out.
  */
 const REGISTRATION_SELECTORS: readonly SyntaxBan[] = [
   {
@@ -462,6 +466,11 @@ const REGISTRATION_SELECTORS: readonly SyntaxBan[] = [
     ].join(", ")})`,
     message:
       "A suite body declares and registers only (no `if`, `return`, loop or `try`): tests after an early return are never registered, and no runner reports a test it never got.",
+  },
+  {
+    selector: `${TEST_CALL} > ObjectExpression > Property[key.name='shuffle']`,
+    message:
+      "Tests run in random order (vitest.shared.ts): no `shuffle` option; make each test independent of the others' leftovers.",
   },
 ];
 
@@ -625,7 +634,8 @@ export function typeScriptConfigs(
 
 /**
  * Tests get the test-API bans on top of the shared syntax bans (place this
- * after every block that sets no-restricted-syntax), are exempt from the
+ * after every block that sets no-restricted-syntax) and read no environment
+ * while their file is collected (eslint.collection.ts), are exempt from the
  * function length budget (the file budget bounds them) and may call
  * `require()`: `jest.mock` factories are hoisted above the imports, so they
  * load their modules with `require`.
@@ -633,8 +643,10 @@ export function typeScriptConfigs(
 export const testRules: Linter.Config = {
   name: "shared/tests",
   files: TEST_FILES,
+  plugins: { opencuria: collectionPlugin },
   rules: {
     ...restrictedSyntax({ tests: true }),
+    "opencuria/collection-reads-no-environment": "error",
     "max-lines-per-function": "off",
     "@typescript-eslint/no-require-imports": "off",
   },

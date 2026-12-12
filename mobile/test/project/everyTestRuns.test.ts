@@ -16,7 +16,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Linter } from "eslint";
 import { afterEach, describe, expect, it } from "vitest";
 import { createVitest, resolveConfig } from "vitest/node";
-import { restrictedSyntax } from "../../../eslint.shared";
+import { restrictedSyntax, testRules } from "../../../eslint.shared";
 import { sharedTest } from "../../../vitest.shared";
 
 /**
@@ -27,8 +27,9 @@ import { sharedTest } from "../../../vitest.shared";
  * the runner collected, so the forms ESLint cannot see (an alias of the test
  * API, the global object, a run-time import) fail too. Each case runs the
  * real runner over throwaway test files. A test the runner never got (one
- * registered on a condition) is ESLint's (eslint.shared.ts testRules), an
- * empty table of cases the setups' (Jest's own).
+ * registered on a condition, a row a table drops where it runs) is ESLint's
+ * (eslint.shared.ts testRules, eslint.collection.ts), an empty table of
+ * cases the setups' (Jest's own).
  */
 const REPOSITORY = fileURLToPath(new URL("../../../", import.meta.url));
 const MOBILE = join(REPOSITORY, "mobile");
@@ -196,6 +197,20 @@ describe("in order", { shuffle: false }, () => {
     );
   });
 
+  it("fails a test given any truthy fails mark while its file is collected", async () => {
+    const run = await vitestRun({
+      "collected.test.mjs": `import { getCurrentSuite } from "vitest/suite";
+${PASSING}
+it("is marked while collected", () => { expect(1).toBe(2); });
+Object.assign(getCurrentSuite().tasks.at(-1), { fails: 1 });
+`,
+    });
+    expect(run.failed).toBe(true);
+    expect(run.output).toContain(
+      "collected.test.mjs > is marked while collected: marked to fail (fails), so its failure passes",
+    );
+  });
+
   it("fails a test or suite table that registers no test", async () => {
     const run = await vitestRun({
       "rows.test.mjs": `${PASSING}
@@ -304,10 +319,13 @@ describe("Jest (test/setup.notRun.cjs in both projects)", () => {
   it("is the reporter of the run and set up before every test file", async () => {
     const require = createRequire(import.meta.url);
     const config = require(join(MOBILE, "jest.config.cjs")) as {
+      randomize: boolean;
       reporters: string[];
       projects: { setupFilesAfterEnv: string[] }[];
     };
     expect(config.reporters).toContain("<rootDir>/test/setup.notRun.cjs");
+    // Random order is a global setting of Jest (no project can change it).
+    expect(config.randomize).toBe(true);
     const setups = await Promise.all(
       config.projects.map(({ setupFilesAfterEnv }) =>
         readFile(
@@ -368,22 +386,32 @@ describe.skip("a skipped suite", () => {
     ]);
   });
 
-  it("fails a test whose record is marked failing while the file runs", async () => {
-    const run = await jestRun({
-      "record.test.cjs": `${JEST_PASSING}
-const state = Object.getOwnPropertySymbols(globalThis).find(
+  it("fails a test whose record is marked failing while the file is collected or runs", async () => {
+    const state = `const state = Object.getOwnPropertySymbols(globalThis).find(
   (symbol) => symbol.description === "JEST_STATE_SYMBOL",
 );
+`;
+    const run = await jestRun({
+      "record.test.cjs": `${JEST_PASSING}${state}
 test("marks its record failing", () => {
   globalThis[state].currentlyRunningTest.failing = true;
   expect(1).toBe(2);
 });
 `,
+      "collected.test.cjs": `${JEST_PASSING}${state}
+test("is marked while collected", () => { expect(1).toBe(2); });
+const { children } = globalThis[state].currentDescribeBlock;
+children[children.length - 1].failing = true;
+`,
     });
     expect(run.failed).toBe(true);
-    expect(run.output).toMatch(
-      new RegExp(`● marks its record failing\\n\\n *${EXPECTED_FAILURE}`),
-    );
+    for (const name of [
+      "marks its record failing",
+      "is marked while collected",
+    ])
+      expect(run.output).toMatch(
+        new RegExp(`● ${name}\\n\\n *${EXPECTED_FAILURE}`),
+      );
   });
 
   it("checks only the selected tests when a name filter skips the rest", async () => {
@@ -406,7 +434,7 @@ test.skip("a skipped test", () => { expect(1).toBe(2); });
 });
 
 describe("Vitest configs (vitest.shared.ts)", () => {
-  it("each runs the console guard first and the not-run reporter", async () => {
+  it("each shuffles, runs the console guard first and the not-run reporter", async () => {
     const workspaces = [
       "webapp",
       "mobile",
@@ -421,6 +449,8 @@ describe("Vitest configs (vitest.shared.ts)", () => {
       if (!names.includes("vitest.config.ts")) continue;
       configs.push(workspace);
       const { vitestConfig } = await resolveConfig({ config, watch: false });
+      expect(vitestConfig.sequence.shuffle).toBe(true);
+      expect(vitestConfig.sequence.sequencer.name).toBe("RandomSequencer");
       expect(vitestConfig.setupFiles[0]).toBe(
         join(REPOSITORY, "vitest.setup.ts"),
       );
@@ -443,6 +473,7 @@ describe("Vitest configs (vitest.shared.ts)", () => {
 const REGISTERED =
   "Register each test and suite by a statement of its module or its suite's body";
 const SUITE_BODY = "A suite body declares and registers only";
+const SHUFFLE = "Tests run in random order";
 
 /** What ESLint's shared test rules report in a test file, by line. */
 function registrationProblems(code: string): string[] {
@@ -455,7 +486,9 @@ function registrationProblems(code: string): string[] {
         ? "registered on a condition"
         : message.startsWith(SUITE_BODY)
           ? "control flow in a suite body"
-          : message;
+          : message.startsWith(SHUFFLE)
+            ? "out of random order"
+            : message;
       return `${String(line)}: ${ban}`;
     });
 }
@@ -516,5 +549,76 @@ describe("branches", () => {
       "7: control flow in a suite body",
       "8: registered on a condition",
     ]);
+  });
+
+  it("fails a suite or test that opts out of random order", () => {
+    expect(
+      registrationProblems(`
+describe("in order", { shuffle: false }, () => {
+  it("first", { shuffle: false }, () => { expect(1).toBe(1); });
+});
+`),
+    ).toEqual(["2: out of random order", "3: out of random order"]);
+  });
+});
+
+const ENVIRONMENT = "opencuria/collection-reads-no-environment";
+
+/** The lines where test files' rules (testRules) report reading the environment. */
+function environmentReads(code: string): number[] {
+  const linter = new Linter({ configType: "flat" });
+  return linter
+    .verify(code, [testRules], "probe.test.mjs")
+    .filter(({ ruleId }) => ruleId === ENVIRONMENT)
+    .map(({ line }) => line);
+}
+
+const ENVIRONMENT_IMPORTS = `import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { platform } from "node:os";
+import { Platform } from "react-native";
+`;
+
+describe("ESLint (eslint.collection.ts): collection reads no environment", () => {
+  it("fails tables and registrations that depend on where the file runs", () => {
+    expect(
+      environmentReads(`${ENVIRONMENT_IMPORTS}
+const ROWS = ["base", "tool"].filter((row) => row === "base" || process.env.TOOL !== undefined);
+it.each(ROWS)("drives %s", (row) => { expect(row).toBe("base"); });
+describe.each(Platform.OS === "ios" ? ["ios"] : ["ios", "android"])("on %s", () => {
+  it("renders", () => { expect(1).toBe(1); });
+});
+function tools() { return existsSync("/usr/bin/tool") ? ["tool"] : []; }
+it.each(tools())("finds %s", () => { expect(1).toBe(1); });
+const rows = { get all() { return platform() === "linux" ? [1] : [1, 2]; } };
+it.each(rows.all)("row %s", () => { expect(1).toBe(1); });
+describe("a suite", () => {
+  const tool = import.meta.env.TOOL;
+  it("uses it", () => { expect(tool).toBe(1); });
+});
+const native = (await vi.importActual("react-native")).Platform.OS;
+const fonts = readdirSync("/usr/share/fonts");
+const agent = globalThis.navigator.userAgent;
+const system = require("node:child_process").execFileSync("uname");
+`),
+    ).toEqual([5, 7, 10, 12, 15, 18, 19, 20, 21]);
+  });
+
+  it("leaves what tests and hooks read and the repository's files", () => {
+    expect(
+      environmentReads(`${ENVIRONMENT_IMPORTS}
+const SOURCE = readFileSync(new URL("./module.ts", import.meta.url), "utf8");
+process.env.TZ = "UTC";
+function hasDesktop() { return process.env.DESKTOP !== undefined; }
+function cleanUp() { delete process.env.PROBE; return platform(); }
+beforeAll(() => { expect(Platform.OS).toBe("ios"); });
+afterEach(cleanUp);
+it("needs a desktop", (context) => {
+  context.skip(!hasDesktop() || !existsSync("/usr/bin/xdotool"), "no desktop");
+  expect(platform()).toBe(SOURCE);
+});
+export function exported() { return process.platform; }
+const clipboard = navigator.clipboard;
+`),
+    ).toEqual([]);
   });
 });

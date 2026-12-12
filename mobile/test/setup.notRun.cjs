@@ -14,8 +14,9 @@
 //   `it.only.failing`, `test.concurrent.failing`, `xit.failing`, `.each`)
 //   throws, which fails the file. The test API is the same functions
 //   wherever a test gets it from (`@jest/globals`, an alias). Its
-//   lockExpectedFailures(globalThis) keeps every test's record to that:
-//   setting a `failing` mark while the file runs throws.
+//   lockExpectedFailures(globalThis) keeps every test's record to that: a
+//   record marked `failing` while the file was collected fails the file, and
+//   setting the mark while the file runs throws.
 const { relative } = require("node:path");
 
 const MESSAGE =
@@ -69,10 +70,12 @@ class NotRunReporter {
   }
 
   /**
-   * Keeps every test of the file to its collected `failing` mark. Jest gives
-   * a test no handle on its record, but jest-circus keeps its state on the
-   * global object, where a test could reach the record and mark it while it
-   * runs; the root hook locks every record before any test runs.
+   * Keeps every test of the file from a `failing` mark. Jest gives a test no
+   * handle on its record, but jest-circus keeps its state on the global
+   * object, where code could reach a record and mark it. No test registers
+   * with the mark (forbidExpectedFailures), so a marked record was written
+   * while the file was collected: the root hook fails the file then, and
+   * locks every record before any test runs.
    */
   static lockExpectedFailures(scope) {
     const state = Object.getOwnPropertySymbols(scope).find(
@@ -84,8 +87,9 @@ class NotRunReporter {
       );
     const lock = (block) => {
       for (const child of block.children)
-        if (child.type === "test") lockFailing(child);
-        else lock(child);
+        if (child.type !== "test") lock(child);
+        else if (child.failing) throw new Error(MESSAGE);
+        else lockFailing(child);
     };
     scope.beforeAll(() => {
       lock(scope[state].rootDescribeBlock);

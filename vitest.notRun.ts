@@ -21,8 +21,10 @@
  * A mark set while the file runs (`context.task.fails = true`) would never
  * reach the reporter: vitest.setup.ts keeps every test to its collected
  * mark (setting one fails that test). A test never registered (on a
- * condition, over an empty table) reaches no runner: ESLint's registration
- * bans (eslint.shared.ts) and vitest.setup.ts's table guard fail those.
+ * condition, over an empty table, in a row a table drops where it runs)
+ * reaches no runner: ESLint's registration bans (eslint.shared.ts), its
+ * rule that collection reads no environment (eslint.collection.ts) and
+ * vitest.setup.ts's table guard fail those.
  *
  * A run filtered by test name (`-t`, Stryker's per-mutant runs) or line
  * skips the other tests on purpose, so then only collected skips go
@@ -67,7 +69,9 @@ function collectedProblem(child: Child, check: ModuleCheck): string | null {
 function testProblems(testCase: TestCase, check: ModuleCheck): string[] {
   const id = `${check.file} > ${testCase.fullName}`;
   const problems: string[] = [];
-  if (testCase.options.fails === true)
+  // The runner turns the failure of a test with any truthy mark into a pass.
+  const fails: unknown = testCase.options.fails;
+  if (fails)
     problems.push(`${id}: marked to fail (fails), so its failure passes`);
   const collected = collectedProblem(testCase, check);
   const { state } = testCase.result();
