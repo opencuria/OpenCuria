@@ -15,7 +15,11 @@
  * - a test that skips itself while it runs (`context.skip()`) fails the run
  *   unless the workspace lists it in `runtimeSkips` with the reason, for a
  *   test that needs what CI lacks (a desktop, a reference binary); an entry
- *   that names no test of a module the run collected fails too.
+ *   that names no test of a module the run collected fails too;
+ * - a test collected to run that never ran fails the run.
+ *
+ * A mark set while the test runs (`context.task.fails = true`) never
+ * reaches the reporter: vitest.setup.ts fails such a test itself.
  *
  * A run filtered by test name (`-t`, Stryker's per-mutant runs) or line
  * skips the other tests on purpose, so then only collected skips go
@@ -63,10 +67,16 @@ function testProblems(testCase: TestCase, check: ModuleCheck): string[] {
   if (testCase.options.fails === true)
     problems.push(`${id}: marked to fail (fails), so its failure passes`);
   const collected = collectedProblem(testCase, check);
+  const { state } = testCase.result();
   if (collected !== null) problems.push(collected);
   else if (
+    state === "pending" ||
+    (state === "passed" && testCase.diagnostic() === undefined)
+  )
+    problems.push(`${id}: never ran, although collected to run`);
+  else if (
     testCase.options.mode !== "skip" &&
-    testCase.result().state === "skipped" &&
+    state === "skipped" &&
     !(id in check.runtimeSkips)
   )
     problems.push(

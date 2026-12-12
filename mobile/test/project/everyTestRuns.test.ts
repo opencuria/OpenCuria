@@ -138,6 +138,29 @@ it("skips itself", (context) => { context.skip(true, "no reason"); });
     ]);
   });
 
+  it("fails a test marked to fail while it runs and a test kept from running", async () => {
+    const run = await vitestRun({
+      "records.test.mjs": `
+it("marks itself to fail", (context) => {
+  context.task.fails = true;
+  expect(1).toBe(2);
+});
+it("keeps the next test from running", (context) => {
+  for (const task of context.task.file.tasks)
+    if (task.name === "never runs") task.mode = "skip";
+});
+it("never runs", () => { expect(1).toBe(2); });
+`,
+    });
+    expect(run.failed).toBe(true);
+    expect(run.output).toMatch(
+      /marks itself to fail[^\n]*\n[^\n]*A test marked to fail passes when it fails/,
+    );
+    expect(run.output).toContain(
+      "records.test.mjs > never runs: never ran, although collected to run",
+    );
+  });
+
   it("passes a listed run-time skip and fails a listed name no test has", async () => {
     const files = {
       "listed.test.mjs": `${PASSING}

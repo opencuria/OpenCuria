@@ -98,3 +98,19 @@ afterAll(() => {
     warn: lateGuardOf("warn"),
   });
 });
+
+/**
+ * A test marked to fail while it runs (`context.task.fails = true`, which
+ * the not-run reporter cannot see: it reads the mark as collected) would
+ * pass by failing. Each test's last finish hook clears the mark and fails
+ * the test instead.
+ */
+beforeEach((context) => {
+  context.onTestFinished(() => {
+    if (context.task.fails !== true) return;
+    Object.assign(context.task, { fails: false });
+    throw new Error(
+      "A test marked to fail passes when it fails, so a broken behaviour would pass: write a test that passes (vitest.notRun.ts).",
+    );
+  });
+});
