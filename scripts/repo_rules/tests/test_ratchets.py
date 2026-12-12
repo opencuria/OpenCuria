@@ -328,6 +328,27 @@ def test_a_new_typescript_equivalent_names_its_file():
     assert equivalent_problems(touched) == []
 
 
+@pytest.mark.parametrize(
+    ("setup", "lifted"),
+    [
+        ("stryker.webapp.config.mjs", True),
+        ("stryker.shared.mjs", True),
+        ("patches/@stryker-mutator+core+10.1.1.patch", True),
+        ("stryker.client.config.mjs", False),
+        ("stryker.mobile.config.mjs", False),
+        ("patches/expo-file-system+57.0.7.patch", False),
+    ],
+)
+def test_only_the_projects_own_stryker_setup_lifts_the_equivalent_check(
+    setup: str, lifted: bool
+):
+    path = "webapp/mutation-equivalents.json"
+    name = "src/lib/a.ts:3:7 StringLiteral: x"
+    pair = change({path: as_json({})}, {path: as_json({name: ENTRY})}, (setup,))
+
+    assert (equivalent_problems(pair) == []) is lifted
+
+
 def test_allowlists_may_only_shrink():
     module = "scripts/repo_rules/word_ban.py"
     before = 'ALLOWLIST: tuple[Entry, ...] = (\n    Entry("a.py", "reason"),\n)\n'

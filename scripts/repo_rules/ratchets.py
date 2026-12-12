@@ -75,6 +75,16 @@ EQUIVALENTS = {
     "mobile": "mobile",
     "packages/client": "packages/client",
 }
+#: What decides the mutants of a TypeScript project: its Stryker config, the
+#: shared one and the patched Stryker core.
+STRYKER_SETUP = {
+    "webapp": "stryker.webapp.config.mjs",
+    "mobile": "stryker.mobile.config.mjs",
+    "packages/client": "stryker.client.config.mjs",
+}
+STRYKER_SHARED = re.compile(
+    r"stryker\.shared\.mjs|patches/@stryker-mutator\+[^/]+\.patch"
+)
 #: Allowlists of the repository rules: module, constant (entries may only go).
 ALLOWLISTS = (
     ("scripts/repo_rules/file_size.py", "EXCEPTIONS"),
@@ -444,14 +454,17 @@ def _mutation_setup_changed(change: Change, project: str) -> bool:
         return MUTMUT_LAUNCHER in change.changed or _get(before, "tool.mutmut") != (
             _get(after, "tool.mutmut")
         )
-    return any(re.fullmatch(r"stryker\.[\w.]+\.mjs", f) for f in change.changed)
+    return STRYKER_SETUP[project] in change.changed or any(
+        STRYKER_SHARED.fullmatch(f) for f in change.changed
+    )
 
 
 def equivalent_problems(change: Change) -> list[str]:
     """Require a change of the module (or of the mutation setup) a new equivalent documents.
 
     New mutants come from changed code or from a mutation setup that now
-    mutates more (``[tool.mutmut]``, the launcher, a Stryker config).
+    mutates more (``[tool.mutmut]``, the launcher; the project's own Stryker
+    config, the shared one or the Stryker patch).
     """
     problems: list[str] = []
     for name, project in sorted(EQUIVALENTS.items()):
