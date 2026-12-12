@@ -101,6 +101,9 @@ describe("client boundaries", () => {
           "  const c = useMemo(() => (ms: number) => ms, []);\n" +
           "  const d = useMemo(() => {\n    return (ms: number) => ms;\n  }, []);\n" +
           "  const e = useEffectEvent(() => {});\n" +
+          "  const m = useRef((ms: number) => ms);\n" +
+          "  const n = computed(() => (ms: number) => ms);\n" +
+          "  const o = shallowRef(function () {});\n" +
           "  rows.f = (ms: number) => ms;\n  rows['g'] ??= () => 1;\n" +
           "  const [h] = [(ms: number) => ms];\n" +
           "  const { k: i } = { k: (ms: number) => ms };\n" +
@@ -116,6 +119,9 @@ describe("client boundaries", () => {
       "c",
       "d",
       "e",
+      "m",
+      "n",
+      "o",
       "f",
       "g",
       "h",
@@ -130,6 +136,8 @@ describe("client boundaries", () => {
         "Rows.tsx",
         "const rows = useMemo(() => [1], []);\n" +
           "const last = computed(() => items.at(-1));\n" +
+          "const count = ref(0);\n" +
+          "const timer = useRef<number | null>(null);\n" +
           "const run = useCallback(handler, []);\n" +
           "const made = useMemo(() => makeFormatter(), []);\n" +
           "const counted = { m: 1 }.m;\n" +

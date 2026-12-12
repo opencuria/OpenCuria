@@ -194,8 +194,20 @@ function hookName(call: ts.CallExpression): string | undefined {
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
 }
 
-/** Hooks whose value is the function they get (`useCallback(fn, deps)`). */
-const FUNCTION_HOOKS = new Set(["useCallback", "useEffectEvent"]);
+/**
+ * React and Vue hooks that hold the function they get (`useCallback(fn,
+ * deps)`, `ref(fn)`, `useRef(fn)`) or the one their factory returns
+ * (`useMemo(() => fn, deps)`, `computed(() => fn)`; Vue templates unwrap
+ * refs, so the name calls it).
+ */
+const FUNCTION_HOOKS = new Set([
+  "useCallback",
+  "useEffectEvent",
+  "useRef",
+  "ref",
+  "shallowRef",
+]);
+const FACTORY_HOOKS = new Set(["useMemo", "computed"]);
 
 /** The values a function returns: an arrow's expression body or its `return`s. */
 function returnedValues(node: ts.Expression): ts.Expression[] {
@@ -216,15 +228,17 @@ function returnedValues(node: ts.Expression): ts.Expression[] {
 }
 
 /**
- * A hook whose value is a function: `useCallback(fn, deps)`,
- * `useEffectEvent(fn)` and `useMemo(() => fn, deps)`. Other calls return
- * what their callee makes (`computed(() => rows)` is a ref, no function).
+ * A hook that holds a function (FUNCTION_HOOKS, FACTORY_HOOKS). Other calls
+ * and hooks holding a value return what their callee makes
+ * (`computed(() => rows)` holds rows, `makeFormatter()` its result).
  */
 function isFunctionHook(call: ts.CallExpression): boolean {
   const [argument] = call.arguments;
   const hook = hookName(call);
   if (argument === undefined || hook === undefined) return false;
-  if (hook === "useMemo") return returnedValues(argument).some(isFunctionValue);
+  if (FACTORY_HOOKS.has(hook)) {
+    return returnedValues(argument).some(isFunctionValue);
+  }
   return FUNCTION_HOOKS.has(hook) && isFunctionValue(argument);
 }
 
