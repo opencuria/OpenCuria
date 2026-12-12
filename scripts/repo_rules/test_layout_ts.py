@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from repo_rules import scope
+from repo_rules.kotlin import plain_kotlin
 from repo_rules.repository import matches, python_body_has_logic
 from repo_rules.script_logic import has_logic, script_branches
 
@@ -616,6 +617,12 @@ def _candidate(path: str) -> bool:
     )
 
 
+def _excused(path: str, text: str, entry: Entry | None) -> bool:
+    return entry is not None and not (
+        entry.kind == "native" and plain_kotlin(path, text)
+    )
+
+
 def needs_test(
     path: str, text: str | None, untested: tuple[Entry, ...] = UNTESTED
 ) -> bool:
@@ -623,7 +630,7 @@ def needs_test(
     return (
         text is not None
         and _candidate(path)
-        and _untested_entry(path, untested) is None
+        and not _excused(path, text, _entry(path, untested))
         and module_has_logic(path, text)
     )
 
@@ -691,10 +698,6 @@ class Coverage:
             and (subject == name or subject.startswith(name + "_"))
             for subject_folder, subject in self.subjects
         )
-
-
-def _untested_entry(path: str, entries: Iterable[Entry]) -> Entry | None:
-    return _entry(path, entries)
 
 
 def _lines(text: str) -> int:
@@ -777,6 +780,7 @@ def _untested_problems(tree: Tree, coverage: Coverage, entry: Entry) -> list[str
         if matches(path, entry.pattern)
         and _candidate(path)
         and not coverage.covers(path)
+        and _excused(path, tree.texts.get(path) or "", entry)
         and module_has_logic(path, tree.texts.get(path) or "")
     ]
     if not excused:

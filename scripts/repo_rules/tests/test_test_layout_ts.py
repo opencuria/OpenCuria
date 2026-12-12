@@ -303,14 +303,32 @@ def test_platform_variants_are_one_module_with_one_test():
 
 def test_kotlin_sources_need_their_unit_test_unless_excused():
     main = "mobile/modules/push/android/src/main/java/expo/modules/push"
+    expo = "package expo.modules.push\nimport expo.modules.kotlin.modules.Module\n"
     texts = {
         f"{main}/Decryptor.kt": "package expo.modules.push\n",
-        f"{main}/Module.kt": "package expo.modules.push\n",
+        f"{main}/Module.kt": expo,
         f"{main.replace('main', 'test')}/DecryptorTest.kt": "package expo.modules.push\n",
     }
     untested = (Entry(f"{main}/Module.kt", "Expo module glue.", "native"),)
 
     assert missing_tests(texts, untested) == []
+
+
+def test_a_native_entry_excuses_no_plain_kotlin_class():
+    main = "mobile/modules/push/android/src/main/java/expo/modules/push"
+    texts = {
+        f"{main}/Module.kt": "package expo.modules.push\nimport android.os.Bundle\n",
+        f"{main}/Bridge.kt": "package expo.modules.push\nexternal fun start(): Long\n",
+        f"{main}/Padding.kt": "package expo.modules.push\nclass Padding\n",
+    }
+    untested = (Entry(f"{main}/**", "Expo module of the push extension.", "native"),)
+
+    assert [str(missing) for missing in missing_tests(texts, untested)] == [
+        (
+            f"{main}/Padding.kt: logic without a test; expected "
+            f"{main.replace('main', 'test')}/PaddingTest.kt"
+        )
+    ]
     assert expected_test(f"{main}/Module.kt") == (
         f"{main.replace('main', 'test')}/ModuleTest.kt"
     )
