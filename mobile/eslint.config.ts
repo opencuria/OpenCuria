@@ -8,6 +8,7 @@ import {
   architectureRules,
   baseConfigs,
   formattingOff,
+  restrictedSyntax,
   testRules,
   typeScriptConfigs,
 } from "../eslint.shared";
@@ -110,6 +111,23 @@ export default defineConfig(
   },
 
   ...architectureRules([APP_PACKAGES.webapp]),
+  {
+    // Expo Router routes only render a screen of src/screens (the test
+    // layout rule asks them for no test): no function besides the route's
+    // component.
+    name: "mobile/routes",
+    files: ["app/**/*.tsx"],
+    rules: restrictedSyntax({
+      extra: [
+        {
+          selector:
+            ":function:not(ExportDefaultDeclaration > FunctionDeclaration)",
+          message:
+            "A route only renders a screen of src/screens: its default-exported component is its one function.",
+        },
+      ],
+    }),
+  },
   testRules,
   formattingOff,
 );
