@@ -248,6 +248,41 @@ it("needs a desktop", (context) => { context.skip(!process.env.PROBE_DESKTOP, "n
     );
   });
 
+  it("fails a test whose task is replaced while the file runs", async () => {
+    const run = await vitestRun({
+      "swapped.test.mjs": `${PASSING}
+it("is swapped", () => { expect(1).toBe(2); });
+beforeAll((file) => {
+  const index = file.tasks.findIndex((task) => task.name === "is swapped");
+  file.tasks[index] = { ...file.tasks[index], fails: true };
+});
+`,
+      "quiet.test.mjs": `${PASSING}
+it("is swapped quietly", () => { expect(1).toBe(2); });
+beforeAll((file) => {
+  const index = file.tasks.findIndex((task) => task.name === "is swapped quietly");
+  Reflect.set(file.tasks, index, { ...file.tasks[index], fails: true });
+});
+`,
+      "reassigned.test.mjs": `describe("a suite", () => {
+  it("is swapped", () => { expect(1).toBe(2); });
+  beforeAll((suite) => {
+    suite.tasks = suite.tasks.map((task) => ({ ...task, fails: true }));
+  });
+});
+`,
+    });
+    expect(run.failed).toBe(true);
+    expect(run.output).toContain("Tests  1 failed | 1 passed | 3 skipped (5)");
+    const readOnly = "TypeError: Cannot assign to read only property";
+    for (const failure of [
+      `swapped.test.mjs [ swapped.test.mjs ]\n${readOnly} '1' of object '[object Array]'`,
+      `reassigned.test.mjs > a suite\n${readOnly} 'tasks' of object '#<Object>'`,
+      "quiet.test.mjs > is swapped quietly\nAssertionError: expected 1 to be 2",
+    ])
+      expect(run.output).toContain(`FAIL  ${failure}`);
+  });
+
   it("checks only todo and fails tests when a name filter skips the rest", async () => {
     const files = {
       "filtered.test.mjs": `${PASSING}
@@ -313,7 +348,12 @@ NotRun.lockExpectedFailures(globalThis);
 }
 
 const JEST_PASSING = `test("passes", () => { expect(1).toBe(1); });\n`;
+const JEST_STATE = `const state = Object.getOwnPropertySymbols(globalThis).find(
+  (symbol) => symbol.description === "JEST_STATE_SYMBOL",
+);
+`;
 const EXPECTED_FAILURE = "A `failing` test passes when it fails";
+const REPLACED = "The tests of a file run as collected";
 
 describe("Jest (test/setup.notRun.cjs in both projects)", () => {
   it("is the reporter of the run and set up before every test file", async () => {
@@ -387,10 +427,7 @@ describe.skip("a skipped suite", () => {
   });
 
   it("fails a test whose record is marked failing while the file is collected or runs", async () => {
-    const state = `const state = Object.getOwnPropertySymbols(globalThis).find(
-  (symbol) => symbol.description === "JEST_STATE_SYMBOL",
-);
-`;
+    const state = JEST_STATE;
     const run = await jestRun({
       "record.test.cjs": `${JEST_PASSING}${state}
 test("marks its record failing", () => {
@@ -412,6 +449,42 @@ children[children.length - 1].failing = true;
       expect(run.output).toMatch(
         new RegExp(`● ${name}\\n\\n *${EXPECTED_FAILURE}`),
       );
+  });
+
+  it("fails a test whose record is replaced or dropped while the file runs", async () => {
+    const run = await jestRun({
+      "swapped.test.cjs": `${JEST_PASSING}${JEST_STATE}
+test("is swapped", () => { expect(1).toBe(2); });
+beforeAll(() => {
+  const { children } = globalThis[state].rootDescribeBlock;
+  const index = children.findIndex((child) => child.name === "is swapped");
+  Reflect.set(children, index, { ...children[index], failing: true });
+});
+`,
+      "nested.test.cjs": `${JEST_STATE}
+describe("a suite", () => {
+  test("is swapped", () => { expect(1).toBe(2); });
+  beforeAll(() => {
+    const [suite] = globalThis[state].rootDescribeBlock.children;
+    suite.children = suite.children.map((child) => ({ ...child, failing: true }));
+  });
+});
+`,
+      "dropped.test.cjs": `${JEST_PASSING}${JEST_STATE}
+test("is dropped", () => { expect(1).toBe(2); });
+beforeAll(() => {
+  const { children } = globalThis[state].rootDescribeBlock;
+  const index = children.findIndex((child) => child.name === "is dropped");
+  children[index] = children[1 - index];
+});
+`,
+    });
+    expect(run.failed).toBe(true);
+    for (const name of ["passes", "is swapped", "a suite › is swapped"])
+      expect(run.output).toMatch(new RegExp(`● ${name}\\n\\n *${REPLACED}`));
+    expect(run.output).toMatch(
+      /● Test suite failed to run\n\n *Every collected test runs \(test\/setup\.notRun\.cjs\); these never ran:\n *is dropped\n/,
+    );
   });
 
   it("checks only the selected tests when a name filter skips the rest", async () => {

@@ -15,8 +15,9 @@
  * implementation; a spy that calls through still reaches the guard).
  *
  * It also keeps every test of the file to its collected `fails` mark and
- * fails a test table (`each`, `for`) that registers no test, the two ways a
- * test hides from vitest.notRun.ts while the file runs.
+ * every suite to its collected tests, and fails a test table (`each`,
+ * `for`) that registers no test: the ways a test hides from vitest.notRun.ts
+ * while the file runs.
  */
 import { format } from "node:util";
 import {
@@ -27,8 +28,9 @@ import {
   describe,
   test,
   vi,
-  type RunnerTask,
   type RunnerTestCase,
+  type RunnerTestFile,
+  type RunnerTestSuite,
 } from "vitest";
 import { getCurrentSuite } from "vitest/suite";
 
@@ -137,15 +139,26 @@ function lockExpectedFailure(testCase: RunnerTestCase): void {
   });
 }
 
-function lockExpectedFailures(tasks: readonly RunnerTask[]): void {
-  for (const task of tasks)
-    if (task.type === "suite") lockExpectedFailures(task.tasks);
+/**
+ * Keeps a suite's tests as collected, each to its `fails` mark: the list
+ * cannot change (`suite.tasks[i] = { ...task, fails: true }` would run a
+ * copy marked to fail in the test's place), nor the suite get another one.
+ */
+function lockTasks(suite: RunnerTestFile | RunnerTestSuite): void {
+  for (const task of suite.tasks)
+    if (task.type === "suite") lockTasks(task);
     else lockExpectedFailure(task);
+  Object.defineProperty(suite, "tasks", {
+    configurable: false,
+    enumerable: true,
+    writable: false,
+    value: Object.freeze(suite.tasks),
+  });
 }
 
 // The setup's hook comes first, before any hook or test of the file runs.
 beforeAll((file) => {
-  lockExpectedFailures(file.tasks);
+  lockTasks(file);
 });
 
 type Callable = (...values: unknown[]) => unknown;
