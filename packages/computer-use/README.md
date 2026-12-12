@@ -33,11 +33,13 @@ commands in `AGENTS.md`).
 
 Real Chrome, GTK, Qt and Thunar checks on a running workspace desktop (Qt needs
 `python3-pyqt5`, GTK `gir1.2-gtk-3.0`; `CUA_REFERENCE_ROOT=/nonexistent` skips the
-optional proprietary reference comparison):
+optional proprietary reference comparison; `CUA_TEST_CHROME` names the Chrome
+binary). One test file at a time: drivers on the same display exclude each other.
 
 ```sh
 npm run build -w @opencuria/computer-use
-OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent node --test --test-concurrency=1 packages/computer-use/test/*.test.mjs
+cd packages/computer-use
+OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent npx vitest run --no-file-parallelism
 ```
 
 To check installed package bytes, set `CUA_TEST_NODE` and `CUA_TEST_SERVER` to the
