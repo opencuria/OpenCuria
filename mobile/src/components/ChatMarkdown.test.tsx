@@ -80,27 +80,41 @@ describe("ChatMarkdown media handling", () => {
     const consoleError = jest
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    render(
-      <ThemeProvider>
-        <StreamingFixture resolver={resolver} />
-      </ThemeProvider>,
-    );
-    const update = screen.getByTestId("append-stream-token");
+    // The stream text is throttled by a 50 ms timer: fake timers draw the
+    // streamed tokens inside act, before the image arrives, instead of
+    // whenever the timer fires (after the test on a slow machine).
+    jest.useFakeTimers();
+    try {
+      render(
+        <ThemeProvider>
+          <StreamingFixture resolver={resolver} />
+        </ThemeProvider>,
+      );
+      const update = screen.getByTestId("append-stream-token");
 
-    for (let index = 0; index < 20; index += 1) fireEvent.press(update);
-    await waitFor(() => {
+      for (let index = 0; index < 20; index += 1) fireEvent.press(update);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.getByText(/ token token$/)).toBeTruthy();
+      await waitFor(() => {
+        expect(resolver).toHaveBeenCalledTimes(1);
+      });
+
+      await actAsync(() => {
+        resolveImage("file:///private/image.png");
+      });
+      expect(
+        await screen.findByRole("button", {
+          name: "Open image preview preview",
+        }),
+      ).toBeTruthy();
       expect(resolver).toHaveBeenCalledTimes(1);
-    });
-
-    await actAsync(() => {
-      resolveImage("file:///private/image.png");
-    });
-    expect(
-      await screen.findByRole("button", { name: "Open image preview preview" }),
-    ).toBeTruthy();
-    expect(resolver).toHaveBeenCalledTimes(1);
-    expect(consoleError).not.toHaveBeenCalled();
-    consoleError.mockRestore();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+      consoleError.mockRestore();
+    }
   });
 
   it("retries a failed read in the background until the image arrives", async () => {

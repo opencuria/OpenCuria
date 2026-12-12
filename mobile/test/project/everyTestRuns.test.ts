@@ -1,23 +1,17 @@
-import { execFile } from "node:child_process";
-import {
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
 import { Linter } from "eslint";
 import { afterEach, describe, expect, it } from "vitest";
-import { createVitest, resolveConfig } from "vitest/node";
+import { resolveConfig } from "vitest/node";
 import { restrictedSyntax, testRules } from "../../../eslint.shared";
-import { sharedTest } from "../../../vitest.shared";
+import {
+  MOBILE,
+  REPOSITORY,
+  jestRun,
+  removeProjects,
+  vitestRun,
+} from "./testRuns.fixtures";
 
 /**
  * Both runners of mobile fail a run in which a test does not run as a test:
@@ -31,77 +25,7 @@ import { sharedTest } from "../../../vitest.shared";
  * (eslint.shared.ts testRules, eslint.collection.ts), an empty table of
  * cases the setups' (Jest's own).
  */
-const REPOSITORY = fileURLToPath(new URL("../../../", import.meta.url));
-const MOBILE = join(REPOSITORY, "mobile");
-const JEST_GUARD = join(MOBILE, "test/setup.notRun.cjs");
-
-/** Writes `files` to a new directory that resolves the repository's packages. */
-async function project(files: Readonly<Record<string, string>>) {
-  const root = await mkdtemp(join(tmpdir(), "opencuria-every-test-runs-"));
-  await symlink(join(REPOSITORY, "node_modules"), join(root, "node_modules"));
-  for (const [name, text] of Object.entries(files))
-    await writeFile(join(root, name), text);
-  return root;
-}
-
-const roots: string[] = [];
-afterEach(async () => {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
-
-/** A stream that keeps what is written to it. */
-function sink(): { stream: Writable; text: () => string } {
-  const chunks: string[] = [];
-  const stream = new Writable({
-    write(chunk: Buffer, _encoding, done) {
-      chunks.push(chunk.toString());
-      done();
-    },
-  });
-  return { stream, text: () => chunks.join("") };
-}
-
-interface RunResult {
-  failed: boolean;
-  output: string;
-}
-
-/** Runs Vitest with the shared settings over `files`. */
-async function vitestRun(
-  files: Readonly<Record<string, string>>,
-  runtimeSkips: Readonly<Record<string, string>> = {},
-  testNamePattern?: string,
-): Promise<RunResult> {
-  const root = await project(files);
-  roots.push(root);
-  const out = sink();
-  const exitCode = process.exitCode;
-  const vitest = await createVitest(
-    "test",
-    {
-      ...sharedTest({ measured: [], runtimeSkips }),
-      root,
-      config: false,
-      cache: false,
-      globals: true,
-      watch: false,
-      include: ["*.test.mjs"],
-      ...(testNamePattern === undefined ? {} : { testNamePattern }),
-    },
-    {},
-    { stdout: out.stream, stderr: out.stream },
-  );
-  try {
-    await vitest.start();
-  } finally {
-    await vitest.close();
-  }
-  const failed = process.exitCode === 1;
-  process.exitCode = exitCode;
-  return { failed, output: stripVTControlCharacters(out.text()) };
-}
+afterEach(removeProjects);
 
 const PASSING = `it("passes", () => { expect(1).toBe(1); });\n`;
 
@@ -309,44 +233,6 @@ it.skip("a skipped test", () => { expect(1).toBe(2); });
   });
 });
 
-const JEST = createRequire(import.meta.url).resolve("jest/bin/jest");
-
-/** Runs Jest with the guard as test/setup.cjs and jest.config.cjs wire it. */
-async function jestRun(
-  files: Readonly<Record<string, string>>,
-  ...options: string[]
-): Promise<RunResult> {
-  const root = await project({
-    ...files,
-    "setup.cjs": `const NotRun = require(${JSON.stringify(JEST_GUARD)});
-NotRun.forbidExpectedFailures(globalThis);
-NotRun.lockExpectedFailures(globalThis);
-`,
-  });
-  roots.push(root);
-  const config = {
-    rootDir: root,
-    testMatch: ["<rootDir>/*.test.cjs"],
-    testEnvironment: "node",
-    transform: {},
-    setupFilesAfterEnv: ["<rootDir>/setup.cjs"],
-    reporters: ["default", JEST_GUARD],
-    cache: false,
-    watchman: false,
-  };
-  const args = [JEST, "--config", JSON.stringify(config), ...options];
-  return new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      args,
-      { cwd: root, env: { ...process.env, CI: "true" } },
-      (error, stdout, stderr) => {
-        resolve({ failed: error !== null, output: `${stdout}${stderr}` });
-      },
-    );
-  });
-}
-
 const JEST_PASSING = `test("passes", () => { expect(1).toBe(1); });\n`;
 const JEST_STATE = `const state = Object.getOwnPropertySymbols(globalThis).find(
   (symbol) => symbol.description === "JEST_STATE_SYMBOL",
@@ -493,9 +379,11 @@ beforeAll(() => {
 test.skip("a skipped test", () => { expect(1).toBe(2); });
 `,
     };
-    expect(await jestRun(files, "--testNamePattern", "passes")).toMatchObject({
-      failed: false,
-    });
+    expect(await jestRun(files, ["--testNamePattern", "passes"])).toMatchObject(
+      {
+        failed: false,
+      },
+    );
     expect((await jestRun(files)).failed).toBe(true);
   });
 

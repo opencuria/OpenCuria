@@ -39,7 +39,7 @@
     "src/state:functions": 84,
     "src/state:lines": 83,
     "src/state:statements": 78,
-    "src/tools:branches": 82,
+    "src/tools:branches": 83,
     "src/tools:functions": 95,
     "src/tools:lines": 94,
     "src/tools:statements": 91,
