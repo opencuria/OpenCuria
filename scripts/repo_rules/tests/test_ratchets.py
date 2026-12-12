@@ -219,6 +219,26 @@ def test_ruff_keeps_its_selection_ignores_budgets_and_bans():
     ]
 
 
+def test_ruff_ignores_count_in_every_key_ruff_reads():
+    before = '[lint]\npreview = true\nselect = ["C90", "S"]\n'
+    after = (
+        'ignore = ["S1"]\nextend-exclude = ["src/old/**"]\n'
+        '[lint]\nselect = ["C90", "S"]\nextend-ignore = ["C901"]\n'
+        '[lint.extend-per-file-ignores]\n"src/main.py" = ["S603"]\n'
+        '[extend-per-file-ignores]\n"src/x.py" = ["S108"]\n'
+    )
+    pair = change({"ruff.toml": before}, {"ruff.toml": after})
+
+    assert ruff_problems(pair) == [
+        "ruff.toml: lint.preview is off (selected preview rules stop)",
+        "ruff.toml: ignores C901",
+        "ruff.toml: ignores S1",
+        "ruff.toml: per-file ignore 'src/main.py' ignores S603",
+        "ruff.toml: per-file ignore 'src/x.py' ignores S108",
+        "ruff.toml: excludes 'src/old/**'",
+    ]
+
+
 def test_no_strictest_typescript_option_changes():
     path = "tsconfig.strictest.json"
     options = {"strict": True, "allowUnreachableCode": False, "noUnusedLocals": True}

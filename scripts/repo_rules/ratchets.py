@@ -11,9 +11,10 @@ each loosening:
 - a file leaves the Pyright strict list, or a Pyright setting gets weaker;
 - an import-linter contract disappears, stops being exhaustive or gains
   ``ignore_imports``;
-- a Ruff rule leaves the selection, the shared ignores or per-file ignores
-  grow, a budget (mccabe, pylint) rises, a banned API leaves the list, a
-  project excludes more;
+- a Ruff rule leaves the selection (or preview goes off), the shared ignores
+  or per-file ignores grow (in any key Ruff reads them from), a budget
+  (mccabe, pylint) rises, a banned API leaves the list, the shared or a
+  project configuration excludes more;
 - a ``tsconfig.strictest.json`` option is removed or changed;
 - a dependency-cruiser rule disappears or gets a weaker severity;
 - a Stryker ``mutate`` entry or a mutmut ``only_mutate`` entry disappears, or
@@ -48,7 +49,7 @@ from pathlib import PurePosixPath
 from typing import Any, cast
 
 from repo_rules.repository import REPO_ROOT, matches, run_program
-from repo_rules.ruff_ignores import per_file_ignores, selection
+from repo_rules.ruff_ignores import ignored_codes, ignored_per_file, selection
 
 RELAX = re.compile(r"^\s*RATCHET-RELAX:\s*(?P<reason>\S.*)$", re.MULTILINE)
 PYTHON_PROJECTS = ("backend", "runner", "push-proxy")
@@ -306,30 +307,47 @@ def import_contract_problems(change: Change, projects: Iterable[str]) -> list[st
     return problems
 
 
+#: Where the shared Ruff configuration excludes files (from every tool or from
+#: the linter).
+RUFF_EXCLUDES = ("exclude", "extend-exclude", "lint.exclude")
+
+
 def ruff_problems(change: Change) -> list[str]:
-    """Check that Ruff's selection, ignores, budgets and banned APIs stay as strict."""
+    """Check that Ruff's selection, ignores, budgets and banned APIs stay as strict.
+
+    Ignores count wherever Ruff reads them: ``ignore`` and ``extend-ignore``,
+    ``per-file-ignores`` and ``extend-per-file-ignores``, under ``lint`` or as
+    their top-level aliases (outside ``lint``).
+    """
     old_text, new_text = change.before.read("ruff.toml"), change.after.read("ruff.toml")
     if old_text is None or new_text is None:
         return []
     before, after = tomllib.loads(old_text), tomllib.loads(new_text)
     enabled = selection(new_text)
     old_enabled = selection(old_text)
+    chosen = ("lint.select", "lint.extend-select", "select", "extend-select")
     problems = [
         f"ruff.toml: {code} is no longer selected"
-        for code in map(str, _list(_get(before, "lint.select")))
+        for code in sorted({str(c) for k in chosen for c in _list(_get(before, k))})
         if old_enabled(code) and not enabled(code)
     ]
-    ignored = set(_list(_get(after, "lint.ignore"))) - set(
-        _list(_get(before, "lint.ignore"))
-    )
+    if _get(before, "lint.preview") is True and _get(after, "lint.preview") is not True:
+        problems.append("ruff.toml: lint.preview is off (selected preview rules stop)")
+    ignored = ignored_codes(after) - ignored_codes(before)
     problems.extend(f"ruff.toml: ignores {code}" for code in sorted(ignored))
-    old_ignores = {i.pattern: set(i.codes) for i in per_file_ignores(old_text)}
-    for ignore in per_file_ignores(new_text):
-        added = set(ignore.codes) - old_ignores.get(ignore.pattern, set())
+    old_ignores = ignored_per_file(before)
+    for pattern, codes in sorted(ignored_per_file(after).items()):
         problems.extend(
-            f"ruff.toml: per-file ignore {ignore.pattern!r} ignores {code}"
-            for code in sorted(added)
+            f"ruff.toml: per-file ignore {pattern!r} ignores {code}"
+            for code in sorted(codes - old_ignores.get(pattern, set()))
         )
+    excluded = {str(e) for k in RUFF_EXCLUDES for e in _list(_get(after, k))}
+    problems.extend(
+        f"ruff.toml: excludes {entry!r}"
+        for entry in sorted(
+            excluded - {str(e) for k in RUFF_EXCLUDES for e in _list(_get(before, k))}
+        )
+    )
     for section in ("lint.mccabe", "lint.pylint"):
         old_limits, new_limits = (
             _dict(_get(before, section)),

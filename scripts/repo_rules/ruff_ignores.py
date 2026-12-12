@@ -14,7 +14,11 @@ no project selects suppresses nothing.
 Each project's own Ruff configuration (``pyproject.toml`` ``[tool.ruff]`` or a
 ``ruff.toml`` below the root) extends the shared file and may set only its
 target version, its first-party packages and excludes of migrations, so every
-rule, budget and ignore lives in ``ruff.toml``.
+rule, budget and ignore lives in ``ruff.toml``. The shared file in turn holds
+only the settings these checks and the ratchets read (``SHARED_KEYS``): Ruff
+also honours ``lint.extend-ignore``, ``lint.extend-per-file-ignores``, the
+top-level aliases of the linter settings and ``lint.exclude``, each a way past
+the stale-ignore checks.
 """
 
 from __future__ import annotations
@@ -40,6 +44,44 @@ RUFF_DEFAULTS = ("E4", "E7", "E9", "F")
 #: The settings a project's Ruff configuration may hold (dotted TOML keys).
 PROJECT_KEYS = frozenset(
     {"extend", "target-version", "extend-exclude", "lint.isort.known-first-party"}
+)
+#: The settings the shared ``ruff.toml`` may hold (dotted TOML keys) and the
+#: tables whose entries it may hold.
+SHARED_KEYS = frozenset(
+    {
+        "line-length",
+        "target-version",
+        "extend-exclude",
+        "lint.preview",
+        "lint.explicit-preview-rules",
+        "lint.select",
+        "lint.ignore",
+        "lint.pydocstyle.convention",
+        "lint.mccabe.max-complexity",
+        *(
+            f"lint.pylint.max-{budget}"
+            for budget in (
+                "returns",
+                "branches",
+                "args",
+                "locals",
+                "statements",
+                "bool-expr",
+                "positional-args",
+                "nested-blocks",
+            )
+        ),
+    }
+)
+SHARED_TABLES = ("lint.per-file-ignores.", "lint.flake8-tidy-imports.banned-api.")
+#: Where Ruff reads ignored codes and per-file ignores (the ``lint`` keys and
+#: their top-level aliases outside ``lint``).
+IGNORE_KEYS = ("lint.ignore", "lint.extend-ignore", "ignore", "extend-ignore")
+PER_FILE_KEYS = (
+    "lint.per-file-ignores",
+    "lint.extend-per-file-ignores",
+    "per-file-ignores",
+    "extend-per-file-ignores",
 )
 #: What a project may exclude on top of the shared excludes: Django migrations.
 _MIGRATIONS = re.compile(r"(?:\*\*?/)*\*?/?migrations/\*\*?")
@@ -132,15 +174,61 @@ def _selects(rule: str, code: str) -> bool:
     return re.fullmatch(re.escape(rule) + category + r"\d*", code) is not None
 
 
+def _value(table: Mapping[str, Any], dotted: str) -> object:
+    value: object = table
+    for key in dotted.split("."):
+        if not isinstance(value, Mapping):
+            return None
+        value = cast("Mapping[str, object]", value).get(key)
+    return value
+
+
+def _codes(table: Mapping[str, Any], keys: Iterable[str]) -> list[str]:
+    """Return the codes of every list among *keys* (dotted) in a Ruff table."""
+    codes: list[str] = []
+    for key in keys:
+        value = _value(table, key)
+        if isinstance(value, list):
+            codes.extend(str(code) for code in cast("list[object]", value))
+    return codes
+
+
+def ignored_codes(table: Mapping[str, Any]) -> set[str]:
+    """Return every code a parsed Ruff configuration ignores everywhere."""
+    return set(_codes(table, IGNORE_KEYS))
+
+
+def ignored_per_file(
+    table: Mapping[str, Any], keys: Iterable[str] = PER_FILE_KEYS
+) -> dict[str, set[str]]:
+    """Return the per-file ignores of a parsed Ruff configuration, by glob."""
+    ignores: dict[str, set[str]] = {}
+    for key in keys:
+        value = _value(table, key)
+        if not isinstance(value, dict):
+            continue
+        for pattern, codes in cast("dict[str, object]", value).items():
+            if isinstance(codes, list):
+                ignores.setdefault(pattern, set()).update(
+                    str(code) for code in cast("list[object]", codes)
+                )
+    return ignores
+
+
 def selection(config_text: str) -> Callable[[str], bool]:
     """Return whether the shared ``ruff.toml`` enables a finding's rule code.
 
     A code is enabled when a ``select``/``extend-select`` prefix covers it and
-    no ``ignore`` prefix does (Ruff's prefix semantics: ``D`` covers ``D103``).
+    no ``ignore``/``extend-ignore`` prefix does (Ruff's prefix semantics: ``D``
+    covers ``D103``; the top-level aliases count too).
     """
-    lint = tomllib.loads(config_text).get("lint", {})
-    chosen = [*lint.get("select", RUFF_DEFAULTS), *lint.get("extend-select", [])]
-    ignored = list(lint.get("ignore", []))
+    table = tomllib.loads(config_text)
+    chosen = _codes(table, ("lint.select",)) or _codes(table, ("select",))
+    chosen = [
+        *(chosen or RUFF_DEFAULTS),
+        *_codes(table, ("lint.extend-select", "extend-select")),
+    ]
+    ignored = sorted(ignored_codes(table))
 
     def enabled(code: str) -> bool:
         return any(_selects(rule, code) for rule in chosen) and not any(
@@ -185,6 +273,32 @@ def project_config_problems(path: str, ruff: Mapping[str, Any]) -> list[str]:
                 for pattern in value
                 if not _MIGRATIONS.fullmatch(str(pattern))
             )
+    return problems
+
+
+def shared_config_problems(text: str) -> list[str]:
+    """Return the settings of the shared ``ruff.toml`` beyond ``SHARED_KEYS``.
+
+    Per-file ignores must be ``"<glob>" = [...]`` entries of the
+    ``[lint.per-file-ignores]`` table, the form ``per_file_ignores`` reads.
+    """
+    table = tomllib.loads(text)
+    problems = [
+        f"{RUFF_CONFIG}: setting {key!r} is not one the stale checks and the "
+        "ratchets read; use lint.ignore or [lint.per-file-ignores]"
+        for key, _ in _leaves(table)
+        if key not in SHARED_KEYS and not key.startswith(SHARED_TABLES)
+    ]
+    written = {i.pattern: sorted(i.codes) for i in per_file_ignores(text)}
+    declared = {
+        pattern: sorted(codes)
+        for pattern, codes in ignored_per_file(table, PER_FILE_KEYS[:1]).items()
+    }
+    if written != declared:
+        problems.append(
+            f"{RUFF_CONFIG}: write each per-file ignore as a "
+            '"<glob>" = [...] line of the [lint.per-file-ignores] table'
+        )
     return problems
 
 

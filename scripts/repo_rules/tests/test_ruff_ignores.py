@@ -9,6 +9,7 @@ from repo_rules.ruff_ignores import (
     project_problems,
     ruff_findings,
     selection,
+    shared_config_problems,
 )
 
 CONFIG = """\
@@ -158,6 +159,62 @@ def test_the_selection_follows_ruff_prefixes():
         True,
         False,
     ]
+
+
+def test_the_selection_counts_every_key_ruff_reads_ignores_from():
+    for config in (
+        '[lint]\nselect = ["C90", "S"]\nextend-ignore = ["C901"]\n',
+        'ignore = ["C901"]\n[lint]\nselect = ["C90", "S"]\n',
+        'extend-ignore = ["C9"]\nselect = ["C90", "S"]\n',
+    ):
+        enabled = selection(config)
+
+        assert (enabled("C901"), enabled("S603")) == (False, True), config
+
+
+def test_the_shared_configuration_holds_only_settings_the_checks_read():
+    assert shared_config_problems(CONFIG) == []
+    assert (
+        shared_config_problems(
+            '[lint]\nselect = ["E"]\npreview = true\n'
+            '[lint.flake8-tidy-imports.banned-api]\n"pickle".msg = "Unsafe."\n'
+        )
+        == []
+    )
+
+    loose = {
+        '[lint]\nextend-ignore = ["C901"]\n': "lint.extend-ignore",
+        '[lint.extend-per-file-ignores]\n"a.py" = ["S603"]\n': (
+            "lint.extend-per-file-ignores.a.py"
+        ),
+        'ignore = ["C901"]\n': "ignore",
+        '[per-file-ignores]\n"a.py" = ["S603"]\n': "per-file-ignores.a.py",
+        '[lint]\nexclude = ["src/**"]\n': "lint.exclude",
+        'exclude = ["src/**"]\n': "exclude",
+        "[lint.pylint]\nallow-magic-value-types = []\n": (
+            "lint.pylint.allow-magic-value-types"
+        ),
+    }
+    for text, key in loose.items():
+        assert shared_config_problems(text) == [
+            (
+                f"ruff.toml: setting {key!r} is not one the stale checks and the "
+                "ratchets read; use lint.ignore or [lint.per-file-ignores]"
+            )
+        ], text
+
+
+def test_per_file_ignores_outside_their_table_form_are_reported():
+    inline = '[lint]\nper-file-ignores = { "a.py" = ["S603"] }\n'
+    dotted = '[lint]\nper-file-ignores."a.py" = ["S603"]\n'
+
+    for text in (inline, dotted):
+        assert shared_config_problems(text) == [
+            (
+                "ruff.toml: write each per-file ignore as a "
+                '"<glob>" = [...] line of the [lint.per-file-ignores] table'
+            )
+        ], text
 
 
 def test_projects_only_extend_the_shared_configuration():

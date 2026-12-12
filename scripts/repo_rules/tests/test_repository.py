@@ -120,6 +120,14 @@ def test_every_ruff_per_file_ignore_still_suppresses_something():
     assert not problems, _report(problems)
 
 
+def test_the_shared_ruff_configuration_holds_only_what_the_checks_read():
+    config = REPO_ROOT / ruff_ignores.RUFF_CONFIG
+
+    problems = ruff_ignores.shared_config_problems(config.read_text(encoding="utf-8"))
+
+    assert not problems, _report(problems)
+
+
 def test_projects_keep_every_ruff_rule_in_the_shared_configuration():
     problems = ruff_ignores.project_problems(_texts())
 
