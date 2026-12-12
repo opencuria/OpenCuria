@@ -41,11 +41,13 @@ function onlyPaths(paths) {
 }
 
 /**
- * Files every Vitest run reads: the shared settings and console guard.
+ * Files every Vitest run reads: the shared settings, the console guard and
+ * the not-run reporter.
  */
 const SHARED_FILES = [
   "package.json",
   "tsconfig.strictest.json",
+  "vitest.notRun.ts",
   "vitest.setup.ts",
   "vitest.shared.ts",
 ];
