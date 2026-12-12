@@ -4,16 +4,28 @@
  * - random order of files and tests; the run prints its seed and
  *   `--sequence.seed=<seed>` repeats that order;
  * - vitest.setup.ts fails a test that writes to console.error/warn;
+ * - vitest.notRun.ts fails the run when a test is skipped, todo or marked
+ *   to fail (`fails`);
  * - V8 coverage (`--coverage`, `npm run test:coverage`) of the measured
  *   sources into `coverage/coverage-summary.json`, which
  *   `scripts/repo_rules/coverage_floors_ts.py` holds to its floors.
  */
 import { fileURLToPath } from "node:url";
 import { coverageConfigDefaults, type ViteUserConfig } from "vitest/config";
+import { NotRunReporter, type RuntimeSkips } from "./vitest.notRun";
 
 const FAIL_ON_CONSOLE = fileURLToPath(
   new URL("./vitest.setup.ts", import.meta.url),
 );
+
+/**
+ * Vitest's own reporters when a config names none (`default`, and on GitHub
+ * Actions its annotations), which naming the not-run reporter replaces.
+ */
+const VITEST_REPORTERS =
+  process.env["GITHUB_ACTIONS"] === "true"
+    ? ["default", "github-actions"]
+    : ["default"];
 
 /** Test helpers next to the sources and generated code: never measured. */
 const NOT_MEASURED = [
@@ -43,6 +55,12 @@ interface SharedTestOptions {
   reports?: string;
   /** The workspace's own setup files, after the console guard. */
   setupFiles?: string[];
+  /**
+   * Tests that skip themselves at run time (`context.skip(condition, note)`)
+   * where CI lacks what they need, by `<module> > <full name>`, each with
+   * the reason; any other skipped, todo or `fails` test fails the run.
+   */
+  runtimeSkips?: RuntimeSkips;
 }
 
 /** The shared `test` settings, completed by each workspace's own. */
@@ -50,6 +68,7 @@ export function sharedTest(options: SharedTestOptions) {
   return {
     sequence: { shuffle: true },
     setupFiles: [FAIL_ON_CONSOLE, ...(options.setupFiles ?? [])],
+    reporters: [...VITEST_REPORTERS, new NotRunReporter(options.runtimeSkips)],
     coverage: {
       provider: "v8" as const,
       // Statements, branches and functions from the source's syntax tree
@@ -77,6 +96,8 @@ interface PackageTestOptions {
   testTimeout?: number;
   /** Sources only child processes of the tests run, with the reason. */
   unmeasured?: Readonly<Record<string, string>>;
+  /** Tests that skip themselves where CI lacks what they need (sharedTest). */
+  runtimeSkips?: RuntimeSkips;
 }
 
 /**
@@ -85,12 +106,12 @@ interface PackageTestOptions {
  */
 export function packageConfig(
   configUrl: string,
-  { unmeasured = {}, ...options }: PackageTestOptions,
+  { unmeasured = {}, runtimeSkips = {}, ...options }: PackageTestOptions,
 ): ViteUserConfig {
   return {
     root: fileURLToPath(new URL(".", configUrl)),
     test: {
-      ...sharedTest({ measured: ["src/**"], unmeasured }),
+      ...sharedTest({ measured: ["src/**"], unmeasured, runtimeSkips }),
       environment: "node",
       ...options,
     },

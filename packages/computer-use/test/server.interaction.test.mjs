@@ -9,6 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   DESKTOP,
+  NEEDS_DESKTOP,
+  NEEDS_DESKTOP_CHROME,
   SERVER,
   definedEnvironment,
   desktopEnvironment as environment,
@@ -129,8 +131,9 @@ async function chromeWindow(values, page, windowClass) {
 
 test(
   "real Chrome: queries, waits, setValue, contexts, modals and an event-maintained tree",
-  { skip: !desktop || !existsSync(chrome), timeout: 180000 },
-  async () => {
+  { timeout: 180000 },
+  async (context) => {
+    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
     const values = await environment();
     const windowClass = `CuaForm${String(process.pid)}`;
     await chromeWindow(values, "web/form.html", windowClass);
@@ -193,8 +196,9 @@ test(
 
 test(
   "real Chrome: native file dialogs and file drops",
-  { skip: !desktop || !existsSync(chrome), timeout: 180000 },
-  async () => {
+  { timeout: 180000 },
+  async (context) => {
+    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
     const values = await environment();
     const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-files-`);
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
@@ -370,8 +374,9 @@ await cua.listWindows({ emit: false }).then(ws => { if (ws.some(x => x.id === w.
 
 test(
   "real Chrome: a gallery of common web widgets and patterns",
-  { skip: !desktop || !existsSync(chrome), timeout: 300000 },
-  async () => {
+  { timeout: 300000 },
+  async (context) => {
+    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
     const values = await environment();
     const windowClass = `CuaWidgets${String(process.pid)}`;
     await chromeWindow(values, "web/widgets.html", windowClass);
@@ -396,8 +401,9 @@ test(
 for (const toolkit of ["GTK", "Qt"]) {
   test(
     `real ${toolkit}: a whole form by queries, layout contexts and its file dialog`,
-    { skip: !desktop, timeout: 120000 },
+    { timeout: 120000 },
     async (context) => {
+      context.skip(!desktop, NEEDS_DESKTOP);
       if (toolkit === "Qt" && !hasPyQt()) context.skip("Install python3-pyqt5");
       const values = await environment();
       const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);

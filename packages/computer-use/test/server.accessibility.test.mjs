@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   DESKTOP,
+  NEEDS_DESKTOP,
   SERVER,
   definedEnvironment,
   desktopEnvironment,
@@ -332,8 +333,9 @@ const CHROME_MODES = [
 for (const [mode, window] of CHROME_MODES) {
   test(
     `real Chrome: ${window} working web AX controls without CDP or force flags`,
-    { skip: !DESKTOP, timeout: 90000 },
-    async () => {
+    { timeout: 90000 },
+    async (context) => {
+      context.skip(!DESKTOP, NEEDS_DESKTOP);
       const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-chrome-`);
       const environment = await desktopEnvironment();
       const chrome =
@@ -346,8 +348,9 @@ for (const [mode, window] of CHROME_MODES) {
 
 test(
   "real Qt: pre-existing native window exposes actionable AX controls",
-  { skip: !DESKTOP, timeout: 45000 },
+  { timeout: 45000 },
   async (context) => {
+    context.skip(!DESKTOP, NEEDS_DESKTOP);
     if (!hasPyQt())
       context.skip(
         "Install python3-pyqt5 to verify the Qt accessibility bridge",
@@ -420,8 +423,9 @@ async function showFolderAsList(js, state) {
 
 test(
   "real Thunar: attach to an existing file manager and open a folder by AX index",
-  { skip: !DESKTOP, timeout: 45000 },
-  async () => {
+  { timeout: 45000 },
+  async (context) => {
+    context.skip(!DESKTOP, NEEDS_DESKTOP);
     const directory = await mkdtemp(`${tmpdir()}/opencuria-ax-thunar-`);
     await mkdir(`${directory}/Semantic folder`);
     const environment = await desktopEnvironment();

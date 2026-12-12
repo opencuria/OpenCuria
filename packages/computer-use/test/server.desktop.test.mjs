@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   DESKTOP,
+  NEEDS_DESKTOP,
   SERVER,
   definedEnvironment,
   imageBlocks,
@@ -272,23 +273,18 @@ async function checkScreenshot(js) {
     await writeFile(target, Buffer.from(image.data, "base64"));
 }
 
-test(
-  "real GTK desktop: AX, Unicode typing, clipboard, screenshots, and stale bindings",
-  { skip: !DESKTOP },
-  async () => {
-    const { client, js, title, resultFile } = await startFixture();
-    const state = await bindFixture(js, title);
-    await compareWithReference(js, state);
-    await checkTyping(js, state, resultFile);
-    await checkScreenshot(js);
-    await js(
-      "var old = app; var app = await cua.getApp({windowId:window.id});",
-    );
-    assert.match(
-      output(await js("await old.getAXState();")),
-      /Accessibility source: at_spi/,
-    );
-    await client.callTool({ name: "js_reset", arguments: {} });
-    assert.match(output(await js("nodeRepl.write(typeof app);")), /undefined/);
-  },
-);
+test("real GTK desktop: AX, Unicode typing, clipboard, screenshots, and stale bindings", async (context) => {
+  context.skip(!DESKTOP, NEEDS_DESKTOP);
+  const { client, js, title, resultFile } = await startFixture();
+  const state = await bindFixture(js, title);
+  await compareWithReference(js, state);
+  await checkTyping(js, state, resultFile);
+  await checkScreenshot(js);
+  await js("var old = app; var app = await cua.getApp({windowId:window.id});");
+  assert.match(
+    output(await js("await old.getAXState();")),
+    /Accessibility source: at_spi/,
+  );
+  await client.callTool({ name: "js_reset", arguments: {} });
+  assert.match(output(await js("nodeRepl.write(typeof app);")), /undefined/);
+});

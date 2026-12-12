@@ -26,6 +26,9 @@ module.exports = {
   // Random order of the tests in a file; the summary prints the seed and
   // `--seed=<seed>` repeats that order.
   randomize: true,
+  // A skipped or todo test fails the run (test/setup.notRun.cjs, which
+  // setup.cjs also uses to ban expected failures).
+  reporters: ["default", "<rootDir>/test/setup.notRun.cjs"],
   // V8 coverage (`npm run test:coverage`) for the floors of
   // scripts/repo_rules/coverage/mobile-ui.json.
   coverageProvider: "v8",

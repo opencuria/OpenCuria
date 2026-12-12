@@ -37,6 +37,16 @@ export const WORKER = fileURLToPath(
 export const DESKTOP = !!process.env["OPENCURIA_CUA_DESKTOP_TEST"];
 
 /**
+ * The notes of the tests that skip themselves where CI lacks what they need;
+ * vitest.config.ts lists each such test (runtimeSkips).
+ */
+export const NEEDS_DESKTOP =
+  "needs a workspace desktop: set OPENCURIA_CUA_DESKTOP_TEST (README)";
+export const NEEDS_DESKTOP_CHROME = `${NEEDS_DESKTOP} and Chrome (CUA_TEST_CHROME)`;
+export const NEEDS_REFERENCE =
+  "needs the proprietary reference runtime (CUA_REFERENCE_ROOT)";
+
+/**
  * A tool call's result as the MCP schema describes it.
  * @param {unknown} result
  * @returns {CallToolResult}
