@@ -263,17 +263,22 @@ export const VUE_TEMPLATE_BANS: Linter.RulesRecord = {
 
 const TEST_API = "/^(it|test|describe|suite|bench)$/";
 /**
- * A call of the test API: `it(...)`, `it.concurrent(...)`, `it.each(rows)(...)`,
- * `it.concurrent.for(rows)(...)` and ``it.each`table`(...)``.
+ * A call of the test API, through up to three members (TEST_API_SELECTORS ban
+ * longer chains in tests): `it(...)`, `it.concurrent(...)`,
+ * `it.each(rows)(...)`, `it.concurrent.for(rows)(...)` and
+ * ``it.each`table`(...)``.
  */
 const TEST_CALL = `CallExpression:matches(${[
   "callee",
   "callee.object",
   "callee.object.object",
+  "callee.object.object.object",
   "callee.callee.object",
   "callee.callee.object.object",
+  "callee.callee.object.object.object",
   "callee.tag.object",
   "callee.tag.object.object",
+  "callee.tag.object.object.object",
 ]
   .map((path) => `[${path}.name=${TEST_API}]`)
   .join(", ")})`;
@@ -381,14 +386,20 @@ const TEST_API_SELECTORS: readonly SyntaxBan[] = [
   {
     // `it.each(rows)` and ``it.each`table` `` make a test function: call it.
     selector: [
-      `CallExpression:matches([callee.object.name=${TEST_API}], [callee.object.object.name=${TEST_API}])[callee.property.name=/^(each|for|skipIf|runIf)$/]:not(${CHAINED})`,
-      `TaggedTemplateExpression:matches([tag.object.name=${TEST_API}], [tag.object.object.name=${TEST_API}]):not(${CHAINED})`,
+      `CallExpression:matches([callee.object.name=${TEST_API}], [callee.object.object.name=${TEST_API}], [callee.object.object.object.name=${TEST_API}])[callee.property.name=/^(each|for|skipIf|runIf)$/]:not(${CHAINED})`,
+      `TaggedTemplateExpression:matches([tag.object.name=${TEST_API}], [tag.object.object.name=${TEST_API}], [tag.object.object.object.name=${TEST_API}]):not(${CHAINED})`,
     ].join(", "),
     message: TEST_API_SHAPE,
   },
   {
     selector: `${TEST_MEMBER}:matches([property.name='extend'], [computed=true])`,
     message: TEST_API_SHAPE,
+  },
+  {
+    // Every longer chain holds a fourth member: `it.concurrent.concurrent.concurrent.only`.
+    selector: `MemberExpression[object.object.object.object.name=${TEST_API}]`,
+    message:
+      "Chain at most three test API members (`it.concurrent.skip`), so the not-run bans read them.",
   },
   {
     selector: [
