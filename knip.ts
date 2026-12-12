@@ -139,6 +139,9 @@ export default {
         "test/*.test.mjs",
       ],
       project: ["src/**/*.ts!", "test/**/*.mjs", "*.{ts,mjs}"],
+      // GLib's D-Bus command line (libglib2.0-bin), not an npm package: the
+      // desktop tests call it to switch on the accessibility bus
+      // (test/testUtils.mjs desktopEnvironment).
       ignoreBinaries: ["gdbus"],
     },
   },
