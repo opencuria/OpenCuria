@@ -195,18 +195,15 @@ function hookName(call: ts.CallExpression): string | undefined {
 }
 
 /**
- * React and Vue hooks that hold the function they get (`useCallback(fn,
- * deps)`, `ref(fn)`, `useRef(fn)`) or the one their factory returns
- * (`useMemo(() => fn, deps)`, `computed(() => fn)`; Vue templates unwrap
- * refs, so the name calls it).
+ * Hooks hold the function they get first: React's `useCallback(fn, deps)`,
+ * `useEffectEvent(fn)` and `useRef(fn)`, the apps' own
+ * (`useLatestHandler(fn, absent)`) and VueUse's (`useDebounceFn(fn)`), so
+ * every `use*` call does, and Vue's `ref(fn)` / `shallowRef(fn)` (templates
+ * unwrap refs, so the name calls it). Factory hooks hold what their function
+ * returns (`useMemo(() => fn, deps)`, `computed(() => fn)`).
  */
-const FUNCTION_HOOKS = new Set([
-  "useCallback",
-  "useEffectEvent",
-  "useRef",
-  "ref",
-  "shallowRef",
-]);
+const HOOK = /^use[A-Z]/;
+const FUNCTION_REFS = new Set(["ref", "shallowRef"]);
 const FACTORY_HOOKS = new Set(["useMemo", "computed"]);
 
 /** The values a function returns: an arrow's expression body or its `return`s. */
@@ -228,9 +225,9 @@ function returnedValues(node: ts.Expression): ts.Expression[] {
 }
 
 /**
- * A hook that holds a function (FUNCTION_HOOKS, FACTORY_HOOKS). Other calls
- * and hooks holding a value return what their callee makes
- * (`computed(() => rows)` holds rows, `makeFormatter()` its result).
+ * A hook that holds a function (HOOK, FUNCTION_REFS, FACTORY_HOOKS). Other
+ * calls, and hooks given or making a value, return what their callee makes
+ * (`computed(() => rows)` holds rows, `makeFormatter(fn)` its result).
  */
 function isFunctionHook(call: ts.CallExpression): boolean {
   const [argument] = call.arguments;
@@ -239,7 +236,8 @@ function isFunctionHook(call: ts.CallExpression): boolean {
   if (FACTORY_HOOKS.has(hook)) {
     return returnedValues(argument).some(isFunctionValue);
   }
-  return FUNCTION_HOOKS.has(hook) && isFunctionValue(argument);
+  const holds = HOOK.test(hook) || FUNCTION_REFS.has(hook);
+  return holds && isFunctionValue(argument);
 }
 
 function isFunctionPart(part: LiteralPart | undefined): boolean {

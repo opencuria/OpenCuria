@@ -104,6 +104,8 @@ describe("client boundaries", () => {
           "  const m = useRef((ms: number) => ms);\n" +
           "  const n = computed(() => (ms: number) => ms);\n" +
           "  const o = shallowRef(function () {});\n" +
+          "  const p = useLatestHandler((ms: number) => ms, '');\n" +
+          "  const q = useDebounceFn(() => {}, 100);\n" +
           "  rows.f = (ms: number) => ms;\n  rows['g'] ??= () => 1;\n" +
           "  const [h] = [(ms: number) => ms];\n" +
           "  const { k: i } = { k: (ms: number) => ms };\n" +
@@ -122,6 +124,8 @@ describe("client boundaries", () => {
       "m",
       "n",
       "o",
+      "p",
+      "q",
       "f",
       "g",
       "h",
@@ -140,6 +144,8 @@ describe("client boundaries", () => {
           "const timer = useRef<number | null>(null);\n" +
           "const run = useCallback(handler, []);\n" +
           "const made = useMemo(() => makeFormatter(), []);\n" +
+          "const wrapped = makeFormatter((ms: number) => ms);\n" +
+          "const [state] = useState(() => 1);\n" +
           "const counted = { m: 1 }.m;\n" +
           "const [n] = [...more];\n" +
           "rows.o = handler;\n" +
