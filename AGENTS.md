@@ -77,6 +77,9 @@ tests lie next to their module as `<Name>[.<aspect>].test.ts(x)` (packages:
 Python tests mirror the sources under `<project>/tests/` as
 `tests/<path>/test_<module>[_<aspect>].py` (backend: `tests/apps/<app>/...`),
 tests of a whole project go to `<project>/tests/project/`.
+Every collected TypeScript test runs: a skipped, todo or expected-to-fail test fails the
+run (`vitest.notRun.ts`, `mobile/test/setup.notRun.cjs`); a test that needs what CI lacks
+skips itself with `context.skip(condition, note)` and its workspace lists it in `runtimeSkips`.
 CI (`.github/workflows/ci.yml`) runs every gate with these commands; run the ones
 relevant to your change:
 
