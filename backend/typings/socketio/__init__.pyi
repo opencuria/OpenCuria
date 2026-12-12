@@ -14,7 +14,7 @@ class AsyncManager:
         self,
         event: str,
         data: object,
-        namespace: str | None = None,
+        namespace: str | None,
         room: str | None = None,
         skip_sid: str | list[str] | None = None,
         callback: Callable[..., object] | None = None,
@@ -28,7 +28,19 @@ class AsyncRedisManager(AsyncManager):
         channel: str = "socketio",
         write_only: bool = False,
         logger: object = None,
+        json: object = None,
         redis_options: dict[str, object] | None = None,
+    ) -> None: ...
+    # Unlike the base class, the pub/sub managers default the namespace.
+    async def emit(
+        self,
+        event: str,
+        data: object,
+        namespace: str | None = None,
+        room: str | None = None,
+        skip_sid: str | list[str] | None = None,
+        callback: Callable[..., object] | None = None,
+        **kwargs: object,
     ) -> None: ...
 
 class AsyncServer:

@@ -871,6 +871,9 @@ asyncio_default_fixture_loop_scope = "function"
 # repeats a run); "-p randomly" fails the run where the plugin is missing.
 addopts = ["--strict-markers", "--strict-config", "-p", "randomly"]
 xfail_strict = true
+# tests/project/test_typings.py checks the local stubs with the repository
+# rules' checker (scripts/repo_rules/stub_signatures.py).
+pythonpath = ["../scripts"]
 # Every warning fails its test; a third-party warning we cannot fix would get
 # a narrow ignore here with its reason (none is needed today).
 filterwarnings = ["error"]
@@ -1228,7 +1231,7 @@ executionEnvironments = [
   { root = "tests/apps", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/common", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/config", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "tests/project", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/project", extraPaths = [".", "../scripts"], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/support", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },

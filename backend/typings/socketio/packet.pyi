@@ -16,6 +16,7 @@ class Packet:
         packet_type: int = ...,
         data: object = None,
         namespace: str | None = None,
+        *,
         encoded_packet: str | bytes | None = None,
     ) -> None: ...
     def encode(self) -> str | bytes | list[str | bytes]: ...

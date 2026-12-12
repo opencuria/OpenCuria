@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from botocore import UNSIGNED
 from botocore.exceptions import ClientError
 
 from apps.harness.providers.base import (
@@ -15,7 +16,12 @@ from apps.harness.providers.base import (
     ProviderRateLimitError,
     ProviderResponseError,
 )
-from apps.harness.providers.bedrock import AUTH_SETTINGS_MESSAGE, BedrockAdapter
+from apps.harness.providers.bedrock import (
+    AUTH_SETTINGS_MESSAGE,
+    BedrockAdapter,
+    ClientOptions,
+    open_bedrock_client,
+)
 
 
 class _MockStream:
@@ -91,7 +97,7 @@ class _MockClientContext:
 
 
 class _MockSession:
-    """Session stub that records client kwargs."""
+    """Client opener stub that records the options of each client."""
 
     def __init__(
         self,
@@ -105,11 +111,11 @@ class _MockSession:
         self._error = error
         self._capture = capture or {}
         self._stream_cls = stream_cls
-        self.client_kwargs: list[dict[str, Any]] = []
+        self.opened: list[ClientOptions] = []
         self.last_client: _MockBedrockClient | None = None
 
-    def client(self, **kwargs: Any) -> _MockClientContext:
-        self.client_kwargs.append(kwargs)
+    def open(self, options: ClientOptions) -> _MockClientContext:
+        self.opened.append(options)
         client = _MockBedrockClient(
             self._events,
             error=self._error,
@@ -135,7 +141,7 @@ def _adapter(
     adapter = BedrockAdapter(
         creds,
         region=region,
-        session=mock_session,
+        open_client=mock_session.open,
     )
     return adapter, capture
 
@@ -427,3 +433,87 @@ async def test_chat_stream_tool_position_before_later_text() -> None:
     assert observed == ["text", "tool", "text", "tool"]
     assert deltas[1].tool_calls[0]["id"] == "call"
     assert deltas[3].tool_calls[0]["arguments"] == "{}"
+
+
+async def test_sigv4_keys_open_a_signing_client_in_the_region() -> None:
+    session = _MockSession([{"messageStop": {"stopReason": "end_turn"}}])
+    adapter, _ = _adapter(
+        credentials={
+            "access_key_id": "AKIA",
+            "secret_access_key": "secret",
+            "session_token": "token",
+        },
+        session=session,
+        region="eu-west-1",
+    )
+
+    await _collect(adapter)
+
+    assert session.opened == [
+        ClientOptions(
+            region_name="eu-west-1",
+            endpoint_url=None,
+            aws_access_key_id="AKIA",
+            aws_secret_access_key="secret",
+            aws_session_token="token",
+        )
+    ]
+    assert "secret" not in repr(session.opened[0])
+
+
+async def test_a_bearer_token_opens_an_unsigned_client_at_the_endpoint() -> None:
+    session = _MockSession([{"messageStop": {"stopReason": "end_turn"}}])
+    adapter = BedrockAdapter(
+        {"bearer_token": "br-key"},
+        region="us-west-2",
+        endpoint_url="https://bedrock.example",
+        open_client=session.open,
+    )
+
+    await _collect(adapter)
+
+    [options] = session.opened
+    assert options.unsigned
+    assert options.endpoint_url == "https://bedrock.example"
+    assert options.aws_session_token is None
+    assert session.last_client is not None
+    session.last_client.meta.events.register_first.assert_called_once()
+
+
+def test_the_aioboto3_opener_passes_every_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions = MagicMock()
+    monkeypatch.setattr("apps.harness.providers.bedrock.aioboto3.Session", sessions)
+
+    open_bedrock_client(
+        ClientOptions(
+            region_name="eu-west-1",
+            endpoint_url=None,
+            aws_access_key_id="AKIA",
+            aws_secret_access_key="secret",
+            aws_session_token="token",
+        )
+    )
+    open_bedrock_client(
+        ClientOptions(
+            region_name="us-east-1",
+            endpoint_url="https://bedrock.example",
+            aws_access_key_id="unused",
+            aws_secret_access_key="unused",
+            unsigned=True,
+        )
+    )
+
+    signed, unsigned = sessions.return_value.client.call_args_list
+    assert signed.args == ("bedrock-runtime",)
+    assert signed.kwargs == {
+        "region_name": "eu-west-1",
+        "endpoint_url": None,
+        "aws_access_key_id": "AKIA",
+        "aws_secret_access_key": "secret",
+        "aws_session_token": "token",
+        "config": None,
+    }
+    assert unsigned.kwargs["endpoint_url"] == "https://bedrock.example"
+    assert unsigned.kwargs["config"].signature_version is UNSIGNED

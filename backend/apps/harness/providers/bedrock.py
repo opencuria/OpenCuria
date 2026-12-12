@@ -12,6 +12,7 @@ from collections.abc import (
     MutableMapping,
 )
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import aioboto3
@@ -78,12 +79,36 @@ class ConverseClient(Protocol):
         ...
 
 
-class BedrockSession(Protocol):
-    """An ``aioboto3.Session`` (tests inject fakes)."""
+@dataclass(frozen=True)
+class ClientOptions:
+    """What the adapter opens the ``bedrock-runtime`` client with."""
 
-    def client(self, **kwargs: object) -> AbstractAsyncContextManager[ConverseClient]:
-        """Open a service client."""
-        ...
+    region_name: str
+    endpoint_url: str | None
+    aws_access_key_id: str = field(repr=False)
+    aws_secret_access_key: str = field(repr=False)
+    aws_session_token: str | None = field(default=None, repr=False)
+    #: Bearer auth: botocore must not sign (a before-sign hook adds the header).
+    unsigned: bool = False
+
+
+#: Opens the ``bedrock-runtime`` client (tests inject fakes).
+ClientOpener = Callable[[ClientOptions], AbstractAsyncContextManager[ConverseClient]]
+
+
+def open_bedrock_client(
+    options: ClientOptions,
+) -> AbstractAsyncContextManager[ConverseClient]:
+    """Open aioboto3's ``bedrock-runtime`` client with *options*."""
+    return aioboto3.Session().client(
+        "bedrock-runtime",
+        region_name=options.region_name,
+        endpoint_url=options.endpoint_url,
+        aws_access_key_id=options.aws_access_key_id,
+        aws_secret_access_key=options.aws_secret_access_key,
+        aws_session_token=options.aws_session_token,
+        config=Config(signature_version=UNSIGNED) if options.unsigned else None,
+    )
 
 
 def _is_daily_token_quota(message: str) -> bool:
@@ -140,7 +165,7 @@ class BedrockAdapter(ProviderAdapter):
         credentials: dict[str, Any],
         region: str = DEFAULT_REGION,
         endpoint_url: str | None = None,
-        session: BedrockSession | None = None,
+        open_client: ClientOpener = open_bedrock_client,
     ) -> None:
         """Create an adapter.
 
@@ -150,12 +175,13 @@ class BedrockAdapter(ProviderAdapter):
                 ``session_token``) or ``bearer_token`` for API-key auth.
             region: AWS region for the Bedrock runtime endpoint.
             endpoint_url: Optional custom Bedrock endpoint override.
-            session: Optional ``aioboto3.Session`` (mainly for tests).
+            open_client: Opens the ``bedrock-runtime`` client (tests inject
+                fakes).
         """
         self._credentials = dict(credentials)
         self._region = region or DEFAULT_REGION
         self._endpoint_url = endpoint_url
-        self._session = session
+        self._open_client = open_client
         self._bearer_token = str(self._credentials.get("bearer_token", "") or "")
 
     @override
@@ -210,8 +236,7 @@ class BedrockAdapter(ProviderAdapter):
     async def _stream(
         self, body: dict[str, Any], context: StreamContext
     ) -> AsyncGenerator[Delta, None]:
-        session: BedrockSession = self._session or aioboto3.Session()
-        async with session.client(**self._client_kwargs()) as client:
+        async with self._open_client(self._client_options()) as client:
             if self._bearer_token:
                 self._register_bearer_auth(client, self._bearer_token)
             response = await self._open_stream(client, body, context)
@@ -241,23 +266,19 @@ class BedrockAdapter(ProviderAdapter):
                 provider=self.name,
             ) from exc
 
-    def _client_kwargs(self) -> dict[str, Any]:
-        """Build ``aioboto3`` client kwargs for ``bedrock-runtime``."""
-        kwargs: dict[str, Any] = {
-            "service_name": "bedrock-runtime",
-            "region_name": self._region,
-        }
-        if self._endpoint_url:
-            kwargs["endpoint_url"] = self._endpoint_url
-
+    def _client_options(self) -> ClientOptions:
+        """Build the ``bedrock-runtime`` client options from the credentials."""
+        endpoint_url = self._endpoint_url or None
         if self._bearer_token:
             # Bearer auth: use UNSIGNED so botocore skips SigV4; a before-sign
             # handler injects ``Authorization: Bearer <token>`` instead.
-            kwargs["aws_access_key_id"] = _UNSIGNED_KEY_PLACEHOLDER
-            kwargs["aws_secret_access_key"] = _UNSIGNED_KEY_PLACEHOLDER
-            kwargs["config"] = Config(signature_version=UNSIGNED)
-            return kwargs
-
+            return ClientOptions(
+                region_name=self._region,
+                endpoint_url=endpoint_url,
+                aws_access_key_id=_UNSIGNED_KEY_PLACEHOLDER,
+                aws_secret_access_key=_UNSIGNED_KEY_PLACEHOLDER,
+                unsigned=True,
+            )
         access_key = str(self._credentials.get("access_key_id", "") or "")
         secret_key = str(self._credentials.get("secret_access_key", "") or "")
         if not access_key or not secret_key:
@@ -266,12 +287,14 @@ class BedrockAdapter(ProviderAdapter):
                 provider=self.name,
                 is_retryable=False,
             )
-        kwargs["aws_access_key_id"] = access_key
-        kwargs["aws_secret_access_key"] = secret_key
         session_token = self._credentials.get("session_token")
-        if session_token:
-            kwargs["aws_session_token"] = str(session_token)
-        return kwargs
+        return ClientOptions(
+            region_name=self._region,
+            endpoint_url=endpoint_url,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            aws_session_token=str(session_token) if session_token else None,
+        )
 
     @staticmethod
     def _register_bearer_auth(client: ConverseClient, bearer_token: str) -> None:
