@@ -21,10 +21,14 @@ coverage.json
 /push-proxy/test-results.xml
 /runner/test-results.xml
 
-# mutmut working copies of the sources and tests (mutmut run)
+# mutmut working copies of the sources and tests (mutmut run) and the floor
+# check's output the mutation workflow keeps (tee)
 /backend/mutants/
 /push-proxy/mutants/
 /runner/mutants/
+/backend/mutation-floors.txt
+/push-proxy/mutation-floors.txt
+/runner/mutation-floors.txt
 
 # Node
 node_modules/
