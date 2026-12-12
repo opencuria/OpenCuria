@@ -7,6 +7,11 @@ fails the run unless both of its fragments consist only of import statements,
 blank lines and comments: a module's import list cannot be extracted into
 shared code, so two modules with the same imports are not duplicated logic.
 One other line in either fragment keeps the clone.
+
+The gate fails closed: a report without its clone list or statistics fails, and
+so does a run that read less than ``SCANNED_SHARE`` of the tracked lines of a
+format in its scope (jscpd skips files below the token minimum and counts Vue
+blocks by their languages, so the share is not 1).
 """
 
 from __future__ import annotations
@@ -21,8 +26,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TypeGuard, cast
 
-from repo_rules.duplicates import PRODUCTION_CONFIG, TESTS_CONFIG
-from repo_rules.repository import REPO_ROOT, run_program
+from repo_rules.duplicates import PRODUCTION_CONFIG, TEST_FILES, TESTS_CONFIG
+from repo_rules.repository import (
+    REPO_ROOT,
+    count_lines,
+    matches,
+    read_text,
+    run_program,
+    tracked_files,
+)
 
 JSCPD = Path("node_modules", ".bin", "jscpd")
 REPORT = "jscpd-report.json"
@@ -38,6 +50,18 @@ _TS_IMPORT_END = re.compile(
     r"""|\brequire\(\s*(['"])[^'"]+\2\s*\)\s*;?\s*$"""
 )
 _NATIVE_IMPORT = re.compile(r"^(?:@\w+\s+)?(?:import|package)\s+\S")
+
+#: The file suffixes of each format the runs scan.
+FORMAT_SUFFIXES: Mapping[str, tuple[str, ...]] = {
+    "python": (".py", ".pyi"),
+    "typescript": (".ts", ".mts", ".cts"),
+    "tsx": (".tsx",),
+    "vue": (".vue",),
+    "kotlin": (".kt", ".kts"),
+    "swift": (".swift",),
+}
+#: The least share of a format's tracked lines in scope a run must have read.
+SCANNED_SHARE = 0.9
 
 
 @dataclass(frozen=True)
@@ -149,12 +173,37 @@ def import_only(fragment: Fragment, text: str) -> bool:
     )
 
 
-def parse_report(report: Mapping[str, object]) -> list[Clone]:
-    """Return the clones of a jscpd JSON report."""
-    clones: list[Clone] = []
+@dataclass(frozen=True)
+class Report:
+    """What a jscpd run found and how many lines of each format it read."""
+
+    clones: list[Clone]
+    lines: Mapping[str, int]
+
+
+def _table(value: object, name: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        message = f"jscpd report: {name} is missing or not an object"
+        raise TypeError(message)
+    return cast("dict[str, object]", value)
+
+
+def parse_report(report: Mapping[str, object]) -> Report:
+    """Return the clones of a jscpd JSON report and the lines it read per format.
+
+    Raises ``TypeError`` for a report without its clone list or statistics.
+    """
     duplicates = report.get("duplicates")
     if not isinstance(duplicates, list):
-        return clones
+        message = "jscpd report: duplicates is missing or not a list"
+        raise TypeError(message)
+    statistics = _table(report.get("statistics"), "statistics")
+    formats = _table(statistics.get("formats"), "statistics.formats")
+    lines = {
+        name: _int(_table(value, f"statistics.formats.{name}").get("lines"))
+        for name, value in formats.items()
+    }
+    clones: list[Clone] = []
     for raw in cast("list[object]", duplicates):
         entry = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
         clones.append(
@@ -165,7 +214,7 @@ def parse_report(report: Mapping[str, object]) -> list[Clone]:
                 second=_fragment(entry.get("secondFile")),
             )
         )
-    return clones
+    return Report(clones, lines)
 
 
 def _int(value: object) -> int:
@@ -197,8 +246,40 @@ def real_clones(clones: Iterable[Clone], root: Path = REPO_ROOT) -> list[Clone]:
     ]
 
 
-def run_jscpd(config: str, root: Path = REPO_ROOT) -> list[Clone]:
-    """Run jscpd with one committed configuration and return its clones."""
+def in_scope(config: str, path: str, ignore: Iterable[str]) -> bool:
+    """Return whether a run with *config* and its *ignore* globs reads *path*."""
+    if any(matches(path, glob) for glob in ignore):
+        return False
+    return config != TESTS_CONFIG or any(matches(path, glob) for glob in TEST_FILES)
+
+
+def expected_lines(
+    config: str, ignore: Iterable[str], texts: Mapping[str, str | None]
+) -> dict[str, int]:
+    """Return the tracked lines per format that a run with *config* must read."""
+    ignored = list(ignore)
+    lines = dict.fromkeys(FORMAT_SUFFIXES, 0)
+    for path, text in texts.items():
+        name = next((n for n, s in FORMAT_SUFFIXES.items() if path.endswith(s)), None)
+        if name is not None and text is not None and in_scope(config, path, ignored):
+            lines[name] += count_lines(text)
+    return lines
+
+
+def scan_problems(
+    config: str, scanned: Mapping[str, int], expected: Mapping[str, int]
+) -> list[str]:
+    """Return a problem per format of which the run read too few lines."""
+    return [
+        f"{config}: jscpd read {scanned.get(name, 0)} of the {lines} tracked "
+        f"{name} lines in its scope; it no longer scans what the configuration names"
+        for name, lines in expected.items()
+        if lines and scanned.get(name, 0) < SCANNED_SHARE * lines
+    ]
+
+
+def run_jscpd(config: str, root: Path = REPO_ROOT) -> Report:
+    """Run jscpd with one committed configuration and return its report."""
     with tempfile.TemporaryDirectory() as output:
         argv = [str(root / JSCPD), "--config", config, "--reporters", "json"]
         result = run_program([*argv, "--output", output, "."], root)
@@ -208,23 +289,31 @@ def run_jscpd(config: str, root: Path = REPO_ROOT) -> list[Clone]:
             message = f"jscpd --config {config} failed:\n{output_text}"
             raise RuntimeError(message)
         report: object = json.loads(report_path.read_text(encoding="utf-8"))
-    data = cast("dict[str, object]", report) if isinstance(report, dict) else {}
-    return parse_report(data)
+    return parse_report(_table(report, "the report"))
 
 
-def main() -> int:
+def _ignore(config: str, root: Path) -> list[str]:
+    data: object = json.loads((root / config).read_text(encoding="utf-8"))
+    ignore = _table(data, config).get("ignore", [])
+    return [str(glob) for glob in cast("list[object]", ignore)]
+
+
+def main(root: Path = REPO_ROOT) -> int:
     """Run both jscpd configurations; return 1 if any real clone is left."""
+    texts = {path: read_text(root / path) for path in tracked_files(root)}
     failed = False
     for config in (PRODUCTION_CONFIG, TESTS_CONFIG):
-        clones = run_jscpd(config)
-        real = real_clones(clones)
-        for clone in real:
-            sys.stdout.write(f"clone ({config}) {clone.describe()}\n")
+        report = run_jscpd(config, root)
+        expected = expected_lines(config, _ignore(config, root), texts)
+        problems = scan_problems(config, report.lines, expected)
+        real = real_clones(report.clones, root)
+        for line in [*problems, *(f"clone ({config}) {c.describe()}" for c in real)]:
+            sys.stdout.write(f"{line}\n")
         sys.stdout.write(
             f"{config}: {len(real)} clones, "
-            f"{len(clones) - len(real)} import lists skipped\n"
+            f"{len(report.clones) - len(real)} import lists skipped\n"
         )
-        failed = failed or bool(real)
+        failed = failed or bool(real) or bool(problems)
     return 1 if failed else 0
 
 

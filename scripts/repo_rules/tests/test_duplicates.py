@@ -39,6 +39,7 @@ def test_the_runs_use_the_spec_token_minimums_and_fail_on_any_clone():
         assert config["format"] == [
             "python", "typescript", "tsx", "vue", "kotlin", "swift"
         ]  # fmt: skip
+        assert config["crossFormats"] == "typescript,tsx"
 
 
 def test_production_skips_the_out_of_scope_list_and_the_tests():
@@ -76,6 +77,15 @@ def test_a_weakened_option_fails():
     assert config_problems(".jscpd.json", config, production()) == [
         ".jscpd.json: minTokens must be 50, not 80",
         ".jscpd.json: threshold must be 0, not 5",
+    ]
+
+
+def test_typescript_and_tsx_stay_one_language():
+    config = {**production()}
+    del config["crossFormats"]
+
+    assert config_problems(".jscpd.json", config, production()) == [
+        ".jscpd.json: crossFormats must be 'typescript,tsx', not None"
     ]
 
 

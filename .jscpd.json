@@ -1,5 +1,6 @@
 {
   "format": ["python", "typescript", "tsx", "vue", "kotlin", "swift"],
+  "crossFormats": "typescript,tsx",
   "minTokens": 50,
   "minLines": 5,
   "mode": "mild",

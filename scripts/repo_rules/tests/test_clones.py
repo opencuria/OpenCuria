@@ -1,13 +1,19 @@
 from pathlib import Path
 
+import pytest
+
 from repo_rules.clones import (
     Clone,
     Fragment,
+    Report,
+    expected_lines,
     import_lines,
     import_only,
     parse_report,
     real_clones,
+    scan_problems,
 )
+from repo_rules.duplicates import TEST_FILES
 
 PYTHON = """\
 from __future__ import annotations
@@ -125,6 +131,9 @@ def test_unparsable_python_has_no_import_lines():
     assert import_lines("broken.py", "import os\ndef (:\n") == frozenset()
 
 
+STATISTICS = {"formats": {"python": {"lines": 120, "sources": 2}}, "total": {}}
+
+
 def test_parse_report_reads_the_jscpd_json():
     report = {
         "duplicates": [
@@ -134,12 +143,67 @@ def test_parse_report_reads_the_jscpd_json():
                 "firstFile": {"name": "a.py", "start": 1, "end": 6},
                 "secondFile": {"name": "b.py", "start": 2, "end": 7},
             }
-        ]
+        ],
+        "statistics": STATISTICS,
     }
-    assert parse_report(report) == [
-        Clone("python", 55, Fragment("a.py", 1, 6), Fragment("b.py", 2, 7))
+    assert parse_report(report) == Report(
+        [Clone("python", 55, Fragment("a.py", 1, 6), Fragment("b.py", 2, 7))],
+        {"python": 120},
+    )
+    assert parse_report({"duplicates": [], "statistics": STATISTICS}).clones == []
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {},
+        {"statistics": STATISTICS},
+        {"duplicates": {}, "statistics": STATISTICS},
+        {"duplicates": []},
+        {"duplicates": [], "statistics": {"total": {}}},
+        {"duplicates": [], "statistics": {"formats": {"python": 3}}},
+    ],
+)
+def test_a_report_without_its_clone_list_or_statistics_fails(report):
+    with pytest.raises(TypeError, match="jscpd report"):
+        parse_report(report)
+
+
+def test_each_run_reads_the_tracked_files_of_its_scope():
+    texts = {
+        "app/a.py": "x = 1\n" * 10,
+        "app/b.tsx": "const b = 1;\n" * 4,
+        "app/tests/test_a.py": "y = 2\n" * 6,
+        "gen/c.ts": "const c = 1;\n" * 7,
+        "app/x.vue": None,
+        "README.md": "text\n",
+    }
+
+    assert expected_lines(".jscpd.json", ["gen/**", *TEST_FILES], texts) == {
+        "python": 10,
+        "typescript": 0,
+        "tsx": 4,
+        "vue": 0,
+        "kotlin": 0,
+        "swift": 0,
+    }
+    assert expected_lines(".jscpd.tests.json", ["gen/**"], texts)["python"] == 6
+
+
+def test_a_run_that_read_too_little_of_a_format_fails():
+    expected = {"python": 1000, "tsx": 100, "swift": 0}
+
+    assert scan_problems(".jscpd.json", {"python": 905, "tsx": 120}, expected) == []
+    assert scan_problems(".jscpd.json", {"python": 899}, expected) == [
+        (
+            ".jscpd.json: jscpd read 899 of the 1000 tracked python lines in its "
+            "scope; it no longer scans what the configuration names"
+        ),
+        (
+            ".jscpd.json: jscpd read 0 of the 100 tracked tsx lines in its scope; "
+            "it no longer scans what the configuration names"
+        ),
     ]
-    assert parse_report({}) == []
 
 
 def test_only_clones_that_are_import_lists_on_both_sides_are_dropped(tmp_path: Path):

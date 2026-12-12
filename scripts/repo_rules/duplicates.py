@@ -6,7 +6,9 @@ sides: ``.jscpd.json`` checks production code with clones from 50 tokens,
 ``.jscpd.tests.json`` checks the test files with clones from 100 tokens.
 This rule keeps both files and the npm script to the architecture spec:
 
-* the formats are python, typescript, tsx, vue, kotlin and swift;
+* the formats are python, typescript, tsx, vue, kotlin and swift, and
+  TypeScript is one language: clones across .ts/.mts/.cts and .tsx count
+  (``crossFormats``);
 * both runs skip exactly the out-of-scope list of ``scope.py`` (generated and
   vendored files, migrations, the lockfile); the production run also skips
   ``TEST_FILES``, which the test run scans, so every file is in one run;
@@ -32,6 +34,8 @@ TESTS_CONFIG = ".jscpd.tests.json"
 NPM_SCRIPT = "lint:dupes"
 
 FORMATS = ("python", "typescript", "tsx", "vue", "kotlin", "swift")
+#: jscpd compares tokens within a format; this group compares across formats.
+CROSS_FORMATS = "typescript,tsx"
 SCANNED_SUFFIXES = frozenset({
     ".py", ".pyi", ".ts", ".mts", ".cts", ".tsx", ".vue", ".kt", ".kts", ".swift",
 })  # fmt: skip
@@ -62,6 +66,7 @@ _MARKER = re.compile(r"jscpd:ignore-(?:start|end)")
 def _common(min_tokens: int) -> dict[str, object]:
     return {
         "format": list(FORMATS),
+        "crossFormats": CROSS_FORMATS,
         "minTokens": min_tokens,
         "minLines": 5,
         "mode": "mild",
