@@ -7,6 +7,8 @@ import { isTrustedDesktopMessage } from '@/lib/desktopSurfaceRecovery'
 import { createSecureUuid } from '@/lib/secureUuid'
 import { VISUAL_MAX_FRAME_BYTES } from '@opencuria/chat-core/visualRecording'
 
+const UNAVAILABLE = 'Desktop viewer is unavailable.'
+
 /** A property of an untrusted message object. */
 export function field(data: object, key: string): unknown {
   return Reflect.get(data, key)
@@ -112,15 +114,18 @@ export function captureDesktopFrame(
       onAbort()
       return
     }
+    const target = iframe.contentWindow
+    if (!target) {
+      fail(new Error(UNAVAILABLE))
+      return
+    }
     try {
-      const origin = new URL(iframe.src, window.location.href).origin
-      if (!iframe.contentWindow) throw new Error('Desktop viewer is unavailable.')
-      iframe.contentWindow.postMessage(
+      target.postMessage(
         { type: 'opencuria:voice-frame', requestId, previousFrameId },
-        origin,
+        new URL(iframe.src, window.location.href).origin,
       )
     } catch {
-      fail(new Error('Desktop viewer is unavailable.'))
+      fail(new Error(UNAVAILABLE))
     }
   })
 }

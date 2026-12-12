@@ -229,6 +229,18 @@ def test_equivalents_of_skipped_mutants_are_stale(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("code", [33, 35, -11])
+def test_only_a_mutant_whose_tests_ran_and_passed_can_be_equivalent(tmp_path, code):
+    mutants = write_mutants(tmp_path, {ONE: code})
+
+    assert equivalent_problems(load_run(mutants), {ONE: SAME}, mutants) == [
+        (
+            f"{ONE}: listed as equivalent but its tests did not run and pass "
+            f"(mutmut exit code {code}); only a survivor can be equivalent"
+        )
+    ]
+
+
 def test_an_equivalent_whose_mutant_changed_must_be_checked_again(tmp_path):
     mutants = write_mutants(tmp_path, {ONE: 0, TWO: 0})
     run = load_run(mutants)

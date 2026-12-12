@@ -245,4 +245,17 @@ describe("token refresh and a changing session", () => {
     expect(refreshCount(fetch)).toBe(1);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it("refreshes without an organization and finishes after a sign-out", async () => {
+    const answer = deferred<Response>();
+    const { api, session, setTokens } = apiSession(
+      server(() => answer.promise),
+    );
+    session.organization = null;
+    const refreshed = api.refreshAccessToken();
+    session.refresh = null;
+    answer.resolve(tokenAnswer());
+
+    await expect(refreshed).resolves.toBe(false);
+    expect(setTokens).not.toHaveBeenCalled();
+  });
 });

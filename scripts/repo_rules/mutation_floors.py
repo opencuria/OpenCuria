@@ -9,7 +9,9 @@ counts as:
 - killed: its tests failed (or timed out, or the type checker refused it);
 - skipped: mutmut skipped it; not scored;
 - equivalent: listed in ``<project>/mutation-equivalents.json`` because no test
-  can tell it from the original; not scored;
+  can tell it from the original; not scored. Only a plain survivor (its tests
+  ran and passed) can be equivalent: a mutant without tests, a suspicious one
+  or a crash is no evidence;
 - surviving: everything else (survived, no tests, suspicious, crashed).
 
 The score of a group is killed over scored mutants. The groups are ``total``
@@ -68,6 +70,8 @@ SLACK_POINTS = 1
 KILLED_CODES = frozenset({1, 3, 24, -24, 36, 37, 152, 255})
 SKIPPED_CODES = frozenset({34})
 UNFINISHED_CODES = frozenset({2})
+#: A mutant whose tests ran and passed.
+SURVIVED_CODE = 0
 SPANS_VERSION = 1
 #: A function's span in a ``.spans`` file: its first and last line.
 SPAN_FIELDS = ("start", "end")
@@ -251,6 +255,12 @@ def equivalent_problems(
         code = run.codes[module][mutant]
         if _is_killed(code) or code in SKIPPED_CODES:
             found.append(f"{mutant}: listed as equivalent but killed, remove it")
+            continue
+        if code != SURVIVED_CODE:
+            found.append(
+                f"{mutant}: listed as equivalent but its tests did not run and pass "
+                f"(mutmut exit code {code}); only a survivor can be equivalent"
+            )
             continue
         actual = mutation_of(mutants, module, mutant)
         if actual != entry.mutation:

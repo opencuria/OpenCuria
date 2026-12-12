@@ -168,4 +168,10 @@ describe("app runtime of a dependency list", () => {
       "maps is not installed; run npm ci first.",
     );
   });
+
+  it("finds no directory for a Node built-in, which has no node_modules to search", () => {
+    expect(() => packageDir("fs")).toThrow(
+      "fs is not installed; run npm ci first.",
+    );
+  });
 });

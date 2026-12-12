@@ -22,7 +22,8 @@ function linesBefore(file, marker) {
 // Apps published by agents: the installer that keeps every app inside its own
 // directory and verifies its files, the links that open an app, the native
 // packages apps may use (the host-only list of the runtime spec) and the
-// secure storage of the signed-in session. The runtime spec script's CLI
+// secure storage of the signed-in session; and the parsers of the messages the
+// desktop viewer page sends (untrusted input). The runtime spec script's CLI
 // entry is left out: it runs as its own process, where Stryker cannot switch
 // mutants on (CI runs it as `sync-app-runtime.mjs --check`).
 export default strykerConfig({
@@ -32,12 +33,14 @@ export default strykerConfig({
     "mobile/src/apps/appInstaller.ts",
     "mobile/src/apps/appLinks.ts",
     "mobile/src/platform/storage.ts",
+    "mobile/src/tools/desktop/viewerBridge.ts",
     linesBefore(RUNTIME_SPEC, "if (process.argv[1] === "),
   ],
   tests: [
     "mobile/src/apps/appInstaller{,.*}.test.ts",
     "mobile/src/apps/appLinks{,.*}.test.ts",
     "mobile/src/platform/storage{,.*}.test.ts",
+    "mobile/src/tools/desktop/viewerBridge{,.*}.test.ts",
     "mobile/scripts/sync-app-runtime{,.*}.test.ts",
   ],
   sandbox: [

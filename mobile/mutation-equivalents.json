@@ -21,10 +21,7 @@
     "reason": "without an encoding readFileSync returns a Buffer, which JSON.parse reads as UTF-8 text"
   },
   "src/apps/appInstaller.ts:282:5 CallExpression: ;": {
-    "mutation": [
-      "- this.fs.makeDirectory(this.fs.root);",
-      "+ ;"
-    ],
+    "mutation": ["- this.fs.makeDirectory(this.fs.root);", "+ ;"],
     "reason": "writeText creates the missing directories itself (create({ intermediates: true }))"
   },
   "src/apps/appInstaller.ts:367:7 ConditionalExpression: true": {
@@ -44,17 +41,11 @@
     "reason": "an equal MD5 implies the file exists with that size; a missing file's MD5 is null"
   },
   "src/apps/appInstaller.ts:368:7 ConditionalExpression: true": {
-    "mutation": [
-      "- this.fs.size(file.target) === file.size &&",
-      "+ true &&"
-    ],
+    "mutation": ["- this.fs.size(file.target) === file.size &&", "+ true &&"],
     "reason": "an equal MD5 implies the file exists with that size; a missing file's MD5 is null"
   },
   "src/apps/appInstaller.ts:413:9 ConditionalExpression: false": {
-    "mutation": [
-      "- this.fs.size(partial) !== file.size ||",
-      "+ false ||"
-    ],
+    "mutation": ["- this.fs.size(partial) !== file.size ||", "+ false ||"],
     "reason": "the MD5 check refuses every size change as well"
   },
   "src/apps/appInstaller.ts:96:9 OptionalChaining: parsed.version": {
@@ -65,12 +56,7 @@
     "reason": "a null registry throws inside the try, which returns null as well"
   },
   "src/apps/appInstaller.ts:98:11 BlockStatement: {}": {
-    "mutation": [
-      "- } catch {",
-      "- return null;",
-      "- }",
-      "+ } catch {}"
-    ],
+    "mutation": ["- } catch {", "- return null;", "- }", "+ } catch {}"],
     "reason": "loadRegistry skips an undefined result like null"
   },
   "src/platform/storage.ts:100:9 ConditionalExpression: true": {
@@ -88,19 +74,29 @@
     "reason": "JSON.parse(null) is null, which is no session"
   },
   "src/platform/storage.ts:40:15 BlockStatement: {}": {
-    "mutation": [
-      "- } catch {",
-      "- return null;",
-      "- }",
-      "+ } catch {}"
-    ],
+    "mutation": ["- } catch {", "- return null;", "- }", "+ } catch {}"],
     "reason": "parsed stays undefined, which is no session either"
   },
   "src/platform/storage.ts:60:5 AssignmentOperator: this.generation -= 1": {
-    "mutation": [
-      "- this.generation += 1;",
-      "+ this.generation -= 1;"
-    ],
+    "mutation": ["- this.generation += 1;", "+ this.generation -= 1;"],
     "reason": "any change of the generation invalidates the captured one"
+  },
+  "src/tools/desktop/viewerBridge.ts:131:11 BlockStatement: {}": {
+    "mutation": ["- } catch {", "- return null;", "- }", "+ } catch {}"],
+    "reason": "after invalid JSON the message stays undefined, which the record check below refuses with the same null"
+  },
+  "src/tools/desktop/viewerBridge.ts:134:29 ConditionalExpression: false": {
+    "mutation": [
+      "- if (!isRecord(message) || typeof message[\"type\"] !== \"string\") return null;",
+      "+ if (!isRecord(message) || false) return null;"
+    ],
+    "reason": "PARSERS is a Map with string keys: a type that is no string finds no parser and the answer is the same null"
+  },
+  "src/tools/desktop/viewerBridge.ts:61:10 ConditionalExpression: true": {
+    "mutation": [
+      "- return typeof value === \"string\" && VIEWER_STATES.includes(value);",
+      "+ return true && VIEWER_STATES.includes(value);"
+    ],
+    "reason": "VIEWER_STATES holds strings only, so includes() refuses every other value; the typeof test only narrows the type"
   }
 }

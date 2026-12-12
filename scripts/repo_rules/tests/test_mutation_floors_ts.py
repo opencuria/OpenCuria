@@ -182,6 +182,18 @@ def test_equivalents_must_still_name_their_surviving_mutation(tmp_path: Path):
     ]
 
 
+def test_a_mutant_no_test_ran_cannot_be_equivalent(tmp_path: Path):
+    mutants = mutants_of(report({ELEVEN: "NoCoverage"}), tmp_path)
+    eleven = ("- return 10;", "+ return 11;")
+
+    assert equivalent_problems(mutants, {ELEVEN: Equivalent(eleven, "r")}) == [
+        (
+            f"{ELEVEN}: listed as equivalent but NoCoverage: no test ran it, so "
+            "nothing shows it equivalent; cover it"
+        )
+    ]
+
+
 def test_a_target_is_held_to_its_floors_and_ratchets_them(tmp_path: Path):
     write_report(tmp_path, "client", report({ELEVEN: "Survived"}))
     floors = tmp_path / "floors"

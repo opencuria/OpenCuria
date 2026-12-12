@@ -7,7 +7,8 @@ writes the JSON report ``reports/mutation/<target>.json``
 
 - killed: Killed or Timeout;
 - not scored: CompileError or RuntimeError;
-- equivalent: listed in ``<workspace>/mutation-equivalents.json``; not scored;
+- equivalent: listed in ``<workspace>/mutation-equivalents.json``; not scored.
+  Only a Survived mutant can be equivalent: a NoCoverage one never ran a test;
 - surviving: Survived or NoCoverage;
 - a problem: Ignored. Stryker leaves a mutant out on request only (a disable
   comment, ``ignorers``, ``ignoreStatic``, excluded mutators); no config asks
@@ -62,7 +63,8 @@ REPORTS_DIR = PurePosixPath("reports/mutation")
 #: The workspace whose modules each Stryker config mutates.
 TARGETS = {"client": "packages/client", "webapp": "webapp", "mobile": "mobile"}
 KILLED = frozenset({"Killed", "Timeout"})
-SURVIVING = frozenset({"Survived", "NoCoverage"})
+SURVIVED = "Survived"
+SURVIVING = frozenset({SURVIVED, "NoCoverage"})
 NOT_SCORED = frozenset({"CompileError", "RuntimeError"})
 IGNORED = "Ignored"
 
@@ -184,6 +186,11 @@ def equivalent_problems(
         mutant = by_name.get(name)
         if mutant is not None and mutant.status not in SURVIVING:
             found.append(f"{name}: listed as equivalent but {mutant.status}, remove it")
+        elif mutant is not None and mutant.status != SURVIVED:
+            found.append(
+                f"{name}: listed as equivalent but {mutant.status}: no test ran it, "
+                "so nothing shows it equivalent; cover it"
+            )
         elif mutant is not None and mutant.mutation != entry.mutation:
             found.append(
                 f"{name}: listed as equivalent for {list(entry.mutation)} but now "

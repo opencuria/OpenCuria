@@ -23,4 +23,14 @@ describe('desktop surface recovery helpers', () => {
       isTrustedDesktopMessage({ source: null, origin: 'https://app.example' }, iframe, pageUrl),
     ).toBe(false)
   })
+
+  it('trusts nothing without a viewer or with a viewer address that is no URL', () => {
+    const iframe = document.createElement('iframe')
+    iframe.src = 'https://[invalid'
+    document.body.append(iframe)
+    const message = { source: iframe.contentWindow, origin: 'https://app.example' }
+
+    expect(isTrustedDesktopMessage(message, null, 'https://app.example/')).toBe(false)
+    expect(isTrustedDesktopMessage(message, iframe, 'https://app.example/')).toBe(false)
+  })
 })
