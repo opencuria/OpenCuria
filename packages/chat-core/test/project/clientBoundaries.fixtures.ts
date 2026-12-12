@@ -9,7 +9,18 @@ import ts from "typescript";
  */
 const REPO = new URL("../../../../", import.meta.url);
 const CORE_SOURCES = new URL("packages/chat-core/src/", REPO);
-const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
+/**
+ * Every client source: folders, and the mobile entry and Expo Router routes
+ * outside `mobile/src/` (routes only render a screen; a rule there would
+ * still be a copy).
+ */
+const CLIENT_SOURCES = [
+  "webapp/src/",
+  "mobile/src/",
+  "mobile/app/",
+  "mobile/index.ts",
+  "packages/client/src/",
+];
 
 const SCRIPT_BLOCK = /<script\b([^>]*)>([\s\S]*?)<\/script>/g;
 
@@ -382,12 +393,22 @@ function exportedFunction(statement: ts.Statement): string[] {
   );
 }
 
+/**
+ * TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`) and Vue sources other than
+ * tests; declarations too (a declared function named like a chat-core export
+ * points at a copy in JavaScript).
+ */
+export function isSource(path: string): boolean {
+  return (
+    /\.(?:[cm]?tsx?|vue)$/.test(path) &&
+    !/\.test\.[cm]?tsx?$/.test(path) &&
+    !path.split(/[\\/]/).includes("node_modules")
+  );
+}
+
 function sourceFiles(dir: URL): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(
-    (path) =>
-      /\.(ts|tsx|vue)$/.test(path) &&
-      !/\.test\.tsx?$/.test(path) &&
-      !path.split(/[\\/]/).includes("node_modules"),
+    isSource,
   );
 }
 
@@ -416,6 +437,10 @@ interface ClientSource {
 
 export const CLIENTS: readonly ClientSource[] = CLIENT_SOURCES.flatMap(
   (root) => {
+    if (!root.endsWith("/")) {
+      const text = readFileSync(new URL(root, REPO), "utf8");
+      return [{ path: root, group: root, text }];
+    }
     const dir = new URL(root, REPO);
     return sourceFiles(dir).map((path) => {
       const folders = path.split(/[\\/]/).slice(0, -1).slice(0, 2);

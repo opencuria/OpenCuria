@@ -6,6 +6,7 @@ import {
   clientFindings,
   copiedFunctions,
   definedFunctions,
+  isSource,
   sharedFunctions,
 } from "./clientBoundaries.fixtures";
 
@@ -166,9 +167,22 @@ describe("client boundaries", () => {
       expect.arrayContaining([
         "webapp/src/App.vue",
         "mobile/src/components/messages/MessageRow.tsx",
+        "mobile/app/index.tsx",
+        "mobile/index.ts",
         "packages/client/src/api.ts",
       ]),
     );
+    const paths = ["a.ts", "b.tsx", "c.mts", "d.cts", "e.vue", "f.d.ts"];
+    expect(paths.filter(isSource)).toEqual(paths);
+    expect(
+      [
+        "a.test.ts",
+        "b.test.tsx",
+        "c.test.mts",
+        "d.js",
+        "node_modules/e.ts",
+      ].filter(isSource),
+    ).toEqual([]);
   });
 
   it.each(GROUPS)(
@@ -317,6 +331,37 @@ describe("client boundaries", () => {
           "export let d = 1;\nd = 2;\n",
       ),
     ).toEqual(["a as b", "a as c"]);
+  });
+
+  it("reads an alias assigned to a member or through a pattern", () => {
+    expect(
+      aliases(
+        "import { a, b } from '@opencuria/chat-core/x'\n" +
+          "export const c: { f: typeof a } = { f: String };\nc.f = a;\n" +
+          "export const d = { f: String };\nd['f'] = b;\n" +
+          "export class E {}\nE.f = a;\n" +
+          "export function g() {}\ng.f = b;\n" +
+          "export let h = String;\n[h] = [a];\n" +
+          "export let i = String;\n({ f: i } = { f: b });\n" +
+          "export let j = String;\n({ j = a } = {});\n" +
+          "export let k = String;\n[k = b] = [];\n" +
+          "export const { l = a } = make();\n" +
+          "export const [m = b] = make();\n" +
+          "export const n = { count: 0 };\nn.count = 1;\n" +
+          "export const o = {};\nObject.assign(o, { f: a });\n",
+      ),
+    ).toEqual([
+      "a as c",
+      "b as d",
+      "a as E",
+      "b as g",
+      "a as h",
+      "b as i",
+      "a as j",
+      "b as k",
+      "a as l",
+      "b as m",
+    ]);
   });
 
   it("leaves calls, code and local names alone", () => {

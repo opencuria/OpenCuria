@@ -162,18 +162,94 @@ function bindAliases(
 /** Names and the value a statement or an assignment gives them. */
 type GivenValue = readonly [names: string[], value: ts.Expression | undefined];
 
+/** The defaults a binding pattern gives its names (`{ a = core.a } = x`). */
+function bindingDefaults(name: ts.BindingName): GivenValue[] {
+  if (ts.isIdentifier(name)) return [];
+  const elements: readonly ts.ArrayBindingElement[] = name.elements;
+  return elements.flatMap((element) =>
+    ts.isBindingElement(element)
+      ? [
+          ...(element.initializer === undefined
+            ? []
+            : [[boundNames(element.name), element.initializer] as const]),
+          ...bindingDefaults(element.name),
+        ]
+      : [],
+  );
+}
+
+/** The name a member chain starts from: `rows` of `rows.format`. */
+function targetRoot(node: ts.Expression): string | undefined {
+  const target = unwrap(node);
+  if (ts.isIdentifier(target)) return target.text;
+  return isMemberAccess(target) ? targetRoot(target.expression) : undefined;
+}
+
 /**
- * What a module gives its names: module-level declarations, and assignments
- * at any depth (`exported = core.a` in an init function).
+ * The names an assignment target gives `value`: a name, the name a member
+ * chain starts from (`rows.format = core.a` makes `rows` hold it), every name
+ * of a destructuring pattern (`[a] = [core.a]`, `({ k: a } = core)`) and its
+ * defaults (`[a = core.a] = []`).
+ */
+function assignedTo(target: ts.Expression, value: ts.Expression): GivenValue[] {
+  const node = unwrap(target);
+  if (ts.isArrayLiteralExpression(node)) {
+    return node.elements.flatMap((element) =>
+      assignedTo(
+        ts.isSpreadElement(element) ? element.expression : element,
+        value,
+      ),
+    );
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((property) =>
+      propertyAssignedTo(property, value),
+    );
+  }
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    return [
+      ...assignedTo(node.left, value),
+      ...assignedTo(node.left, node.right),
+    ];
+  }
+  const root = targetRoot(node);
+  return root === undefined ? [] : [[[root], value]];
+}
+
+function propertyAssignedTo(
+  property: ts.ObjectLiteralElementLike,
+  value: ts.Expression,
+): GivenValue[] {
+  if (ts.isPropertyAssignment(property)) {
+    return assignedTo(property.initializer, value);
+  }
+  if (ts.isShorthandPropertyAssignment(property)) {
+    const names = [property.name.text];
+    const fallback = property.objectAssignmentInitializer;
+    const given: GivenValue[] = [[names, value]];
+    return fallback === undefined ? given : [...given, [names, fallback]];
+  }
+  return ts.isSpreadAssignment(property)
+    ? assignedTo(property.expression, value)
+    : [];
+}
+
+/**
+ * What a module gives its names: module-level declarations (with their
+ * pattern defaults), and assignments at any depth (`exported = core.a` in an
+ * init function, `exported.member = core.a`, `[exported] = [core.a]`).
  */
 function givenValues(files: readonly ts.SourceFile[]): GivenValue[] {
   const given: GivenValue[] = files.flatMap((file) =>
     file.statements.flatMap((statement) =>
       ts.isVariableStatement(statement)
-        ? statement.declarationList.declarations.map(
-            (declarator): GivenValue => [
-              boundNames(declarator.name),
-              declarator.initializer,
+        ? statement.declarationList.declarations.flatMap(
+            (declarator): GivenValue[] => [
+              [boundNames(declarator.name), declarator.initializer],
+              ...bindingDefaults(declarator.name),
             ],
           )
         : [],
@@ -184,8 +260,7 @@ function givenValues(files: readonly ts.SourceFile[]): GivenValue[] {
       ts.isBinaryExpression(node) &&
       ASSIGNMENTS.has(node.operatorToken.kind)
     ) {
-      const target = unwrap(node.left);
-      if (ts.isIdentifier(target)) given.push([[target.text], node.right]);
+      given.push(...assignedTo(node.left, node.right));
     }
     ts.forEachChild(node, visit);
   };
@@ -230,10 +305,24 @@ function variableAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
   });
 }
 
+/** An exported class, and one a name given a chat-core value holds (`C.f = a`). */
 function classAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
   if (!ts.isClassDeclaration(statement)) return [];
   const name = statement.name?.text ?? "default";
-  return classExposed(statement, bindings).map((root): Alias => [name, root]);
+  const assigned = bindings.get(name);
+  return [
+    ...classExposed(statement, bindings),
+    ...(assigned === undefined ? [] : [assigned]),
+  ].map((root): Alias => [name, root]);
+}
+
+/** An exported function a chat-core value was assigned to (`f.format = a`). */
+function functionAliases(statement: ts.Statement, bindings: Bindings): Alias[] {
+  if (!ts.isFunctionDeclaration(statement) || statement.name === undefined) {
+    return [];
+  }
+  const root = bindings.get(statement.name.text);
+  return root === undefined ? [] : [[statement.name.text, root]];
 }
 
 /** `type U = T`, `type U = core.T` (type arguments make a new type). */
@@ -290,6 +379,7 @@ function namespaceAliases(
 const DECLARATION_ALIASES = [
   variableAliases,
   classAliases,
+  functionAliases,
   typeAliases,
   importEqualsAliases,
   namespaceAliases,
