@@ -603,6 +603,34 @@ const system = require("node:child_process").execFileSync("uname");
     ).toEqual([5, 7, 10, 12, 15, 18, 19, 20, 21]);
   });
 
+  it("follows the sources through other names, the global object and built paths", () => {
+    expect(
+      environmentReads(`import fs, { promises, readdirSync } from "node:fs";
+import { join } from "node:path";
+import * as ReactNative from "react-native";
+const { userAgent } = navigator;
+const browser = navigator;
+const mac = browser.userAgent.includes("Mac");
+const { platform } = globalThis.navigator;
+const scope = { agent: navigator };
+const pad = isPad(navigator);
+const desktop = document.defaultView.navigator.platform;
+const env = Reflect.get(globalThis, "process").env;
+const SYSTEM = "/etc";
+const certificates = readdirSync(SYSTEM);
+const fonts = readdirSync(join("/usr/share", "fonts"));
+const tools = readdirSync(\`/opt/\${env.TOOL}\`);
+const home = readdirSync(new URL("file:///home"));
+const { existsSync } = fs;
+const hasTool = existsSync("tool");
+const { access } = promises;
+const probed = access("tool");
+const { Platform } = ReactNative;
+const ios = Platform.OS === "ios";
+`),
+    ).toEqual([4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 20, 22]);
+  });
+
   it("leaves what tests and hooks read and the repository's files", () => {
     expect(
       environmentReads(`${ENVIRONMENT_IMPORTS}
@@ -618,6 +646,13 @@ it("needs a desktop", (context) => {
 });
 export function exported() { return process.platform; }
 const clipboard = navigator.clipboard;
+const { clipboard: shared } = navigator;
+const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+Object.defineProperty(navigator, "clipboard", { value: shared });
+vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mac");
+const browser = navigator;
+it("reads where it runs", () => { expect(browser.userAgent).toBe(descriptor); });
+const fixtures = readdirSync(new URL("./fixtures", import.meta.url));
 `),
     ).toEqual([]);
   });

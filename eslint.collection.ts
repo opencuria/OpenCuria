@@ -15,9 +15,19 @@
  * `navigator`'s platform fields, `node:os`, `node:child_process`, the file
  * system's probes (`existsSync`, `stat`, `access`) and reads of absolute
  * paths, whether imported, required or loaded (`vi.importActual`,
- * `jest.requireActual`). Reading the repository's files stays allowed: a
- * table of committed files is the same everywhere, and a missing file fails
- * the file loudly.
+ * `jest.requireActual`), reached through the global object
+ * (`globalThis.process`, `document.defaultView.navigator`), held by another
+ * name (`const browser = navigator`, `const { userAgent } = navigator`,
+ * `const { existsSync } = fs`) or handed on (`isMac(navigator)`). A path is
+ * absolute when it is written so, held by a variable, or built from one
+ * (`join("/usr", name)`, `` `/etc/${name}` ``, `"/opt/" + name`,
+ * `new URL("file:///...")`). Binding the file system or React Native (or a
+ * function of it) reads nothing; using it does. Reading the repository's
+ * files stays allowed: a table of committed files is the same everywhere,
+ * and a missing file fails the file loudly. Writing the environment
+ * (`process.env.X = ...`) and stubbing a navigator field
+ * (`vi.spyOn(navigator, "userAgent", "get")`) are no reads; a name in a type
+ * (`typeof navigator`) runs nothing.
  *
  * The rule reads one file: a function of another module that reads the
  * environment and runs while the file is collected is outside it (AGENTS.md
@@ -36,24 +46,123 @@ type FunctionNode = Extract<
       | "ArrowFunctionExpression";
   }
 >;
+/** A member read off a value: its name (null: not known) and the read. */
+interface MemberRead {
+  readonly name: string | null;
+  readonly read: EsNode;
+}
+type PatternProperty = Extract<
+  EsNode,
+  { type: "ObjectPattern" }
+>["properties"][number];
 
 const MESSAGE =
-  "Code that runs while a test file is collected (its top level, suite bodies, tables, mock factories and the functions they call) reads no environment: process, import.meta.env, Platform, navigator's platform fields, node:os, node:child_process, file probes (existsSync, stat, access) or reads of absolute paths. The tests a file registers would depend on where it runs, and no runner reports a test it never got. Read it in a test or hook; a test that needs what CI lacks skips itself (context.skip(condition, note), runtimeSkips).";
+  "Code that runs while a test file is collected (its top level, suite bodies, tables, mock factories and the functions they call) reads no environment: process, import.meta.env, Platform, navigator's platform fields, node:os, node:child_process, file probes (existsSync, stat, access) or reads of absolute paths, also through another name or the global object. The tests a file registers would depend on where it runs, and no runner reports a test it never got. Read it in a test or hook; a test that needs what CI lacks skips itself (context.skip(condition, note), runtimeSkips).";
 
 /** Calls whose function runs after collection: a test's body, a hook. */
 const TESTS = /^(it|test|bench)$/;
 const HOOKS = /^(beforeAll|afterAll|beforeEach|afterEach)$/;
-/** Modules every use of which reads the environment. */
-const ENVIRONMENT_MODULES = /^(node:)?(os|child_process|process)$/;
-const FILE_SYSTEM_MODULES = /^(node:)?fs(\/promises)?$/;
 /** File system calls that probe what a machine has instead of reading a file. */
 const FILE_PROBES = /^(exists|access|stat|lstat|statfs)(Sync)?$/;
 const ABSOLUTE_PATH = /^(\/|~|[A-Za-z]:[\\/]|file:)/;
+/** How far a path is followed through variables and the calls that build it. */
+const PATH_DEPTH = 8;
 /** Calls that load a module: `require`, `jest.requireActual`, `vi.importActual`. */
 const LOADERS = /^(require|requireActual|requireMock|importActual|importMock)$/;
 const NAVIGATOR_FIELDS =
   /^(platform|userAgent|userAgentData|hardwareConcurrency|language|languages|appVersion|oscpu|deviceMemory)$/;
-const GLOBAL_OBJECTS = /^(globalThis|global|window|self)$/;
+/** Calls that stub or delete an object's member instead of reading it. */
+const STUBS = /^(spyOn|replaceProperty|set|deleteProperty)$/;
+/** Calls that write an object's members and hand it back (as a statement). */
+const WRITES = /^(defineProperty|defineProperties|assign)$/;
+/** Calls that read the member their second argument names (`Reflect.get(o, "x")`). */
+const MEMBER_READS = /^(Reflect|Object)\.(get|getOwnPropertyDescriptor|has)$/;
+
+/**
+ * What a value is to the rule: reading a `read` value reads the environment,
+ * so does reading `process` (writing it does not); the others hold members
+ * that may (a module, the global object, `navigator`, `import.meta`), and a
+ * file function reads the environment when it is called on an absolute
+ * path. A module of `environment` loaded into a name gives that name `read`.
+ */
+type Kind =
+  | "read"
+  | "process"
+  | "global"
+  | "document"
+  | "navigator"
+  | "meta"
+  | "environment"
+  | "fileSystem"
+  | "filePromises"
+  | "fileFunction"
+  | "reactNative";
+
+const GLOBALS: ReadonlyMap<string, Kind> = new Map<string, Kind>([
+  ["process", "process"],
+  ["navigator", "navigator"],
+  ["document", "document"],
+  ["globalThis", "global"],
+  ["global", "global"],
+  ["window", "global"],
+  ["self", "global"],
+]);
+
+const MODULE_KINDS: readonly (readonly [RegExp, Kind])[] = [
+  [/^(node:)?process$/, "read"],
+  [/^(node:)?(os|child_process)$/, "environment"],
+  [/^(node:)?fs$/, "fileSystem"],
+  [/^(node:)?fs\/promises$/, "filePromises"],
+  [/^react-native$/, "reactNative"],
+];
+
+/** Modules: binding a member (`const { existsSync } = fs`) reads nothing, using it does. */
+const MODULES: ReadonlySet<Kind> = new Set<Kind>([
+  "environment",
+  "fileSystem",
+  "filePromises",
+  "reactNative",
+]);
+
+function fileMember(name: string): Kind {
+  return FILE_PROBES.test(name) ? "read" : "fileFunction";
+}
+
+/** What the member `name` of a `kind` value is; null: nothing of the environment. */
+const MEMBERS: Readonly<Record<Kind, (name: string) => Kind | null>> = {
+  read: () => "read",
+  process: () => "read",
+  global: (name) => GLOBALS.get(name) ?? null,
+  document: (name) => (name === "defaultView" ? "global" : null),
+  navigator: (name) => (NAVIGATOR_FIELDS.test(name) ? "read" : null),
+  meta: (name) => (name === "env" ? "read" : null),
+  environment: () => "read",
+  fileSystem: (name) =>
+    name === "promises" ? "filePromises" : fileMember(name),
+  filePromises: fileMember,
+  fileFunction: () => null,
+  reactNative: (name) => (name === "Platform" ? "read" : null),
+};
+
+/** Nodes that hand a value on unchanged (`await x`, `x as T`, `x!`, `a ?? x`). */
+const HANDS_ON = new Set<string>([
+  "AwaitExpression",
+  "ChainExpression",
+  "LogicalExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+/** TypeScript nodes that hold an expression unchanged. */
+const TYPE_WRAPPERS = new Set<string>([
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+/** Where a name is a type (`typeof navigator` in a type), not a value read. */
+const TYPE_QUERY = new Set<string>(["TSTypeQuery", "TSQualifiedName"]);
 /** Nodes a function value passes through on its way to a binding. */
 const VALUE_HOLDERS = new Set<string>([
   "Property",
@@ -80,6 +189,10 @@ function parentOf(value: EsNode): Node | null {
   return value.type === "Program" ? null : node(value).parent;
 }
 
+function isNode(value: unknown): value is EsNode {
+  return typeof value === "object" && value !== null && "type" in value;
+}
+
 function isFunction(value: EsNode): value is FunctionNode {
   return (
     value.type === "FunctionDeclaration" ||
@@ -100,14 +213,6 @@ function propertyName(member: EsNode): string | null {
   if (property.type === "Identifier" && !member.computed) return property.name;
   return property.type === "Literal" && typeof property.value === "string"
     ? property.value
-    : null;
-}
-
-/** The member a value is read through (`existsSync` for `fs.existsSync`). */
-function memberOf(value: EsNode): string | null {
-  const parent = parentOf(value);
-  return parent?.type === "MemberExpression" && parent.object === value
-    ? propertyName(parent)
     : null;
 }
 
@@ -167,39 +272,6 @@ function stringValue(value: EsNode | undefined): string | null {
   return value.quasis[0]?.value.cooked ?? null;
 }
 
-/** The first argument of the call whose callee chain starts at `value`. */
-function firstArgument(value: EsNode): EsNode | undefined {
-  const top = chainTop(value);
-  const call = parentOf(top);
-  return call?.type === "CallExpression" && call.callee === top
-    ? call.arguments[0]
-    : undefined;
-}
-
-/**
- * Whether `name` of `fs` (null: the module) used at `value` probes a file or
- * reads an absolute path (`readdirSync("/opt/tools")`).
- */
-function fileSystemRead(name: string | null, value: EsNode): boolean {
-  const member = name ?? memberOf(value);
-  const promises = member === "promises";
-  const holder = promises && name === null ? parentOf(value) : value;
-  const call = promises ? holder && memberOf(holder) : member;
-  if (FILE_PROBES.test(call ?? "")) return true;
-  return ABSOLUTE_PATH.test(stringValue(firstArgument(value)) ?? "");
-}
-
-/** Whether `name` of `module` (null: the whole module) reads the environment. */
-function readsEnvironment(
-  module: string,
-  name: string | null,
-  value: EsNode,
-): boolean {
-  if (ENVIRONMENT_MODULES.test(module)) return true;
-  if (FILE_SYSTEM_MODULES.test(module)) return fileSystemRead(name, value);
-  return module === "react-native" && (name ?? memberOf(value)) === "Platform";
-}
-
 /** The module a call loads (`require("os")`, `import("os")`), if any. */
 function requireSource(value: EsNode): string | null {
   if (value.type === "ImportExpression") return stringValue(value.source);
@@ -208,31 +280,6 @@ function requireSource(value: EsNode): string | null {
   const name =
     callee.type === "Identifier" ? callee.name : propertyName(callee);
   return LOADERS.test(name ?? "") ? stringValue(value.arguments[0]) : null;
-}
-
-/** `"os"` for `require("os")`, `import("os")`, `await import("os")`, `require("os").x`. */
-function moduleLoaded(value: EsNode | null | undefined): string | null {
-  if (!value) return null;
-  if (value.type === "AwaitExpression") return moduleLoaded(value.argument);
-  if (value.type === "MemberExpression") return moduleLoaded(value.object);
-  return requireSource(value);
-}
-
-/** The module member a required binding holds, null for the whole module. */
-function requiredName(declarator: EsNode, variable: string): string | null {
-  if (declarator.type !== "VariableDeclarator") return null;
-  const { id, init } = declarator;
-  if (id.type !== "ObjectPattern")
-    return init?.type === "MemberExpression" ? propertyName(init) : null;
-  const property = id.properties.find(
-    (entry) =>
-      entry.type === "Property" &&
-      entry.value.type === "Identifier" &&
-      entry.value.name === variable,
-  );
-  return property?.type === "Property" && property.key.type === "Identifier"
-    ? property.key.name
-    : null;
 }
 
 function importedName(definition: Scope.Definition): string | null {
@@ -245,60 +292,279 @@ function importedName(definition: Scope.Definition): string | null {
     : String(imported.value);
 }
 
-function bindingRead(
-  definition: Scope.Definition,
-  identifier: EsNode,
-): boolean {
-  if (definition.type === "ImportBinding") {
-    const source = String(definition.parent.source.value);
-    return readsEnvironment(source, importedName(definition), identifier);
+/** The name a destructuring property reads (`userAgent` for `{ userAgent: agent }`). */
+function keyName(property: PatternProperty): string | null {
+  if (property.type !== "Property") return null;
+  const { key } = property;
+  if (key.type === "Identifier" && !property.computed) return key.name;
+  return key.type === "Literal" && typeof key.value === "string"
+    ? key.value
+    : null;
+}
+
+/** The expression inside TypeScript's wrappers (`"/etc" as const`). */
+function unwrapped(value: EsNode): EsNode {
+  if (!TYPE_WRAPPERS.has(value.type)) return value;
+  const inner: unknown = Reflect.get(value, "expression");
+  return isNode(inner) ? unwrapped(inner) : value;
+}
+
+/** Whether `parent` hands on the value of its child `value` unchanged. */
+function handsOn(parent: Node, value: EsNode): boolean {
+  if (parent.type === "ConditionalExpression") return parent.test !== value;
+  if (parent.type === "SequenceExpression")
+    return parent.expressions.at(-1) === value;
+  return HANDS_ON.has(parent.type);
+}
+
+/** The outermost node that holds the value of `value` (`await import("fs")`). */
+function passedOn(value: EsNode): EsNode {
+  let at = value;
+  let parent = parentOf(at);
+  while (parent && handsOn(parent, at)) {
+    at = parent;
+    parent = parentOf(at);
   }
-  if (definition.type !== "Variable") return false;
-  const module = moduleLoaded(definition.node.init);
-  if (module === null) return false;
-  const name = requiredName(definition.node, definition.name.name);
-  return readsEnvironment(module, name, identifier);
+  return at;
 }
 
-/** Whether a global (`process`, `navigator.platform`) read reads the environment. */
-function globalRead(name: string, value: EsNode): boolean {
-  if (name === "process") return !isWriteTarget(value);
-  return name === "navigator" && NAVIGATOR_FIELDS.test(memberOf(value) ?? "");
+/** The pattern a value is bound to (`const x = value`, `x = value`, `{ a = value }`). */
+function boundTo(value: EsNode, parent: Node | null): EsNode | null {
+  switch (parent?.type) {
+    case "VariableDeclarator":
+      return parent.init === value ? parent.id : null;
+    case "AssignmentExpression":
+      return parent.right === value && parent.operator === "="
+        ? parent.left
+        : null;
+    case "AssignmentPattern":
+      return parent.right === value ? parent.left : null;
+    default:
+      return null;
+  }
 }
 
-/** Whether a reference reads the environment (see the module doc). */
-function referenceReads(reference: Scope.Reference): boolean {
-  if (reference.isWriteOnly()) return false;
-  const { identifier } = reference;
+/** `Reflect.get` for `Reflect.get(...)`: the object's and the method's name. */
+function calledName(callee: EsNode): string {
+  if (callee.type !== "MemberExpression") return "";
+  const { object } = callee;
+  const owner = object.type === "Identifier" ? object.name : "";
+  return `${owner}.${propertyName(callee) ?? ""}`;
+}
+
+/** The member `parent` reads off `value` (`value.x`, `Reflect.get(value, "x")`). */
+function memberRead(value: EsNode, parent: EsNode | null): MemberRead | null {
+  if (parent?.type === "MemberExpression")
+    return parent.object === value
+      ? { name: propertyName(parent), read: parent }
+      : null;
+  if (parent?.type !== "CallExpression" || parent.arguments[0] !== value)
+    return null;
+  if (!MEMBER_READS.test(calledName(parent.callee))) return null;
+  return { name: stringValue(parent.arguments[1]), read: parent };
+}
+
+/** Whether `value` is the object a stub writes to (`vi.spyOn(navigator, ...)`). */
+function stubs(value: EsNode, parent: EsNode | null): boolean {
+  if (parent?.type !== "CallExpression" || parent.arguments[0] !== value)
+    return false;
+  const name = propertyName(parent.callee) ?? "";
+  if (STUBS.test(name)) return true;
+  return WRITES.test(name) && parentOf(parent)?.type === "ExpressionStatement";
+}
+
+/** The expressions a path starts with (`"/usr"` for `join("/usr", name)`). */
+function pathStarts(value: EsNode): (EsNode | undefined)[] {
+  switch (value.type) {
+    case "BinaryExpression":
+      return value.operator === "+" && value.left.type !== "PrivateIdentifier"
+        ? [value.left]
+        : [];
+    case "CallExpression":
+    case "NewExpression":
+      return [value.arguments[0]];
+    case "ConditionalExpression":
+      return [value.consequent, value.alternate];
+    case "LogicalExpression":
+      return [value.left, value.right];
+    case "TemplateLiteral":
+      return [value.expressions[0]];
+    default:
+      return [];
+  }
+}
+
+function moduleKind(source: string): Kind | null {
+  return MODULE_KINDS.find(([pattern]) => pattern.test(source))?.[1] ?? null;
+}
+
+/** What a name a module is bound to holds: `os` and `child_process` give `read`. */
+function boundModule(kind: Kind): Kind {
+  return kind === "environment" ? "read" : kind;
+}
+
+/** What an imported binding is (`Platform` of react-native: read). */
+function importKind(definition: Scope.Definition): Kind | null {
+  if (definition.type !== "ImportBinding") return null;
+  const kind = moduleKind(String(definition.parent.source.value));
+  const name = importedName(definition);
+  if (kind === null || name === null || name === "default")
+    return kind && boundModule(kind);
+  return MEMBERS[kind](name);
+}
+
+/** Whether `parent` writes or deletes `value` (`globalThis.navigator = stub`). */
+function isWritten(value: EsNode, parent: EsNode | null): boolean {
+  if (parent?.type === "UnaryExpression") return parent.operator === "delete";
+  return parent?.type === "AssignmentExpression" && parent.left === value;
+}
+
+/** Whether a name stands in a type (`let agent: typeof navigator`). */
+function inType(identifier: EsNode): boolean {
+  const parent = parentOf(identifier);
+  return parent !== null && TYPE_QUERY.has(parent.type);
+}
+
+/** What a reference's value is: a global or an import the rule knows. */
+function referenceKind(reference: Scope.Reference): Kind | null {
+  if (reference.isWriteOnly() || inType(reference.identifier)) return null;
   const definition = reference.resolved?.defs[0];
-  if (definition === undefined) return globalRead(identifier.name, identifier);
-  return bindingRead(definition, identifier);
+  if (definition === undefined)
+    return GLOBALS.get(reference.identifier.name) ?? null;
+  return importKind(definition);
 }
 
-/** `import.meta.env`, `globalThis.process`, `window.navigator.platform`. */
-function memberReads(member: EsNode): boolean {
-  if (member.type !== "MemberExpression") return false;
-  const { object } = member;
-  const name = propertyName(member) ?? "";
-  if (object.type === "MetaProperty") return name === "env";
-  const onGlobal =
-    object.type === "Identifier" && GLOBAL_OBJECTS.test(object.name);
-  return onGlobal && globalRead(name, member);
-}
+/** Where the values of one file read the environment (see the module doc). */
+class EnvironmentReads {
+  readonly #sourceCode: SourceCode;
+  readonly #followed = new Set<Scope.Variable>();
 
-/** `require("os").platform()`: a module no binding holds. */
-function loadReads(value: EsNode): boolean {
-  const source = requireSource(value);
-  if (source === null) return false;
-  const parent = parentOf(value);
-  const loaded = parent?.type === "AwaitExpression" ? parent : value;
-  const bound = parentOf(loaded)?.type === "VariableDeclarator";
-  return !bound && readsEnvironment(source, null, loaded);
-}
+  constructor(sourceCode: SourceCode) {
+    this.#sourceCode = sourceCode;
+  }
 
-/** Whether an expression no reference shows reads the environment. */
-function expressionReads(value: Node): boolean {
-  return memberReads(value) || loadReads(value);
+  /** Every read: from the globals and imports, loaded modules, `import.meta`. */
+  all(
+    references: readonly Scope.Reference[],
+    values: readonly Node[],
+  ): EsNode[] {
+    const reads = [
+      ...references.flatMap((reference) => {
+        const kind = referenceKind(reference);
+        return kind === null ? [] : this.of(kind, reference.identifier);
+      }),
+      ...values.flatMap((value) => {
+        if (value.type === "MetaProperty") return this.of("meta", value);
+        const kind = moduleKind(requireSource(value) ?? "");
+        return kind === null ? [] : this.of(kind, value);
+      }),
+    ];
+    return [...new Set(reads)];
+  }
+
+  /** The places where the `kind` value at `value` reads the environment. */
+  of(kind: Kind, value: EsNode): EsNode[] {
+    if (kind === "read") return [value];
+    if (kind === "process") return isWriteTarget(value) ? [] : [value];
+    const at = passedOn(value);
+    const parent = parentOf(at);
+    if (isWritten(at, parent)) return [];
+    const member = memberRead(at, parent);
+    if (member !== null) return this.#member(kind, member, at);
+    const target = boundTo(at, parent);
+    if (target !== null) return this.#bound(kind, target, at);
+    return this.#reads(kind, at, parent) ? [at] : [];
+  }
+
+  /** A member read off the `kind` value at `value`. */
+  #member(kind: Kind, { name, read }: MemberRead, value: EsNode): EsNode[] {
+    if (name === null) return this.#reads(kind, value, null) ? [value] : [];
+    const child = MEMBERS[kind](name);
+    return child === null ? [] : this.of(child, read);
+  }
+
+  /** A `kind` value bound to `target`; `value` is where the binding reads it. */
+  #bound(kind: Kind, target: EsNode, value: EsNode): EsNode[] {
+    if (target.type === "Identifier")
+      return this.#references(boundModule(kind), target);
+    if (target.type === "AssignmentPattern")
+      return this.#bound(kind, target.left, value);
+    if (target.type !== "ObjectPattern")
+      return this.#reads(kind, value, null) ? [value] : [];
+    return target.properties.flatMap((property) =>
+      this.#destructured(kind, property, value),
+    );
+  }
+
+  #destructured(
+    kind: Kind,
+    property: PatternProperty,
+    value: EsNode,
+  ): EsNode[] {
+    const name = keyName(property);
+    if (name === null || property.type !== "Property")
+      return this.#reads(kind, value, null) ? [value] : [];
+    const child = MEMBERS[kind](name);
+    if (child === null) return [];
+    if (child === "read" && !MODULES.has(kind)) return [value];
+    return this.#bound(child, property.value, value);
+  }
+
+  /** Where a variable that holds a `kind` value is used (every use once). */
+  #references(kind: Kind, identifier: EsNode): EsNode[] {
+    const variable = this.#variableOf(identifier);
+    if (variable === null || this.#followed.has(variable)) return [];
+    this.#followed.add(variable);
+    return variable.references
+      .filter((reference) => reference.isRead())
+      .flatMap((reference) => this.of(kind, reference.identifier));
+  }
+
+  /** Whether a use other than a member read or a binding reads the environment. */
+  #reads(kind: Kind, value: EsNode, parent: EsNode | null): boolean {
+    if (kind === "environment") return true;
+    if (kind === "navigator") return !stubs(value, parent);
+    return (
+      kind === "fileFunction" &&
+      parent?.type === "CallExpression" &&
+      parent.callee === value &&
+      this.#absolute(parent.arguments[0], 0)
+    );
+  }
+
+  /** Whether a path is absolute: written so, held by a variable or built from one. */
+  #absolute(path: EsNode | null | undefined, depth: number): boolean {
+    if (!path || depth > PATH_DEPTH) return false;
+    const value = unwrapped(path);
+    const text =
+      value.type === "TemplateLiteral"
+        ? (value.quasis[0]?.value.cooked ?? "")
+        : stringValue(value);
+    if (text) return ABSOLUTE_PATH.test(text);
+    const starts =
+      value.type === "Identifier" ? [this.#initOf(value)] : pathStarts(value);
+    return starts.some((start) => this.#absolute(start, depth + 1));
+  }
+
+  /** The value a variable is declared with (`const ROOT = "/etc"`). */
+  #initOf(identifier: EsNode): EsNode | null {
+    const definition = this.#variableOf(identifier)?.defs[0];
+    if (definition?.type !== "Variable") return null;
+    return definition.node.id === definition.name
+      ? (definition.node.init ?? null)
+      : null;
+  }
+
+  #variableOf(identifier: EsNode): Scope.Variable | null {
+    if (identifier.type !== "Identifier") return null;
+    const { name } = identifier;
+    let scope: Scope.Scope | null = this.#sourceCode.getScope(identifier);
+    for (; scope; scope = scope.upper) {
+      const variable = scope.set.get(name);
+      if (variable !== undefined) return variable;
+    }
+    return null;
+  }
 }
 
 /** Whether an assignment exports (`module.exports = ...`, `exports.f = ...`). */
@@ -414,33 +680,30 @@ const collectionReadsNoEnvironment: Rule.RuleModule = {
   },
   create(context) {
     const functions: FunctionNode[] = [];
-    const expressions: Node[] = [];
+    const values: Node[] = [];
     const keepFunction = (value: FunctionNode) => {
       functions.push(value);
     };
-    const keepExpression = (value: Node) => {
-      expressions.push(value);
+    const keepValue = (value: Node) => {
+      values.push(value);
     };
     return {
       FunctionDeclaration: keepFunction,
       FunctionExpression: keepFunction,
       ArrowFunctionExpression: keepFunction,
-      MemberExpression: keepExpression,
-      CallExpression: keepExpression,
-      ImportExpression: keepExpression,
+      CallExpression: keepValue,
+      ImportExpression: keepValue,
+      "MetaProperty[meta.name='import']": keepValue,
       "Program:exit"() {
         const { sourceCode } = context;
         const collection = new Collection(sourceCode, functions);
-        const reads = [
-          ...sourceCode.scopeManager.scopes
-            .flatMap((scope) => scope.references)
-            .filter(referenceReads)
-            .map((reference) => node(reference.identifier)),
-          ...expressions.filter(expressionReads),
-        ];
+        const reads = new EnvironmentReads(sourceCode).all(
+          sourceCode.scopeManager.scopes.flatMap((scope) => scope.references),
+          values,
+        );
         for (const read of reads)
           if (collection.runs(read))
-            context.report({ node: read, message: MESSAGE });
+            context.report({ node: node(read), message: MESSAGE });
       },
     };
   },
