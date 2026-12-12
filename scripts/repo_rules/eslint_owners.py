@@ -5,9 +5,10 @@ A workspace ESLint config exempts owners from a ban with a block of literal
 globals, ``'<rule>': 'off'`` lifts a rule, ``restrictedSyntax({ allowReExports:
 true })`` allows re-exports; ``packageConfigs(dir, runtime, [...])`` lets a
 whole package's sources use the named globals. Each exemption must match
-tracked files of its workspace, and some matched file must still show what the
-exemption allows, so an owner that was renamed, deleted or stopped using the
-API fails here instead of silently widening the exemption to nothing.
+tracked files of its workspace, and each glob must match a file that still
+shows what the exemption allows, so an owner that was renamed, deleted or
+stopped using the API fails here instead of silently widening the exemption to
+nothing, and a file added to an owner's list must use the exemption too.
 """
 
 from __future__ import annotations
@@ -30,8 +31,15 @@ _RE_EXPORTS = re.compile(r"\ballowReExports:\s*true\b")
 _RE_EXPORT = re.compile(r"^\s*export\s+(?:\*|\{[^}]*\})\s+from\s", re.MULTILINE)
 
 #: What a matched file shows when a lifted rule is still needed, per rule.
+_VUE_IMPORT = re.compile(
+    r"""^import\s+\w+\s+from\s+['"][^'"]+\.vue['"]""", re.MULTILINE
+)
 _RULE_EVIDENCE: dict[str, Callable[[str, str], bool]] = {
     "vue/no-v-html": lambda _path, text: re.search(r"\bv-html\b", text) is not None,
+    # typescript-eslint cannot read the type of an imported single-file component.
+    "@typescript-eslint/no-unsafe-argument": lambda _path, text: (
+        _VUE_IMPORT.search(text) is not None
+    ),
     "vue/multi-word-component-names": lambda path, _text: (
         path.endswith(".vue")
         and re.fullmatch(r"[A-Z][a-z0-9]*", PurePosixPath(path).stem) is not None
@@ -113,20 +121,23 @@ def exemption_problems(
     for exemption in found:
         workspace = str(PurePosixPath(exemption.config).parent)
         prefix = "" if workspace == "." else f"{workspace}/"
-        matched = {
-            path: text
-            for path, text in texts.items()
-            if text is not None
-            and path.startswith(prefix)
-            and any(matches(path[len(prefix) :], glob) for glob in exemption.files)
-        }
-        where = f"{exemption.config}: {exemption.allows} for {list(exemption.files)}"
-        if not matched:
-            problems.append(f"{where} matches no tracked file")
-        elif exemption.used is _unknown:
+        where = f"{exemption.config}: {exemption.allows}"
+        if exemption.used is _unknown:
             problems.append(
-                f"{where}: no use check; add one to repo_rules.eslint_owners"
+                f"{where} for {list(exemption.files)}: no use check; add one to "
+                "repo_rules.eslint_owners"
             )
-        elif not any(exemption.used(path, text) for path, text in matched.items()):
-            problems.append(f"{where} is used by none of its files; drop it")
+            continue
+        for glob in exemption.files:
+            matched = {
+                path: text
+                for path, text in texts.items()
+                if text is not None
+                and path.startswith(prefix)
+                and matches(path[len(prefix) :], glob)
+            }
+            if not matched:
+                problems.append(f"{where} for {glob!r} matches no tracked file")
+            elif not any(exemption.used(path, text) for path, text in matched.items()):
+                problems.append(f"{where} for {glob!r} is used by none of its files")
     return problems

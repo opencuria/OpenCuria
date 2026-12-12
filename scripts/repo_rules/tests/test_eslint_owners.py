@@ -72,15 +72,52 @@ def test_exemptions_of_missing_or_idle_owners_fail():
     }
     del tree["webapp/src/components/chat/Markdown.vue"]
 
-    idle, missing = "is used by none of its files; drop it", "matches no tracked file"
-    ui, storage = ["src/components/ui/**"], ["src/lib/browserStorage.ts"]
+    idle, missing = "is used by none of its files", "matches no tracked file"
+    ui, storage = "'src/components/ui/**'", "'src/lib/browserStorage.ts'"
     assert _problems(tree) == [
         f"{WEB}: rule vue/multi-word-component-names off for {ui} {idle}",
         f"{WEB}: re-exports for {ui} {idle}",
         f"{WEB}: global sessionStorage for {storage} {idle}",
-        f"{WEB}: rule vue/no-v-html off for ['src/components/chat/Markdown.vue'] "
+        f"{WEB}: rule vue/no-v-html off for 'src/components/chat/Markdown.vue' "
         + missing,
-        f"packages/client/eslint.config.ts: global fetch for ['src/**'] {idle}",
+        f"packages/client/eslint.config.ts: global fetch for 'src/**' {idle}",
+    ]
+
+
+def test_every_file_an_owner_block_lists_must_use_the_exemption():
+    config = (
+        "export default [{\n"
+        "  files: ['src/components/chat/Markdown.vue', 'src/components/List.vue'],\n"
+        "  rules: { 'vue/no-v-html': 'off' },\n"
+        "}]\n"
+    )
+    tree: dict[str, str | None] = {
+        "webapp/src/components/chat/Markdown.vue": '<div v-html="safe" />\n',
+        "webapp/src/components/List.vue": "<ul />\n",
+    }
+
+    assert exemption_problems(exemptions(WEB, config), tree) == [
+        (
+            f"{WEB}: rule vue/no-v-html off for 'src/components/List.vue' is used "
+            "by none of its files"
+        )
+    ]
+
+
+def test_a_vue_entry_point_may_pass_its_component_on_unchecked():
+    config = (
+        "export default [{ files: ['src/main.ts'], rules: "
+        "{ '@typescript-eslint/no-unsafe-argument': 'off' } }]\n"
+    )
+    found = exemptions(WEB, config)
+    entry = "import App from './App.vue'\ncreateApp(App)\n"
+
+    assert exemption_problems(found, {"webapp/src/main.ts": entry}) == []
+    assert exemption_problems(found, {"webapp/src/main.ts": "createApp({})\n"}) == [
+        (
+            f"{WEB}: rule @typescript-eslint/no-unsafe-argument off for "
+            "'src/main.ts' is used by none of its files"
+        )
     ]
 
 
