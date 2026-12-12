@@ -4,12 +4,12 @@ import asyncio
 import base64
 import json
 import os
-import time
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import DEFAULT, AsyncMock
+from unittest.mock import DEFAULT, AsyncMock, patch
 
 import jsonschema
 import pytest
@@ -192,14 +192,21 @@ def deferred_delay() -> float | None:
 
 
 def drain(delivery) -> None:
-    """Deliver every due job, waiting out pushes put back to the next second."""
-    while True:
-        while asyncio.run(delivery.process_one()):
-            pass
-        delay = deferred_delay()
-        if delay is None:
-            return
-        time.sleep(delay)
+    """Deliver every due job; pushes put back to the next second go when it comes.
+
+    The clock moves on instead of the test waiting: ``timezone.now`` runs ahead
+    by the delays waited out so far while the jobs are delivered.
+    """
+    real_now = timezone.now
+    ahead = timedelta()
+    with patch.object(timezone, "now", lambda: real_now() + ahead):
+        while True:
+            while asyncio.run(delivery.process_one()):
+                pass
+            delay = deferred_delay()
+            if delay is None:
+                return
+            ahead += timedelta(seconds=delay)
 
 
 SENT = DeliveryResult("sent")

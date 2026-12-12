@@ -7,7 +7,8 @@ An entry that ignores only TID251 (banned APIs) is an owner: the comment above
 it names the API it owns (``# httpx.Client/AsyncClient: <reason>``; a group of
 owners shares the comment above the first), and its findings may only concern
 that API, so an owner can neither go stale nor quietly start using another
-banned API. Only rules the shared selection enables count: an ignore of a rule
+banned API. An entry that ignores TID251 among other rules (the tests) names
+its APIs in the comment on the TID251 line, with the same consequence. Only rules the shared selection enables count: an ignore of a rule
 no project selects suppresses nothing.
 
 Each project's own Ruff configuration (``pyproject.toml`` ``[tool.ruff]`` or a
@@ -44,7 +45,8 @@ PROJECT_KEYS = frozenset(
 _MIGRATIONS = re.compile(r"(?:\*\*?/)*\*?/?migrations/\*\*?")
 
 _ENTRY = re.compile(r'^"(?P<pattern>[^"]+)"\s*=')
-_OWNER_COMMENT = re.compile(r"^#\s*(?P<apis>[A-Za-z_][\w.]*(?:/[A-Za-z_][\w.]*)*):\s")
+_API = r"[A-Za-z_][\w.]*(?:/[A-Za-z_][\w.]*)*"
+_OWNER_COMMENT = re.compile(rf"^#\s*(?P<apis>{_API}(?:,\s*{_API})*):\s")
 _BANNED = re.compile(r"^`(?P<api>[^`]+)` is banned")
 _CODE = re.compile(r'"([A-Z]+[0-9]*)"')
 
@@ -68,14 +70,22 @@ class Finding:
 
 
 def _owned_apis(comment: str) -> frozenset[str] | None:
-    """Return ``{"httpx.Client", "httpx.AsyncClient"}`` for ``# httpx.Client/AsyncClient: ...``."""
+    """Return the APIs a comment names before its colon.
+
+    ``# httpx.Client/AsyncClient, libvirt: ...`` names ``httpx.Client``,
+    ``httpx.AsyncClient`` and ``libvirt`` (a name after ``/`` shares the module
+    of the one before it).
+    """
     match = _OWNER_COMMENT.match(comment)
     if match is None:
         return None
     apis: list[str] = []
-    for name in match.group("apis").split("/"):
-        module = apis[-1].rpartition(".")[0] if apis else ""
-        apis.append(name if "." in name or not module else f"{module}.{name}")
+    for group in match.group("apis").split(","):
+        names: list[str] = []
+        for name in group.strip().split("/"):
+            module = names[-1].rpartition(".")[0] if names else ""
+            names.append(name if "." in name or not module else f"{module}.{name}")
+        apis.extend(names)
     return frozenset(apis)
 
 
@@ -88,10 +98,12 @@ def per_file_ignores(text: str) -> list[PerFileIgnore]:
     section = False
     comment: frozenset[str] | None = None
     entry: tuple[str, list[str]] | None = None
+    inline: frozenset[str] | None = None
     for raw in text.splitlines():
         line = raw.strip()
+        code, _, note = line.partition("#")
         if entry is not None:
-            entry[1].extend(_CODE.findall(line.partition("#")[0]))
+            entry[1].extend(_CODE.findall(code))
         elif line.startswith("["):
             section = line == "[lint.per-file-ignores]"
         elif section and line.startswith("#"):
@@ -101,11 +113,13 @@ def per_file_ignores(text: str) -> list[PerFileIgnore]:
             entry[1].extend(_CODE.findall(line[match.end() :].partition("#")[0]))
         elif section and not line:
             comment = None
-        if entry is not None and "]" in line.partition("#")[0]:
+        if entry is not None and f'"{OWNED_RULE}"' in code and note:
+            inline = _owned_apis(f"# {note.strip()}")
+        if entry is not None and "]" in code:
             pattern, codes = entry
-            owns = comment if codes == [OWNED_RULE] else None
+            owns = comment if codes == [OWNED_RULE] else inline
             ignores.append(PerFileIgnore(pattern, tuple(codes), owns))
-            entry = None
+            entry, inline = None, None
     return ignores
 
 
@@ -186,7 +200,7 @@ def ignore_problems(
             for code in ignore.codes
             if not any(_selects(code, finding.code) for finding in own)
         )
-        if list(ignore.codes) == [OWNED_RULE]:
+        if OWNED_RULE in ignore.codes:
             problems.extend(_owner_problems(prefix, ignore, own))
     return problems
 
@@ -195,7 +209,7 @@ def _owner_problems(
     prefix: str, ignore: PerFileIgnore, findings: Sequence[Finding]
 ) -> list[str]:
     if ignore.owns is None:
-        return [f"{prefix} owns a banned API but no comment above names it"]
+        return [f"{prefix} ignores {OWNED_RULE} but no comment names the APIs it owns"]
     used: set[str] = set()
     for finding in findings:
         banned = _BANNED.match(finding.message)

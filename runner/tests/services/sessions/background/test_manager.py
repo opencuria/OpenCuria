@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
-import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -26,6 +25,7 @@ from tests.services.sessions.background.background_fixtures import (
 )
 from tests.support.interface import make_interface
 from tests.support.local_runtime import run_guest_command_sync
+from tests.support.waiting import wait_until
 
 
 def _last_emit(interface: WebSocketInterface) -> tuple[Any, ...]:
@@ -99,18 +99,15 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
                 )
             result = run_guest_command_sync(["bash", "-lc", shell], timeout=10)
             assert result.returncode == 0, result.stderr
-            deadline = time.time() + 5.0
-            content = ""
-            while time.time() < deadline:
+
+            def exit_code() -> str:
                 try:
-                    content = Path(exit_path).read_text().strip()
+                    return Path(exit_path).read_text().strip()
                 except FileNotFoundError:
-                    time.sleep(0.05)
-                    continue
-                if content:
-                    break
-                time.sleep(0.05)
-            assert content == "3"
+                    return ""
+
+            assert wait_until(lambda: bool(exit_code()))
+            assert exit_code() == "3"
 
     async def test_workspace_stop_kills_all(self) -> None:
         service, runtime, ws_id = service_with_workspace()

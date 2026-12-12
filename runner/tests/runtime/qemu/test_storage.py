@@ -28,6 +28,7 @@ from tests.support.qemu import (
     qcow,
     source_domain,
 )
+from tests.support.waiting import wait_until
 
 
 async def test_publication_marker_enospc_rolls_back_and_rejects_invalid_path(
@@ -299,12 +300,14 @@ def test_publication_hash_cache_invalidates_same_size_and_mtime(tmp_path, monkey
     expected = r._publication_digest(disk)
     assert r._publication_digest(disk) == expected
     assert len(calls) == 1
-    # Filesystem timestamps may have coarse clock granularity.
-    import time
 
-    time.sleep(0.02)
-    disk.write_bytes(b"foreign!")
-    os.utime(disk, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    def replaced() -> bool:
+        # Same size and mtime; the ctime moves once the coarse clock ticks.
+        disk.write_bytes(b"foreign!")
+        os.utime(disk, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        return disk.stat().st_ctime_ns != original_stat.st_ctime_ns
+
+    assert wait_until(replaced, interval=0.001)
     assert r._publication_digest(disk) != expected
     assert len(calls) == 2
     assert disk.read_bytes() == b"foreign!"

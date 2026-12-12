@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -46,6 +45,7 @@ from apps.runners.services.recreate import RecreateService
 from apps.runners.services.storage import StorageService
 from common.generated.realtime_runner import JsonObject
 from tests.apps.runners.factories import build_version_fields, capture_version_fields
+from tests.support.waiting import wait_until
 
 
 def run_program(
@@ -375,19 +375,17 @@ def race(
             futures = [pool.submit(worker, fn) for fn in (left, right)]
             ids = [pids.get(timeout=5), pids.get(timeout=5)]
             assert ids[0] != ids[1]
-            deadline = time.monotonic() + 5
-            while True:
+
+            def both_blocked() -> bool:
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "SELECT count(*) FROM pg_stat_activity "
                         "WHERE pid IN (%s, %s) AND wait_event_type = 'Lock'",
                         ids,
                     )
-                    blocked = cursor.fetchone()[0]
-                if blocked == 2:
-                    break
-                assert time.monotonic() < deadline, (
-                    "both workers must reach real DB lock contention"
-                )
-                time.sleep(0.01)
+                    return cursor.fetchone()[0] == 2
+
+            assert wait_until(both_blocked), (
+                "both workers must reach real DB lock contention"
+            )
         return [f.result(timeout=15) for f in futures]

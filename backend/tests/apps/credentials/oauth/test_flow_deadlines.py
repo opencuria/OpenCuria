@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -50,7 +51,7 @@ def drip_server():
                         client.sendall(bytes([byte]))
                     except OSError:
                         break
-                    time.sleep(0.05)
+                    stop.wait(0.05)
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -91,10 +92,12 @@ def test_requests_carry_a_deadline_and_the_flow_budget_ends_them(monkeypatch):
     after = time.monotonic()
     assert before < deadlines[0] <= after + transport.REQUEST_SECONDS
 
+    clock = [time.monotonic()]
+    monkeypatch.setattr(transport, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     with transport.flow_deadline(0.2):
         transport.request("GET", "https://auth.example/metadata")
-        assert deadlines[1] <= time.monotonic() + 0.2
-        time.sleep(0.25)
+        assert deadlines[1] == clock[0] + 0.2
+        clock[0] += 0.2
         with pytest.raises(OAuthError, match="timed out"):
             transport.request("GET", "https://auth.example/metadata")
     assert len(deadlines) == 2

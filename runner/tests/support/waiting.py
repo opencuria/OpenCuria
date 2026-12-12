@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import Callable
 
 
@@ -31,4 +33,17 @@ async def eventually_in_thread(
         if loop.time() > deadline:
             return False
         await asyncio.sleep(interval)
+    return True
+
+
+def wait_until(
+    predicate: Callable[[], bool], *, timeout: float = 5.0, interval: float = 0.01
+) -> bool:
+    """Whether *predicate* holds within *timeout*, for tests without an event loop."""
+    deadline = time.monotonic() + timeout
+    pause = threading.Event()
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        pause.wait(interval)
     return True

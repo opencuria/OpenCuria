@@ -88,7 +88,7 @@ def test_owners_use_only_the_api_their_comment_names():
             "['httpx.AsyncClient', 'httpx.Client']"
         ),
         "ruff.toml: 'scripts/b.py' ignores TID251, which reports nothing there; drop it",
-        "ruff.toml: 'app/orphan.py' owns a banned API but no comment above names it",
+        "ruff.toml: 'app/orphan.py' ignores TID251 but no comment names the APIs it owns",
     ]
 
 
@@ -224,4 +224,42 @@ def test_project_configurations_are_found_in_pyproject_and_ruff_files():
             "(projects set only ['extend', 'extend-exclude', "
             "'lint.isort.known-first-party', 'target-version'])"
         ),
+    ]
+
+
+TESTS_CONFIG = """\
+[lint.per-file-ignores]
+"**/tests/**" = [
+  "S101",
+  "TID251",  # httpx.Client/AsyncClient, libvirt, logging.getLogger: owner tests
+]
+"**/conftest.py" = ["S101", "TID251"]
+"""
+
+
+def test_entries_that_ignore_tid251_among_other_rules_name_their_apis_inline():
+    ignores = per_file_ignores(TESTS_CONFIG)
+    files = ["app/tests/test_x.py", "app/conftest.py"]
+    findings = [
+        Finding("app/tests/test_x.py", "S101", "assert"),
+        _banned("app/tests/test_x.py", "httpx.AsyncClient"),
+        _banned("app/tests/test_x.py", "libvirt"),
+        _banned("app/tests/test_x.py", "time.sleep"),
+        Finding("app/conftest.py", "S101", "assert"),
+        _banned("app/conftest.py", "pickle"),
+    ]
+
+    assert ignores[0] == PerFileIgnore(
+        "**/tests/**",
+        ("S101", "TID251"),
+        frozenset(
+            {"httpx.Client", "httpx.AsyncClient", "libvirt", "logging.getLogger"}
+        ),
+    )
+    assert ignore_problems(ignores, findings, files) == [
+        (
+            "ruff.toml: '**/tests/**' uses banned time.sleep; its comment owns only "
+            "['httpx.AsyncClient', 'httpx.Client', 'libvirt', 'logging.getLogger']"
+        ),
+        "ruff.toml: '**/conftest.py' ignores TID251 but no comment names the APIs it owns",
     ]

@@ -6,7 +6,6 @@ import gzip
 import io
 import json
 import tarfile
-import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +20,7 @@ from tests.apps.workspace_files.conftest import (
     png_bytes,
     run_in_guest,
 )
+from tests.support.waiting import wait_until
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -441,17 +441,16 @@ def test_uploads_are_all_or_nothing(file_world):
     status, _, answer = call("PUT", api_path(link["upload_url"]), body=b"x" * 11)
     assert status == 400
     assert json.loads(answer)["code"] == "size_mismatch"
-    leftovers = (
-        list((file_world.root / "in").iterdir())
-        if (file_world.root / "in").exists()
-        else []
-    )
-    assert [
-        p.name for p in leftovers if not p.name.startswith(".opencuria-upload")
-    ] == []
-    time.sleep(0.2)
-    assert not any(
-        p.name.startswith(".opencuria-upload") for p in leftovers if p.exists()
+    folder = file_world.root / "in"
+
+    def names() -> list[str]:
+        return [p.name for p in folder.iterdir()] if folder.exists() else []
+
+    assert [n for n in names() if not n.startswith(".opencuria-upload")] == []
+    # The guest script removes its temporary file on exit, which may follow
+    # the answer it already wrote.
+    assert wait_until(
+        lambda: not any(n.startswith(".opencuria-upload") for n in names())
     )
 
 
