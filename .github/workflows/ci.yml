@@ -132,6 +132,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The ratchet check compares with the merge base of the change.
+          fetch-depth: 0
       # scripts/ has no requirements of its own: the push proxy's dev tools (the
       # smallest venv) bring pytest and the pinned Ruff.
       - uses: ./.github/actions/python-project
@@ -143,6 +146,16 @@ jobs:
         run: push-proxy/.venv/bin/ruff format --check scripts
       - name: Repository rules (sizes, words, suppressions, test layout, floors)
         run: push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+      - name: Ratchets against the base (budgets, floors, strict lists, contracts, exceptions)
+        # A deliberate loosening needs a "RATCHET-RELAX: <reason>" line in the
+        # pull request body or a commit message of the change; the step prints it.
+        working-directory: scripts
+        env:
+          RATCHET_BASE: >-
+            ${{ github.event_name == 'pull_request'
+            && format('origin/{0}', github.base_ref) || github.event.before }}
+          RATCHET_RELAX: ${{ github.event.pull_request.body }}
+        run: ../push-proxy/.venv/bin/python -m repo_rules.ratchets
 
   contracts:
     name: Contract drift

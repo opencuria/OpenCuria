@@ -105,6 +105,7 @@ relevant to your change:
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+(cd scripts && python3 -m repo_rules.ratchets)  # vs the merge base with main; a deliberate loosening needs "RATCHET-RELAX: <reason>" in the PR body
 npm run lint                   # ESLint and Prettier
 npm run type-check             # tsc/vue-tsc: every workspace and tsconfig.node.json
 npm run lint:deps

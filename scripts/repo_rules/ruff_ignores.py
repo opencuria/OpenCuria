@@ -124,8 +124,12 @@ def per_file_ignores(text: str) -> list[PerFileIgnore]:
 
 
 def _selects(rule: str, code: str) -> bool:
-    """Whether the ignored *rule* (``D``, ``ANN``, ``S105``) covers finding *code*."""
-    return re.fullmatch(re.escape(rule) + r"\d*", code) is not None
+    """Whether the ignored *rule* (``D``, ``ANN``, ``S105``) covers finding *code*.
+
+    ``PL`` is Pylint's prefix over its categories (``PLR0911``, ``PLW0603``).
+    """
+    category = "[CERW]" if rule == "PL" else ""
+    return re.fullmatch(re.escape(rule) + category + r"\d*", code) is not None
 
 
 def selection(config_text: str) -> Callable[[str], bool]:
