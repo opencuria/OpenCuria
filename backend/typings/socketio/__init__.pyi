@@ -10,16 +10,6 @@ _H = TypeVar("_H", bound=Callable[..., Any])
 
 class AsyncManager:
     def initialize(self) -> None: ...
-    async def emit(
-        self,
-        event: str,
-        data: object,
-        namespace: str | None,
-        room: str | None = None,
-        skip_sid: str | list[str] | None = None,
-        callback: Callable[..., object] | None = None,
-        **kwargs: object,
-    ) -> None: ...
 
 class AsyncRedisManager(AsyncManager):
     def __init__(
@@ -31,7 +21,7 @@ class AsyncRedisManager(AsyncManager):
         json: object = None,
         redis_options: dict[str, object] | None = None,
     ) -> None: ...
-    # Unlike the base class, the pub/sub managers default the namespace.
+    # The pub/sub managers default the namespace (the base class requires it).
     async def emit(
         self,
         event: str,
