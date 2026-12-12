@@ -2,11 +2,13 @@ import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { NEEDS_REFERENCE, callMethod, loadCreateCua } from "./testUtils.mjs";
+import {
+  NEEDS_REFERENCE,
+  callMethod,
+  loadCreateCua,
+  referenceRoot,
+} from "./testUtils.mjs";
 
-const root =
-  process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";
-const bindingPath = `${root}/lib/node_modules/@oai/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/bind_linux_app.js`;
 /**
  * @param {unknown} value
  * @returns {unknown}
@@ -21,6 +23,7 @@ const normalize = (value) =>
       : value;
 
 test("same native app inputs produce the reference observations, return values and validation errors", async (context) => {
+  const bindingPath = `${referenceRoot()}/lib/node_modules/@oai/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/bind_linux_app.js`;
   context.skip(!existsSync(bindingPath), NEEDS_REFERENCE);
   const createCua = await loadCreateCua();
   const { bind_linux_app } = await import(pathToFileURL(bindingPath).href);

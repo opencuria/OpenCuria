@@ -11,8 +11,9 @@ import {
 // iPad keeps UIKit's adaptive split view. The app's tests replace the drawer.
 jest.unmock("./Drawer");
 
-const phone = Object.getOwnPropertyDescriptor(Platform, "isPad");
+let phone: PropertyDescriptor | undefined;
 beforeEach(() => {
+  phone = Object.getOwnPropertyDescriptor(Platform, "isPad");
   Object.defineProperty(Platform, "isPad", {
     configurable: true,
     get: () => true,

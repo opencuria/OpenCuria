@@ -9,18 +9,20 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
-  DESKTOP,
   NEEDS_DESKTOP_CHROME,
   SERVER,
+  chromePath,
   definedEnvironment,
+  hasDesktop,
   imageBlocks,
   output,
 } from "./testUtils.mjs";
 
-const chromePath =
-  process.env["CUA_TEST_CHROME"] ?? "/opt/google/chrome/chrome";
 test("real Chrome: navigate with native keys and paste, without activation or browser automation", async (context) => {
-  context.skip(!DESKTOP || !existsSync(chromePath), NEEDS_DESKTOP_CHROME);
+  context.skip(
+    !hasDesktop() || !existsSync(chromePath()),
+    NEEDS_DESKTOP_CHROME,
+  );
   const directory = await mkdtemp("/tmp/opencuria-cua-chrome-");
   const windowClass = `OpenCuriaBrowserTest${process.pid}`;
   const server = createServer((_, response) => {
@@ -32,7 +34,7 @@ test("real Chrome: navigate with native keys and paste, without activation or br
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const chrome = spawn(
-    chromePath,
+    chromePath(),
     [
       "--no-sandbox",
       "--disable-gpu",

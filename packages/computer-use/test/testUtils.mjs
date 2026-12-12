@@ -33,8 +33,26 @@ export const WORKER = fileURLToPath(
   new URL("../dist/worker.js", import.meta.url),
 );
 
-/** Whether the real-desktop tests run (they need a workspace desktop). */
-export const DESKTOP = !!process.env["OPENCURIA_CUA_DESKTOP_TEST"];
+/**
+ * Whether the real-desktop tests run (they need a workspace desktop). The
+ * environment is read where a test runs, never while its file is collected
+ * (eslint.collection.ts).
+ */
+export function hasDesktop() {
+  return !!process.env["OPENCURIA_CUA_DESKTOP_TEST"];
+}
+
+/** The Chrome the desktop browser tests start (CUA_TEST_CHROME). */
+export function chromePath() {
+  return process.env["CUA_TEST_CHROME"] ?? "/opt/google/chrome/chrome";
+}
+
+/** Where the proprietary reference runtime lies (CUA_REFERENCE_ROOT). */
+export function referenceRoot() {
+  return (
+    process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node"
+  );
+}
 
 /**
  * The notes of the tests that skip themselves where CI lacks what they need;

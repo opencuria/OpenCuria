@@ -10,10 +10,10 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
-  DESKTOP,
   NEEDS_DESKTOP,
   SERVER,
   definedEnvironment,
+  hasDesktop,
   imageBlocks,
   output,
 } from "./testUtils.mjs";
@@ -274,7 +274,7 @@ async function checkScreenshot(js) {
 }
 
 test("real GTK desktop: AX, Unicode typing, clipboard, screenshots, and stale bindings", async (context) => {
-  context.skip(!DESKTOP, NEEDS_DESKTOP);
+  context.skip(!hasDesktop(), NEEDS_DESKTOP);
   const { client, js, title, resultFile } = await startFixture();
   const state = await bindFixture(js, title);
   await compareWithReference(js, state);

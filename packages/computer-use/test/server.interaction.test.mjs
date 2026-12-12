@@ -8,20 +8,19 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
-  DESKTOP,
   NEEDS_DESKTOP,
   NEEDS_DESKTOP_CHROME,
   SERVER,
+  chromePath,
   definedEnvironment,
   desktopEnvironment as environment,
+  hasDesktop,
   hasPyQt,
   output,
 } from "./testUtils.mjs";
 
 /** @typedef {NodeJS.ProcessEnv} Environment */
 
-const desktop = DESKTOP;
-const chrome = process.env["CUA_TEST_CHROME"] ?? "/opt/google/chrome/chrome";
 /** @param {string} name */
 const fixture = (name) =>
   fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
@@ -112,7 +111,7 @@ async function chromeWindow(values, page, windowClass) {
     }),
   );
   launch(
-    chrome,
+    chromePath(),
     [
       "--no-sandbox",
       "--no-first-run",
@@ -133,7 +132,10 @@ test(
   "real Chrome: queries, waits, setValue, contexts, modals and an event-maintained tree",
   { timeout: 180000 },
   async (context) => {
-    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
+    context.skip(
+      !hasDesktop() || !existsSync(chromePath()),
+      NEEDS_DESKTOP_CHROME,
+    );
     const values = await environment();
     const windowClass = `CuaForm${String(process.pid)}`;
     await chromeWindow(values, "web/form.html", windowClass);
@@ -198,7 +200,10 @@ test(
   "real Chrome: native file dialogs and file drops",
   { timeout: 180000 },
   async (context) => {
-    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
+    context.skip(
+      !hasDesktop() || !existsSync(chromePath()),
+      NEEDS_DESKTOP_CHROME,
+    );
     const values = await environment();
     const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-files-`);
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
@@ -376,7 +381,10 @@ test(
   "real Chrome: a gallery of common web widgets and patterns",
   { timeout: 300000 },
   async (context) => {
-    context.skip(!desktop || !existsSync(chrome), NEEDS_DESKTOP_CHROME);
+    context.skip(
+      !hasDesktop() || !existsSync(chromePath()),
+      NEEDS_DESKTOP_CHROME,
+    );
     const values = await environment();
     const windowClass = `CuaWidgets${String(process.pid)}`;
     await chromeWindow(values, "web/widgets.html", windowClass);
@@ -402,7 +410,7 @@ test.for(["GTK", "Qt"])(
   "real %s: a whole form by queries, layout contexts and its file dialog",
   { timeout: 120000 },
   async (toolkit, context) => {
-    context.skip(!desktop, NEEDS_DESKTOP);
+    context.skip(!hasDesktop(), NEEDS_DESKTOP);
     if (toolkit === "Qt" && !hasPyQt()) context.skip("Install python3-pyqt5");
     const values = await environment();
     const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);

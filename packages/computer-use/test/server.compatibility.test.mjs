@@ -5,10 +5,13 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { NEEDS_REFERENCE, SERVER, definedEnvironment } from "./testUtils.mjs";
+import {
+  NEEDS_REFERENCE,
+  SERVER,
+  definedEnvironment,
+  referenceRoot,
+} from "./testUtils.mjs";
 
-const referenceRoot =
-  process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
@@ -17,16 +20,15 @@ const png =
  */
 async function connect(reference) {
   const client = new Client({ name: "cua-compatibility", version: "1" });
+  const root = referenceRoot();
   const transport = reference
     ? {
-        command: `${referenceRoot}/bin/node`,
-        args: [
-          `${referenceRoot}/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs`,
-        ],
+        command: `${root}/bin/node`,
+        args: [`${root}/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs`],
         env: definedEnvironment({
           PATH: process.env["PATH"],
-          NODE_REPL_NODE_PATH: `${referenceRoot}/bin/node`,
-          CUA_REPL_NODE_REPL_PATH: `${referenceRoot}/bin/node_repl`,
+          NODE_REPL_NODE_PATH: `${root}/bin/node`,
+          CUA_REPL_NODE_REPL_PATH: `${root}/bin/node_repl`,
           CUA_REPL_ENABLED_SURFACES: "computer",
           NODE_REPL_JS_BANNER: "",
           NODE_REPL_DISABLE_ANALYTICS: "1",
@@ -50,7 +52,10 @@ async function connect(reference) {
 }
 
 test("original ChatGPT contract: schemas, text channels, images, errors, lexical state and reset", async (context) => {
-  context.skip(!existsSync(`${referenceRoot}/bin/node_repl`), NEEDS_REFERENCE);
+  context.skip(
+    !existsSync(`${referenceRoot()}/bin/node_repl`),
+    NEEDS_REFERENCE,
+  );
   const original = await connect(true);
   const actual = await connect(false);
   const names = new Set(["js", "js_reset", "turn_ended"]);
