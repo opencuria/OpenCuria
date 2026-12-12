@@ -11,6 +11,7 @@ from repo_rules.ratchets import (
     equivalent_problems,
     floor_problems,
     import_contract_problems,
+    missing_allowlists,
     problems_of,
     pyright_problems,
     relax_reasons,
@@ -351,6 +352,23 @@ filterwarnings = ["ignore::DeprecationWarning"]
         f"{PYPROJECT}: warnings no longer fail the tests",
         f"{PYPROJECT}: xfail_strict is off",
     ]
+
+
+def test_a_renamed_allowlist_is_reported():
+    files = {
+        "scripts/repo_rules/word_ban.py": "ALLOWLIST: tuple[str, ...] = ()\n",
+        "scripts/repo_rules/file_size.py": "EXCEPTIONS_RENAMED = ()\n",
+    }
+
+    problems = missing_allowlists(files.get)
+
+    assert "scripts/repo_rules/word_ban.py: no module-level ALLOWLIST" not in str(
+        problems
+    )
+    assert (
+        "scripts/repo_rules/file_size.py: no module-level EXCEPTIONS "
+        "(update ratchets.ALLOWLISTS)"
+    ) in problems
 
 
 def test_a_tool_new_since_the_base_starts_its_allowlist():

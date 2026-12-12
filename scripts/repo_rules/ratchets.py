@@ -86,6 +86,8 @@ ALLOWLISTS = (
     ("scripts/repo_rules/coverage_floors_ts.py", "UNLOADED"),
     ("scripts/repo_rules/secret_safe_logs.py", "FULL_TEXT"),
     ("scripts/repo_rules/declaration_files.py", "DECLARATIONS"),
+    ("scripts/repo_rules/test_skips.py", "BACKEND_SKIPS"),
+    ("scripts/repo_rules/test_skips.py", "RUNNER_SKIPS"),
 )
 #: pyproject.toml lists that may only shrink (allowlists) or only grow.
 SHRINKING_LISTS = (
@@ -447,18 +449,38 @@ def equivalent_problems(change: Change) -> list[str]:
     return problems
 
 
-def _allowed_names(source: str | None, constant: str) -> set[str]:
-    """Return the first string of each entry of a module-level tuple or mapping."""
+def _constant(source: str | None, constant: str) -> ast.expr | None:
+    """Return the value of a module-level assignment to *constant*, if any."""
     if source is None:
-        return set()
+        return None
     for node in ast.parse(source).body:
         target = node.target if isinstance(node, ast.AnnAssign) else None
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
             target = node.targets[0]
         value = getattr(node, "value", None)
         if isinstance(target, ast.Name) and target.id == constant and value:
-            return {_first_string(item) for item in _items(value)} - {""}
-    return set()
+            return cast("ast.expr", value)
+    return None
+
+
+def _allowed_names(source: str | None, constant: str) -> set[str]:
+    """Return the first string of each entry of a module-level tuple or mapping."""
+    value = _constant(source, constant)
+    if value is None:
+        return set()
+    return {_first_string(item) for item in _items(value)} - {""}
+
+
+def missing_allowlists(read: Callable[[str], str | None]) -> list[str]:
+    """Return the ``ALLOWLISTS`` entries whose module no longer assigns them.
+
+    A renamed constant would end its ratchet without any check failing.
+    """
+    return [
+        f"{path}: no module-level {constant} (update ratchets.ALLOWLISTS)"
+        for path, constant in ALLOWLISTS
+        if _constant(read(path), constant) is None
+    ]
 
 
 def _items(value: ast.expr) -> list[ast.expr]:

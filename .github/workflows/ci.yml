@@ -213,6 +213,10 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors backend ../backend/coverage.json
+      - name: Only the expected tests skipped
+        # A skip the job does not expect means its image lost a test dependency.
+        working-directory: scripts
+        run: python3 -m repo_rules.test_skips backend ../backend/test-results.xml
       - uses: ./.github/actions/python-test-report
         if: always()
         with:
@@ -292,6 +296,10 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors runner ../runner/coverage.json
+      - name: Only the expected tests skipped
+        # A skip the job does not expect means its image lost a test dependency.
+        working-directory: scripts
+        run: python3 -m repo_rules.test_skips runner ../runner/test-results.xml
       - uses: ./.github/actions/python-test-report
         if: always()
         with:
@@ -315,6 +323,10 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors push-proxy ../push-proxy/coverage.json
+      - name: Only the expected tests skipped
+        # A skip the job does not expect means its image lost a test dependency.
+        working-directory: scripts
+        run: python3 -m repo_rules.test_skips push-proxy ../push-proxy/test-results.xml
       - uses: ./.github/actions/python-test-report
         if: always()
         with:

@@ -97,8 +97,9 @@ relevant to your change:
 .venv/bin/vulture
 .venv/bin/deptry .
 .venv/bin/python manage.py makemigrations --check --dry-run   # backend
-.venv/bin/python -m pytest -n 2 --cov --cov-report=json
+.venv/bin/python -m pytest -n 2 --junitxml=test-results.xml --cov --cov-report=json
 (cd ../scripts && python3 -m repo_rules.coverage_floors <p> ../<p>/coverage.json)
+(cd ../scripts && python3 -m repo_rules.test_skips <p> ../<p>/test-results.xml)  # CI's expected skips
 # floors need every test to run: backend needs the Codex test runtime
 # (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
 # runner needs genisoimage and a writable /workspace

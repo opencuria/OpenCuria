@@ -12,6 +12,7 @@ from repo_rules import (
     internal_tags,
     layout_imports,
     prettier_scope,
+    ratchets,
     ruff_ignores,
     runner_flags,
     scope,
@@ -21,6 +22,7 @@ from repo_rules import (
     test_layout,
     test_layout_ts,
     test_runners_ts,
+    test_skips,
     unpack_options,
     vulture_ignores,
 )
@@ -71,6 +73,20 @@ def test_the_typescript_tools_skip_exactly_the_generated_folders():
 
 def test_hand_written_declaration_files_are_listed():
     problems = declaration_files.declaration_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_every_ratcheted_allowlist_exists():
+    problems = ratchets.missing_allowlists(_texts().get)
+
+    assert not problems, _report(problems)
+
+
+def test_the_postgresql_job_runs_the_listed_files():
+    workflow = _texts().get(".github/workflows/ci.yml") or ""
+
+    problems = test_skips.workflow_problems(workflow)
 
     assert not problems, _report(problems)
 
