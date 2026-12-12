@@ -13,6 +13,7 @@ from repo_rules.ratchets import (
     import_contract_problems,
     missing_allowlists,
     problems_of,
+    pyprojects,
     pyright_problems,
     relax_reasons,
     ruff_problems,
@@ -417,6 +418,22 @@ def test_the_scripts_pyright_settings_are_ratcheted_too():
 
     assert problems_of(change(before, after)) == [
         f"{config}: scripts/repo_rules/a.py left the Pyright strict list"
+    ]
+
+
+def test_every_python_project_has_its_lists_ratcheted():
+    config = "packages/computer-use/pyproject.toml"
+    before = {config: '[tool.vulture]\npaths = ["native"]\n'}
+    after = {config: '[tool.vulture]\npaths = ["native"]\nignore_names = ["probe_*"]\n'}
+
+    assert problems_of(change(before, after)) == [
+        f"{config}: tool.vulture.ignore_names adds 'probe_*'"
+    ]
+    assert pyprojects(
+        [config, "scripts/pyproject.toml", "pyproject.toml", "x.toml"]
+    ) == [
+        "packages/computer-use",
+        "scripts",
     ]
 
 

@@ -52,9 +52,8 @@ from repo_rules.repository import REPO_ROOT, matches, run_program
 from repo_rules.ruff_ignores import ignored_codes, ignored_per_file, selection
 
 RELAX = re.compile(r"^\s*RATCHET-RELAX:\s*(?P<reason>\S.*)$", re.MULTILINE)
+#: The projects mutmut runs in (their ``[tool.mutmut]``).
 PYTHON_PROJECTS = ("backend", "runner", "push-proxy")
-#: Folders whose pyproject.toml configures Pyright.
-PYRIGHT_PROJECTS = (*PYTHON_PROJECTS, "scripts", "packages/computer-use")
 #: Where the floor groups of each coverage/mutation floors file live.
 FLOOR_ROOTS: Mapping[str, str] = {
     "backend": "backend",
@@ -592,9 +591,20 @@ def _pytest_problems(
     return problems
 
 
+def pyprojects(files: Iterable[str]) -> list[str]:
+    """Return the folders of the tracked ``pyproject.toml`` files below the root.
+
+    Every Python project's Pyright settings, import contracts and tool lists
+    are ratcheted, also those of a project that joins later.
+    """
+    suffix = "/pyproject.toml"
+    return sorted({f.removesuffix(suffix) for f in files if f.endswith(suffix)})
+
+
 def problems_of(change: Change) -> list[str]:
     """Every loosening from ``change.before`` to ``change.after``."""
     files = change.before.files | change.after.files
+    projects = pyprojects(files)
 
     def below(folder: str, suffix: str) -> list[str]:
         return [
@@ -614,14 +624,14 @@ def problems_of(change: Change) -> list[str]:
         *floor_problems(
             change, "mutation", below("scripts/repo_rules/mutation/", ".json")
         ),
-        *pyright_problems(change, PYRIGHT_PROJECTS),
-        *import_contract_problems(change, PYTHON_PROJECTS),
+        *pyright_problems(change, projects),
+        *import_contract_problems(change, projects),
         *ruff_problems(change),
         *tsconfig_problems(change),
         *dependency_rule_problems(change),
         *stryker_problems(change, strykers),
         *equivalent_problems(change),
-        *allowlist_problems(change, PYTHON_PROJECTS),
+        *allowlist_problems(change, projects),
     ]
 
 
