@@ -39,6 +39,8 @@ _NOT_PRODUCTION = ("/migrations/",)
 _LOG_METHODS = frozenset(
     {"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal"}
 )
+#: structlog methods that bind fields every later event of the logger carries.
+_BIND_METHODS = frozenset({"bind", "new"})
 _ADVICE = (
     "renders the exception text, which may quote provider answers, user input "
     "or credentials: pass secret_safe=True (or list it in FULL_TEXT with a reason)"
@@ -80,8 +82,9 @@ OWN_MESSAGES: tuple[Declared, ...] = (
     Declared(
         "ServiceError",
         "backend/common/exceptions.py",
-        "service errors are API answers: their messages are shown to the caller, "
-        "so the code that raises them never puts a secret or foreign text in them",
+        "service errors are API answers: their messages go to the same user who "
+        "caused them (some quote runner or provider text, e.g. a failed git "
+        "operation), so logging them shows nothing that user was not shown",
     ),
 )
 
@@ -112,6 +115,12 @@ def in_scope(path: str) -> bool:
         and path.startswith(SCOPE)
         and not any(part in path for part in _NOT_PRODUCTION)
     )
+
+
+def _binds_fields(call: ast.Call) -> bool:
+    """Whether *call* binds fields to a logger (``log.bind(...)``, ``new``)."""
+    func = call.func
+    return isinstance(func, ast.Attribute) and func.attr in _BIND_METHODS
 
 
 def _is_log_call(call: ast.Call) -> bool:
@@ -294,6 +303,23 @@ def _safe_use(
     return _called_name(call) in safe_functions or _safe_first_argument(name, call)
 
 
+def _gathers_exceptions(value: ast.expr) -> bool:
+    """Whether *value* is ``[await] gather(..., return_exceptions=True)``."""
+    if isinstance(value, ast.Await):
+        value = value.value
+    return (
+        isinstance(value, ast.Call)
+        and _called_name(value) == "gather"
+        and any(
+            keyword.arg == "return_exceptions"
+            and not (
+                isinstance(keyword.value, ast.Constant) and not keyword.value.value
+            )
+            for keyword in value.keywords
+        )
+    )
+
+
 def _parents(node: ast.AST) -> dict[ast.AST, ast.AST]:
     """Map every node below *node* to its parent."""
     return {
@@ -360,15 +386,65 @@ class _FieldVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self.scopes.pop()
 
+    def _taint(self, target: ast.expr, value: ast.expr | None) -> None:
+        """Mark the names *target* binds from *value* as foreign exceptions.
+
+        A tuple target takes the taint of its counterpart when *value* is a
+        tuple of the same length, else of the whole value.
+        """
+        if isinstance(target, (ast.Tuple, ast.List)):
+            parts = value.elts if isinstance(value, (ast.Tuple, ast.List)) else []
+            pairs = (
+                zip(target.elts, parts, strict=True)
+                if len(parts) == len(target.elts)
+                else ((element, value) for element in target.elts)
+            )
+            for element, part in pairs:
+                self._taint(element, part)
+        elif isinstance(target, ast.Starred):
+            self._taint(target.value, value)
+        elif (
+            isinstance(target, ast.Name)
+            and value is not None
+            and (self._leaks(value) or _gathers_exceptions(value))
+        ):
+            self.functions[-1][target.id] = False
+
     def visit_Assign(self, node: ast.Assign) -> None:
         self.generic_visit(node)
-        if self._leaks(node.value):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    self.functions[-1][target.id] = False
+        for target in node.targets:
+            self._taint(target, node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self.generic_visit(node)
+        self._taint(node.target, node.value)
+
+    def _loop(self, node: ast.For | ast.AsyncFor) -> None:
+        """Items of a foreign collection (an exception group's, gather's results)."""
+        self.visit(node.iter)
+        if self._leaks(node.iter):
+            self._taint_all(node.target)
+        for statement in [*node.body, *node.orelse]:
+            self.visit(statement)
+
+    def _taint_all(self, target: ast.expr) -> None:
+        for name in ast.walk(target):
+            if isinstance(name, ast.Name):
+                self.functions[-1][name.id] = False
+
+    def visit_For(self, node: ast.For) -> None:
+        self._loop(node)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self._loop(node)
+
+    def visit_comprehension(self, node: ast.comprehension) -> None:
+        self.generic_visit(node)
+        if self._leaks(node.iter):
+            self._taint_all(node.target)
 
     def visit_Call(self, node: ast.Call) -> None:
-        if _is_log_call(node):
+        if _is_log_call(node) or _binds_fields(node):
             self._check(node)
         self.generic_visit(node)
 

@@ -165,6 +165,54 @@ def test_a_variable_assigned_from_an_exception_text_is_an_exception_too():
     assert leaks(body, safe_functions=SAFE) == ["8 text 'message'", "10 note 'cause'"]
 
 
+def test_annotated_tuple_and_bound_fields_carry_the_text_too():
+    body = (
+        "message: str = str(exc)\n"
+        "kind, text = type(exc).__name__, str(exc)\n"
+        "first, *rest = str(exc).split()\n"
+        "log.warning('annotated', error=message)\n"
+        "log.warning('kind', kind=kind)\n"
+        "log.warning('text', error=text)\n"
+        "log.warning('rest', error=rest)\n"
+        "bound = log.bind(error=str(exc))\n"
+        "log.new(cause=first)"
+    )
+
+    assert leaks(body) == [
+        "8 annotated 'message'",
+        "10 text 'text'",
+        "11 rest 'rest'",
+        "12 <dynamic> 'exc'",
+        "13 <dynamic> 'first'",
+    ]
+
+
+def test_members_of_exception_groups_and_gathered_failures_are_exceptions():
+    module = """\
+import asyncio
+
+
+async def run(tasks):
+    try:
+        await asyncio.gather(*tasks)
+    except* OSError as group:
+        for failure in group.exceptions:
+            log.warning("member", error=str(failure))
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    texts = [str(result) for result in results]
+    for result in results:
+        log.warning("gathered", error=str(result))
+    log.warning("joined", errors=texts)
+    counts = await asyncio.gather(*tasks, return_exceptions=False)
+    for count in counts:
+        log.info("count", count=count)
+"""
+
+    found = problems({PATH: module})
+
+    assert [line.split(" ", 2)[1] for line in found] == ["member", "gathered", "joined"]
+
+
 def test_annotated_parameters_variables_and_task_exceptions_are_exceptions():
     module = """\
 def failed(exc: Exception, item: Outcome | BaseException, count: int):
