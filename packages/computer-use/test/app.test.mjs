@@ -234,6 +234,14 @@ test("files, screenshots and bounds pass their targets to the driver", async () 
   });
   assert.equal(arg("region"), 5);
   assert.equal(arg("maxDimension"), 800);
+  const both = await app.getAXStateAndScreenshot();
+  assert.match(both.state, /^Accessibility source: at_spi\n1 frame Form/);
+  assert.deepEqual([...both.screenshot], [1, 2]);
+  assert.equal(arg("image"), true);
+  assert.equal(arg("text"), true);
+  await app.getAXStateAndScreenshot({ maxNodes: 7, maxDimension: 640 });
+  assert.equal(arg("maxNodes"), 7);
+  assert.equal(arg("maxDimension"), 640);
   assert.deepEqual(await app.getBounds("Save draft"), {
     x: 1,
     y: 2,

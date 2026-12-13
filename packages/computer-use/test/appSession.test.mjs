@@ -240,6 +240,16 @@ test("state and screenshot come from one driver read", async () => {
   assert.deepEqual(output.slice(-2), [both.state, "[image]"]);
 });
 
+test("state and screenshot of the whole window may stay unshown", async () => {
+  const { session, arg, output } = await bound();
+  const shown = output.length;
+  const both = await session.stateAndScreenshot({ emit: false });
+  assert.match(both.state, /^Accessibility source: at_spi\n1 frame Form/);
+  assert.deepEqual([...both.screenshot], [1, 2]);
+  assert.equal(arg("root"), undefined);
+  assert.equal(output.length, shown);
+});
+
 test("waitFor names an element that stays when it should go and reports at most five matches", async () => {
   const { session, state, writes, last } = await bound();
   await assert.rejects(
