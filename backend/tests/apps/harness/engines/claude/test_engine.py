@@ -28,6 +28,7 @@ from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.engines.claude.claude_fixtures import (
     BUNDLED_CLAUDE,
+    FakeProcessStream,
     require_pinned_cli,
 )
 from tests.apps.harness.engines.claude.cli_fixtures import (
@@ -299,12 +300,37 @@ async def test_real_cli_fresh_session_mirror_is_resumable_without_network(
     )
 
 
+def _starts_local_bash(frame: dict[str, Any]) -> bool:
+    """Whether a raw CLI frame reports the start of a local Bash task."""
+    return (
+        frame.get("type") == "system"
+        and frame.get("subtype") == "task_started"
+        and frame.get("task_type") == "local_bash"
+    )
+
+
 async def test_real_sdk_cli_local_bash_task_does_not_emit_subtask_events(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A foreground Bash task has CLI task frames but is not an Agent subtask."""
     await require_pinned_cli()
+    # The CLI makes a foreground command a task once a progress tick sees it
+    # running for 2 s. A fixed sleep raced that tick under load, so the command
+    # runs until the stream has carried the task's start (at most 20 s).
+    release = tmp_path / "workspace" / "local-bash.release"
+    receive = FakeProcessStream.receive
 
+    async def receive_and_release(stream: FakeProcessStream) -> bytes:
+        line = await receive(stream)
+        if stream.frames and _starts_local_bash(stream.frames[-1]):
+            release.touch()
+        return line
+
+    monkeypatch.setattr(FakeProcessStream, "receive", receive_and_release)
+    command = (
+        "for _ in $(seq 200); do [ -e local-bash.release ] && break; sleep 0.1; "
+        "done; printf 'local-bash-completed\\n'"
+    )
     (
         result,
         events,
@@ -316,11 +342,10 @@ async def test_real_sdk_cli_local_bash_task_does_not_emit_subtask_events(
     ) = await run_local_cli_fixture(
         tmp_path,
         tool_name="Bash",
-        tool_arguments={"command": "sleep 3; printf 'local-bash-completed\\n'"},
+        tool_arguments={"command": command},
         tools=default_tool_registry(),
         prompt=(
-            "Run this foreground Bash command without delegating it: "
-            "sleep 3; printf 'local-bash-completed\\n'. "
+            f"Run this foreground Bash command without delegating it: {command}. "
             "Then report its output."
         ),
         cwd="/workspace",
@@ -340,9 +365,7 @@ async def test_real_sdk_cli_local_bash_task_does_not_emit_subtask_events(
     local_bash_starts = [
         frame
         for frame in accessor.opened[0]["stream"].frames
-        if frame.get("type") == "system"
-        and frame.get("subtype") == "task_started"
-        and frame.get("task_type") == "local_bash"
+        if _starts_local_bash(frame)
     ]
     assert local_bash_starts
     assert not any(
