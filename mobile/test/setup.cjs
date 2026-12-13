@@ -132,6 +132,21 @@ jest.mock("expo-video", () => ({
 // resetAllMocks drop a spy's call-through, so it would swallow the output.
 // Testing Library's automatic cleanup (registered when it is first required)
 // runs before the check, so the warnings of an unmount count for the test
-// that rendered.
+// that rendered. Before it unmounts, it waits a setImmediate for the test's
+// pending act() scopes; a timer that comes due in that wait, such as a
+// FlatList's batched cell update, renders on the still mounted screen. With
+// React's act environment on, React warned about that update outside act(...)
+// and the guard failed whichever test it was, depending on the machine's
+// speed. So the cleanup runs with the act environment off, as Testing
+// Library's own waitFor runs; its unmount still runs in act(), whose scope
+// turns the environment on.
+let actEnvironment;
+afterEach(() => {
+  actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+});
 require("@testing-library/react-native");
+afterEach(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+});
 require("./setup.console.cjs").guardConsole();
