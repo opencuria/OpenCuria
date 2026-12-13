@@ -126,9 +126,11 @@ describe('failed navigation', () => {
     expect(rejectionHandled(new TypeError(failure.message))).toBe(false)
   })
 
-  it('reports any other navigation error without a reload', async () => {
+  it.for([
+    ['an error', new Error('session lookup failed'), true],
+    ['a thrown value', 'session lookup failed', false],
+  ] as const)('reports %s of a guard without a reload', async ([, failure, remembered]) => {
     auth.initialized = false
-    const failure = new Error('session lookup failed')
     auth.initialize.mockRejectedValue(failure)
 
     await expect(router.push('/workspaces')).rejects.toBe(failure)
@@ -136,7 +138,7 @@ describe('failed navigation', () => {
     expect(router.currentRoute.value.fullPath).toBe('/login')
     expect(notifications.error).toHaveBeenCalledWith('Could not open the page', 'Please try again.')
     expect(notifications.add).not.toHaveBeenCalled()
-    expect(rejectionHandled(failure)).toBe(true)
-    expect(rejectionHandled('session lookup failed')).toBe(false)
+    // Only error objects can be remembered; the notice handles their rejection.
+    expect(rejectionHandled(failure)).toBe(remembered)
   })
 })
