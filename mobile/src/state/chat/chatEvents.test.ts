@@ -57,6 +57,35 @@ describe("ChatEvents", () => {
     controller.dispose();
   });
 
+  it.each([
+    { chat: "a chat stored without a model", stored: "", after: "" },
+    {
+      chat: "a chat with a chosen model",
+      stored: "model-v1",
+      after: "run-model",
+    },
+  ])("keeps $chat on its model setting", async ({ stored, after }) => {
+    const root = session("root", { model: stored });
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline).mockResolvedValue(timeline(root));
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    for (const status of ["busy", "idle"] as const)
+      realtime.emit("harness.session_status", {
+        workspace_id: "workspace-a",
+        session_id: "root",
+        status,
+        message_id: "assistant-1",
+        model: "run-model",
+        reasoning_effort: "",
+      });
+    // The event names the model the run used: a chat without one keeps
+    // following its agent's default.
+    expect(controller.getSnapshot().activeSession?.model).toBe(after);
+    expect(controller.getSnapshot().messages[0]?.model).toBe("run-model");
+    controller.dispose();
+  });
+
   it("does not let a prefetched chat drop a gate that arrived after it", async () => {
     const root = session("root");
     const list = deferred<HarnessSession[]>();

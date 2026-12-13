@@ -69,7 +69,11 @@ function applyRunSettings(
   target.reasoning_effort = event.reasoning_effort;
 }
 
-/** The session row after a status event; a started run marks it read. */
+/**
+ * The session row after a status event; a started run marks it read. The
+ * event names the run's model: a chat stored without a model ran on its
+ * agent's default and keeps following it.
+ */
 function sessionWithStatus(
   session: HarnessSession,
   event: HarnessSessionStatusEvent,
@@ -77,7 +81,7 @@ function sessionWithStatus(
   return {
     ...session,
     status: event.status,
-    ...(event.model ? { model: event.model } : {}),
+    ...(event.model && session.model ? { model: event.model } : {}),
     reasoning_effort: event.reasoning_effort,
     ...(!session.manual_unread && event.status === "busy"
       ? { unread: false }
