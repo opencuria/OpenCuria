@@ -41,10 +41,12 @@ function onlyPaths(paths) {
 }
 
 /**
- * Files every Vitest run reads: the shared settings, the console guard and
- * the not-run reporter.
+ * Files every Vitest run reads: the shared settings, the generated folders
+ * coverage leaves out, the console guard and the not-run reporter
+ * (scripts/repo_rules/stryker_sandbox.py follows their imports).
  */
 const SHARED_FILES = [
+  "generated.ts",
   "package.json",
   "tsconfig.strictest.json",
   "vitest.notRun.ts",

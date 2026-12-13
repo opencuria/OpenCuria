@@ -18,6 +18,7 @@ from repo_rules import (
     scope,
     secret_safe_logs,
     shipped_runtime,
+    stryker_sandbox,
     suppressions,
     test_layout,
     test_layout_ts,
@@ -85,6 +86,12 @@ def test_every_tsconfig_keeps_the_strictest_options():
         *tsconfig_strictness.tsconfig_problems(texts),
         *tsconfig_strictness.script_problems(texts),
     ]
+
+    assert not problems, _report(problems)
+
+
+def test_the_stryker_sandbox_has_every_module_the_vitest_files_import():
+    problems = stryker_sandbox.sandbox_problems(_texts())
 
     assert not problems, _report(problems)
 
