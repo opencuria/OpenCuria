@@ -104,7 +104,28 @@ describe('per-tab desktop viewer intents', () => {
     expect(api.startDesktop).toHaveBeenCalledTimes(1)
     expect(desktopViewerSession(id).revision).toBe(1)
     expect(desktopViewerSession(id).wanted).toBe(true)
+    expect(useDesktopStore().isConnected).toBe(true)
   })
+
+  it.for([
+    ['answered', null],
+    ['refused', new Error('Workspace is currently stopping')],
+  ] as const)(
+    'withdraws the route once the last surface ended the intent (tombstone %s)',
+    async ([, refusal]) => {
+      const id = `viewer-${String(++count)}`
+      const first = surface(id)
+      await first.session.startDesktop()
+      const store = useDesktopStore()
+      expect(store.isConnected).toBe(true)
+      if (refusal) vi.mocked(api.stopDesktop).mockRejectedValueOnce(refusal)
+      first.scope.stop()
+      await vi.advanceTimersByTimeAsync(RELEASE_GRACE_MS)
+      expect(api.stopDesktop).toHaveBeenCalledOnce()
+      expect(store.isConnected).toBe(false)
+      expect(store.proxyUrl).toBeNull()
+    },
+  )
 
   it('stops immediately on explicit stop even while a release is deferred', async () => {
     const id = `viewer-${String(++count)}`

@@ -44,6 +44,7 @@ afterEach(async () => {
     wrapper.unmount()
   })
   await flushPromises()
+  vi.useRealTimers()
 })
 
 function mountPanel() {
@@ -119,6 +120,32 @@ describe('SidePanelDesktop', () => {
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
   })
+  it('starts a new intent when it returns after its workspace stopped', async () => {
+    vi.useFakeTimers()
+    mountPanel()
+    await flushPromises()
+    expect(startDesktop).toHaveBeenCalledOnce()
+    // The workspace stops: the panel unmounts and its deferred release is refused.
+    vi.mocked(workspacesApi.stopDesktop).mockRejectedValueOnce(
+      new Error(`Workspace '${workspaceId}' is currently stopping`),
+    )
+    wrappers.pop()?.unmount()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(workspacesApi.stopDesktop).toHaveBeenCalledOnce()
+
+    // Running again: the panel mounts anew.
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(startDesktop).toHaveBeenLastCalledWith(
+      workspaceId,
+      { viewer_client_id: desktopViewerClientId, intent_revision: 2 },
+      expect.any(AbortSignal),
+    )
+    expect(wrapper.text()).not.toContain('currently stopping')
+    expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
+  })
+
   it('starts the new workspace rather than inheriting the old connecting flags', async () => {
     const store = useDesktopStore()
     store.setConnecting('previous-workspace')

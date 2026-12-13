@@ -78,6 +78,20 @@ function applyStatus(
   store.setConnecting(id)
 }
 
+/**
+ * Give up `owner`'s hold on the viewer. Once that ends this tab's intent, no
+ * mounted surface mirrors the session: withdraw the route it showed, or a
+ * surface mounted later (a stopped workspace started again) loads a dead route
+ * instead of starting a new intent.
+ */
+async function releaseViewer(store: DesktopStore, id: string, owner: object): Promise<void> {
+  const viewer = desktopViewerSession(id)
+  const heldRevision = viewer.wanted ? viewer.revision : null
+  await releaseDesktopViewer(id, owner)
+  const ended = heldRevision !== null && !viewer.wanted && viewer.revision === heldRevision
+  if (ended && store.workspaceId === id) store.setDisconnected()
+}
+
 function applyViewerState(store: DesktopStore, id: string, state: ViewerSession): void {
   const startupFailed = Boolean(state.startupDeadline && !state.connecting && state.error)
   if (startupFailed && store.workspaceId === id) {
@@ -220,7 +234,7 @@ function createViewerLifecycle(
 
   async function stopDesktopIfActive(id: string): Promise<void> {
     if (!state.retained.delete(id)) return
-    await releaseDesktopViewer(id, owner)
+    await releaseViewer(desktopStore, id, owner)
   }
 
   // Refcount surfaces, not starts: a later mount protects an existing intent.
