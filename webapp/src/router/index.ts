@@ -98,12 +98,16 @@ router.beforeEach(async (to) => {
 /** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */
 const MODULE_LOAD_FAILURE = /dynamically imported module|Importing a module script failed/
 
+/** Navigation errors the user was told about. */
+const reportedErrors = new WeakSet<Error>()
+
 /**
  * Tell the user when a navigation fails instead of leaving them where they
  * were without a word. A page whose code did not load (the network changed,
  * or a deploy replaced the file) offers to load the target page anew.
  */
 router.onError((error: unknown, to: RouteLocationNormalized) => {
+  if (error instanceof Error) reportedErrors.add(error)
   const notifications = useNotificationStore()
   if (!(error instanceof Error) || !MODULE_LOAD_FAILURE.test(error.message)) {
     notifications.error('Could not open the page', 'Please try again.')
@@ -119,4 +123,14 @@ router.onError((error: unknown, to: RouteLocationNormalized) => {
       },
     },
   })
+})
+
+/**
+ * `router.push()` still rejects with the error the user was told about, and
+ * most callers start a navigation without waiting for it. That rejection is
+ * handled by the notice; do not report it again as an uncaught error.
+ */
+window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+  const reason: unknown = event.reason
+  if (reason instanceof Error && reportedErrors.has(reason)) event.preventDefault()
 })

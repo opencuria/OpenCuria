@@ -31,6 +31,13 @@ async function land(path: string): Promise<string> {
   return router.currentRoute.value.fullPath
 }
 
+/** Whether the page marks an otherwise unhandled rejection with `reason` as handled. */
+function rejectionHandled(reason: unknown): boolean {
+  const event = Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
 describe('router guard', () => {
   beforeEach(async () => {
     Object.assign(auth, {
@@ -114,16 +121,22 @@ describe('failed navigation', () => {
     details?.action?.onClick()
     expect(assign).toHaveBeenCalledWith('/unloadable?tab=git')
     expect(notifications.error).not.toHaveBeenCalled()
+    // The notice handles the rejection; the page does not report it again.
+    expect(rejectionHandled(failure)).toBe(true)
+    expect(rejectionHandled(new TypeError(failure.message))).toBe(false)
   })
 
   it('reports any other navigation error without a reload', async () => {
     auth.initialized = false
-    auth.initialize.mockRejectedValue(new Error('session lookup failed'))
+    const failure = new Error('session lookup failed')
+    auth.initialize.mockRejectedValue(failure)
 
-    await expect(router.push('/workspaces')).rejects.toThrow('session lookup failed')
+    await expect(router.push('/workspaces')).rejects.toBe(failure)
 
     expect(router.currentRoute.value.fullPath).toBe('/login')
     expect(notifications.error).toHaveBeenCalledWith('Could not open the page', 'Please try again.')
     expect(notifications.add).not.toHaveBeenCalled()
+    expect(rejectionHandled(failure)).toBe(true)
+    expect(rejectionHandled('session lookup failed')).toBe(false)
   })
 })
