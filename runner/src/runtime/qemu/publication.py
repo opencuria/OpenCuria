@@ -17,7 +17,7 @@ from src.runtime.recovery import RecoveryConflictError
 from .guest_os import guest_for
 from .host_commands import run_tool_status
 from .lifecycle import QemuLifecycle
-from .storage import IMAGE_FILE_MODE, sha256_digest, storage_mutation
+from .storage import IMAGE_FILE_MODE, storage_mutation
 
 #: The staged outputs of one attempt and their ownership anchors.
 _STAGED_FILES = ("disk.part", "manifest.part", "disk.part.owner", "manifest.part.owner")
@@ -272,11 +272,8 @@ class QemuPublication(QemuLifecycle):
         surface only after eviction as an unrecoverable invalid publication.
         """
         written = self._publication_digest(path)
-        with path.open("rb") as stream:
-            # Clean pages only: the caller has fsynced the file.
-            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-            stored = sha256_digest(stream)
-        if stored != written:
+        # The caller has fsynced the file: its pages are clean.
+        if self._publication_digest(path, stored=True) != written:
             raise RuntimeError("Published image bytes differ after the flush")
         return written
 

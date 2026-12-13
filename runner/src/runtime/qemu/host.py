@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import BinaryIO
 
 import libvirt
 import structlog
@@ -100,6 +101,35 @@ async def wait_shut_off(
         if on_poll is not None:
             await on_poll()
         await asyncio.sleep(interval)
+
+
+def _file_signature(value: os.stat_result) -> tuple[int, ...]:
+    """Return the file identity a cached publication digest stays valid for."""
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+@dataclass(frozen=True)
+class _PublicationDigest:
+    """A publication's SHA-256 as hashed for one file identity."""
+
+    signature: tuple[int, ...]
+    sha256: str
+    #: Hashed after dropping the file's clean pages: the bytes storage holds.
+    stored: bool
+
+
+def _hash_publication(stream: BinaryIO, *, stored: bool) -> str:
+    """Hash an opened publication; ``stored`` reads past the page cache."""
+    if stored:
+        # Clean pages only: publications are flushed and read-only.
+        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    return sha256_digest(stream)
 
 
 @dataclass(frozen=True)
@@ -219,7 +249,7 @@ class QemuHost(RuntimeBackend):
     _build_image_dir: Path = Path("/var/lib/opencuria/base-images")
 
     def __init__(self, settings: RunnerSettings) -> None:
-        self._publication_hash_cache: dict[str, tuple[tuple[int, ...], str]] = {}
+        self._publication_hash_cache: dict[str, _PublicationDigest] = {}
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
         self._conn: libvirt.virConnect | None = None
@@ -416,55 +446,77 @@ class QemuHost(RuntimeBackend):
             )
         return guest_for(recorded)
 
-    def _publication_digest(self, path: Path) -> str:
+    def _cached_publication_digest(
+        self, key: str, signature: tuple[int, ...], *, stored: bool
+    ) -> _PublicationDigest | None:
+        """Return the cached digest of an unchanged file that answers the request."""
+        cached = self._publication_hash_cache.get(key)
+        if cached is None or cached.signature != signature:
+            return None
+        return cached if cached.stored or not stored else None
+
+    def _publication_digest(self, path: Path, *, stored: bool = False) -> str:
         """Cache content verification only for unchanged regular publications.
 
         Open without following symlinks and compare descriptor/path stat before
         and after reading. ctime prevents same-size/mtime replacement reuse.
         No cache is used for active workspace disks or mutable image info.
+        ``stored`` asks for the bytes storage holds: the file's clean pages are
+        dropped before hashing, unless the cache holds such a digest already.
         """
         # Initialized lazily for runtimes constructed without __init__ in tests.
         if not hasattr(self, "_publication_hash_lock"):
             self._publication_hash_cache = {}
             self._publication_hash_lock = threading.Lock()
-
-        def identity(value: os.stat_result) -> tuple[int, ...]:
-            return (
-                value.st_dev,
-                value.st_ino,
-                value.st_size,
-                value.st_mtime_ns,
-                value.st_ctime_ns,
-            )
-
         with self._publication_hash_lock:
             before = path.stat(follow_symlinks=False)
             if not stat.S_ISREG(before.st_mode):
                 raise ValueError("Publication is not a regular file")
             key = str(path.absolute())
-            signature = identity(before)
-            cached = self._publication_hash_cache.get(key)
+            signature = _file_signature(before)
+            entry = self._cached_publication_digest(key, signature, stored=stored)
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as stream:
                 opened = os.fstat(stream.fileno())
-                if not stat.S_ISREG(opened.st_mode) or identity(opened) != signature:
-                    raise ValueError("Publication changed during inspection")
-                digest = (
-                    cached[1]
-                    if cached and cached[0] == signature
-                    else sha256_digest(stream)
-                )
                 if (
-                    identity(os.fstat(stream.fileno())) != signature
-                    or identity(path.stat(follow_symlinks=False)) != signature
+                    not stat.S_ISREG(opened.st_mode)
+                    or _file_signature(opened) != signature
+                ):
+                    raise ValueError("Publication changed during inspection")
+                if entry is None:
+                    digest = _hash_publication(stream, stored=stored)
+                    entry = _PublicationDigest(signature, digest, stored)
+                if (
+                    _file_signature(os.fstat(stream.fileno())) != signature
+                    or _file_signature(path.stat(follow_symlinks=False)) != signature
                 ):
                     self._publication_hash_cache.pop(key, None)
                     raise ValueError("Publication changed during verification")
             # Bound memory even if an operator creates many immutable images.
             if len(self._publication_hash_cache) >= 1024:
                 self._publication_hash_cache.clear()
-            self._publication_hash_cache[key] = (signature, digest)
+            self._publication_hash_cache[key] = entry
+            return entry.sha256
+
+    def _confirmed_publication_digest(self, path: Path, expected: object) -> str:
+        """Return *path*'s digest; one that differs from *expected* is read twice.
+
+        A single misread (a flipped bit on a host without ECC memory) must not
+        retire an intact image for good: a mismatch counts only if the bytes
+        storage holds differ too. A file that really changed fails both reads.
+        """
+        digest = self._publication_digest(path)
+        if digest == expected:
             return digest
+        confirmed = self._publication_digest(path, stored=True)
+        if confirmed == expected:
+            logger.warning(
+                "image_publication_misread",
+                path=str(path),
+                misread_sha256=digest,
+                sha256=confirmed,
+            )
+        return confirmed
 
     def _verify_publication(self, path: Path, info: JsonObject) -> JsonObject | None:
         """Return the manifest of a publication that matches its marker exactly.
@@ -473,7 +525,8 @@ class QemuHost(RuntimeBackend):
         A marker must name this path, its size and SHA-256, and the image
         (``qemu-img info`` in *info*) must be self-contained. Every mismatch
         raises ``ValueError`` naming it; nothing may build on such an image.
-        Blocking: hashes the file unless the digest cache is current.
+        Blocking: hashes the file unless the digest cache is current, and a
+        digest that differs from the marker once more from storage.
         """
         marker = path.with_suffix(".manifest.json")
         if marker.is_symlink():
@@ -489,7 +542,7 @@ class QemuHost(RuntimeBackend):
             raise ValueError("Publication size differs from its marker")
         if info.get("backing-filename") or info.get("full-backing-filename"):
             raise ValueError("Published image must be self-contained")
-        digest = self._publication_digest(path)
+        digest = self._confirmed_publication_digest(path, manifest.get("sha256"))
         if manifest.get("sha256") != digest:
             raise ValueError(
                 f"Publication sha256 {digest} differs from its marker "

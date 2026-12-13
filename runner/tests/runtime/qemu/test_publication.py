@@ -558,17 +558,19 @@ async def test_publications_are_read_only_so_the_qemu_user_cannot_write_them(
 async def test_commit_certifies_only_bytes_read_back_from_storage(
     tmp_path, monkeypatch
 ):
-    from src.runtime.qemu import publication
+    from src.runtime.qemu import host
 
     r = make_runtime(tmp_path)
     source = r._disk_path("source")
     qcow(source)
     target = r._snapshot_dir / "target.qcow2"
     dropped = []
+    evicted: set[int] = set()
     fadvise = os.posix_fadvise
 
     def spy(fd, offset, length, advice):
         dropped.append((os.fstat(fd).st_ino, offset, length, advice))
+        evicted.add(fd)
         return fadvise(fd, offset, length, advice)
 
     monkeypatch.setattr(os, "posix_fadvise", spy)
@@ -580,7 +582,16 @@ async def test_commit_certifies_only_bytes_read_back_from_storage(
 
     # Storage returning other bytes than the converter wrote fails the commit
     # instead of publishing a marker that a later inventory must reject.
-    monkeypatch.setattr(publication, "sha256_digest", lambda stream: "0" * 64)
+    real_digest = host.sha256_digest
+    evicted.clear()
+
+    def storage_lost(stream):
+        if stream.fileno() in evicted:
+            evicted.discard(stream.fileno())
+            return "0" * 64
+        return real_digest(stream)
+
+    monkeypatch.setattr(host, "sha256_digest", storage_lost)
     lost = r._snapshot_dir / "lost.qcow2"
     with pytest.raises(RuntimeError, match="differ after the flush"):
         await r._publish_image(source, lost, {"operation_id": "lost"})
