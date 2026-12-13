@@ -83,6 +83,29 @@ describe('workspace credential updates', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it.for([
+    ['stopped', 'The workspace settings were saved.'],
+    ['running', 'The workspace settings were saved.'],
+  ] as const)(
+    'tells a %s workspace its settings were saved when the credential set stayed the same',
+    async ([status, detail]) => {
+      const store = useWorkspaceStore()
+      store.workspaces = [makeWorkspace({ status, credential_ids: ['cred-1', 'cred-2'] })]
+      vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+        buildWorkspaceUpdateResult({ credential_ids: ['cred-1', 'cred-2'], qemu_memory_mb: 1024 }),
+      )
+      await store.updateWorkspace('workspace-1', {
+        name: 'Same',
+        credential_ids: ['cred-2', 'cred-1'],
+        qemu_memory_mb: 1024,
+      })
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+        'Workspace updated',
+        expect.objectContaining({ description: detail }),
+      )
+    },
+  )
+
   it('trims a new name, refuses a blank one and leaves a null name out of the patch', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ plugin_ids: [] })]
