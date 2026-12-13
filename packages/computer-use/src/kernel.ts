@@ -85,6 +85,14 @@ function failureOf(
   return error && timedOut ? "JavaScript execution timed out" : error?.message;
 }
 
+/**
+ * How much earlier than its timeout by `performance.now()` V8 may end an
+ * evaluation: Node runs V8's timeout task on a libuv timer of whole
+ * milliseconds against the loop's cached clock, which ended `while (true) {}`
+ * with a 100 ms timeout after 99.4 ms in about 1 of 100 runs on a busy host.
+ */
+const TIMER_SLACK_MS = 5;
+
 /** Runs the session's `js` calls and keeps their state between calls. */
 export class Kernel {
   /** What agent code sees as globals: the CUA API, nodeRepl and console. */
@@ -250,7 +258,8 @@ export class Kernel {
         // untyped overload answers; the reply is narrowed below.
         (error, result) => {
           const timedOut =
-            error !== null && performance.now() - startedAt >= request.timeout;
+            error !== null &&
+            performance.now() - startedAt >= request.timeout - TIMER_SLACK_MS;
           this.finish(request.id, failureOf(error, result, timedOut), timedOut);
         },
       );

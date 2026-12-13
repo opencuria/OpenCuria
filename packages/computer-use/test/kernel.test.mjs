@@ -458,6 +458,16 @@ test("a call ends with its exception's message, the inspector's error, or a time
       true,
     ],
     [
+      "ended by V8 just before the timeout by this clock",
+      async () => {
+        await sleep(97);
+        return [new Error("Internal error"), undefined];
+      },
+      100,
+      "JavaScript execution timed out",
+      true,
+    ],
+    [
       "exception past the timeout",
       async () => {
         await sleep(15);
