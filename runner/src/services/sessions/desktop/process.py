@@ -18,6 +18,7 @@ from src.runtime.base import (
     CLIPBOARD_OUTPUT_LIMIT,
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
+    GuestLifecycleChangedError,
     ProcessHandle,
     RuntimeBackend,
 )
@@ -105,6 +106,29 @@ class GuestIpRuntime(Protocol):
 def _unconfigured(workspace_id: uuid.UUID) -> NoReturn:
     """Lookup of a desktop manager built without workspace lookups."""
     raise RuntimeError(f"Desktop manager has no workspace lookup for {workspace_id}")
+
+
+async def _answer(
+    workspace_id: uuid.UUID, ask: Callable[[], Awaitable[bool]]
+) -> bool | None:
+    """Run a liveness probe; ``None`` when it gave no answer.
+
+    A probe that met a planned VM stop or restart is expected and logged
+    without a traceback; any other failure is an error.
+    """
+    try:
+        return await ask()
+    except GuestLifecycleChangedError:
+        logger.info(
+            "desktop_session_health_check_skipped",
+            workspace_id=str(workspace_id),
+            reason="vm_lifecycle_changed",
+        )
+    except Exception:
+        logger.exception(
+            "desktop_session_health_check_failed", workspace_id=str(workspace_id)
+        )
+    return None
 
 
 @dataclass(frozen=True)
@@ -407,13 +431,8 @@ class DesktopProcesses:
                 return self._tracked(workspace_id)
         initial_live: bool | None = None
         if expected_session is not None:
-            try:
-                initial_live = await probe(workspace_id)
-            except Exception:
-                logger.exception(
-                    "desktop_session_health_check_failed",
-                    workspace_id=str(workspace_id),
-                )
+            initial_live = await _answer(workspace_id, lambda: probe(workspace_id))
+            if initial_live is None:
                 async with lock:
                     return self._tracked(workspace_id)
         async with lock:
@@ -425,15 +444,13 @@ class DesktopProcesses:
             # that replacement under the lock rather than applying stale
             # evidence to it.
             evidence = initial_live if current is expected_session else None
-            try:
-                live = await self._confirmed_live(
+            live = await _answer(
+                workspace_id,
+                lambda: self._confirmed_live(
                     workspace_id, probe, initial_live=evidence
-                )
-            except Exception:
-                logger.exception(
-                    "desktop_session_health_check_failed",
-                    workspace_id=str(workspace_id),
-                )
+                ),
+            )
+            if live is None:
                 return None, True, self.get_desktop_generation(workspace_id)
             if live:
                 return (

@@ -11,6 +11,7 @@ import asyncssh
 import structlog
 
 from src.config import RunnerSettings
+from src.runtime.base import GuestLifecycleChangedError
 
 from .guest_os import GuestBootstrapError, GuestOS, guest_for
 from .network import QemuNetwork
@@ -166,7 +167,7 @@ class QemuSSH(QemuNetwork):
     @staticmethod
     def _check_ssh_generation(state: _SSHState, generation: int) -> None:
         if state.blocked or state.generation != generation:
-            raise RuntimeError("SSH lifecycle changed while connecting")
+            raise GuestLifecycleChangedError("SSH lifecycle changed while connecting")
 
     @staticmethod
     async def _close_ssh_connection(conn: asyncssh.SSHClientConnection) -> None:

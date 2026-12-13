@@ -18,7 +18,7 @@ import structlog.testing
 from typing_extensions import override
 
 from src.models import DesktopSession
-from src.runtime.base import GuestCommand, RuntimeBackend
+from src.runtime.base import GuestCommand, GuestLifecycleChangedError, RuntimeBackend
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import MANAGED_CODE
 from src.services.sessions.desktop.process import (
@@ -499,16 +499,40 @@ async def test_a_heartbeat_without_a_session_reports_the_last_generation() -> No
     probe.assert_not_awaited()
 
 
-async def test_a_failing_confirmation_probe_keeps_the_session() -> None:
+# The first probe runs for the session the registry observed; without one, the
+# only probe confirms under the lifecycle lock.
+@pytest.mark.parametrize("observed", [True, False], ids=["first probe", "confirmation"])
+@pytest.mark.parametrize(
+    ("failure", "logged"),
+    [
+        (
+            RuntimeError("guest agent restarting"),
+            ("desktop_session_health_check_failed", "error", True),
+        ),
+        (
+            GuestLifecycleChangedError("SSH lifecycle changed while connecting"),
+            ("desktop_session_health_check_skipped", "info", None),
+        ),
+    ],
+    ids=["error", "vm stop or restart"],
+)
+async def test_a_failing_probe_keeps_the_session(
+    observed: bool, failure: Exception, logged: tuple[str, str, bool | None]
+) -> None:
     processes = _processes(Guest())
     session = DesktopSession(WORKSPACE, "guest", generation=1)
     processes._desktop_sessions[WORKSPACE] = session
-    # No expected session: the only probe runs under the lifecycle lock.
-    probe = AsyncMock(side_effect=RuntimeError("guest agent restarting"))
-    assert await processes.reconcile_heartbeat_session(
-        WORKSPACE, None, workspace_running=True, liveness_probe=probe
-    ) == (None, True, 1)
+    probe = AsyncMock(side_effect=failure)
+    with structlog.testing.capture_logs() as logs:
+        assert await processes.reconcile_heartbeat_session(
+            WORKSPACE,
+            session if observed else None,
+            workspace_running=True,
+            liveness_probe=probe,
+        ) == (None, True, 1)
     assert processes._desktop_sessions[WORKSPACE] is session
+    # A planned VM stop or restart is expected: no error, no traceback.
+    assert [(e["event"], e["log_level"], e.get("exc_info")) for e in logs] == [logged]
 
 
 @pytest.mark.parametrize(

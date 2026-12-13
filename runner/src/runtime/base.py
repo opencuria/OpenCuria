@@ -29,6 +29,13 @@ COMMAND_OUTPUT_LIMIT = 1024 * 1024
 CLIPBOARD_OUTPUT_LIMIT = 2 * 1024 * 1024
 
 
+class GuestLifecycleChangedError(RuntimeError):
+    """The VM stopped or restarted while a guest command was being started.
+
+    The command did not run; whether it would have succeeded is unknown.
+    """
+
+
 class CommandOutputLimitError(RuntimeError):
     """A guest command wrote more output than its caller accepts."""
 

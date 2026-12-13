@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import asyncssh
 import pytest
 
+from src.runtime.base import GuestLifecycleChangedError
 from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.qemu.ssh import open_channel
 
@@ -126,12 +127,14 @@ async def test_invalidation_rejects_late_connection_and_queued_acquire(
         await runtime._invalidate_ssh("vm")
         finish.set()
         for task in (acquire, queued):
-            with pytest.raises(RuntimeError, match="SSH lifecycle changed"):
+            with pytest.raises(
+                GuestLifecycleChangedError, match="SSH lifecycle changed"
+            ):
                 await task
     assert runtime._ssh_state("vm") is state
     assert state.connection is None
     conn.close.assert_called_once()
-    with pytest.raises(RuntimeError, match="SSH lifecycle changed"):
+    with pytest.raises(GuestLifecycleChangedError, match="SSH lifecycle changed"):
         await runtime._get_ssh("vm")
 
 
@@ -246,7 +249,9 @@ async def test_public_lifecycle_fences_late_and_queued_connections(runtime, oper
         await getattr(runtime, f"{operation}_workspace")("vm")
         finish.set()
         for task in (acquire, queued):
-            with pytest.raises(RuntimeError, match="SSH lifecycle changed"):
+            with pytest.raises(
+                GuestLifecycleChangedError, match="SSH lifecycle changed"
+            ):
                 await task
     candidate.close.assert_called_once()
     assert runtime._ssh_state("vm").connection is None
