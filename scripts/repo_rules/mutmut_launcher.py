@@ -18,6 +18,17 @@ command and option, e.g. ``results`` or ``show <mutant>``).
    starting with ``src.``. The runner's top-level package *is* ``src`` (tests
    import ``src.runtime...``), so names keep the prefix and the refusal lets
    them through. No other project has a ``src`` package.
+3. Temporary directories: mutmut runs the tests of several mutants at once, and
+   every pytest session keeps its numbered basetemp in one shared root
+   (``/tmp/pytest-of-<user>``) and removes the stale ones of the others when it
+   ends. Two sessions cleaning at once race (one locks a directory the other is
+   removing), pytest warns "(rm_rf) error removing ...", ``filterwarnings =
+   error`` raises it and leaves the directory scan unclosed, and mutmut reports
+   the exception escaping ``pytest.main`` as a "suspicious" mutant (exit 35)
+   whatever its tests did. Here every session gets a basetemp of its own below
+   one folder of the launcher process (mutmut's fork and forkserver children
+   inherit it), removed when the session ends; the folder goes when the
+   launcher exits.
 
 Each replaced mutmut function must exist, so a mutmut that renames one fails
 here instead of running unchanged. The project's tests (and the processes they
@@ -26,8 +37,12 @@ start) do not see ``scripts/`` on their path.
 
 from __future__ import annotations
 
+import atexit
+import itertools
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -39,6 +54,7 @@ from libcst.helpers import get_full_name_for_node
 from mutmut import stats
 from mutmut.mutation import file_mutation, trampoline
 from mutmut.mutation.file_mutation import MODULE_STATEMENT, Mutation, MutationVisitor
+from mutmut.runners.harness import PytestRunner
 from mutmut.utils import format_utils
 from typing_extensions import override
 
@@ -59,6 +75,11 @@ _Arrangement = tuple[
 _skip_node_and_children = vars(MutationVisitor)["_skip_node_and_children"]
 _function_trampoline_arrangement = file_mutation.function_trampoline_arrangement
 _record_trampoline_hit = stats.record_trampoline_hit
+_execute_pytest = PytestRunner.execute_pytest
+
+#: The environment variable that names the folder of the sessions' basetemps.
+BASETEMP_ROOT = "REPO_RULES_MUTMUT_BASETEMP"
+_sessions = itertools.count()
 
 
 def is_transparent(decorator: cst.Decorator) -> bool:
@@ -137,6 +158,21 @@ def record_trampoline_hit(name: str, caller: str | None = None) -> None:
     _record_trampoline_hit(_PackageModuleName(name), caller=caller)
 
 
+def execute_pytest(runner: PytestRunner, params: list[str], **kwargs: object) -> int:
+    """Run one pytest session of mutmut with a basetemp of its own, then remove it."""
+    basetemp = Path(os.environ[BASETEMP_ROOT]) / f"{os.getpid()}-{next(_sessions)}"
+    try:
+        return _execute_pytest(runner, [*params, f"--basetemp={basetemp}"], **kwargs)
+    finally:
+        shutil.rmtree(basetemp, ignore_errors=True)
+
+
+def _remove_basetemp_root(root: str, owner: int) -> None:
+    """Remove the basetemp folder in the process that made it (children inherit atexit)."""
+    if os.getpid() == owner:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def without_scripts(entries: Iterable[str]) -> list[str]:
     """Return path *entries* without ``scripts/`` (empty entries stay)."""
     return [entry for entry in entries if not entry or Path(entry).resolve() != SCRIPTS]
@@ -147,6 +183,10 @@ def install() -> None:
     sys.path[:] = without_scripts(sys.path)
     pythonpath = without_scripts(os.environ.get("PYTHONPATH", "").split(os.pathsep))
     os.environ["PYTHONPATH"] = os.pathsep.join(pythonpath)
+    if BASETEMP_ROOT not in os.environ:
+        root = tempfile.mkdtemp(prefix="mutmut-basetemp-")
+        os.environ[BASETEMP_ROOT] = root
+        atexit.register(_remove_basetemp_root, root, os.getpid())
     patches: tuple[tuple[tuple[ModuleType | type, ...], str, object], ...] = (
         ((MutationVisitor,), "_skip_node_and_children", skip_node_and_children),
         (
@@ -156,6 +196,7 @@ def install() -> None:
         ),
         ((format_utils, mutmut_cli, file_mutation), "get_mutant_name", mutant_name),
         ((stats, trampoline), "record_trampoline_hit", record_trampoline_hit),
+        ((PytestRunner,), "execute_pytest", execute_pytest),
     )
     for owners, name, replacement in patches:
         for owner in owners:
