@@ -71,6 +71,26 @@ describe("SourceView", () => {
     );
   });
 
+  it("lays unwrapped rows out at fixed offsets and measures wrapped ones", () => {
+    // FlatList asks for the layouts only on its deferred batch updates, so a
+    // test that renders the list does not reliably call getItemLayout.
+    renderSource();
+    const layout = prop(screen.getByTestId("file-source"), "getItemLayout") as (
+      data: unknown,
+      index: number,
+    ) => unknown;
+    expect([layout(null, 0), layout(null, 2)]).toEqual([
+      { length: 19, offset: 0, index: 0 },
+      { length: 19, offset: 38, index: 2 },
+    ]);
+    screen.unmount();
+    renderSource({ wrap: true });
+    expect(prop(screen.getByTestId("file-source"), "getItemLayout")).toBe(
+      undefined,
+    );
+    expect(cellOf("2")).toBeTruthy();
+  });
+
   it("uses the caller's lines and shows an empty line as a space", () => {
     renderSource({ contents: "a\n\nb", lines: ["a", "", "b"], wrap: true });
     expect(screen.getByText("2")).toBeTruthy();
