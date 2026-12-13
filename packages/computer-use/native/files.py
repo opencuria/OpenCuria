@@ -41,6 +41,8 @@ XDND_ATOMS = (
 )  # fmt: skip
 #: The formats a file drop offers its URI list in.
 URI_FORMATS = ("text/uri-list", "UTF8_STRING", "text/plain", "text/plain;charset=utf-8")
+#: How long a drag stays over its position until the target accepts the files.
+OFFER_SECONDS = 3.0
 
 
 class _Xdnd:
@@ -148,6 +150,28 @@ class _Xdnd:
                 self._handle(self.connection.next_event())
             else:
                 self._wait(end - time.monotonic())
+
+    def offer(self, x: int, y: int, stamp: int, seconds: float = OFFER_SECONDS) -> bool:
+        """Hold the drag over (x, y), one pixel to and fro, until the target accepts.
+
+        The target answers every position at once, but a browser asks the page
+        (its dragover handler) on the side, so it may refuse the first ones: a
+        refusal is asked again after a short pause, for at most *seconds*.
+        """
+        deadline = time.monotonic() + seconds
+        offset = 0
+        while True:
+            self.accepted = None
+            position = ((x + offset) << 16) | (y & 0xFFFF)
+            self.message(
+                "XdndPosition",
+                [self.source.id, 0, position, stamp, self.atoms["XdndActionCopy"]],
+            )
+            self.pump(lambda: self.accepted is not None, 2)
+            if self.accepted or time.monotonic() >= deadline:
+                return bool(self.accepted)
+            offset = 1 - offset
+            self.pump(lambda: False, 0.05)
 
 
 class FileMixin(Desktop):
@@ -463,15 +487,7 @@ class FileMixin(Desktop):
             drag.message(
                 "XdndEnter", [source, drag.version << 24, drag.atoms["text/uri-list"]]
             )
-            for offset in (0, 1, 0):
-                drag.accepted = None
-                position = ((x + offset) << 16) | (y & 0xFFFF)
-                drag.message(
-                    "XdndPosition",
-                    [source, 0, position, stamp, drag.atoms["XdndActionCopy"]],
-                )
-                drag.pump(lambda: drag.accepted is not None, 2)
-            if not drag.accepted:
+            if not drag.offer(x, y, stamp):
                 drag.message("XdndLeave", [source])
                 raise DriverError(
                     "ACTION_FAILED",

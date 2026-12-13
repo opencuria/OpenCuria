@@ -29,6 +29,7 @@ def load_driver() -> SimpleNamespace:
                     "atspi",
                     "common",
                     "driver",
+                    "files",
                     "input_events",
                     "linux",
                     "observation",

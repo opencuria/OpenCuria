@@ -1,11 +1,11 @@
 {
-  "sha256": "e00b8654e9b3afef73472ec0aa83287d0fd3923bcb66d98692e27768ed450364",
-  "size": 302739,
+  "sha256": "01aede7890bcae7d08747f32556a48f7ee3a4e97ad1cfa9dda9f94e18158e41c",
+  "size": 302929,
   "manifest": {
-    "version": "0.3.15",
+    "version": "0.3.16",
     "protocol_version": 1,
     "files": {
-      "server.js": "a00de11b15a8a47a734f976f59954704f2b5222abd0a5597d58842514425ad6f",
+      "server.js": "18ca79cd130ba1a84803fcf466122323ee13d214c522c53e048410f581398a1a",
       "worker.js": "1074fe23760de30e88e85d981abfa70caba914a1420e354271089b8989aceb68",
       "actions.py": "4964a2cbf48a645e7ab6dd74f2a37c0f51ae862e289d213881fca7b3a633d02d",
       "atspi.py": "2c4aeb79833f3188d01ed4e94db02c9657654c034fb14a011691f346ce5e7f47",
@@ -14,7 +14,7 @@
       "desktop.py": "c2554fc8aa93276bb165b353e598abd31b832bf7f39f10ffe1487a1b29861cdf",
       "driver.py": "65917ddee2f87ea1eded2bf58d1e267bcfb5572142d54e744fe9658282944525",
       "elements.py": "2e97e2ab7fbac6d90fb6ca86985fe7e7e96e6368fe7d1133370b7fb3022fbf3e",
-      "files.py": "8b95aa79f1e5ace870a856b5a78100547a8fa79eeacd9c1bbe0d1873a9e8aab4",
+      "files.py": "28cfc59524c61bc7d964c6477a0f7ce59be91adda4f1a7525565db0e8c02a428",
       "input_events.py": "7473644429ec4147424f1864e000c05869d618e0af67398414da96498235dc49",
       "linux.py": "23e033c30eaeaccd63afdc8ba3f0ba2ca9b7e0be56e1a8b4f59cd4bd5549fedf",
       "observation.py": "043ba25ef3f832368c1aa4a7a03572c4b4c35edfca070a5d4dd878d811149265",
