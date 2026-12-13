@@ -120,20 +120,24 @@ describe('SidePanelDesktop', () => {
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
   })
-  it('starts a new intent when it returns after its workspace stopped', async () => {
+  // A workspace that stops and a runner that restarts both make the workspace
+  // unusable for a while: every surface unmounts and the backend refuses the
+  // deferred release with the reason.
+  it.for([
+    ['its workspace stopped', "Workspace 'ws' is currently stopping"],
+    ['its runner restarted', "Runner 'runner-1' is offline"],
+  ] as const)('starts a new intent when it returns after %s', async ([, refusal]) => {
     vi.useFakeTimers()
     mountPanel()
     await flushPromises()
     expect(startDesktop).toHaveBeenCalledOnce()
-    // The workspace stops: the panel unmounts and its deferred release is refused.
-    vi.mocked(workspacesApi.stopDesktop).mockRejectedValueOnce(
-      new Error(`Workspace '${workspaceId}' is currently stopping`),
-    )
+    // The panel unmounts and its deferred release is refused.
+    vi.mocked(workspacesApi.stopDesktop).mockRejectedValueOnce(new Error(refusal))
     wrappers.pop()?.unmount()
     await vi.advanceTimersByTimeAsync(1_500)
     expect(workspacesApi.stopDesktop).toHaveBeenCalledOnce()
 
-    // Running again: the panel mounts anew.
+    // Usable again: the panel mounts anew.
     const wrapper = mountPanel()
     await flushPromises()
 
@@ -142,7 +146,7 @@ describe('SidePanelDesktop', () => {
       { viewer_client_id: desktopViewerClientId, intent_revision: 2 },
       expect.any(AbortSignal),
     )
-    expect(wrapper.text()).not.toContain('currently stopping')
+    expect(wrapper.text()).not.toContain(refusal)
     expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
   })
 
