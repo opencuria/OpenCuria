@@ -11,6 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from config.settings.logging_setup import (
     QUIET_LOGGERS,
+    REALTIME_LOGGERS,
     ROOT_LOGGER,
     SERVER_LOGGERS,
     logger_levels,
@@ -77,6 +78,22 @@ logging.getLogger("uvicorn.access").info(
 """
 ACCESS_LINE = '10.0.0.1:5000 - "GET /api/v1/health/ HTTP/1.1" 200'
 
+#: Builds the backend's Socket.IO server like the ASGI application does, then
+#: logs through the loggers of python-engineio and python-socketio.
+REALTIME_PROBE = """
+import logging
+
+import django
+
+django.setup()
+from common.realtime import get_sio_server
+
+get_sio_server()
+logging.getLogger("engineio.server").error("probe_engineio_error")
+logging.getLogger("socketio.server").error("probe_socketio_error")
+logging.getLogger("engineio.server").warning("probe_engineio_warning")
+"""
+
 
 def _probe(env: dict[str, str], code: str = PROBE, **extra: str) -> str:
     """Run *code* in a fresh interpreter; return what it logged."""
@@ -133,6 +150,15 @@ def test_production_filters_the_server_logs_by_the_configured_level() -> None:
     assert not at_warning
 
 
+def test_production_renders_the_socketio_logs_once_as_json_lines() -> None:
+    output = _probe(PRODUCTION_ENV, REALTIME_PROBE)
+
+    events = _json_events(output)
+    assert len(output.splitlines()) == len(events) == 2
+    assert events["probe_engineio_error"]["logger"] == "engineio.server"
+    assert events["probe_socketio_error"]["logger"] == "socketio.server"
+
+
 def test_development_renders_the_server_logs_like_every_other_line() -> None:
     output = _probe(DEVELOPMENT_ENV, SERVER_PROBE)
 
@@ -157,22 +183,23 @@ def test_development_logs_console_lines_without_frame_locals() -> None:
 
 
 @pytest.mark.parametrize(
-    ("level", "root", "django", "http_clients"),
+    ("level", "root", "django", "http_clients", "realtime"),
     [
-        ("DEBUG", "DEBUG", "INFO", "WARNING"),
-        (" info ", "INFO", "INFO", "WARNING"),
-        ("warning", "WARNING", "WARNING", "WARNING"),
-        ("CRITICAL", "CRITICAL", "CRITICAL", "CRITICAL"),
+        ("DEBUG", "DEBUG", "INFO", "WARNING", "ERROR"),
+        (" info ", "INFO", "INFO", "WARNING", "ERROR"),
+        ("warning", "WARNING", "WARNING", "WARNING", "ERROR"),
+        ("CRITICAL", "CRITICAL", "CRITICAL", "CRITICAL", "CRITICAL"),
     ],
 )
 def test_named_loggers_never_report_below_their_floor(
-    level: str, root: str, django: str, http_clients: str
+    level: str, root: str, django: str, http_clients: str, realtime: str
 ) -> None:
     assert logger_levels(level) == {
         ROOT_LOGGER: root,
         "django": django,
         **dict.fromkeys(SERVER_LOGGERS, django),
         **dict.fromkeys(QUIET_LOGGERS, http_clients),
+        **dict.fromkeys(REALTIME_LOGGERS, realtime),
     }
 
 

@@ -51,6 +51,11 @@ QUIET_LOGGERS = ("httpx", "httpcore", "hpack", "h2")
 #: default ``LOGGING_CONFIG``, ``runserver``); their records go to the root
 #: handler like every other record, never below ``INFO``.
 SERVER_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "django.server")
+#: python-socketio and python-engineio servers built with ``logger=False``
+#: (``common.realtime``) report errors only and, when their logger has no level
+#: yet, add a text handler of their own that prints every record a second time
+#: next to the JSON line. A configured level keeps them on the root handler.
+REALTIME_LOGGERS = ("engineio.server", "socketio.server")
 
 
 def _exception(exc_info: ExcInfo) -> BaseException | None:
@@ -205,7 +210,8 @@ def logger_levels(level: str) -> dict[str, str]:
 
     Every logger reports from *level* on (``DJANGO_LOG_LEVEL``). Django's own
     loggers and the server loggers never report below ``INFO``, the HTTP
-    client loggers never below ``WARNING``.
+    client loggers never below ``WARNING``, the Socket.IO server loggers never
+    below ``ERROR``.
     """
     root = _level_name(level)
     return {
@@ -213,6 +219,7 @@ def logger_levels(level: str) -> dict[str, str]:
         "django": _at_least(root, "INFO"),
         **{name: _at_least(root, "INFO") for name in SERVER_LOGGERS},
         **{name: _at_least(root, "WARNING") for name in QUIET_LOGGERS},
+        **{name: _at_least(root, "ERROR") for name in REALTIME_LOGGERS},
     }
 
 
