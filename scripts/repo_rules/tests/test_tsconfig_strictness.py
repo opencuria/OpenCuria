@@ -149,3 +149,76 @@ def test_type_check_scripts_pass_no_compiler_options():
             "to tsc; compiler options belong in a tsconfig"
         ),
     ]
+
+
+def test_a_config_with_another_name_counts_as_a_tsconfig():
+    # The verifier's probe: a copy of tsconfig.src.json under another name,
+    # referenced by the solution, that tsc -b compiles with the flag off.
+    source = {
+        "extends": "../tsconfig.base.json",
+        "compilerOptions": {"noUncheckedIndexedAccess": False},
+        "include": ["src/**/*.ts"],
+    }
+    texts = _texts(
+        **{
+            "packages/tsconfig.base.json": {"extends": "../tsconfig.strictest.json"},
+            "packages/client/tsconfig.json": {
+                "files": [],
+                "references": [{"path": "./src.config.json"}],
+            },
+            "packages/client/src.config.json": source,
+            "packages/other/loose.json": source,
+            "packages/other/data.json": {"options": {"compilerOptions": {}}},
+        }
+    )
+
+    assert tsconfig_problems(texts) == [
+        (
+            "packages/client/src.config.json: noUncheckedIndexedAccess False "
+            f"overrides {STRICTEST} (True)"
+        ),
+        (
+            "packages/other/loose.json: noUncheckedIndexedAccess False "
+            f"overrides {STRICTEST} (True)"
+        ),
+    ]
+
+
+def test_configs_named_by_references_and_scripts_are_followed():
+    # No compilerOptions of their own: only the reference or the command line
+    # makes TypeScript read them, and a package base listed last wins.
+    loose = {"extends": ["../tsconfig.strictest.json", "@vue/tsconfig"]}
+    scripts = {
+        "a": "tsc --noEmit -p build.json",
+        "b": "npx vue-tsc --build --verbose ./b.json c",
+        "c": "tsc --noEmit --project=./d.json && tsc -p ./e",
+    }
+    texts = _texts(
+        **{
+            "webapp/tsconfig.json": {"files": [], "references": [{"path": "./ref"}]},
+            "webapp/ref/tsconfig.json": {"extends": "../chain.json"},
+            "webapp/chain.json": loose,
+            **{f"webapp/{name}": loose for name in ("build.json", "b.json", "d.json")},
+            "webapp/c/tsconfig.json": loose,
+            "webapp/e/tsconfig.json": loose,
+            "webapp/unused.json": loose,
+        }
+    )
+    texts["webapp/package.json"] = json.dumps({"scripts": scripts})
+    message = (
+        "the last entry of extends must lead to tsconfig.strictest.json "
+        "(TypeScript applies extends in order; the last one wins)"
+    )
+
+    assert tsconfig_problems(texts) == [
+        f"webapp/{path}: {message}"
+        for path in (
+            "b.json",
+            "build.json",
+            "c/tsconfig.json",
+            "chain.json",
+            "d.json",
+            "e/tsconfig.json",
+            "ref/tsconfig.json",
+        )
+    ]
