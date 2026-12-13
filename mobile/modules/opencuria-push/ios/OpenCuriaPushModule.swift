@@ -32,6 +32,6 @@ public final class OpenCuriaPushModule: Module {
   }
 }
 
-final class InvalidIdException: Exception {
+final class InvalidIdException: Exception, @unchecked Sendable {
   override var reason: String { "Push keys are stored per installation ID (a UUID)." }
 }
