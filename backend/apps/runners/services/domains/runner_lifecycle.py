@@ -166,6 +166,9 @@ class RunnerLifecycleService:
         """
         Mark a runner as online after it connects and sends runner:register.
 
+        Open clients see its workspaces online again: the offline event of
+        the previous session would otherwise stay until a page reload.
+
         Args:
             runner: The authenticated Runner instance.
             sid: Socket.IO session ID for targeted messaging.
@@ -176,6 +179,7 @@ class RunnerLifecycleService:
         )
         self.session_store.set_runner_desktop_epoch(str(runner.id), desktop_epoch)
         logger.info("runner_registered", runner_id=str(runner.id))
+        self.frontend_bus.forward_runner_status_to_frontend(runner, "online")
         return runner
 
     def unregister_runner(self, sid: str) -> str | None:

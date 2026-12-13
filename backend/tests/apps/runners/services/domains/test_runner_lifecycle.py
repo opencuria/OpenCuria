@@ -72,6 +72,23 @@ def test_disconnect_only_affects_the_current_online_session(
         notify.assert_not_called()
 
 
+def test_registration_shows_the_runner_online_to_frontends(
+    offline_runner, monkeypatch
+) -> None:
+    """A reconnected runner's workspaces leave the offline state in open clients."""
+    service = RunnerService()
+    notify = Mock()
+    monkeypatch.setattr(
+        service.frontend_bus, "forward_runner_status_to_frontend", notify
+    )
+
+    runner = service.runner_lifecycle.register_runner(offline_runner, sid="new-sid")
+
+    assert runner.status == RunnerStatus.ONLINE
+    assert runner.sid == "new-sid"
+    notify.assert_called_once_with(runner, "online")
+
+
 @pytest.mark.parametrize(
     "scope", ["all", "organization", "runner", "runner_of_other_org"]
 )
