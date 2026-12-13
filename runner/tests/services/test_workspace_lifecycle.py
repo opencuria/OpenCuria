@@ -177,6 +177,7 @@ async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
         "--",
         "https://example.com/a.git",
     ]
+    assert clone.kwargs == {"timeout": 1815}
 
 
 async def test_a_refused_creation_leaves_no_reservation() -> None:

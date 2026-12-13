@@ -9,6 +9,7 @@ import shlex
 import tarfile
 import tempfile
 import uuid
+from collections.abc import Awaitable
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -396,6 +397,63 @@ async def test_create_workspace_clones_with_persistent_credentials(
     logged = repr([*log.info.call_args_list, *log.warning.call_args_list])
     assert "s3cret" not in logged
     assert "https://***@gitlab.example.com/o/r.git" in logged
+
+
+async def test_create_workspace_clones_without_waiting_for_its_own_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The clone runs inside the creation's admission on every supported Python.
+
+    Before Python 3.12, ``asyncio.wait_for`` runs its awaitable in a new task.
+    The fence nests admissions per task, so a fenced call wrapped in it waited
+    for the lifecycle lock the creation itself holds.
+    """
+    wait_for = asyncio.wait_for
+
+    async def wait_for_in_new_task(
+        awaitable: Awaitable[object], timeout: float | None
+    ) -> object:
+        if timeout is None:
+            return await awaitable
+        return await wait_for(asyncio.ensure_future(awaitable), timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", wait_for_in_new_task)
+
+    class CloningRuntime(FakeRuntime):
+        def __init__(self) -> None:
+            self.harness_commands: list[str] = []
+
+        @override
+        async def create_workspace(self, config: WorkspaceConfig) -> str:
+            return "instance-1"
+
+        @override
+        async def exec_command_wait(
+            self,
+            instance_id: str,
+            command: list[str],
+            workdir: str | None = None,
+            env: dict[str, str] | None = None,
+            *,
+            max_output: int,
+        ) -> tuple[int, str]:
+            if "OPENCURIA_STDOUT" not in command[-1]:
+                return 0, ""
+            self.harness_commands.append(command[-1])
+            return 0, "OPENCURIA_STDOUT\nOPENCURIA_STDERR\nEXIT:0\n"
+
+    runtime = CloningRuntime()
+    service = WorkspaceService(runtime, RunnerSettings(workspace_repo_clone_timeout=1))
+    workspace_id = uuid.uuid4()
+
+    assert await service.lifecycle.create_workspace(
+        workspace_id,
+        WorkspaceCreation("/images/base.qcow2", ["https://example.com/r.git"]),
+    ) == (workspace_id, False)
+
+    [clone] = runtime.harness_commands
+    assert "git clone -- https://example.com/r.git" in clone
+    assert service.registry.get_cached(workspace_id).status == "running"
 
 
 @pytest.mark.asyncio

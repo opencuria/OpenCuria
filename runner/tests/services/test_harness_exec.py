@@ -280,6 +280,25 @@ async def test_runtime_cancellation_propagates(tmp_path: Path) -> None:
         await task
 
 
+async def test_timeout_ends_the_wait_for_the_guest_command(tmp_path: Path) -> None:
+    """Expiry cancels the runtime wait, which closes the command's channel."""
+    cancelled = asyncio.Event()
+
+    async def wait(*args: object, **kwargs: object) -> tuple[int, str]:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        raise AssertionError("unreachable")
+
+    runtime = AsyncMock()
+    runtime.exec_command_wait.side_effect = wait
+    service, workspace_id = _service(runtime, tmp_path)
+    with pytest.raises(asyncio.TimeoutError):
+        await service.exec_harness_command(workspace_id, "true", timeout=0.01)
+    assert cancelled.is_set()
+
+
 async def test_oversized_streams_keep_their_tail_and_report_the_cut(
     tmp_path: Path,
 ) -> None:

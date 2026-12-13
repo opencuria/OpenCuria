@@ -6,6 +6,7 @@ using the shared execution and path helpers.
 
 from __future__ import annotations
 
+import asyncio
 import binascii
 import re
 import shlex
@@ -58,6 +59,8 @@ class HarnessExecService:
         command: list[str] | str,
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> tuple[int, str, str]:
         """Execute a harness command with separated stdout and stderr.
 
@@ -65,7 +68,8 @@ class HarnessExecService:
         streams into tagged base64 frames, then decodes them back into
         separate buffers. Each stream keeps its last ``HARNESS_STREAM_LIMIT``
         bytes; a cut stream starts with a note on the omitted bytes. Returns
-        ``(exit_code, stdout, stderr)``.
+        ``(exit_code, stdout, stderr)``. Waiting for the command longer than
+        *timeout* seconds closes its channel and raises ``asyncio.TimeoutError``.
         """
         safe_workdir = sanitize_exec_workdir(workdir)
         info, runtime = self._targets.running(workspace_id)
@@ -94,12 +98,15 @@ class HarnessExecService:
             f'rm -f "$__oc_out" "$__oc_err"; '
             f"exit $__oc_code"
         )
-        exit_code, output = await runtime.exec_command_wait(
-            info.instance_id,
-            command=["sh", "-lc", wrapper],
-            workdir=safe_workdir,
-            env=env,
-            max_output=HARNESS_OUTPUT_LIMIT,
+        exit_code, output = await asyncio.wait_for(
+            runtime.exec_command_wait(
+                info.instance_id,
+                command=["sh", "-lc", wrapper],
+                workdir=safe_workdir,
+                env=env,
+                max_output=HARNESS_OUTPUT_LIMIT,
+            ),
+            timeout,
         )
         stdout, stderr = self._parse_harness_exec_output(output)
         sizes = _SIZES_RE.search(output[-256:])

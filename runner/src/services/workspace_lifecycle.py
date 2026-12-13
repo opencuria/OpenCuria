@@ -47,8 +47,18 @@ _CLONE_LOG_CHARS = 4096
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
-#: Run argv in a workspace as the harness does: exit code, stdout, stderr.
-HarnessCommand = Callable[[uuid.UUID, list[str]], Awaitable[tuple[int, str, str]]]
+
+class HarnessCommand(Protocol):
+    """Harness command execution as the lifecycle drives it."""
+
+    async def __call__(
+        self, workspace_id: uuid.UUID, command: list[str], *, timeout: float
+    ) -> tuple[int, str, str]:
+        """Run argv in a workspace: exit code, stdout, stderr.
+
+        Waiting longer than *timeout* raises ``asyncio.TimeoutError``.
+        """
+        ...
 
 
 class BackgroundOwner(Protocol):
@@ -123,7 +133,13 @@ class LifecycleServices:
 def coordinated(
     method: Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]],
 ) -> Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]]:
-    """Fence awaited lifecycle effects against stale registry observations."""
+    """Fence awaited lifecycle effects against stale registry observations.
+
+    The operation holds the lifecycle lock, and its fenced calls reuse its
+    admission only from its own task. Await them directly: before Python 3.12,
+    ``asyncio.wait_for`` runs its awaitable in a new task, which waits for that
+    lock until the operation gives up.
+    """
 
     @wraps(method)
     async def wrapped(
@@ -278,23 +294,22 @@ class WorkspaceLifecycle:
         repo_label = redact_credentials(repo_url)
         log.info("cloning_repo", repo=repo_label)
         # Bound the guest process itself: cancelling SSH only abandons the
-        # wait and cannot prove that git stopped writing to the disk.
+        # wait and cannot prove that git stopped writing to the disk. The
+        # harness bounds the wait in this task (see ``coordinated``).
         try:
-            exit_code, stdout, stderr = await asyncio.wait_for(
-                self._exec_harness_command(
-                    workspace_id,
-                    [
-                        "timeout",
-                        "--kill-after=10s",
-                        f"{self._repo_clone_timeout:g}s",
-                        "env",
-                        "GIT_TERMINAL_PROMPT=0",
-                        "git",
-                        "clone",
-                        "--",
-                        repo_url,
-                    ],
-                ),
+            exit_code, stdout, stderr = await self._exec_harness_command(
+                workspace_id,
+                [
+                    "timeout",
+                    "--kill-after=10s",
+                    f"{self._repo_clone_timeout:g}s",
+                    "env",
+                    "GIT_TERMINAL_PROMPT=0",
+                    "git",
+                    "clone",
+                    "--",
+                    repo_url,
+                ],
                 timeout=self._repo_clone_timeout + 15,
             )
         except asyncio.TimeoutError as exc:
