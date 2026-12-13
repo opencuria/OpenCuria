@@ -68,9 +68,9 @@ public final class OpenCuriaAppRuntimeModule: Module, AppRecorderListener {
     }.runOnQueue(.main)
 
     // The desktop viewer's cookies must not outlive it (`HostCookies`).
-    AsyncFunction("clearCookies") { (promise: Promise) in
-      HostCookies.clear { promise.resolve(nil) }
-    }.runOnQueue(.main)
+    AsyncFunction("clearCookies") { @MainActor () async in
+      await HostCookies.clear()
+    }
 
     AsyncFunction("clearData") { (appId: String) in
       try AppSandbox.clear(appId: appId)

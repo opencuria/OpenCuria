@@ -12,17 +12,16 @@ import WebKit
  before an app runs keeps the app from reusing cookies of OpenCuria's.
  */
 enum HostCookies {
-  /// Remove every cookie; `done` runs on the main queue afterwards.
+  /// Remove every cookie; returns once both stores are empty.
   @MainActor
-  static func clear(_ done: @escaping () -> Void) {
+  static func clear() async {
     let storage = HTTPCookieStorage.shared
     for cookie in storage.cookies ?? [] {
       storage.deleteCookie(cookie)
     }
-    WKWebsiteDataStore.default().removeData(
+    await WKWebsiteDataStore.default().removeData(
       ofTypes: [WKWebsiteDataTypeCookies],
-      modifiedSince: .distantPast,
-      completionHandler: done
+      modifiedSince: .distantPast
     )
   }
 }

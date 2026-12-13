@@ -178,7 +178,8 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
   /// the app cannot send or read them; a stop in between cancels the start.
   private func startAfterClearingCookies() {
     let id = instance
-    HostCookies.clear { [weak self] in
+    Task { [weak self] in
+      await HostCookies.clear()
       guard let self, self.instance == id, self.isViewLoaded else { return }
       self.start()
     }
