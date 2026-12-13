@@ -126,6 +126,19 @@ function createSelectionState(ctx: SelectionContext) {
       props.engineLocked ? lockedModel() : undefined,
     ),
   )
+  /**
+   * A chat stored without a model (a scheduled run, an API chat) runs on its
+   * agent's default; the composer keeps it that way until the user picks one.
+   */
+  const followsAgentDefault = computed(
+    () =>
+      !ctx.isScheduledTask.value &&
+      Boolean(props.sessionId) &&
+      props.sessionModel !== undefined &&
+      !props.sessionModel.trim(),
+  )
+  /** The composer offers "Agent default" (an empty model) as a choice. */
+  const offersAgentDefault = computed(() => ctx.isScheduledTask.value || followsAgentDefault.value)
   const flags: SelectionFlags = {
     applyingDefaults: false,
     applyEngineDefaultsAfterCatalog: false,
@@ -164,6 +177,8 @@ function createSelectionState(ctx: SelectionContext) {
     engineCatalog,
     engines,
     catalog,
+    followsAgentDefault,
+    offersAgentDefault,
     flags,
     recentEntries: useRecentModels().entries,
     modelLoading: ref(true),
@@ -186,15 +201,18 @@ function modeDefaults(state: SelectionState, mode: HarnessSessionMode) {
   return fallback ? { model: fallback.id, effort: configured.effort } : configured
 }
 
-/** Agent defaults of a mode on the native engine (never for scheduled tasks). */
+/**
+ * Agent defaults of a mode on the native engine, never where "Agent default"
+ * is a choice (scheduled tasks, chats without a model): those keep it empty.
+ */
 function applyModeDefaults(
   state: SelectionState,
   mode: HarnessSessionMode,
   opts: { resetDirty?: boolean } = {},
 ): void {
-  const { ctx, harness, catalog, flags } = state
+  const { harness, catalog, flags } = state
   const defaults = modeDefaults(state, mode)
-  if (ctx.isScheduledTask.value || state.localHarnessId.value !== 'native') return
+  if (state.offersAgentDefault.value || state.localHarnessId.value !== 'native') return
   if (!defaults.model && !defaults.effort) return
   flags.applyingDefaults = true
   try {
@@ -491,8 +509,12 @@ function createSelectionActions(state: SelectionState, loadProviderModels: () =>
     if (!flags.applyingDefaults && !ctx.isScheduledTask.value) harness.markComposerDirty()
   }
 
+  /** A catalog model, or the empty "Agent default" where the composer offers it. */
   function setModel(value: string): void {
-    if (!state.catalog.value.some((model) => model.id === value)) return
+    const offered = value
+      ? state.catalog.value.some((model) => model.id === value)
+      : state.offersAgentDefault.value
+    if (!offered) return
     chooseManually(() => {
       state.localModel.value = value
       emit.model(value)
@@ -540,6 +562,7 @@ export function useComposerModels(
     localEffort: state.localEffort,
     catalog,
     engines,
+    offersAgentDefault: state.offersAgentDefault,
     engineUnavailable: state.engineUnavailable,
     recentEntries: state.recentEntries,
     recentModels: computed(() =>

@@ -174,6 +174,7 @@ const {
   localEffort,
   catalog,
   engines,
+  offersAgentDefault,
   engineUnavailable,
   recentEntries,
   recentModels,
@@ -524,7 +525,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
                 }"
                 :loading="modelLoading"
                 :disabled="pickersLocked"
-                :default-option="isScheduledTask ? 'Agent default' : undefined"
+                :default-option="offersAgentDefault ? 'Agent default' : undefined"
                 @update:model="setModel"
                 @update:effort="setEffort"
               />

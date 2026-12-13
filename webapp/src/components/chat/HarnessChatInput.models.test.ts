@@ -198,6 +198,63 @@ describe('HarnessChatInput model selection', () => {
     wrapper.unmount()
   })
 
+  it('shows and keeps the agent default for a chat stored without a model', async () => {
+    // A scheduled run's chat: the session has no model, its runs use the agent default.
+    const wrapper = mountInput({ sessionId: 'scheduled-run', sessionModel: '', engineLocked: true })
+    await flushPromises()
+    const trigger = () => wrapper.get('[data-testid="composer-model-trigger"]').text()
+    expect(trigger()).toContain('Agent default')
+    // Neither the load nor a mode change pins the agent default into the chat.
+    await wrapper.get('[data-testid="composer-mode-native-plan"]').trigger('click')
+    await flushPromises()
+    expect(trigger()).toContain('Agent default')
+    expect(wrapper.emitted('update:model')).toBeUndefined()
+    const send = async (prompt: string) => {
+      await setEditorText(wrapper, prompt)
+      await wrapper.get('[data-testid="composer-send"]').trigger('click')
+      return sentDrafts(wrapper).slice(-1)[0]
+    }
+    expect(await send('Follow up')).toMatchObject({ mode: 'plan', model: '', effort: '' })
+
+    await wrapper.get('[data-testid="composer-model-openrouter/model-small"]').trigger('click')
+    expect(trigger()).toContain('Small')
+    expect(await send('On Small')).toMatchObject({ model: 'openrouter/model-small' })
+    await wrapper.get('[data-testid="composer-model-default"]').trigger('click')
+    expect(wrapper.emitted('update:model')?.slice(-1)[0]).toEqual([''])
+    expect(trigger()).toContain('Agent default')
+    expect(await send('Back to the default')).toMatchObject({ model: '', effort: '' })
+    wrapper.unmount()
+  })
+
+  it.each([
+    { chat: 'a chat with its own model', sessionId: 'own', sessionModel: 'openrouter/model-small' },
+    { chat: 'a chat not loaded yet', sessionId: 'loading', sessionModel: undefined },
+    { chat: 'a new chat', sessionId: undefined, sessionModel: undefined },
+  ])('offers no agent default to $chat', async ({ sessionId, sessionModel }) => {
+    const wrapper = mountInput({ sessionId, sessionModel, model: sessionModel })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-model-default"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).not.toContain(
+      'Agent default',
+    )
+    wrapper.unmount()
+  })
+
+  it('returns a scheduled task to the agent default after a model was chosen', async () => {
+    const wrapper = mountInput({
+      task: composerTask(),
+      model: 'openrouter/model-big',
+      effort: 'high',
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Big')
+    await wrapper.get('[data-testid="composer-model-default"]').trigger('click')
+    expect(wrapper.emitted('update:model')).toEqual([['']])
+    expect(wrapper.emitted('update:effort')).toEqual([['']])
+    expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Agent default')
+    wrapper.unmount()
+  })
+
   it('falls back to a supported effort if a remembered Codex effort is unavailable', async () => {
     enableCodex()
     vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
