@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -62,8 +63,18 @@ async def _run_until(condition: Any, worker: NotificationWorker) -> None:
     await worker.stop()
 
 
-async def test_the_loop_repairs_beats_and_delivers(fast_sleep: list[float]) -> None:
-    """Repair and heartbeat run first; busy delivery continues without a pause."""
+@pytest.mark.parametrize("uptime", [5.0, 100_000.0])
+async def test_the_loop_repairs_beats_and_delivers(
+    fast_sleep: list[float], monkeypatch: pytest.MonkeyPatch, uptime: float
+) -> None:
+    """Repair and heartbeat run first, also right after the host booted.
+
+    time.monotonic() counts from the boot; busy delivery continues without a
+    pause.
+    """
+    monkeypatch.setattr(
+        worker_module, "time", SimpleNamespace(monotonic=lambda: uptime)
+    )
     outbox = Mock(repair=AsyncMock(), record_heartbeat=AsyncMock())
     delivery = _Delivery([True, True, False])
     worker = NotificationWorker(outbox=outbox, delivery=delivery)
