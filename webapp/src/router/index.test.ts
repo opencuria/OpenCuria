@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => ({
   initialized: true,
@@ -9,6 +9,9 @@ const auth = vi.hoisted(() => ({
 }))
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
+
+const notifications = vi.hoisted(() => ({ add: vi.fn(), error: vi.fn() }))
+vi.mock('@/stores/notifications', () => ({ useNotificationStore: () => notifications }))
 
 const page = vi.hoisted(() => ({ default: { template: '<div />' } }))
 vi.mock('@/views/LoginView.vue', () => page)
@@ -75,5 +78,52 @@ describe('router guard', () => {
     auth.hasOrganizations = true
     expect(await land('/create-organization')).toBe('/')
     expect(await land('/scheduled-tasks')).toBe('/scheduled-tasks')
+  })
+})
+
+describe('failed navigation', () => {
+  beforeEach(async () => {
+    Object.assign(auth, { initialized: true, isAuthenticated: false })
+    auth.initialize.mockReset()
+    notifications.add.mockReset()
+    notifications.error.mockReset()
+    await router.push('/login')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('offers to load a page anew whose code did not load', async () => {
+    const failure = new TypeError('Failed to fetch dynamically imported module: /assets/Page.js')
+    router.addRoute({ path: '/unloadable', component: () => Promise.reject(failure) })
+
+    await expect(router.push('/unloadable?tab=git')).rejects.toBe(failure)
+
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(notifications.add).toHaveBeenCalledOnce()
+    const [type, title, details] = notifications.add.mock.calls[0] ?? []
+    expect([type, title, details?.message]).toEqual([
+      'error',
+      'Could not open the page',
+      'Its code did not load. Check your connection and reload.',
+    ])
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    expect(details?.action?.label).toBe('Reload')
+    details?.action?.onClick()
+    expect(assign).toHaveBeenCalledWith('/unloadable?tab=git')
+    expect(notifications.error).not.toHaveBeenCalled()
+  })
+
+  it('reports any other navigation error without a reload', async () => {
+    auth.initialized = false
+    auth.initialize.mockRejectedValue(new Error('session lookup failed'))
+
+    await expect(router.push('/workspaces')).rejects.toThrow('session lookup failed')
+
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(notifications.error).toHaveBeenCalledWith('Could not open the page', 'Please try again.')
+    expect(notifications.add).not.toHaveBeenCalled()
   })
 })

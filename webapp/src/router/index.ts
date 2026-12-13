@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notifications'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -92,4 +93,30 @@ router.beforeEach(async (to) => {
   if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
   return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
+})
+
+/** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */
+const MODULE_LOAD_FAILURE = /dynamically imported module|Importing a module script failed/
+
+/**
+ * Tell the user when a navigation fails instead of leaving them where they
+ * were without a word. A page whose code did not load (the network changed,
+ * or a deploy replaced the file) offers to load the target page anew.
+ */
+router.onError((error: unknown, to: RouteLocationNormalized) => {
+  const notifications = useNotificationStore()
+  if (!(error instanceof Error) || !MODULE_LOAD_FAILURE.test(error.message)) {
+    notifications.error('Could not open the page', 'Please try again.')
+    return
+  }
+  notifications.add('error', 'Could not open the page', {
+    message: 'Its code did not load. Check your connection and reload.',
+    duration: 15000,
+    action: {
+      label: 'Reload',
+      onClick: () => {
+        window.location.assign(router.resolve(to).href)
+      },
+    },
+  })
 })
