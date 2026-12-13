@@ -159,12 +159,5 @@
       "+ } catch {}"
     ],
     "reason": "data is declared undefined, so the catch's assignment changes nothing"
-  },
-  "src/api.ts:86:7 OptionalChaining: signal.aborted": {
-    "mutation": [
-      "- if (signal?.aborted) throw abortReason(signal);",
-      "+ if (signal.aborted) throw abortReason(signal);"
-    ],
-    "reason": "every caller passes the request's own AbortSignal, never undefined"
   }
 }

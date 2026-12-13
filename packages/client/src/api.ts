@@ -82,8 +82,8 @@ function abortReason(signal: AbortSignal): Error {
   return error;
 }
 
-function assertNotAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw abortReason(signal);
+function assertNotAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw abortReason(signal);
 }
 
 function normalizeBaseUrl(value: string): string {
@@ -155,7 +155,7 @@ interface RequestSpec {
 interface UnauthorizedAttempt {
   context: ApiContext;
   response: Response;
-  signal: AbortSignal | undefined;
+  signal: AbortSignal;
   /** Keep the 401 instead of expiring the session when refresh fails. */
   preserveHttpErrors: boolean;
 }
@@ -430,7 +430,7 @@ export class ApiClient {
 
   private async performRequest<T>(
     spec: RequestSpec,
-    signal?: AbortSignal,
+    signal: AbortSignal,
     preserveHttpErrors = false,
   ): Promise<ApiResponse<T>> {
     const request: RequestSpec = {
