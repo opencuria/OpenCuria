@@ -27,6 +27,20 @@ describe('WorkspaceList', () => {
     expect(wrapper.emitted('select')).toEqual([[WORKSPACES[1]]])
   })
 
+  it('warns only about running workspaces, not from the last sample of a stopped one', () => {
+    const workspaces = [
+      buildWorkspace({ id: 'running', status: 'running' }),
+      buildWorkspace({ id: 'stopped', status: 'stopped' }),
+      buildWorkspace({ id: 'creating', status: 'creating' }),
+    ]
+    const wrapper = mount(WorkspaceList, {
+      props: { workspaces, warningWorkspaceIds: { running: true, stopped: true, creating: true } },
+      global: { stubs: { WorkspaceCard: CardStub } },
+    })
+    const cards = wrapper.findAllComponents(CardStub)
+    expect(cards.map((card) => card.props('showResourceWarning'))).toEqual([true, false, false])
+  })
+
   it('renders per-workspace actions only when given', () => {
     const plain = mount(WorkspaceList, {
       props: { workspaces: WORKSPACES },
