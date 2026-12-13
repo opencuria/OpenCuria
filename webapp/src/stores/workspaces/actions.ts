@@ -141,12 +141,15 @@ function createEdits(
     }
   }
 
-  function noticeContext(id: string, data: WorkspaceUpdateInput) {
-    const workspace = workspaces.value.find((entry) => entry.id === id) ?? activeWorkspace.value
+  function findWorkspace(id: string) {
+    return workspaces.value.find((entry) => entry.id === id) ?? activeWorkspace.value
+  }
+
+  /** The notice's view of the workspace once the update is applied (its new name included). */
+  function noticeContext(id: string, credentialsChanged: boolean) {
     return {
-      // Settings forms always send the whole set; only another set is news.
-      credentialsChanged: credentialsDiffer(data.credential_ids, workspace?.credential_ids),
-      running: workspace?.status === 'running',
+      credentialsChanged,
+      running: findWorkspace(id)?.status === 'running',
       workspaceName: transitions.getWorkspaceName(id),
     }
   }
@@ -163,13 +166,17 @@ function createEdits(
       if (notify) notifications.error('Update failed', 'Workspace name must not be empty.')
       return false
     }
-    // Read before the update replaces the workspace's credential set.
-    const context = noticeContext(id, data)
+    // Settings forms always send the whole set; only another set is news. Read
+    // it before the update replaces the workspace's set.
+    const credentialsChanged = credentialsDiffer(
+      data.credential_ids,
+      findWorkspace(id)?.credential_ids,
+    )
     try {
       const updated = await workspacesApi.updateWorkspace(id, updatePayload(data))
       applyWorkspaceUpdate(state, id, updated)
       if (!notify) return true
-      const { kind, title, detail } = updateNotice(updated, context)
+      const { kind, title, detail } = updateNotice(updated, noticeContext(id, credentialsChanged))
       notifications[kind](title, detail)
       return true
     } catch (e: unknown) {

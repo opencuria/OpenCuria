@@ -106,6 +106,33 @@ describe('workspace credential updates', () => {
     },
   )
 
+  it('names a running workspace renamed and resized in one save by its new name while it restarts', async () => {
+    const store = useWorkspaceStore()
+    store.workspaces = [
+      makeWorkspace({ status: 'running', name: 'Old name', credential_ids: ['cred-1'] }),
+    ]
+    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+      buildWorkspaceUpdateResult({
+        name: 'New name',
+        active_operation: 'restarting',
+        credential_ids: ['cred-1'],
+        qemu_memory_mb: 1024,
+      }),
+    )
+    await store.updateWorkspace('workspace-1', {
+      name: 'New name',
+      credential_ids: ['cred-1'],
+      qemu_memory_mb: 1024,
+    })
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      'Workspace restarting',
+      expect.objectContaining({
+        description: 'New name is restarting to apply the new resources.',
+      }),
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
   it('trims a new name, refuses a blank one and leaves a null name out of the patch', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ plugin_ids: [] })]
