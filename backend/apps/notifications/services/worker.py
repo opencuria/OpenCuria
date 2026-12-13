@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import time
 from typing import Protocol
 
@@ -61,8 +62,11 @@ class NotificationWorker:
 
     @staticmethod
     async def _run(outbox: NotificationOutbox, delivery: DeliveryStep) -> None:
-        last_repair = 0.0
-        last_heartbeat = 0.0
+        # The first pass repairs and beats: time.monotonic() counts from the
+        # host's boot, so a start value of 0 skipped both for the first minutes
+        # after a boot.
+        last_repair = -math.inf
+        last_heartbeat = -math.inf
         while True:
             try:
                 if time.monotonic() - last_repair >= REPAIR_SECONDS:

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
-VERSION = "0.3.16"
+VERSION = "0.3.17"
 NODE_VERSION = "22.23.2"
 NODE_PINS = {
     "linux-x64": (
