@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { State } from "react-native-gesture-handler";
 import {
   fireGestureHandler,
@@ -36,6 +36,23 @@ function tap(x: number, y: number) {
     { state: State.ACTIVE, x, y },
     { state: State.END, x, y },
   ]);
+}
+
+type HostElement = ReturnType<typeof screen.getByText>;
+
+/** The measured cell (wrapped mode) around a gutter number. */
+function cellOf(number: string): HostElement {
+  let node = screen.getByText(number).parent;
+  while (node && typeof node.props["onLayout"] !== "function")
+    node = node.parent;
+  if (!node) throw new Error(`no measured cell around line ${number}`);
+  return node;
+}
+
+function layOut(cell: HostElement, y: number, height: number) {
+  fireEvent(cell, "layout", {
+    nativeEvent: { layout: { x: 0, y, width: 300, height } },
+  });
 }
 
 beforeEach(() => {
@@ -86,6 +103,35 @@ describe("SourceView", () => {
       [{ event: "up", point: { x: 2, y: 1 }, mode: "use" }],
     ]);
     tap(40, 500);
+    expect(pointer).toHaveBeenLastCalledWith({
+      event: "up",
+      point: null,
+      mode: "use",
+    });
+  });
+
+  it("finds a wrapped line under a tap from its measured cell", () => {
+    const { surface, pointer } = fakeSurface();
+    renderSource({ contents: "alpha\nbeta\ngamma", wrap: true, surface });
+    act(() => {
+      layOut(cellOf("1"), 8, 40);
+      layOut(cellOf("2"), 48, 19);
+    });
+    // Wrapped lines have no columns: the column is always 0.
+    tap(40, 50);
+    expect(pointer).toHaveBeenLastCalledWith({
+      event: "up",
+      point: { x: 0, y: 1 },
+      mode: "use",
+    });
+    tap(40, 20);
+    expect(pointer).toHaveBeenLastCalledWith({
+      event: "up",
+      point: { x: 0, y: 0 },
+      mode: "use",
+    });
+    // The third line was never measured.
+    tap(40, 80);
     expect(pointer).toHaveBeenLastCalledWith({
       event: "up",
       point: null,
