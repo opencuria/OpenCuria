@@ -1,4 +1,4 @@
-"""Backend guest programs and the Computer Use native driver run on Python 3.8.
+"""Backend guest programs and Computer Use's driver and desktop test programs run on 3.8.
 
 The runner checks its own guest programs in runner/tests/project/test_guest_python.py
 (they need the runner's module values); these need no project import.
@@ -21,6 +21,10 @@ BACKEND_ROOTS = tuple(
     REPO_ROOT / "backend" / name for name in ("apps", "common", "config")
 )
 NATIVE_DRIVER = REPO_ROOT / "packages" / "computer-use" / "native"
+#: The programs the desktop tests start, on the test desktop's system Python.
+DESKTOP_TEST_PROGRAMS = REPO_ROOT / "packages" / "computer-use" / "test" / "fixtures"
+#: What they import besides the guest packages: the test desktop's python3-pyqt5.
+DESKTOP_TEST_PACKAGES = frozenset({"PyQt5"})
 
 #: Backend places that hand Python to a guest and resolve from the AST.
 _RESOLVED = frozenset(
@@ -106,3 +110,11 @@ def test_the_computer_use_native_driver_runs_on_the_oldest_guest_python(
 
     assert "linux.py" in programs
     assert _violations(programs, tmp_path, siblings) == {}
+
+
+def test_the_desktop_test_programs_run_on_the_oldest_guest_python(tmp_path: Path):
+    modules = sorted(DESKTOP_TEST_PROGRAMS.glob("*.py"))
+    programs = {path.name: path.read_text(encoding="utf-8") for path in modules}
+
+    assert {"fake_driver.py", "gtk_form.py", "qt_form.py"} <= programs.keys()
+    assert _violations(programs, tmp_path, DESKTOP_TEST_PACKAGES) == {}

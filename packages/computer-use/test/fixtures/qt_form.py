@@ -1,5 +1,7 @@
 """Qt form covering the controls the Computer Use runtime must operate."""
 
+from __future__ import annotations
+
 import json
 import os
 import tempfile

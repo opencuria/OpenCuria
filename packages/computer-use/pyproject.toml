@@ -13,7 +13,16 @@ target-version = "py38"
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.
 #   .venv/bin/pyright --pythonpath .venv/bin/python
-include = ["native", "test/native", "typings"]
+# test/fixtures: only the stand-in driver; the GTK 3 and PyQt5 programs the
+# desktop tests start have no stubs here (pygobject-stubs needs PyGObject built
+# from source), so Ruff and the Python 3.8 tree test check them.
+include = [
+  "native",
+  "test/native",
+  "test/fixtures/fake_driver.py",
+  "typings",
+  "pack.py",
+]
 exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
 pythonVersion = "3.8"
 # The modules import each other by name, as linux.py runs them.

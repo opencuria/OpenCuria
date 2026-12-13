@@ -6,13 +6,16 @@ requests.jsonl next to itself. The operation picks a behaviour; launch_app
 names it in its `app` argument, the one value agent code passes freely.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
 import threading
-from typing import Any
+from typing import Any, Dict
 
-Request = dict[str, Any]
+# typing.Dict: the alias is evaluated at import, and dict[...] needs 3.9.
+Request = Dict[str, Any]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENVIRONMENT = (

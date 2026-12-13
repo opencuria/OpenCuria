@@ -127,7 +127,7 @@ PY38_STDLIB = {
     "threading": _names("Event Thread"),
     "time": _names("monotonic sleep time"),
     "typing": _names(
-        "Any Callable IO NamedTuple Protocol TYPE_CHECKING TypeVar TypedDict"
+        "Any Callable Dict IO NamedTuple Protocol TYPE_CHECKING TypeVar TypedDict"
     ),
     "urllib": _names(""),
     "urllib.parse": _names("quote"),
