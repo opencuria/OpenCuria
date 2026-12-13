@@ -54,16 +54,16 @@ def test_plan_edit_asks_and_bash_process_allowed() -> None:
     agent = get_agent("plan")
     assert agent.permissions == {"*": "allow", "edit": "ask", "write": "ask"}
     evaluator = PermissionEvaluator(agent_rules=dict(agent.permissions))
-    assert evaluator.evaluate("edit", "/workspace/a.py") == "ask"
-    assert evaluator.evaluate("write", "/workspace/a.py") == "ask"
-    assert evaluator.evaluate("bash", "git status") == "allow"
-    assert evaluator.evaluate("bash", "git log --oneline") == "allow"
-    assert evaluator.evaluate("bash", "ls -la") == "allow"
-    assert evaluator.evaluate("bash", "cat README.md") == "allow"
-    assert evaluator.evaluate("bash", "rm -rf /tmp/x") == "allow"
-    assert evaluator.evaluate("bash", "sudo reboot") == "allow"
-    assert evaluator.evaluate("process", "sleep 60") == "allow"
-    assert evaluator.evaluate("read", "/workspace/a.py") == "allow"
+    assert evaluator.evaluate("edit", "/workspace/a.py", mode="") == "ask"
+    assert evaluator.evaluate("write", "/workspace/a.py", mode="") == "ask"
+    assert evaluator.evaluate("bash", "git status", mode="") == "allow"
+    assert evaluator.evaluate("bash", "git log --oneline", mode="") == "allow"
+    assert evaluator.evaluate("bash", "ls -la", mode="") == "allow"
+    assert evaluator.evaluate("bash", "cat README.md", mode="") == "allow"
+    assert evaluator.evaluate("bash", "rm -rf /tmp/x", mode="") == "allow"
+    assert evaluator.evaluate("bash", "sudo reboot", mode="") == "allow"
+    assert evaluator.evaluate("process", "sleep 60", mode="") == "allow"
+    assert evaluator.evaluate("read", "/workspace/a.py", mode="") == "allow"
     assert "question tool" in agent.system_prompt
     assert "open questions" in agent.system_prompt
 
@@ -73,18 +73,23 @@ def test_explore_is_read_only() -> None:
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     evaluator = PermissionEvaluator(agent_rules=dict(get_agent("explore").permissions))
-    assert evaluator.evaluate("edit", "/workspace/a.py") == "deny"
-    assert evaluator.evaluate("write", "/workspace/a.py") == "deny"
-    assert evaluator.evaluate("bash", "git diff") == "allow"
-    assert evaluator.evaluate("bash", "ls") == "allow"
-    assert evaluator.evaluate("bash", "find /workspace -name '*.py'") == "allow"
-    assert evaluator.evaluate("bash", "rg --line-number pattern /workspace") == "allow"
-    assert evaluator.evaluate("bash", "grep -rn pattern /workspace") == "allow"
-    assert evaluator.evaluate("bash", "rm -rf /tmp/x") == "deny"
-    assert evaluator.evaluate("bash", "sudo reboot") == "deny"
-    assert evaluator.evaluate("read", "/workspace/a.py") == "allow"
-    assert evaluator.evaluate("grep", "/workspace") == "allow"
-    assert evaluator.evaluate("process", "") == "deny"
+    assert evaluator.evaluate("edit", "/workspace/a.py", mode="") == "deny"
+    assert evaluator.evaluate("write", "/workspace/a.py", mode="") == "deny"
+    assert evaluator.evaluate("bash", "git diff", mode="") == "allow"
+    assert evaluator.evaluate("bash", "ls", mode="") == "allow"
+    assert (
+        evaluator.evaluate("bash", "find /workspace -name '*.py'", mode="") == "allow"
+    )
+    assert (
+        evaluator.evaluate("bash", "rg --line-number pattern /workspace", mode="")
+        == "allow"
+    )
+    assert evaluator.evaluate("bash", "grep -rn pattern /workspace", mode="") == "allow"
+    assert evaluator.evaluate("bash", "rm -rf /tmp/x", mode="") == "deny"
+    assert evaluator.evaluate("bash", "sudo reboot", mode="") == "deny"
+    assert evaluator.evaluate("read", "/workspace/a.py", mode="") == "allow"
+    assert evaluator.evaluate("grep", "/workspace", mode="") == "allow"
+    assert evaluator.evaluate("process", "", mode="") == "deny"
     assert get_agent("explore").steps is None
 
 
@@ -104,9 +109,9 @@ def test_subagent_question_denied_but_build_allowed() -> None:
 
     for name in ("general", "explore", "computeruse"):
         evaluator = PermissionEvaluator(agent_rules=dict(get_agent(name).permissions))
-        assert evaluator.evaluate("question", "") == "deny"
+        assert evaluator.evaluate("question", "", mode="") == "deny"
     build_eval = PermissionEvaluator(agent_rules=dict(get_agent("build").permissions))
-    assert build_eval.evaluate("question", "") == "allow"
+    assert build_eval.evaluate("question", "", mode="") == "allow"
 
 
 def test_global_read_env_is_allowed_for_every_agent() -> None:

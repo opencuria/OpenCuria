@@ -70,13 +70,6 @@
     ],
     "reason": "httpx clients follow no redirects by default; the argument states it (a None or True is killed)"
   },
-  "apps.harness.permissions.evaluator.xǁAgentPolicyǁevaluate__mutmut_2": {
-    "mutation": [
-      "- mode: str = \"\",",
-      "+ mode: str = \"XXXX\","
-    ],
-    "reason": "every production caller passes mode=; the default serves tests, which configure no mode of that name"
-  },
   "apps.harness.permissions.evaluator.xǁPermissionEvaluatorǁ_match_granular__mutmut_10": {
     "mutation": [
       "- basename = action.rsplit(\"/\", 1)[-1]",
@@ -90,13 +83,6 @@
       "+ basename = action.rsplit(\"/\", )[-1]"
     ],
     "reason": "the last element of rsplit(\"/\") is the same with any maxsplit of at least 1 and without one"
-  },
-  "apps.harness.permissions.evaluator.xǁPermissionEvaluatorǁevaluate__mutmut_2": {
-    "mutation": [
-      "- mode: str = \"\",",
-      "+ mode: str = \"XXXX\","
-    ],
-    "reason": "every production caller passes mode=; the default serves tests, which configure no mode of that name"
   },
   "apps.harness.permissions.scopes.x_is_permission_scope__mutmut_4": {
     "mutation": [

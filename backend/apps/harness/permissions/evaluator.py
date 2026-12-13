@@ -159,7 +159,7 @@ class PermissionEvaluator:
         tool: str,
         action: str = "",
         *,
-        mode: str = "",
+        mode: str,
         external_directory: bool = False,
         doom_loop: bool = False,
     ) -> Decision:
@@ -280,7 +280,7 @@ class AgentPolicy:
         tool: str,
         action: str = "",
         *,
-        mode: str = "",
+        mode: str,
         external_directory: bool = False,
         doom_loop: bool = False,
     ) -> Decision:

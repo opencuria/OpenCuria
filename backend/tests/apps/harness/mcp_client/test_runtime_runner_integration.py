@@ -120,8 +120,8 @@ def test_explore_denies_all_mcp_tools():
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     evaluator = PermissionEvaluator(agent_rules=dict(agent.permissions))
-    assert evaluator.evaluate("mcp_myplug_srv_tool", "echo") == "deny"
-    assert evaluator.evaluate("mcp_anything", "") == "deny"
+    assert evaluator.evaluate("mcp_myplug_srv_tool", "echo", mode="") == "deny"
+    assert evaluator.evaluate("mcp_anything", "", mode="") == "deny"
 
 
 async def test_runner_run_with_fake_mcp_tool_round_trip():
