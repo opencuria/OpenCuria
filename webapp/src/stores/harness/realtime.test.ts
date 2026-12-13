@@ -291,6 +291,31 @@ describe('harness store realtime reliability', () => {
   })
 })
 
+describe('session model from a run status', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it.for([
+    { chat: 'a chat stored without a model', stored: '', after: '' },
+    { chat: 'a chat with a chosen model', stored: 'chosen/model', after: 'run/model' },
+  ])('keeps $chat on its model setting', ({ stored, after }) => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession({ model: stored, status: 'idle' })]
+    store.messagesBySession['session-1'] = [
+      makeMessage({ id: 'answer', role: 'assistant', content: '', position: 1 }),
+    ]
+    const run = { model: 'run/model', reasoning_effort: '', message_id: 'answer' }
+    store.handleSessionStatus('session-1', 'busy', run)
+    store.handleSessionStatus('session-1', 'idle', run)
+    // The event names the model the run used: a chat without one keeps
+    // following its agent's default.
+    expect(store.sessions[0]?.model).toBe(after)
+    expect(store.messagesBySession['session-1'][0]?.model).toBe('run/model')
+  })
+})
+
 describe('session summaries', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

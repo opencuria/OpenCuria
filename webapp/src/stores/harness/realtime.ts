@@ -162,7 +162,9 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
     if (status === 'busy') session.summary = ''
     // Busy sessions remain protected; account for streamed growth once the
     // run settles instead of recalculating its size on every delta.
-    if (extras?.model) session.model = extras.model
+    // The event names the run's model: a chat stored without a model ran on
+    // its agent's default and keeps following it.
+    if (extras?.model && session.model) session.model = extras.model
     if (extras?.reasoning_effort !== undefined) session.reasoning_effort = extras.reasoning_effort
   }
 
