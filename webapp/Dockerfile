@@ -12,6 +12,8 @@ COPY packages/chat-core/package.json packages/chat-core/package.json
 COPY packages/client/package.json packages/client/package.json
 RUN npm ci --workspace webapp --workspace @opencuria/chat-core --workspace @opencuria/client --include-workspace-root --ignore-scripts
 
+# The workspaces' tsconfigs extend the repository's strictest flags.
+COPY tsconfig.strictest.json ./
 COPY packages ./packages
 COPY webapp ./webapp
 RUN npm run build-only --workspace webapp
