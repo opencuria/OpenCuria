@@ -1,6 +1,6 @@
 export type WorkspaceFileKind = "image" | "video" | "text" | "binary";
 
-export const WORKSPACE_ROOT = "/workspace";
+const WORKSPACE_ROOT = "/workspace";
 
 const REMOTE_DEST_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
@@ -179,12 +179,22 @@ export function resolveWorkspaceLinkPath(
   }
 }
 
+/** A backslash, or a C0/C1 control character or DEL. */
+function hasUnsafePathCharacter(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code === 0x5c || code <= 0x1f || (code >= 0x7f && code <= 0x9f))
+      return true;
+  }
+  return false;
+}
+
 function resolveWorkspacePath(
   dest: string,
   baseDirectory = WORKSPACE_ROOT,
 ): string | null {
   // Avoid Unicode property escapes here: this parser also runs in Hermes/RN.
-  if (!dest || REMOTE_DEST_RE.test(dest) || /[\\\x00-\x1f\x7f-\x9f]/.test(dest))
+  if (!dest || REMOTE_DEST_RE.test(dest) || hasUnsafePathCharacter(dest))
     return null;
   const candidate = dest.startsWith("/") ? dest : `${baseDirectory}/${dest}`;
   const normalized = posixNormalize(candidate);
@@ -196,4 +206,3 @@ function resolveWorkspacePath(
   }
   return normalized;
 }
-

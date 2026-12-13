@@ -3,23 +3,35 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
     from .auth import CodexAuthConfiguration
 
+#: One runtime setting, written as a TOML inline value.
+TomlValue: TypeAlias = (
+    str | int | float | bool | list["TomlValue"] | dict[str, "TomlValue"]
+)
+#: Dotted Codex configuration keys and their values.
+CodexSettings: TypeAlias = dict[str, TomlValue]
 
-def _toml(value: Any) -> str:
+
+def toml_value(value: TomlValue) -> str:
     """Serialize a bounded runtime setting to its TOML inline representation."""
     if isinstance(value, dict):
         return (
             "{ "
-            + ", ".join(json.dumps(k) + " = " + _toml(v) for k, v in value.items())
+            + ", ".join(json.dumps(k) + " = " + toml_value(v) for k, v in value.items())
             + " }"
         )
     if isinstance(value, list):
-        return "[" + ", ".join(_toml(x) for x in value) + "]"
+        return "[" + ", ".join(toml_value(x) for x in value) + "]"
     return json.dumps(value, ensure_ascii=False)
+
+
+def config_file(settings: CodexSettings) -> str:
+    """Return *settings* as the managed home's ``config.toml``."""
+    return "\n".join(f"{key} = {toml_value(value)}" for key, value in settings.items())
 
 
 def runtime_settings(
@@ -28,7 +40,7 @@ def runtime_settings(
     *,
     readonly: bool,
     native_shell: str = "/bin/sh",
-) -> tuple[dict[str, Any], str, str]:
+) -> tuple[CodexSettings, str, str]:
     """Return authoritative pinned-CLI overrides and the provider wire model.
 
     Commands Codex spawns itself use the guest's native ``sh`` (an absolute
@@ -39,7 +51,7 @@ def runtime_settings(
     bare = model.split("/", 1)[1]
     # Official OpenRouter Codex guide requires ~ before the vendor/model slug.
     wire_model = "~" + bare if provider == "openrouter" else bare
-    settings = {
+    settings: CodexSettings = {
         "model": wire_model,
         "model_provider": provider,
         "approval_policy": "never",
@@ -81,13 +93,13 @@ def runtime_settings(
     return settings, provider, wire_model
 
 
-def runtime_argv(binary: str, settings: dict[str, Any]) -> list[str]:
+def runtime_argv(binary: str, settings: CodexSettings) -> list[str]:
     """Compact feature overrides to respect the runner's 64-argument ceiling.
 
     A single authoritative inline features table retains CLI precedence over
     project configuration without one pair of arguments for every feature.
     """
-    features = {
+    features: dict[str, TomlValue] = {
         key.removeprefix("features."): value
         for key, value in settings.items()
         if key.startswith("features.")
@@ -98,7 +110,7 @@ def runtime_argv(binary: str, settings: dict[str, Any]) -> list[str]:
     overrides["features"] = features
     argv = [binary]
     for key, value in overrides.items():
-        argv.extend(["-c", f"{key}={_toml(value)}"])
+        argv.extend(["-c", f"{key}={toml_value(value)}"])
     if len(argv) > 64 or any(len(part) > 4096 for part in argv):
         raise ValueError("Codex configuration exceeds managed process limits")
     return argv

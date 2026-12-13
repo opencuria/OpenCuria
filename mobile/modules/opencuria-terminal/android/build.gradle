@@ -37,3 +37,8 @@ android {
     }
   }
 }
+
+dependencies {
+  // JVM unit tests of the plain classes (TerminalOutputBuffer, TerminalFrame).
+  testImplementation 'junit:junit:4.13.2'
+}

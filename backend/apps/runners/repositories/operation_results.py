@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -11,16 +11,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ..locking import lock_runner
-from ..models.images import (
-    ImageBuildJob,
-    ImageInstance,
-)
-from ..models.workspaces import (
-    LifecycleCommand,
-    Task,
-    Workspace,
-)
+from apps.runners.models.images import ImageBuildJob, ImageInstance
+from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
+from apps.runners.repositories.locking import lock_runner
+
 from .lifecycle import OperationRepository, TaskRepository
 
 
@@ -50,7 +44,7 @@ class OperationResultRepository:
     @contextmanager
     def locked(
         runner_id: str, operation_id: str
-    ) -> Iterator[OperationResultRepository | None]:
+    ) -> Generator[OperationResultRepository | None, None, None]:
         """Keep runner → workspace → image → task locks through callback writes.
 
         The transaction includes callback writes; callback errors roll it back,
@@ -98,9 +92,9 @@ class OperationResultRepository:
             attempt=command.attempt,
             target=command.target,
             workspace_id=task.workspace_id,
-            current_task_id=task.workspace.current_task_id
-            if task.workspace_id
-            else None,
+            current_task_id=(
+                task.workspace.current_task_id if task.workspace is not None else None
+            ),
         )
 
     def intervene(self, reason: str) -> None:

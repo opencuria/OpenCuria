@@ -74,8 +74,8 @@ export function NativeScreen({
             name="content"
             options={{
               title,
-              headerLeft: left ? () => left : undefined,
-              headerRight: right ? () => right : undefined,
+              ...(left ? { headerLeft: () => left } : {}),
+              ...(right ? { headerRight: () => right } : {}),
               ...(transparentHeader
                 ? {
                     headerTransparent: true,

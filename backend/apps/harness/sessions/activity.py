@@ -12,8 +12,10 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
-from ..models import HarnessMessage, HarnessSession
-from .activity_repository import ConversationActivityRepository
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.activity import ConversationActivityRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from common.generated import realtime_frontend as frontend_events
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,7 @@ class ConversationActivityService:
         roots = self._root_ids(permission_ids | question_ids)
         permission_roots = {roots[session_id] for session_id in permission_ids}
         question_roots = {roots[session_id] for session_id in question_ids}
-        result = []
+        result: list[ActivityRow] = []
         for session in sessions:
             if session.latest_assistant_completed_at is not None:
                 continue
@@ -187,10 +189,10 @@ class ConversationActivityService:
 
     def recent_attention_events(self) -> list[tuple[str, dict[str, str]]]:
         """Reconstruct fresh unanswered gate events from durable harness state."""
-        result = []
+        result: list[tuple[str, dict[str, str]]] = []
         for permissions, event in (
-            (True, "harness.permission_required"),
-            (False, "harness.question_required"),
+            (True, frontend_events.HARNESS_PERMISSION_REQUIRED),
+            (False, frontend_events.HARNESS_QUESTION_REQUIRED),
         ):
             for request_id, session_id in self.repo.recent_pending_requests(
                 timezone.now() - timedelta(minutes=15), permissions=permissions
@@ -222,10 +224,31 @@ class ConversationActivityService:
         )
 
     @staticmethod
-    def _phase(finish: str, error: str) -> str:
+    def _phase(finish: str | None, error: str | None) -> str:
         """How a finished turn ended; a user stop wins over its abort error."""
         if finish in {"abort", "aborted", "cancelled", "interrupted"}:
             return "interrupted"
         if error or finish == "error":
             return "error"
         return "completed"
+
+
+class WorkspaceSessionActivity:
+    """Which workspaces have busy agent sessions, for runner-side decisions."""
+
+    @staticmethod
+    def has_busy_computeruse_session(workspace_id: uuid.UUID) -> bool:
+        """Return True when a computer-use session is busy in the workspace."""
+        return bool(
+            HarnessSessionRepository.list_busy_computeruse_for_workspace(workspace_id)
+        )
+
+    @staticmethod
+    def has_busy_session(workspace_id: uuid.UUID) -> bool:
+        """Return True when any agent session in the workspace is busy."""
+        return HarnessSessionRepository.has_busy_for_workspace(workspace_id)
+
+    @staticmethod
+    def busy_workspace_ids(workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Return requested workspaces with busy root or child sessions."""
+        return HarnessSessionRepository.busy_workspace_ids(workspace_ids)

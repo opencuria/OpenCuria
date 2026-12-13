@@ -7,7 +7,7 @@ import type { AppInstaller, InstalledApp } from "../apps/appInstaller";
  * small enough for a widget's memory (about 30 MB on iOS; app icons are
  * usually 1024 px).
  */
-export const WIDGET_ICON_PIXELS = 256;
+const WIDGET_ICON_PIXELS = 256;
 
 /**
  * Small copies of the apps' icons in `directory`, a place the widget can
@@ -16,7 +16,7 @@ export const WIDGET_ICON_PIXELS = 256;
  */
 export async function prepareWidgetIcons(
   apps: InstalledApp[],
-  installer: AppInstaller,
+  installer: Pick<AppInstaller, "iconUri">,
   directory: Directory,
 ): Promise<Record<string, string>> {
   if (!directory.exists)

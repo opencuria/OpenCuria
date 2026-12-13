@@ -10,12 +10,132 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias, TypeVar
+
+from src.runtime.json_values import JsonObject
+
+_T = TypeVar("_T")
+
+#: One ledger row (lease or recording) with its column values.
+LeaseRow: TypeAlias = JsonObject
+
+_LEASE_KINDS = {"viewer", "computeruse", "mcp", "agent"}
+_LIVE_STATES = {"reserved", "held"}
 
 
 class DesktopInputBusyError(ValueError):
     """Another live lease owns the workspace input stream."""
+
+
+@dataclass(frozen=True)
+class LeaseIntent:
+    """Identity and revision of one desktop ownership intent."""
+
+    workspace_id: str
+    instance_id: str
+    lease_id: str
+    kind: str
+    owner_id: str
+    epoch: str
+    revision: int
+
+
+@dataclass(frozen=True)
+class InputClaim:
+    """A lease's request to own (or give up) the workspace input stream."""
+
+    workspace_id: str
+    lease_id: str
+    epoch: str
+    revision: int
+    activation_revision: int | None = None
+
+
+def _check_revision(value: object, minimum: int, message: str) -> None:
+    """Reject a revision (from an untrusted payload) below *minimum* or not an int."""
+    if value is not None and (
+        isinstance(value, bool) or not isinstance(value, int) or value < minimum
+    ):
+        raise ValueError(message)
+
+
+def _check_intent(intent: LeaseIntent, ttl: float) -> None:
+    """Validate a reservation before touching the ledger."""
+    if intent.kind not in _LEASE_KINDS:
+        raise ValueError("Invalid desktop lease kind")
+    if not intent.lease_id or not intent.owner_id or not intent.epoch:
+        raise ValueError("Desktop lease identity is required")
+    _check_revision(intent.revision, 1, "revision must be a positive integer")
+    if ttl <= 0:
+        raise ValueError("ttl must be positive")
+
+
+def _live(row: LeaseRow) -> bool:
+    """Whether a lease is reserved or held and not expired."""
+    return row["state"] in _LIVE_STATES and row["expires_at"] > time.time()
+
+
+def _existing_reservation(old: LeaseRow, intent: LeaseIntent) -> LeaseRow | None:
+    """Check a re-reservation; return the row if it is an idempotent repeat."""
+    identity = (intent.workspace_id, intent.kind, intent.owner_id)
+    if identity != tuple(old[k] for k in ("workspace_id", "kind", "owner_id")):
+        raise ValueError("Desktop lease identity mismatch")
+    viewer = intent.kind == "viewer"
+    if old["instance_id"] != intent.instance_id and not (
+        viewer
+        and old["state"] in {"released", "expired"}
+        and not old["activated"]
+        and intent.revision > old["revision"]
+    ):
+        raise ValueError("Desktop lease instance transition requires ended viewer")
+    if intent.revision < old["revision"]:
+        raise ValueError("Stale desktop lease revision")
+    if intent.revision == old["revision"]:
+        if old["epoch"] != intent.epoch or old["state"] not in _LIVE_STATES:
+            raise ValueError("Desktop lease ended or stale epoch")
+        if old["expires_at"] <= time.time():
+            raise ValueError("Desktop lease expired")
+        return old
+    if not viewer or old["state"] == "closing":
+        raise ValueError("Desktop lease cannot advance revision")
+    if old["activated"] and old["epoch"] != intent.epoch:
+        raise ValueError("Previous epoch requires cleanup")
+    return None
+
+
+def _check_activation(
+    row: LeaseRow | None,
+    epoch: str,
+    revision: int,
+    activation_revision: int | None,
+    *,
+    active: bool,
+) -> tuple[LeaseRow, int]:
+    """Validate an (un)hold of a live lease; return it and the sequence."""
+    if (
+        not row
+        or row["epoch"] != epoch
+        or row["revision"] != revision
+        or not _live(row)
+    ):
+        raise ValueError("Desktop lease ended or stale")
+    if row["kind"] == "agent":
+        raise ValueError("Agent desktop leases cannot be activated")
+    _check_revision(activation_revision, 1, "Invalid desktop activation revision")
+    sequence = activation_revision or 0
+    if sequence < row["activation_revision"] or (
+        sequence != 0
+        and sequence == row["activation_revision"]
+        and bool(row["activation_target"]) != active
+    ):
+        raise ValueError("Stale desktop activation revision")
+    if not active and (
+        row["kind"] not in {"computeruse", "mcp"} or activation_revision is None
+    ):
+        raise ValueError("Only managed agent claims support unhold")
+    return row, sequence
 
 
 class DesktopLeaseStore:
@@ -25,7 +145,7 @@ class DesktopLeaseStore:
         self.path = Path(state_dir).expanduser() / "desktop_leases.sqlite3"
         self._lock = threading.RLock()
 
-    def _run(self, operation: Callable[[sqlite3.Connection], Any]) -> Any:
+    def _run(self, operation: Callable[[sqlite3.Connection], _T]) -> _T:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             # Precreate privately: SQLite inherits this file's mode for WAL/SHM.
@@ -34,149 +154,62 @@ class DesktopLeaseStore:
             os.chmod(self.path, 0o600)
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.row_factory = sqlite3.Row
-                db.execute("PRAGMA journal_mode=WAL")
-                db.execute("PRAGMA synchronous=FULL")
-                db.execute("""CREATE TABLE IF NOT EXISTS desktop_leases (
-                    lease_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,
-                    instance_id TEXT NOT NULL, kind TEXT NOT NULL,
-                    owner_id TEXT NOT NULL, epoch TEXT NOT NULL,
-                    revision INTEGER NOT NULL, state TEXT NOT NULL,
-                    activated INTEGER NOT NULL DEFAULT 0,
-                    expires_at REAL NOT NULL,
-                    activation_revision INTEGER NOT NULL DEFAULT 0,
-                    activation_target INTEGER NOT NULL DEFAULT 0,
-                    input_ended_revision INTEGER NOT NULL DEFAULT 0)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS desktop_recordings (
-                    recording_id TEXT PRIMARY KEY, lease_id TEXT NOT NULL,
-                    workspace_id TEXT NOT NULL, instance_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL, epoch TEXT NOT NULL,
-                    control_path TEXT NOT NULL, path TEXT NOT NULL,
-                    state TEXT NOT NULL, guest_token TEXT)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS desktop_input (
-                    workspace_id TEXT PRIMARY KEY, lease_id TEXT,
-                    last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL)""")
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS lease_workspace_state "
-                    "ON desktop_leases(workspace_id,state)"
-                )
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS lease_state_expiry "
-                    "ON desktop_leases(state,expires_at)"
-                )
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS recording_owner_state "
-                    "ON desktop_recordings(lease_id,state)"
-                )
-                db.execute(
-                    "CREATE INDEX IF NOT EXISTS recording_workspace_state "
-                    "ON desktop_recordings(workspace_id,state)"
-                )
+                _create_schema(db)
                 db.execute("BEGIN IMMEDIATE")
                 return operation(db)
 
     @staticmethod
-    def _row(row: sqlite3.Row | None) -> dict | None:
+    def _row(row: sqlite3.Row | None) -> LeaseRow | None:
         if row is None:
             return None
-        result = dict(row)
-        result["activated"] = bool(result["activated"])
-        return result
+        return _lease_row(row)
 
-    async def input_ownership(
-        self,
-        workspace_id: str,
-        lease_id: str,
-        epoch: str,
-        revision: int,
-        *,
-        acquire: bool,
-        activation_revision: int | None = None,
-    ) -> int:
+    @classmethod
+    def _lease(cls, db: sqlite3.Connection, lease_id: str) -> LeaseRow | None:
+        """Read one lease row inside a transaction."""
+        return cls._row(
+            db.execute(
+                "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
+            ).fetchone()
+        )
+
+    async def input_ownership(self, claim: InputClaim, *, acquire: bool) -> int:
         """Serialize input across desktop consumers under live lease fencing."""
 
         def operation(db: sqlite3.Connection) -> int:
-            if activation_revision is not None and (
-                isinstance(activation_revision, bool)
-                or not isinstance(activation_revision, int)
-                or activation_revision < 0
-            ):
-                raise ValueError("Invalid desktop input activation revision")
-            lease = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
+            _check_revision(
+                claim.activation_revision,
+                0,
+                "Invalid desktop input activation revision",
             )
+            lease = self._lease(db, claim.lease_id)
             if (
                 not lease
-                or lease["workspace_id"] != workspace_id
-                or lease["epoch"] != epoch
-                or lease["revision"] != revision
+                or lease["workspace_id"] != claim.workspace_id
+                or lease["epoch"] != claim.epoch
+                or lease["revision"] != claim.revision
             ):
                 raise ValueError("Unknown or stale desktop input owner")
-            row = db.execute(
-                "SELECT * FROM desktop_input WHERE workspace_id=?", (workspace_id,)
+            row: sqlite3.Row | None = db.execute(
+                "SELECT * FROM desktop_input WHERE workspace_id=?",
+                (claim.workspace_id,),
             ).fetchone()
-            sequence_matches = (activation_revision or 0) == lease[
-                "activation_revision"
-            ]
             if acquire:
-                if (
-                    not sequence_matches
-                    or (lease["activation_revision"] and not lease["activation_target"])
-                    or (
-                        activation_revision
-                        and activation_revision <= lease["input_ended_revision"]
-                    )
-                ):
-                    raise ValueError("Stale desktop input activation")
-                if lease["state"] != "held" or lease["expires_at"] <= time.time():
-                    raise ValueError("Desktop input requires a live held lease")
-                if row and row["lease_id"] not in (None, lease_id):
-                    raise DesktopInputBusyError("Workspace desktop is busy")
-                fence = (row["fence"] if row else 0) + int(
-                    row is None or row["last_lease_id"] != lease_id
-                )
-                db.execute(
-                    "INSERT OR REPLACE INTO desktop_input VALUES (?,?,?,?)",
-                    (workspace_id, lease_id, lease_id, fence),
-                )
-                return fence
-            if (
-                activation_revision
-                and activation_revision <= lease["activation_revision"]
-            ):
-                # Fence a delayed acquire even when release arrived first.
-                db.execute(
-                    "UPDATE desktop_leases SET input_ended_revision="
-                    "MAX(input_ended_revision,?) WHERE lease_id=?",
-                    (activation_revision, lease_id),
-                )
-            if row and row["lease_id"] == lease_id and sequence_matches:
-                db.execute(
-                    "UPDATE desktop_input SET lease_id=NULL WHERE workspace_id=?",
-                    (workspace_id,),
-                )
-            return row["fence"] if row else 0
+                return _acquire_input(db, claim, lease, row)
+            return _release_input(db, claim, lease, row)
 
         return await asyncio.to_thread(self._run, operation)
 
-    async def get(self, lease_id: str) -> dict | None:
+    async def get(self, lease_id: str) -> LeaseRow | None:
         """Read one intent, including durable ended tombstones."""
-        return await asyncio.to_thread(
-            self._run,
-            lambda db: self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
-            ),
-        )
+        return await asyncio.to_thread(self._run, lambda db: self._lease(db, lease_id))
 
-    async def list_workspace(self, workspace_id: str) -> list[dict]:
+    async def list_workspace(self, workspace_id: str) -> list[LeaseRow]:
         """Read all workspace ownership metadata."""
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                self._row(r)
+                _lease_row(r)
                 for r in db.execute(
                     "SELECT * FROM desktop_leases WHERE workspace_id=?",
                     (str(workspace_id),),
@@ -184,12 +217,12 @@ class DesktopLeaseStore:
             ],
         )
 
-    async def list_expired(self, workspace_id: str) -> list[dict]:
+    async def list_expired(self, workspace_id: str) -> list[LeaseRow]:
         """Return overdue/closing owners for one workspace."""
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                self._row(r)
+                _lease_row(r)
                 for r in db.execute(
                     "SELECT * FROM desktop_leases WHERE workspace_id=? AND "
                     "(state='closing' OR "
@@ -204,7 +237,7 @@ class DesktopLeaseStore:
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                r[0]
+                str(r[0])
                 for r in db.execute(
                     "SELECT DISTINCT workspace_id FROM desktop_leases "
                     "WHERE state IN ('reserved','held','closing') UNION "
@@ -214,76 +247,29 @@ class DesktopLeaseStore:
             ],
         )
 
-    async def reserve(
-        self,
-        workspace_id: str,
-        instance_id: str,
-        lease_id: str,
-        kind: str,
-        owner_id: str,
-        epoch: str,
-        revision: int,
-        ttl: float,
-    ) -> dict:
+    async def reserve(self, intent: LeaseIntent, ttl: float) -> LeaseRow:
         """Reserve without activation; enforce identity/revision tombstones."""
-        if kind not in {"viewer", "computeruse", "mcp", "agent"}:
-            raise ValueError("Invalid desktop lease kind")
-        if not lease_id or not owner_id or not epoch:
-            raise ValueError("Desktop lease identity is required")
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-            raise ValueError("revision must be a positive integer")
-        if ttl <= 0:
-            raise ValueError("ttl must be positive")
+        _check_intent(intent, ttl)
 
-        def operation(db: sqlite3.Connection) -> dict:
-            old = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
-            )
+        def operation(db: sqlite3.Connection) -> LeaseRow:
+            old = self._lease(db, intent.lease_id)
             if old:
-                identity = (str(workspace_id), kind, owner_id)
-                if identity != tuple(
-                    old[k] for k in ("workspace_id", "kind", "owner_id")
-                ):
-                    raise ValueError("Desktop lease identity mismatch")
-                if old["instance_id"] != str(instance_id) and not (
-                    kind == "viewer"
-                    and old["state"] in {"released", "expired"}
-                    and not old["activated"]
-                    and revision > old["revision"]
-                ):
-                    raise ValueError(
-                        "Desktop lease instance transition requires ended viewer"
-                    )
-                if revision < old["revision"]:
-                    raise ValueError("Stale desktop lease revision")
-                if revision == old["revision"]:
-                    if old["epoch"] != epoch or old["state"] not in {
-                        "reserved",
-                        "held",
-                    }:
-                        raise ValueError("Desktop lease ended or stale epoch")
-                    if old["expires_at"] <= time.time():
-                        raise ValueError("Desktop lease expired")
-                    return old
-                if kind != "viewer" or old["state"] == "closing":
-                    raise ValueError("Desktop lease cannot advance revision")
-                if old["activated"] and old["epoch"] != epoch:
-                    raise ValueError("Previous epoch requires cleanup")
+                repeated = _existing_reservation(old, intent)
+                if repeated is not None:
+                    return repeated
             db.execute(
                 "INSERT OR REPLACE INTO desktop_leases "
                 "(lease_id,workspace_id,instance_id,kind,owner_id,epoch,revision,"
                 "state,activated,expires_at,activation_revision,activation_target,"
                 "input_ended_revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    lease_id,
-                    str(workspace_id),
-                    str(instance_id),
-                    kind,
-                    owner_id,
-                    epoch,
-                    revision,
+                    intent.lease_id,
+                    intent.workspace_id,
+                    intent.instance_id,
+                    intent.kind,
+                    intent.owner_id,
+                    intent.epoch,
+                    intent.revision,
                     "reserved",
                     int(bool(old and old["activated"])),
                     time.time() + ttl,
@@ -292,29 +278,23 @@ class DesktopLeaseStore:
                     old["input_ended_revision"] if old else 0,
                 ),
             )
-            return self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
-            )
+            reserved = self._lease(db, intent.lease_id)
+            if reserved is None:
+                raise RuntimeError("Desktop lease reservation was not recorded")
+            return reserved
 
         return await asyncio.to_thread(self._run, operation)
 
-    async def renew(self, lease_id: str, epoch: str, revision: int, ttl: float) -> dict:
+    async def renew(
+        self, lease_id: str, epoch: str, revision: int, ttl: float
+    ) -> LeaseRow:
         """Extend only live matching ownership, never resurrect or activate."""
 
-        def operation(db: sqlite3.Connection) -> dict:
-            row = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
-            )
+        def operation(db: sqlite3.Connection) -> LeaseRow:
+            row = self._lease(db, lease_id)
             if not row or row["epoch"] != epoch or row["revision"] != revision:
                 raise ValueError("Unknown or stale desktop lease")
-            if (
-                row["state"] not in {"reserved", "held"}
-                or row["expires_at"] <= time.time()
-            ):
+            if not _live(row):
                 raise ValueError("Desktop lease ended")
             db.execute(
                 "UPDATE desktop_leases SET expires_at=? WHERE lease_id=?",
@@ -333,54 +313,19 @@ class DesktopLeaseStore:
         activation_revision: int | None = None,
         *,
         active: bool = True,
-    ) -> dict:
+    ) -> LeaseRow:
         """Record protective membership before starting guest side effects."""
 
-        def operation(db: sqlite3.Connection) -> dict:
-            row = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
+        def operation(db: sqlite3.Connection) -> LeaseRow:
+            row, sequence = _check_activation(
+                self._lease(db, lease_id),
+                epoch,
+                revision,
+                activation_revision,
+                active=active,
             )
-            if (
-                not row
-                or row["epoch"] != epoch
-                or row["revision"] != revision
-                or row["state"] not in {"reserved", "held"}
-                or row["expires_at"] <= time.time()
-            ):
-                raise ValueError("Desktop lease ended or stale")
-            if row["kind"] == "agent":
-                raise ValueError("Agent desktop leases cannot be activated")
-            if activation_revision is not None and (
-                isinstance(activation_revision, bool)
-                or not isinstance(activation_revision, int)
-                or activation_revision < 1
-            ):
-                raise ValueError("Invalid desktop activation revision")
-            sequence = activation_revision or 0
-            if sequence < row["activation_revision"] or (
-                sequence != 0
-                and sequence == row["activation_revision"]
-                and bool(row["activation_target"]) != active
-            ):
-                raise ValueError("Stale desktop activation revision")
             if not active:
-                if (
-                    row["kind"] not in {"computeruse", "mcp"}
-                    or activation_revision is None
-                ):
-                    raise ValueError("Only managed agent claims support unhold")
-                if db.execute(
-                    "SELECT 1 FROM desktop_input WHERE lease_id=?", (lease_id,)
-                ).fetchone():
-                    raise ValueError("Desktop input is still owned")
-                if db.execute(
-                    "SELECT 1 FROM desktop_recordings "
-                    "WHERE lease_id=? AND state!='closed'",
-                    (lease_id,),
-                ).fetchone():
-                    raise ValueError("Desktop recording is still active")
+                _check_unhold_released(db, lease_id)
             db.execute(
                 "UPDATE desktop_leases SET activation_revision=?,activation_target=? "
                 "WHERE lease_id=?",
@@ -413,15 +358,11 @@ class DesktopLeaseStore:
 
         await asyncio.to_thread(self._run, operation)
 
-    async def mark_closing(self, lease_id: str) -> dict:
+    async def mark_closing(self, lease_id: str) -> LeaseRow:
         """Fence new work while preserving protective activated membership."""
 
-        def operation(db: sqlite3.Connection) -> dict:
-            row = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-                ).fetchone()
-            )
+        def operation(db: sqlite3.Connection) -> LeaseRow:
+            row = self._lease(db, lease_id)
             if row is None:
                 raise ValueError("Unknown desktop lease")
             if row["state"] in {"reserved", "held"}:
@@ -458,20 +399,15 @@ class DesktopLeaseStore:
 
         await asyncio.to_thread(self._run, operation)
 
-    async def reserve_recording(self, row: dict) -> dict:
+    async def reserve_recording(self, row: LeaseRow) -> LeaseRow:
         """Publish recovery identity atomically before a guest recording launch."""
 
-        def operation(db: sqlite3.Connection) -> dict:
-            lease = self._row(
-                db.execute(
-                    "SELECT * FROM desktop_leases WHERE lease_id=?", (row["lease_id"],)
-                ).fetchone()
-            )
+        def operation(db: sqlite3.Connection) -> LeaseRow:
+            lease = self._lease(db, row["lease_id"])
             if (
                 not lease
                 or lease["kind"] != "computeruse"
-                or lease["state"] not in {"reserved", "held"}
-                or lease["expires_at"] <= time.time()
+                or not _live(lease)
                 or any(
                     lease[k] != row[k]
                     for k in ("workspace_id", "instance_id", "owner_id", "epoch")
@@ -506,12 +442,12 @@ class DesktopLeaseStore:
 
         return await asyncio.to_thread(self._run, operation)
 
-    async def recordings(self, lease_id: str) -> list[dict]:
+    async def recordings(self, lease_id: str) -> list[LeaseRow]:
         """Return one lease's recording metadata, including closed tombstones."""
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                dict(r)
+                _recording_row(r)
                 for r in db.execute(
                     "SELECT * FROM desktop_recordings WHERE lease_id=?", (lease_id,)
                 )
@@ -531,12 +467,12 @@ class DesktopLeaseStore:
             ),
         )
 
-    async def list_unfinished(self, workspace_id: str) -> list[dict]:
+    async def list_unfinished(self, workspace_id: str) -> list[LeaseRow]:
         """Read only owners requiring maintenance; terminal replay fences remain."""
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                self._row(r)
+                _lease_row(r)
                 for r in db.execute(
                     "SELECT * FROM desktop_leases WHERE workspace_id=? "
                     "AND state IN ('reserved','held','closing')",
@@ -545,12 +481,12 @@ class DesktopLeaseStore:
             ],
         )
 
-    async def unfinished_recordings(self, workspace_id: str) -> list[dict]:
+    async def unfinished_recordings(self, workspace_id: str) -> list[LeaseRow]:
         """Read recovery attempts without scanning closed recording history."""
         return await asyncio.to_thread(
             self._run,
             lambda db: [
-                dict(r)
+                _recording_row(r)
                 for r in db.execute(
                     "SELECT * FROM desktop_recordings WHERE workspace_id=? "
                     "AND state IN ('starting','closing')",
@@ -558,3 +494,124 @@ class DesktopLeaseStore:
                 )
             ],
         )
+
+
+def _create_schema(db: sqlite3.Connection) -> None:
+    """Create the ledger tables and indexes (idempotent)."""
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")
+    db.execute("""CREATE TABLE IF NOT EXISTS desktop_leases (
+        lease_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,
+        instance_id TEXT NOT NULL, kind TEXT NOT NULL,
+        owner_id TEXT NOT NULL, epoch TEXT NOT NULL,
+        revision INTEGER NOT NULL, state TEXT NOT NULL,
+        activated INTEGER NOT NULL DEFAULT 0,
+        expires_at REAL NOT NULL,
+        activation_revision INTEGER NOT NULL DEFAULT 0,
+        activation_target INTEGER NOT NULL DEFAULT 0,
+        input_ended_revision INTEGER NOT NULL DEFAULT 0)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS desktop_recordings (
+        recording_id TEXT PRIMARY KEY, lease_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL, instance_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL, epoch TEXT NOT NULL,
+        control_path TEXT NOT NULL, path TEXT NOT NULL,
+        state TEXT NOT NULL, guest_token TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS desktop_input (
+        workspace_id TEXT PRIMARY KEY, lease_id TEXT,
+        last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL)""")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS lease_workspace_state "
+        "ON desktop_leases(workspace_id,state)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS lease_state_expiry "
+        "ON desktop_leases(state,expires_at)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS recording_owner_state "
+        "ON desktop_recordings(lease_id,state)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS recording_workspace_state "
+        "ON desktop_recordings(workspace_id,state)"
+    )
+
+
+def _recording_row(row: sqlite3.Row) -> LeaseRow:
+    """Return a recording row as a mapping of its columns."""
+    return dict(zip(row.keys(), row, strict=True))
+
+
+def _lease_row(row: sqlite3.Row) -> LeaseRow:
+    """Return a lease row as a mapping, with ``activated`` as a bool."""
+    result = _recording_row(row)
+    result["activated"] = bool(result["activated"])
+    return result
+
+
+def _acquire_input(
+    db: sqlite3.Connection,
+    claim: InputClaim,
+    lease: LeaseRow,
+    row: sqlite3.Row | None,
+) -> int:
+    """Hand the workspace input to a live held lease; return the new fence."""
+    activation_revision = claim.activation_revision
+    sequence_matches = (activation_revision or 0) == lease["activation_revision"]
+    if (
+        not sequence_matches
+        or (lease["activation_revision"] and not lease["activation_target"])
+        or (
+            activation_revision and activation_revision <= lease["input_ended_revision"]
+        )
+    ):
+        raise ValueError("Stale desktop input activation")
+    if lease["state"] != "held" or lease["expires_at"] <= time.time():
+        raise ValueError("Desktop input requires a live held lease")
+    if row and row["lease_id"] not in (None, claim.lease_id):
+        raise DesktopInputBusyError("Workspace desktop is busy")
+    fence: int = (row["fence"] if row else 0) + int(
+        row is None or row["last_lease_id"] != claim.lease_id
+    )
+    db.execute(
+        "INSERT OR REPLACE INTO desktop_input VALUES (?,?,?,?)",
+        (claim.workspace_id, claim.lease_id, claim.lease_id, fence),
+    )
+    return fence
+
+
+def _release_input(
+    db: sqlite3.Connection,
+    claim: InputClaim,
+    lease: LeaseRow,
+    row: sqlite3.Row | None,
+) -> int:
+    """Give up the workspace input; return the current fence."""
+    activation_revision = claim.activation_revision
+    if activation_revision and activation_revision <= lease["activation_revision"]:
+        # Fence a delayed acquire even when release arrived first.
+        db.execute(
+            "UPDATE desktop_leases SET input_ended_revision="
+            "MAX(input_ended_revision,?) WHERE lease_id=?",
+            (activation_revision, claim.lease_id),
+        )
+    sequence_matches = (activation_revision or 0) == lease["activation_revision"]
+    if row and row["lease_id"] == claim.lease_id and sequence_matches:
+        db.execute(
+            "UPDATE desktop_input SET lease_id=NULL WHERE workspace_id=?",
+            (claim.workspace_id,),
+        )
+    return int(row["fence"]) if row else 0
+
+
+def _check_unhold_released(db: sqlite3.Connection, lease_id: str) -> None:
+    """Refuse an unhold while the lease still owns input or a recording."""
+    if db.execute(
+        "SELECT 1 FROM desktop_input WHERE lease_id=?", (lease_id,)
+    ).fetchone():
+        raise ValueError("Desktop input is still owned")
+    if db.execute(
+        "SELECT 1 FROM desktop_recordings WHERE lease_id=? AND state!='closed'",
+        (lease_id,),
+    ).fetchone():
+        raise ValueError("Desktop recording is still active")

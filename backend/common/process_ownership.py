@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from django.conf import settings
@@ -50,9 +51,17 @@ def execution_process_lock_path() -> Path:
     explicit = os.environ.get("EXECUTION_PROCESS_LOCK_PATH", "").strip()
     if explicit:
         return Path(explicit).expanduser().resolve()
-    database = settings.DATABASES["default"]
+    return database_lock_path(settings.DATABASES["default"])
+
+
+def database_lock_path(database: Mapping[str, object]) -> Path:
+    """Return the execution lock of one Django database configuration.
+
+    A SQLite file locks next to itself; any other database locks in the
+    temporary directory under a digest of its engine, host, port and name.
+    """
     name = str(database["NAME"])
-    if database["ENGINE"].endswith("sqlite3") and not name.startswith("file:"):
+    if str(database["ENGINE"]).endswith("sqlite3") and not name.startswith("file:"):
         path = Path(name).expanduser().resolve()
         return path.with_name(path.name + ".execution.lock")
     identity = "|".join(

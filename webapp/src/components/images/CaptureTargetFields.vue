@@ -22,7 +22,7 @@ import {
 } from '@opencuria/chat-core/imageVersions'
 import { useImageStore } from '@/stores/images'
 import type { ImageCaptureInput } from '@opencuria/client/types/workspaces'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{
   workspace: Workspace | null

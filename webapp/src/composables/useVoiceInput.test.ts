@@ -4,21 +4,27 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { useVoiceInput, voiceSupported, voiceUnavailableReason } from './useVoiceInput'
 import { fileToBase64 } from '@/lib/chatUpload'
 import { monitorVoiceAudio } from '@/lib/voiceAudio'
-import { startPointing } from '@/lib/voicePointing'
+import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
+import { buildVoiceTranscript } from '@opencuria/client/types/voice.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
 vi.mock('@/lib/chatUpload', () => ({ fileToBase64: vi.fn() }))
-vi.mock('@/lib/voicePointing', () => ({ startPointing: vi.fn() }))
+vi.mock('@/services/voicePointing', () => ({ startPointing: vi.fn() }))
 vi.mock('@/services/voice.api', () => ({
-  transcribeVoice: vi.fn(), saveVoiceRecording: vi.fn(),
+  transcribeVoice: vi.fn(),
+  saveVoiceRecording: vi.fn(),
 }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
   return { promise, resolve, reject }
 }
 
@@ -32,7 +38,9 @@ class FakeMediaRecorder {
   onstop: (() => void) | null = null
   onerror: (() => void) | null = null
   finalChunk = 'final'
-  start = vi.fn(() => { this.state = 'recording' })
+  start = vi.fn(() => {
+    this.state = 'recording'
+  })
   stop = vi.fn(() => {
     this.state = 'inactive'
     queueMicrotask(() => {
@@ -44,21 +52,27 @@ class FakeMediaRecorder {
     this.mimeType = options?.mimeType ?? 'audio/webm'
     FakeMediaRecorder.instances.push(this)
   }
-  emit(text: string) { this.ondataavailable?.({ data: new Blob([text]) }) }
+  emit(text: string) {
+    this.ondataavailable?.({ data: new Blob([text]) })
+  }
 }
 
-type Track = { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
+interface Track {
+  stop: ReturnType<typeof vi.fn>
+  onended: (() => void) | null
+}
 function makeStream() {
   const track: Track = { stop: vi.fn(), onended: null }
   const stream = {
-    getTracks: () => [track], getAudioTracks: () => [track],
-  } as unknown as MediaStream
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  }
   return { stream, track }
 }
-const transcript: VoiceTranscript = {
+const transcript: VoiceTranscript = buildVoiceTranscript({
   text: 'Clean text.',
-  segments: [{ start_ms: 0, end_ms: 500, text: 'Clean text.' }], timing: 'provider',
-}
+  segments: [{ start_ms: 0, end_ms: 500, text: 'Clean text.', raw_text: '' }],
+})
 const options = { workspaceId: 'workspace-1' }
 let now = 0
 let getUserMedia: ReturnType<typeof vi.fn>
@@ -69,9 +83,16 @@ let sessions: ReturnType<typeof useVoiceInput>[] = []
 function create() {
   const onResult = vi.fn()
   let voice!: ReturnType<typeof useVoiceInput>
-  wrappers.push(mount(defineComponent({
-    setup() { voice = useVoiceInput(onResult); return () => null },
-  })))
+  wrappers.push(
+    mount(
+      defineComponent({
+        setup() {
+          voice = useVoiceInput(onResult)
+          return () => null
+        },
+      }),
+    ),
+  )
   sessions.push(voice)
   return { voice, onResult }
 }
@@ -93,16 +114,24 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } })
   vi.mocked(fileToBase64).mockResolvedValue('encoded-audio')
   vi.mocked(transcribeVoice).mockResolvedValue(transcript)
-  vi.mocked(saveVoiceRecording).mockResolvedValue({ path: '/workspace/.opencuria/recordings/id/manifest.json' })
+  vi.mocked(saveVoiceRecording).mockResolvedValue({
+    path: '/workspace/.opencuria/recordings/id/manifest.json',
+  })
   // Plain dictation by default: the passive observer saw no pointing.
   vi.mocked(startPointing).mockReturnValue({
-    stop: vi.fn().mockResolvedValue(null), cancel: vi.fn(), audioActivity: vi.fn(),
-  } as unknown as ReturnType<typeof startPointing>)
+    stop: vi.fn().mockResolvedValue(null),
+    cancel: vi.fn(),
+    audioActivity: vi.fn(),
+  })
 })
 afterEach(() => {
-  sessions.forEach((session) => session.cancel())
+  sessions.forEach((session) => {
+    session.cancel()
+  })
   sessions = []
-  wrappers.forEach((wrapper) => wrapper.unmount())
+  wrappers.forEach((wrapper) => {
+    wrapper.unmount()
+  })
   wrappers = []
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -110,7 +139,6 @@ afterEach(() => {
 })
 
 describe('voice browser capabilities', () => {
-
   it('explains the HTTP browser restriction before requesting microphone access', async () => {
     vi.stubGlobal('isSecureContext', false)
     vi.stubGlobal('navigator', {})
@@ -134,7 +162,6 @@ describe('voice browser capabilities', () => {
 })
 
 describe('useVoiceInput microphone lifecycle', () => {
-
   it('rejects microphone silence without sending audio to the model', async () => {
     const close = vi.fn()
     vi.mocked(monitorVoiceAudio).mockReturnValue({ sample: () => 0, hasSignal: () => false, close })
@@ -163,18 +190,23 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('collects the final stop chunk and inserts the transcript exactly once on repeated stop', async () => {
     const { voice, onResult } = create()
     await voice.start(options)
-    const recorder = FakeMediaRecorder.instances[0]!
+    const recorder = present(FakeMediaRecorder.instances[0])
     recorder.emit('first')
     now = 1200
     await Promise.all([voice.stop(), voice.stop()])
     expect(recorder.stop).toHaveBeenCalledOnce()
     expect(media.track.stop).toHaveBeenCalledOnce()
-    const file = vi.mocked(fileToBase64).mock.calls[0]![0]
+    const file = present(vi.mocked(fileToBase64).mock.calls[0])[0]
     expect(file.size).toBe(new Blob(['firstfinal']).size)
-    expect(transcribeVoice).toHaveBeenCalledWith('workspace-1', {
-      audio_base64: 'encoded-audio', mime_type: 'audio/webm;codecs=opus',
-      duration_ms: 1200,
-    }, expect.any(AbortSignal))
+    expect(transcribeVoice).toHaveBeenCalledWith(
+      'workspace-1',
+      {
+        audio_base64: 'encoded-audio',
+        mime_type: 'audio/webm;codecs=opus',
+        duration_ms: 1200,
+      },
+      expect.any(AbortSignal),
+    )
     expect(onResult).toHaveBeenCalledExactlyOnceWith('Clean text.', undefined)
     expect(voice.audio.value).toBeNull()
     expect(voice.state.value).toBe('idle')
@@ -188,7 +220,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     now = 1000
     const stopping = voice.stop()
     await settle()
-    const signal = vi.mocked(transcribeVoice).mock.calls[0]![2]!
+    const signal = present(present(vi.mocked(transcribeVoice).mock.calls[0])[2])
     voice.cancel()
     expect(signal.aborted).toBe(true)
     pending.resolve(transcript)
@@ -232,17 +264,24 @@ describe('useVoiceInput microphone lifecycle', () => {
   })
 
   it('aborts timed-out processing while preserving audio for retry', async () => {
-    vi.mocked(transcribeVoice).mockImplementationOnce((_workspace, _payload, signal) =>
-      new Promise((_resolve, reject) => {
-        signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
-      }),
+    vi.mocked(transcribeVoice).mockImplementationOnce(
+      (_workspace, _payload, signal) =>
+        new Promise((_resolve, reject) => {
+          present(signal).addEventListener(
+            'abort',
+            () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        }),
     )
     const { voice, onResult } = create()
     await voice.start(options)
     now = 1000
     const stopping = voice.stop()
     await settle()
-    const signal = vi.mocked(transcribeVoice).mock.calls[0]![2]!
+    const signal = present(present(vi.mocked(transcribeVoice).mock.calls[0])[2])
     await vi.advanceTimersByTimeAsync(299_999)
     expect(signal.aborted).toBe(false)
     expect(voice.state.value).toBe('processing')
@@ -261,9 +300,11 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('cleans up if the browser never emits its final recorder stop event', async () => {
     const { voice, onResult } = create()
     await voice.start(options)
-    const recorder = FakeMediaRecorder.instances[0]!
+    const recorder = present(FakeMediaRecorder.instances[0])
     recorder.emit('unfinished-audio')
-    recorder.stop.mockImplementation(() => { recorder.state = 'inactive' })
+    recorder.stop.mockImplementation(() => {
+      recorder.state = 'inactive'
+    })
     now = 1000
     const stopping = voice.stop()
     await vi.advanceTimersByTimeAsync(10_000)
@@ -280,7 +321,9 @@ describe('useVoiceInput microphone lifecycle', () => {
 
   it('preserves dictation after visual failure and only inserts it after an explicit fallback choice', async () => {
     vi.mocked(startPointing).mockReturnValueOnce({
-      stop: vi.fn().mockRejectedValue(new Error('Desktop disconnected')), cancel: vi.fn(), audioActivity: vi.fn(),
+      stop: vi.fn().mockRejectedValue(new Error('Desktop disconnected')),
+      cancel: vi.fn(),
+      audioActivity: vi.fn(),
     })
     const { voice, onResult } = create()
     await voice.start(options)
@@ -302,7 +345,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     const { voice, onResult } = create()
     await voice.start(options)
     now = 1000
-    wrappers[0]!.unmount()
+    present(wrappers[0]).unmount()
     await settle()
     expect(media.track.stop).toHaveBeenCalledOnce()
     expect(onResult).not.toHaveBeenCalled()
@@ -335,7 +378,7 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('drops oversized audio and releases the microphone', async () => {
     const { voice } = create()
     await voice.start({ ...options, maxAudioBytes: 4 })
-    FakeMediaRecorder.instances[0]!.emit('oversized')
+    present(FakeMediaRecorder.instances[0]).emit('oversized')
     await settle()
     expect(voice.error.value).toMatch(/size limit/i)
     expect(voice.audio.value).toBeNull()

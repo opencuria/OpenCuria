@@ -1,6 +1,4 @@
-"""
-Shared utility functions for opencuria backend.
-"""
+"""Shared utility functions for opencuria backend."""
 
 from __future__ import annotations
 
@@ -9,6 +7,14 @@ import secrets
 import uuid
 
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
+from django.conf import settings
 
 
 def generate_uuid() -> uuid.UUID:
@@ -38,8 +44,6 @@ def verify_token(token: str, token_hash: str) -> bool:
 
 def _get_fernet() -> Fernet:
     """Return a Fernet instance for ``settings.CREDENTIAL_ENCRYPTION_KEY``."""
-    from django.conf import settings
-
     return Fernet(settings.CREDENTIAL_ENCRYPTION_KEY)
 
 
@@ -68,16 +72,6 @@ def generate_ssh_keypair() -> tuple[str, str]:
         ``private_key_pem`` is the PEM-encoded private key and
         ``public_key_openssh`` is the public key in OpenSSH format.
     """
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-        Ed25519PrivateKey,
-    )
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding,
-        NoEncryption,
-        PrivateFormat,
-        PublicFormat,
-    )
-
     private_key = Ed25519PrivateKey.generate()
     private_pem = private_key.private_bytes(
         encoding=Encoding.PEM,

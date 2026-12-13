@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ...providers.base import Usage
-from ...redaction import StreamingRedactor
+from apps.harness.providers.base import Usage
+from apps.harness.redaction import StreamingRedactor
+
 from .events import CodexEventProjector
 
 #: Bounds for streamed and completed item text (per item and per turn).
@@ -21,7 +22,7 @@ _TEXT_DELTAS = {
 }
 
 
-def token_usage(value: Any) -> Usage | None:
+def token_usage(value: object) -> Usage | None:
     """Read an inclusive token snapshot from the pinned app-server protocol."""
     keys = ("inputTokens", "outputTokens", "totalTokens")
     if not isinstance(value, dict) or not all(

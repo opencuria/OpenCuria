@@ -33,8 +33,9 @@ describe('workspace files service', () => {
     expect(workspaceFiles()).toBe(workspaceFiles())
     const link = await workspaceFiles().link('ws-1', '/workspace/a.png')
 
-    expect(post).toHaveBeenCalledWith('/workspaces/ws-1/files/links/', {
-      paths: ['/workspace/a.png'],
+    expect(post).toHaveBeenCalledWith('/workspaces/{workspace_id}/files/links/', {
+      path: { workspace_id: 'ws-1' },
+      body: { paths: ['/workspace/a.png'] },
     })
     expect(link.contentUrl).toBe(`${api.getContext().baseUrl}/workspace-files/content/a.png`)
   })

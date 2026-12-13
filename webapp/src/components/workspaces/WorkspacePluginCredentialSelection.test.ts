@@ -1,17 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
 import { Select, SelectItem } from '@/components/ui/select'
 import type { Credential } from '@opencuria/client/types/credentials'
 import type { Plugin, PluginCredentialRequirement } from '@opencuria/chat-core/plugins'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const catalog = vi.hoisted(() => ({
   plugins: [] as Plugin[],
   error: null as string | null,
   loading: false,
   loadedOrgId: 'org-1',
-  reload: vi.fn(async () => undefined),
+  reload: vi.fn(() => Promise.resolve(undefined)),
   clear: vi.fn(),
 }))
 const visibleCredentials = vi.hoisted(() => ({
@@ -19,39 +21,31 @@ const visibleCredentials = vi.hoisted(() => ({
   error: null as string | null,
   loading: false,
   servicesLoaded: true,
-  fetchCredentials: vi.fn(async () => undefined),
-  fetchServices: vi.fn(async () => undefined),
+  fetchCredentials: vi.fn(() => Promise.resolve(undefined)),
+  fetchServices: vi.fn(() => Promise.resolve(undefined)),
 }))
 const auth = vi.hoisted(() => ({
   activeOrganizationId: 'org-1',
   isAdmin: false,
-  user: { id: 7 } as { id: number } | null,
+  user: { id: 7 },
 }))
 vi.mock('@/stores/plugins', () => ({ usePluginStore: () => catalog }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => visibleCredentials }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 function credential(overrides: Partial<Credential> = {}): Credential {
-  return {
+  return buildCredential({
     id: 'cred-1',
     name: 'Personal GitHub',
-    scope: 'personal',
     service_id: 'svc-git',
     service_name: 'GitHub',
     service_slug: 'github',
-    credential_type: 'env',
     env_var_name: 'TOKEN',
-    target_path: '',
-    has_public_key: false,
     created_by_id: 7,
     created_at: '',
     updated_at: '',
-    oauth_connected: false,
-    oauth_status: '',
-    oauth_reconnect_required: false,
-    oauth_expires_at: null,
     ...overrides,
-  }
+  })
 }
 function oauthCredential(overrides: Partial<Credential> = {}): Credential {
   return credential({
@@ -169,7 +163,6 @@ beforeEach(() => {
   visibleCredentials.credentials = [credential()]
   visibleCredentials.error = null
 })
-afterEach(() => sessionStorage.clear())
 
 describe('WorkspacePluginCredentialSelection requirements', () => {
   it('lists the credentials a selected plugin needs; optional ones do not block saving', async () => {
@@ -242,11 +235,16 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     visibleCredentials.credentials = [
       credential(),
       credential({ id: 'cred-2', name: 'Work GitHub' }),
-      credential({ id: 'cred-other', name: 'Linear', service_id: 'svc-linear', service_name: 'Linear' }),
+      credential({
+        id: 'cred-other',
+        name: 'Linear',
+        service_id: 'svc-linear',
+        service_name: 'Linear',
+      }),
     ]
     const wrapper = mountSelection(['plugin-1'], ['cred-1', 'cred-other'])
     await flushPromises()
-    const select = requirementSelect(wrapper, 'GitHub')!
+    const select = present(requirementSelect(wrapper, 'GitHub'))
     const offered = select.findAllComponents(SelectItem).map((item) => item.text())
     expect(offered).toEqual(['Personal GitHub', 'Work GitHub'])
 
@@ -295,7 +293,7 @@ describe('WorkspacePluginCredentialSelection OAuth', () => {
       .findAll('button')
       .find((button) => button.text() === 'Reconnect Personal Notion')
     expect(reconnect).toBeDefined()
-    await reconnect!.trigger('click')
+    await present(reconnect).trigger('click')
     expect(wrapper.emitted('reconnectCredential')).toEqual([['oauth-1']])
     expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
   })

@@ -17,13 +17,13 @@ what they block. Each apply replaces the table in one atomic transaction.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Sequence
 
 import structlog
 
+from .host_commands import host_program, run_host_program
 from .network_filter import WORKSPACE_BRIDGE_PREFIX
 
 logger = structlog.get_logger(__name__)
@@ -70,25 +70,23 @@ def guard_ruleset(bridge_prefix: str = WORKSPACE_BRIDGE_PREFIX) -> str:
 
 
 def find_nft(path: str | None = None) -> str:
-    """Return the ``nft`` executable, also searching the sbin directories."""
-    search = path if path is not None else os.environ.get("PATH", "")
-    found = shutil.which("nft", path=os.pathsep.join([search, *_SBIN_DIRS]))
-    if found is None:
-        raise HostInputGuardError("nft not found; install nftables")
-    return found
+    """Return the absolute ``nft`` executable, also searching the sbin directories.
+
+    Without ``PATH`` the search uses the system default path, as running a
+    program does; empty and relative entries (the working directory) are
+    never searched (``host_program``).
+    """
+    search = path if path is not None else os.environ.get("PATH", os.defpath)
+    try:
+        return host_program("nft", search_path=os.pathsep.join([search, *_SBIN_DIRS]))
+    except FileNotFoundError:
+        raise HostInputGuardError("nft not found; install nftables") from None
 
 
 def run_command(argv: Sequence[str], stdin: str) -> None:
     """Run ``argv`` with ``stdin`` (blocking); raise with its error output."""
     try:
-        subprocess.run(
-            list(argv),
-            input=stdin,
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=_TIMEOUT_SECONDS,
-        )
+        run_host_program(argv, timeout=_TIMEOUT_SECONDS, stdin=stdin)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip() or f"exit status {exc.returncode}"
         raise HostInputGuardError(f"{argv[0]} failed: {detail}") from exc

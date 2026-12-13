@@ -17,10 +17,9 @@ let download: DownloadHandler = () => {
 };
 let upload: UploadHandler = () => ({ status: 201, body: "{}", headers: {} });
 /** Every download as `[url, destination uri, options]`. */
-export const __downloads: Array<[string, string, DownloadOptions | undefined]> =
-  [];
+export const __downloads: [string, string, DownloadOptions | undefined][] = [];
 /** Every upload as `[url, file uri, options]`. */
-export const __uploads: Array<[string, string, UploadOptions | undefined]> = [];
+export const __uploads: [string, string, UploadOptions | undefined][] = [];
 export const __setDownload = (handler: DownloadHandler): void => {
   download = handler;
 };
@@ -28,10 +27,8 @@ export const __setUpload = (handler: UploadHandler): void => {
   upload = handler;
 };
 
-export enum UploadType {
-  BINARY_CONTENT = 0,
-  MULTIPART = 1,
-}
+export const UploadType = { BINARY_CONTENT: 0, MULTIPART: 1 } as const;
+export type UploadType = (typeof UploadType)[keyof typeof UploadType];
 export interface UploadOptions {
   httpMethod?: "POST" | "PUT" | "PATCH";
   uploadType?: UploadType;
@@ -55,7 +52,7 @@ function abortError(): Error {
   return error;
 }
 
-function uriOf(...parts: Array<string | Directory>): string {
+function uriOf(...parts: (string | Directory)[]): string {
   return parts
     .map((part) =>
       part instanceof Directory ? part.uri.replace(/\/$/, "") : part,
@@ -73,7 +70,7 @@ function addWithAncestors(uri: string): void {
 
 export class Directory {
   readonly uri: string;
-  constructor(...parts: Array<string | Directory>) {
+  constructor(...parts: (string | Directory)[]) {
     this.uri = uriOf(...parts);
   }
   get exists(): boolean {
@@ -82,7 +79,10 @@ export class Directory {
   get name(): string {
     return this.uri.split("/").pop() ?? "";
   }
+  /** Like expo-file-system: an existing directory fails unless `idempotent`. */
   create(options?: { intermediates?: boolean; idempotent?: boolean }): void {
+    if (this.exists && options?.idempotent) return;
+    if (this.exists) throw new Error("Unable to create: it already exists");
     if (options?.intermediates) addWithAncestors(this.uri);
     else directories.add(this.uri);
   }
@@ -94,7 +94,7 @@ export class Directory {
       if (key.startsWith(`${this.uri}/`)) files.delete(key);
   }
   /** Files and directories directly inside this one. */
-  list(): Array<File | Directory> {
+  list(): (File | Directory)[] {
     const inside = (key: string) =>
       key.startsWith(`${this.uri}/`) &&
       !key.slice(this.uri.length + 1).includes("/");
@@ -107,7 +107,7 @@ export class Directory {
 
 export class File {
   readonly uri: string;
-  constructor(...parts: Array<string | Directory>) {
+  constructor(...parts: (string | Directory)[]) {
     this.uri = uriOf(...parts);
   }
   /** Writes the handler's body to `destination`, like Android streaming into it. */
@@ -121,9 +121,15 @@ export class File {
     if (destination.exists && !options?.idempotent)
       throw new Error("DestinationAlreadyExists");
     const aborted = new Promise<never>((_, reject) =>
-      options?.signal?.addEventListener("abort", () => reject(abortError()), {
-        once: true,
-      }),
+      options?.signal?.addEventListener(
+        "abort",
+        () => {
+          reject(abortError());
+        },
+        {
+          once: true,
+        },
+      ),
     );
     const body = await Promise.race([
       Promise.resolve().then(() => download(url, destination.uri)),
@@ -151,7 +157,10 @@ export class File {
   get name(): string {
     return this.uri.split("/").pop() ?? "";
   }
-  create(options?: { intermediates?: boolean }): void {
+  /** Like expo-file-system: an existing file fails unless `overwrite`. */
+  create(options?: { intermediates?: boolean; overwrite?: boolean }): void {
+    if (this.exists && !options?.overwrite)
+      throw new Error("Unable to create: it already exists");
     if (options?.intermediates)
       addWithAncestors(this.uri.slice(0, this.uri.lastIndexOf("/")));
     files.set(this.uri, { data: "", encoding: "utf8" });
@@ -159,15 +168,19 @@ export class File {
   write(data: string, options?: { encoding?: string }): void {
     files.set(this.uri, { data, encoding: options?.encoding ?? "utf8" });
   }
-  async base64(): Promise<string> {
+  base64(): Promise<string> {
     const item = files.get(this.uri);
-    if (!item) throw new Error("missing file");
-    return item.encoding === "base64" ? item.data : btoa(item.data);
+    if (!item) return Promise.reject(new Error("missing file"));
+    return Promise.resolve(
+      item.encoding === "base64" ? item.data : btoa(item.data),
+    );
   }
-  async text(): Promise<string> {
+  text(): Promise<string> {
     const item = files.get(this.uri);
-    if (!item) throw new Error("missing file");
-    return item.encoding === "base64" ? atob(item.data) : item.data;
+    if (!item) return Promise.reject(new Error("missing file"));
+    return Promise.resolve(
+      item.encoding === "base64" ? atob(item.data) : item.data,
+    );
   }
   delete(): void {
     files.delete(this.uri);

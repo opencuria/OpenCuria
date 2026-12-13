@@ -8,25 +8,24 @@ from collections.abc import Callable
 from django.db import transaction
 from django.db.models import F
 
-from common.exceptions import ConflictError
-
-from ..locking import lock_runner
-from ..models.images import ImageDeletionRequest
-from ..models.workspaces import (
+from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
+from apps.runners.repositories.locking import lock_runner
+from common.exceptions import ConflictError
 
 REQUEST_TERMINAL_PHASES = ["completed", "failed"]
 
 
-OPERATION_BY_REASON = {
-    WorkspaceRecreateRequest.Reason.CAPTURE: "capturing_image",
-    WorkspaceRecreateRequest.Reason.RESET: "resetting",
-    WorkspaceRecreateRequest.Reason.UPDATE: "updating",
+OPERATION_BY_REASON: dict[str, str] = {
+    WorkspaceRecreateRequest.Reason.CAPTURE.value: "capturing_image",
+    WorkspaceRecreateRequest.Reason.RESET.value: "resetting",
+    WorkspaceRecreateRequest.Reason.UPDATE.value: "updating",
 }
 
 
@@ -49,18 +48,24 @@ class WorkspaceOperationRepository:
         Workspace.objects.filter(current_task=task).update(
             current_task=None,
             active_operation=operation,
-            lifecycle_error=outcome["error"] if failed else "",
+            lifecycle_error=outcome["error"] if outcome is not None and failed else "",
         )
 
     @staticmethod
-    def forced_deletion_approvals(organization_id: uuid.UUID) -> list[dict]:
-        """Load live forced-deletion approvals for admission checks."""
-        return list(
+    def reserved_by_forced_deletion(
+        organization_id: uuid.UUID, workspace_id: uuid.UUID
+    ) -> bool:
+        """Whether a live forced image deletion approved removing the workspace."""
+        approvals = (
             ImageDeletionRequest.objects.filter(
                 organization_id=organization_id, mode="force"
             )
             .exclude(phase__in=["completed", "cancelled"])
             .values_list("approval", flat=True)
+        )
+        return any(
+            str(workspace_id) in [item["id"] for item in approval.get("workspaces", [])]
+            for approval in approvals
         )
 
     @staticmethod

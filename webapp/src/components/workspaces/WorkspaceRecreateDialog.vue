@@ -29,7 +29,7 @@ import {
   workspaceRecreateOptions,
 } from '@opencuria/chat-core/imageVersions'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{
   workspace: Workspace
@@ -90,7 +90,12 @@ async function handleSubmit(): Promise<void> {
 
       <DialogBody>
         <p v-if="blocker" role="alert" class="text-sm text-destructive">{{ blocker }}</p>
-        <form v-else id="recreate-workspace-form" class="flex flex-col gap-4" @submit.prevent="handleSubmit">
+        <form
+          v-else
+          id="recreate-workspace-form"
+          class="flex flex-col gap-4"
+          @submit.prevent="handleSubmit"
+        >
           <Select v-if="options.length > 1" v-model="selectedId" :disabled="submitting">
             <SelectTrigger data-testid="recreate-target-select">
               <SelectValue />

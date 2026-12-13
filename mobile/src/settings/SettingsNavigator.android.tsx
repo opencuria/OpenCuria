@@ -15,7 +15,11 @@ export function SettingsNavigator({
   renderRoute,
 }: SettingsNavigatorProps): React.JSX.Element {
   const navigation = useMemo(
-    () => ({ push: (route: string) => onPathChange([...path, route]) }),
+    () => ({
+      push: (route: string) => {
+        onPathChange([...path, route]);
+      },
+    }),
     [path, onPathChange],
   );
   const top = path.length;

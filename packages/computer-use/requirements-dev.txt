@@ -1,0 +1,13 @@
+# Static checks of the Linux driver (native/), pinned exactly: new releases
+# change their findings. The driver itself needs no pip packages: guests run it
+# on their distribution's python3-gi, python3-xlib, python3-pil and
+# python3-structlog (the runner installs them).
+ruff==0.16.7
+pyright==1.1.414
+vulture==2.16
+
+# The guest libraries' APIs as Pyright reads them (gi: typings/gi).
+python-xlib==0.33
+types-python-xlib==0.33.0.20261206
+pillow==13.0.0
+structlog==24.4.0

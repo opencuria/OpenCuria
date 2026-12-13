@@ -123,9 +123,7 @@ The webapp bundles a small curated subset of colored file/folder SVGs
   Material Design Icons for Visual Studio Code)
 - **Authors / copyright holders:** Material Extensions
 - **License of the upstream work:** MIT License
-  (`Copyright (c) 2025 Material Extensions` — full text in
-  `node_modules/material-icon-theme/LICENSE`, installed as the
-  `material-icon-theme` npm dependency pinned in `webapp/package.json`)
+  (`Copyright (c) 2025 Material Extensions` — full text below)
 - **Upstream URL:** https://github.com/material-extensions/vscode-material-icon-theme
 - **Pinned version vendored from:** `5.38.1`
 
@@ -138,9 +136,8 @@ The webapp bundles a small curated subset of colored file/folder SVGs
   from file names / extensions / folder names to icon files is a small
   hand-written subset in `packages/chat-core/src/fileIcons.ts` and
   `webapp/src/lib/fileIconAssets.ts` (not the upstream manifest).
-- The npm package is a regular runtime dependency so the copy source and
-  license travel with the install (`webapp/package.json`,
-  `package-lock.json`, `node_modules/material-icon-theme/LICENSE`).
+- The npm package is not a dependency: no code imports it. To refresh the
+  icons, copy them from the pinned version above.
 
 ### Upstream license text (MIT)
 
@@ -328,7 +325,7 @@ Vendored components (details and pinned revisions in each module's
 
 The mobile file icons are the material-icon-theme SVGs listed above,
 inlined by `mobile/scripts/generate-file-icons.mjs` into
-`mobile/src/tools/files/fileIconSvgs.generated.ts`.
+`mobile/src/components/fileIconSvgs.generated.ts`.
 
 ## OpenAI Codex
 

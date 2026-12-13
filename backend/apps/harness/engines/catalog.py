@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from claude_agent_sdk.types import EffortLevel
+
 from apps.harness.providers.models_catalog import ProviderModel
+
+from .codex.catalog import DEFAULT_CODEX_EFFORT, DEFAULT_CODEX_MODEL
 
 ENGINE_IDS = ("native", "claude", "codex")
 CLAUDE_AGENT_SDK_VERSION = "0.2.180"
@@ -16,7 +20,7 @@ DEFAULT_CLAUDE_EFFORT = "high"
 # ``--effort ultracode`` turns on dynamic workflow orchestration and runs the
 # model at ``xhigh``. It is offered as the last step so one picker covers it.
 CLAUDE_ULTRACODE_EFFORT = "ultracode"
-CLAUDE_ULTRACODE_MODEL_EFFORT = "xhigh"
+CLAUDE_ULTRACODE_MODEL_EFFORT: EffortLevel = "xhigh"
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max", CLAUDE_ULTRACODE_EFFORT)
 
 # Pass SDK aliases through unchanged so Claude Code selects its current model
@@ -38,7 +42,6 @@ class ClaudeModelSpec:
 
     id: str
     name: str
-    sdk_model: str
     context_length: int
     max_output_tokens: int
 
@@ -59,10 +62,10 @@ class ClaudeModelSpec:
 # First-party defaults for the aliases resolved by the pinned CLI 2.1.321:
 # Sonnet/Opus/Haiku 5.5 and Fable 5.2, each with a 1M window and 128K output.
 CLAUDE_MODELS: tuple[ClaudeModelSpec, ...] = (
-    ClaudeModelSpec("sonnet", "Claude Sonnet", "sonnet", 1_000_000, 128_000),
-    ClaudeModelSpec("opus", "Claude Opus", "opus", 1_000_000, 128_000),
-    ClaudeModelSpec("fable", "Claude Fable", "fable", 1_000_000, 128_000),
-    ClaudeModelSpec("haiku", "Claude Haiku", "haiku", 1_000_000, 128_000),
+    ClaudeModelSpec("sonnet", "Claude Sonnet", 1_000_000, 128_000),
+    ClaudeModelSpec("opus", "Claude Opus", 1_000_000, 128_000),
+    ClaudeModelSpec("fable", "Claude Fable", 1_000_000, 128_000),
+    ClaudeModelSpec("haiku", "Claude Haiku", 1_000_000, 128_000),
 )
 
 
@@ -70,8 +73,6 @@ def list_engines(
     *, claude_connected: bool, codex_connected: bool = False
 ) -> list[dict[str, object]]:
     """Return the selectable harness engines with their connection state."""
-    from .codex.catalog import DEFAULT_CODEX_EFFORT, DEFAULT_CODEX_MODEL
-
     rows: list[dict[str, object]] = [
         {
             "id": "native",
@@ -133,17 +134,26 @@ def resolve_claude_sdk_model(value: str | None) -> str:
 
 def normalize_claude_effort(value: str | None) -> str:
     """Normalize Claude reasoning effort and enforce the engine allowlist."""
-    if value is None:
-        effort = DEFAULT_CLAUDE_EFFORT
-    else:
-        effort = value.strip().lower()
+    effort = DEFAULT_CLAUDE_EFFORT if value is None else value.strip().lower()
     if effort not in CLAUDE_EFFORTS:
         raise ValueError(f"Invalid Claude reasoning effort {value!r}")
     return effort
 
 
-def claude_model_effort(effort: str) -> str:
+#: The model effort the CLI runs each engine effort at.
+_CLAUDE_MODEL_EFFORTS: dict[str, EffortLevel] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+    CLAUDE_ULTRACODE_EFFORT: CLAUDE_ULTRACODE_MODEL_EFFORT,
+}
+
+
+def claude_model_effort(effort: str) -> EffortLevel:
     """Return the model effort the CLI runs a normalized engine effort at."""
-    if effort == CLAUDE_ULTRACODE_EFFORT:
-        return CLAUDE_ULTRACODE_MODEL_EFFORT
-    return effort
+    try:
+        return _CLAUDE_MODEL_EFFORTS[effort]
+    except KeyError:
+        raise ValueError(f"Invalid Claude reasoning effort {effort!r}") from None

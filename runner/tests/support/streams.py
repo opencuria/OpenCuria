@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
+
+from typing_extensions import override
 
 from src.runtime.agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
     isolated_agent_env_preamble,
 )
 from src.runtime.base import ProcessHandle
-from src.runtime.managed_process import managed_argv, managed_close_argv
+from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
+from src.services.sessions.streams.intents import StreamIntentRow, StreamIntentStore
+from src.services.sessions.streams.session import StreamSession, StreamSessions
+from tests.support.runtime import FakeRuntime
 
 
 def current_token() -> dict[str, str]:
@@ -24,44 +30,35 @@ def current_token() -> dict[str, str]:
     }
 
 
-class ManagedProcessRuntime:
+class ManagedProcessRuntime(FakeRuntime):
     """Run the managed-process guest scripts as local subprocesses."""
 
-    supports_managed_process = True
-
-    def __init__(self):
+    def __init__(self) -> None:
+        self.managed = True
         self.fail_close = False
-        self.gate = None
-        self.last_argv = None
+        self.gate: asyncio.Event | None = None
+        self.last_argv: list[str] | None = None
         self.config_root = ISOLATED_AGENT_CONFIG_ROOT
 
-    async def probe_managed_token(self, instance_id):
+    @property
+    @override
+    def supports_managed_process(self) -> bool:
+        return self.managed
+
+    @override
+    async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
         return current_token()
 
+    @override
     async def spawn_process(
-        self,
-        instance_id,
-        command,
-        workdir=None,
-        env=None,
-        *,
-        control_path=None,
-        expected_token=None,
-        process_profile=None,
-        isolated_home=None,
-    ):
+        self, instance_id: str, launch: ProcessLaunch
+    ) -> ProcessHandle:
         if self.gate:
             await self.gate.wait()
-        argv = managed_argv(
-            control_path,
-            workdir,
-            env,
-            command,
-            expected_token=expected_token or current_token(),
-            process_profile=process_profile,
-            isolated_home=isolated_home,
-            config_root=self.config_root,
+        launch = dataclasses.replace(
+            launch, expected_token=launch.expected_token or current_token()
         )
+        argv = managed_argv(launch, config_root=self.config_root)
         self.last_argv = argv
         process = await asyncio.create_subprocess_exec(
             *argv,
@@ -69,16 +66,22 @@ class ManagedProcessRuntime:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        if process_profile is not None:
+        if launch.process_profile is not None:
+            assert process.stdin is not None
             process.stdin.write(
                 isolated_agent_env_preamble(
-                    env, config_root=self.config_root, process_profile=process_profile
+                    launch.env,
+                    config_root=self.config_root,
+                    process_profile=launch.process_profile,
                 )
             )
             await process.stdin.drain()
-        return ProcessHandle(instance_id, process, {"control_path": control_path})
+        return ProcessHandle(
+            instance_id, process, {"control_path": launch.control_path}
+        )
 
-    async def close_managed_process(self, instance_id, control_path):
+    @override
+    async def close_managed_process(self, instance_id: str, control_path: str) -> bool:
         if self.fail_close:
             raise RuntimeError("offline")
         proc = await asyncio.create_subprocess_exec(
@@ -91,9 +94,41 @@ class ManagedProcessRuntime:
             raise RuntimeError(error.decode() or "unverified")
         return True
 
-    async def process_close(self, handle):
-        await self.close_managed_process(
-            handle.instance_id, handle.metadata["control_path"]
-        )
-        await asyncio.wait_for(handle.handle.wait(), 10)
+    @override
+    async def process_close(self, handle: ProcessHandle) -> bool | None:
+        control_path = handle.metadata["control_path"]
+        assert isinstance(control_path, str)
+        await self.close_managed_process(handle.instance_id, control_path)
+        await asyncio.wait_for(local_process(handle).wait(), 10)
         return True
+
+
+def local_process(handle: ProcessHandle) -> asyncio.subprocess.Process:
+    """Return the local subprocess behind a handle of a local test runtime."""
+    process = handle.handle
+    assert isinstance(process, asyncio.subprocess.Process)
+    return process
+
+
+def session_process(session: StreamSession) -> asyncio.subprocess.Process:
+    """Return the local subprocess of a started process stream."""
+    assert session.handle is not None
+    return local_process(session.handle)
+
+
+def intents(manager: StreamSessions) -> StreamIntentStore:
+    """Return the durable intent store of a manager built with a state dir."""
+    assert manager.intent_store is not None
+    return manager.intent_store
+
+
+async def stream_row(manager: StreamSessions, connection_id: str) -> StreamIntentRow:
+    """Return the persisted intent row of *connection_id* (it must exist)."""
+    row = await manager.stream_record(connection_id)
+    assert row is not None
+    return row
+
+
+async def control_path(manager: StreamSessions, connection_id: str) -> Path:
+    """Return the guest control directory recorded for *connection_id*."""
+    return Path((await stream_row(manager, connection_id))["control_path"])

@@ -5,10 +5,8 @@ import { useTheme } from "../../ui/theme";
 import type { WorkspaceToolProps } from "../types";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { FileViewerSheet } from "./FileViewerSheet";
-import {
-  absoluteWorkspacePath,
-  useFileTreeEntries,
-} from "./useFileTreeEntries";
+import { absoluteWorkspacePath } from "./fileTreeStore";
+import { useFileTreeEntries } from "./useFileTreeEntries";
 
 /**
  * Workspace files like t3code's Files screen: a search field, the lazily
@@ -25,11 +23,12 @@ export function FilesPanel({
   const { theme } = useTheme();
   const [query, setQuery] = useState("");
   const [openPath, setOpenPath] = useState<string | null>(null);
+  // The tree loads once the panel is first shown and stays loaded.
   const [enabled, setEnabled] = useState(active);
+  if (active && !enabled) setEnabled(true);
   const input = useRef<TextInput>(null);
   useEffect(() => {
-    if (active) setEnabled(true);
-    else input.current?.blur();
+    if (!active) input.current?.blur();
   }, [active]);
   const tree = useFileTreeEntries({
     client,
@@ -62,7 +61,9 @@ export function FilesPanel({
               accessibilityRole="button"
               accessibilityLabel="Clear file search"
               hitSlop={8}
-              onPress={() => setQuery("")}
+              onPress={() => {
+                setQuery("");
+              }}
             >
               <CircleX size={16} color={theme.subtleText} />
             </Pressable>
@@ -85,7 +86,9 @@ export function FilesPanel({
         file={openPath}
         bottomInset={bottomInset}
         onInsertIntoChat={onInsertIntoChat}
-        onClose={() => setOpenPath(null)}
+        onClose={() => {
+          setOpenPath(null);
+        }}
       />
     </View>
   );

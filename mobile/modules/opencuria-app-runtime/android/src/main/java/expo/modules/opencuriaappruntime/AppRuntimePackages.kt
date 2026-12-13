@@ -38,8 +38,8 @@ object AppRuntimePackages {
    * answer OpenCuria's) and expo-image (it loads any path for the app and
    * shares OpenCuria's image cache). `mobile/scripts/sync-app-runtime.mjs`
    * keeps the same packages out of the runtime apps are built against, and
-   * `src/apps/appRuntimeHostModules.test.ts` checks that their native code
-   * matches these prefixes.
+   * `mobile/scripts/sync-app-runtime.hostModules.test.ts` checks that their
+   * native code matches these prefixes.
    */
   private val HOST_ONLY_PREFIXES = listOf(
     "expo.modules.opencuria",
@@ -93,7 +93,7 @@ object AppRuntimePackages {
 }
 
 /** Expo modules of one app instance with its sandboxed services. */
-@Suppress("OVERRIDE_DEPRECATION") // The legacy ReactPackage API, as ExpoModulesPackage uses.
+@Suppress("OVERRIDE_DEPRECATION") // The older ReactPackage API, as ExpoModulesPackage uses.
 private class SandboxedExpoModulesPackage(
   private val sandbox: AppSandbox,
   private val reload: () -> Unit

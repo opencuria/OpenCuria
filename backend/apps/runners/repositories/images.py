@@ -3,30 +3,54 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
-from dataclasses import asdict
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, field
 
 from django.db import transaction
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Max, Q, QuerySet
 from django.db.models.functions import Length
 from django.utils import timezone
 
-from ..enums import (
-    TaskStatus,
-)
-from ..locking import lock_runner
-from ..models.images import (
+from apps.runners.enums import TaskStatus
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
 )
-from ..models.inventory import InventoryResource
-from ..models.workspaces import Task
+from apps.runners.models.inventory import InventoryResource
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Task
+from apps.runners.repositories.locking import lock_runner
+from common.exceptions import ConflictError
 
-if TYPE_CHECKING:
-    from ..catalog import ImageDefinitionSeed
+#: Assignment states of a removal in progress or done; no build may start.
+ASSIGNMENT_REMOVAL_STATES = ["pending_deletion", "deleting", "deleted", "delete_failed"]
+#: Relations read with every runner image build.
+BUILD_JOB_RELATIONS = (
+    "runner",
+    "image_definition",
+    "build_task",
+    "current_generation",
+    "pending_generation",
+)
+
+
+def _serves_ready_version(job: ImageBuildJob) -> bool:
+    """Whether the line's current version is ready to start workspaces."""
+    current = job.current_generation
+    return current is not None and current.status == "ready"
+
+
+@dataclass(frozen=True)
+class ImageDefinitionSeed:
+    """One global image recipe of the catalog."""
+
+    id: uuid.UUID
+    name: str
+    base_distro: str
+    packages: list[str] = field(default_factory=list[str])
+    custom_init_script: str = ""
 
 
 class ImageInstanceRepository:
@@ -40,8 +64,6 @@ class ImageInstanceRepository:
         virtual size: only known, managed resources associated by inventory's
         identity validation can supply this bound.
         """
-        from django.db.models import Max
-
         virtual = (
             InventoryResource.objects.filter(
                 image=image,
@@ -128,19 +150,20 @@ class ImageDefinitionRepository:
     """Data access for image definition records."""
 
     @staticmethod
-    def create(**fields):
+    def create(**fields: object) -> ImageDefinition:
+        """Create an image definition from model field values."""
         return ImageDefinition.objects.create(**fields)
 
     @staticmethod
-    def has_versions(definition_id) -> bool:
-        """Whether any image version was ever allocated for this definition."""
+    def has_versions(definition_id: uuid.UUID) -> bool:
+        """Tell whether any image version was ever allocated for this definition."""
         return ImageInstance.objects.filter(origin_definition_id=definition_id).exists()
 
     @staticmethod
-    def update_recipe(definition_id, values):
+    def update_recipe(
+        definition_id: uuid.UUID, values: Mapping[str, object]
+    ) -> ImageDefinition:
         """Serialize edits with generation rendering/allocation; never auto-build."""
-        from common.exceptions import ConflictError
-
         with transaction.atomic():
             definition = ImageDefinition.objects.select_for_update().get(
                 id=definition_id
@@ -154,7 +177,8 @@ class ImageDefinitionRepository:
             return definition
 
     @staticmethod
-    def copy_name(base_name, org_id):
+    def copy_name(base_name: str | None, org_id: uuid.UUID) -> str:
+        """Return the first free ``<name> (Copy[ n])`` in an organization."""
         base = ((base_name or "").strip() or "image")[:255]
         candidate = base
         index = 1
@@ -168,6 +192,7 @@ class ImageDefinitionRepository:
 
     @staticmethod
     def list_by_org(organization_id: uuid.UUID) -> QuerySet[ImageDefinition]:
+        """List the global and organization recipes with build summaries."""
         return ImageDefinitionRepository.annotate_build_summaries(
             ImageDefinition.objects.filter(
                 Q(organization__isnull=True) | Q(organization_id=organization_id)
@@ -261,6 +286,7 @@ class ImageDefinitionRepository:
 
     @staticmethod
     def get_by_id(image_definition_id: uuid.UUID) -> ImageDefinition | None:
+        """Fetch an image definition by primary key."""
         return ImageDefinition.objects.filter(id=image_definition_id).first()
 
     @staticmethod
@@ -280,8 +306,6 @@ class ImageDefinitionRepository:
     @staticmethod
     def activate(definition_id: uuid.UUID) -> None:
         """Re-activate only when no durable deletion request still owns retirement."""
-        from common.exceptions import ConflictError
-
         if (
             ImageDeletionRequest.objects.filter(
                 target_type="definition", target_id=definition_id
@@ -311,34 +335,26 @@ class ImageBuildJobRepository:
     """Data access for runner image build records."""
 
     @staticmethod
-    def activate(job_id):
+    def activate(job_id: uuid.UUID) -> ImageBuildJob:
+        """Make an assignment selectable again unless it is being removed."""
         job = ImageBuildJob.objects.get(pk=job_id)
-        from common.exceptions import ConflictError
-
-        if job.status in ["pending_deletion", "deleting", "deleted", "delete_failed"]:
+        if job.status in ASSIGNMENT_REMOVAL_STATES:
             raise ConflictError("Image assignment is being removed")
         ImageBuildJob.objects.filter(id=job_id).update(
             status="active", deactivated_at=None
         )
-        return ImageBuildJobRepository.get_by_id(job_id)
+        return ImageBuildJobRepository.require(job_id)
 
     @staticmethod
-    def ensure_inactive(definition, runner):
+    def ensure_inactive(definition: ImageDefinition, runner: Runner) -> ImageBuildJob:
         """Create or deactivate an assignment without requesting a build."""
-        from common.exceptions import ConflictError
-
         with transaction.atomic():
             lock_runner(runner.id)
             job, _ = ImageBuildJob.objects.get_or_create(
                 image_definition=definition, runner=runner
             )
             job = ImageBuildJob.objects.select_for_update().get(pk=job.id)
-            if job.status in [
-                "pending_deletion",
-                "deleting",
-                "deleted",
-                "delete_failed",
-            ]:
+            if job.status in ASSIGNMENT_REMOVAL_STATES:
                 raise ConflictError("Image assignment is being removed")
             job.status = "deactivated"
             job.save(update_fields=["status", "updated_at"])
@@ -392,27 +408,22 @@ class ImageBuildJobRepository:
                 Q(image_definition__organization_id=organization_id)
                 | Q(image_definition__organization__isnull=True)
             )
-        return queryset.select_related(
-            "runner",
-            "image_definition",
-            "build_task",
-            "current_generation",
-            "pending_generation",
-        ).first()
+        return queryset.select_related(*BUILD_JOB_RELATIONS).first()
 
     @staticmethod
     def get_by_id(build_job_id: uuid.UUID) -> ImageBuildJob | None:
         """Fetch one runner image build by primary key."""
         return (
             ImageBuildJob.objects.filter(id=build_job_id)
-            .select_related(
-                "runner",
-                "image_definition",
-                "build_task",
-                "current_generation",
-                "pending_generation",
-            )
+            .select_related(*BUILD_JOB_RELATIONS)
             .first()
+        )
+
+    @staticmethod
+    def require(build_job_id: uuid.UUID) -> ImageBuildJob:
+        """Fetch one runner image build that must exist, with its relations."""
+        return ImageBuildJob.objects.select_related(*BUILD_JOB_RELATIONS).get(
+            id=build_job_id
         )
 
     @staticmethod
@@ -476,24 +487,16 @@ class ImageAssignmentRepository:
             return
         if job.pending_generation_id == image.id:
             job.pending_generation = None
-        if job.status not in {
-            "pending_deletion",
-            "deleting",
-            "deleted",
-            "delete_failed",
-        }:
-            if task.status == TaskStatus.COMPLETED and image.status == "ready":
+        if job.status not in ASSIGNMENT_REMOVAL_STATES:
+            if task.status == TaskStatus.COMPLETED.value and image.status == "ready":
                 job.current_generation = image
                 job.built_at = task.completed_at
                 if job.status != "deactivated":
                     job.status = "active"
             elif (
-                task.status == TaskStatus.FAILED
+                task.status == TaskStatus.FAILED.value
                 and image.status == "failed"
-                and (
-                    not job.current_generation_id
-                    or job.current_generation.status != "ready"
-                )
+                and not _serves_ready_version(job)
                 and job.status != "deactivated"
             ):
                 job.status = "failed"

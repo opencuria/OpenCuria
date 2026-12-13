@@ -2,7 +2,7 @@ import type React from "react";
 import type { NativeMenuAction } from "./NativeMenu";
 
 /** A subagent chat: the header becomes a pushed page leading back to its parent. */
-export interface DrawerDetail {
+interface DrawerDetail {
   /** The subagent's task. */
   title: string;
   /** Agent type and state, e.g. "Explorer · Working…". */
@@ -34,5 +34,5 @@ export interface DrawerProps {
    * Set inside a subagent chat: Back replaces the sidebar button, the title
    * names the subagent, and only the overflow menu stays on the trailing side.
    */
-  detail?: DrawerDetail;
+  detail?: DrawerDetail | undefined;
 }

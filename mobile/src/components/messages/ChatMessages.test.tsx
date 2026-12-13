@@ -1,5 +1,4 @@
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -13,99 +12,47 @@ import {
   getByGestureTestId,
 } from "react-native-gesture-handler/jest-utils";
 import { ChatMessages } from "./ChatMessages";
-import { UserMessageContent } from "./PromptBubble";
 import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
-import type {
-  HarnessMessage,
-  HarnessPart,
-} from "@opencuria/chat-core/harness";
+import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import { actAsync, prop } from "../../ui/testing.fixtures";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
-jest.mock("@legendapp/list/keyboard", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  // Like LegendList, a rendered row updates only for new item data or
-  // extraData; a new renderItem alone does not re-render it.
-  const MockRow = React.memo(
-    ({ item, index, renderItem }: any) => renderItem({ item, index }),
-    (previous: any, next: any) =>
-      previous.item === next.item && previous.extraData === next.extraData,
-  );
-  const MockList = ({
-    data,
-    renderItem,
-    extraData,
-    ListHeaderComponent,
-    onViewableItemsChanged,
-    ref: listRef,
-    ...props
-  }: any) => {
-    React.useEffect(() => {
-      onViewableItemsChanged?.({
-        viewableItems: data.map((item: any) => ({ item, isViewable: true })),
-      });
-    }, [data, onViewableItemsChanged]);
-    React.useImperativeHandle(listRef, () => ({
+type Fixtures = typeof import("../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconViews(),
+);
+jest.mock("@legendapp/list/keyboard", () =>
+  jest
+    .requireActual<Fixtures>("../../ui/testing.fixtures")
+    .keyboardLegendList(() => ({
       scrollToEnd: mockScrollToEnd,
-      getState: () => ({
-        isNearEnd: mockNearEnd.current,
-        listen: (type: string, callback: (value: boolean) => void) => {
-          if (type !== "isNearEnd") return () => undefined;
-          mockNearEndListeners.add(callback);
-          return () => mockNearEndListeners.delete(callback);
-        },
-      }),
-    }));
-    return React.createElement(
-      ReactNative.ScrollView,
-      props,
-      ListHeaderComponent,
-      ...data.map((item: any, index: number) =>
-        React.createElement(MockRow, {
-          key: item.id,
-          item,
-          index,
-          extraData,
-          renderItem,
-        }),
-      ),
-    );
-  };
-  return { KeyboardAwareLegendList: MockList };
-});
+      nearEnd: mockNearEnd,
+      nearEndListeners: mockNearEndListeners,
+    })),
+);
 const mockScrollToEnd = jest.fn().mockResolvedValue(undefined);
 const mockNearEnd = { current: true };
 const mockNearEndListeners = new Set<(nearEnd: boolean) => void>();
-jest.mock("react-native-enriched-markdown", () => ({
-  EnrichedMarkdownText: ({ markdown }: { markdown: string }) => {
-    const React = require("react");
-    const ReactNative = require("react-native");
-    return React.createElement(ReactNative.Text, null, markdown);
-  },
-}));
-jest.mock("expo-image", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  return {
-    Image: (props: Record<string, unknown>) =>
-      React.createElement(ReactNative.Image, props),
-  };
-});
+jest.mock("react-native-enriched-markdown", () =>
+  jest
+    .requireActual<Fixtures>("../../ui/testing.fixtures")
+    .enrichedMarkdownText(),
+);
+jest.mock("expo-image", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").expoImage(),
+);
 jest.mock(
   "remend",
-  () => ({ __esModule: true, default: (markdown: string) => markdown }),
+  () =>
+    jest.requireActual<Fixtures>("../../ui/testing.fixtures").remendUnchanged(),
   { virtual: true },
 );
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").noSafeAreaInsets(),
+);
+
 jest.mock("expo-sharing", () => ({
   isAvailableAsync: jest.fn().mockResolvedValue(true),
   shareAsync: jest.fn().mockResolvedValue(undefined),
@@ -171,17 +118,13 @@ describe("ChatMessages", () => {
         <ChatMessages
           messages={[message([part("reply", "text", "Answer", 0)])]}
           sessions={[
-            {
+            buildHarnessSession({
               id: "s1",
               workspace_id: "w1",
               title: "Chat",
-              mode: "build",
-              agent_name: "build",
               model: "m",
               status: "busy",
-              cost: 0,
-              tokens: {},
-            },
+            }),
           ]}
         />
       </ThemeProvider>,
@@ -225,14 +168,14 @@ describe("ChatMessages", () => {
     const disclosure = screen.getByRole("button", {
       name: "Worked for 5m 11s",
     });
-    expect(disclosure.props.accessibilityState.expanded).toBe(false);
+    expect(disclosure).toBeCollapsed();
     expect(screen.queryByText("Checking the renderer")).toBeNull();
     expect(screen.getByText("Fixed the layout")).toBeTruthy();
     fireEvent.press(disclosure);
-    expect(disclosure.props.accessibilityState.expanded).toBe(true);
+    expect(disclosure).toBeExpanded();
     expect(screen.getByText("Checking the renderer")).toBeTruthy();
     const activity = screen.getByRole("button", { name: "Explored 1 file" });
-    expect(disclosure.props.style).toEqual(activity.props.style);
+    expect(prop(disclosure, "style")).toEqual(prop(activity, "style"));
     fireEvent.press(disclosure);
     expect(screen.queryByText("Checking the renderer")).toBeNull();
     expect(screen.getByText("Fixed the layout")).toBeTruthy();
@@ -275,7 +218,7 @@ describe("ChatMessages", () => {
     );
     const order = screen
       .getAllByTestId(/^chat-message-(first|answer|follow-up|live)$/)
-      .map((row) => row.props.testID);
+      .map((row) => prop(row, "testID"));
     expect(order).toEqual([
       "chat-message-first",
       "chat-message-answer",
@@ -320,7 +263,7 @@ describe("ChatMessages", () => {
         .getAllByTestId(
           /^chat-message-(first|first-answer|edited|edited-answer|later)$/,
         )
-        .map((row) => row.props.testID),
+        .map((row) => prop(row, "testID")),
     ).toEqual([
       "chat-message-first",
       "chat-message-first-answer",
@@ -329,9 +272,9 @@ describe("ChatMessages", () => {
     expect(screen.getByTestId("chat-edit-hint-edited")).toHaveTextContent(
       "Editing this message restarts the chat from here.",
     );
-    await waitFor(() =>
-      expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true }),
-    );
+    await waitFor(() => {
+      expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true });
+    });
     // Only other prompts can be taken for editing meanwhile.
     fireEvent(screen.getByTestId("chat-message-menu-edited"), "longPress");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
@@ -379,9 +322,9 @@ describe("ChatMessages", () => {
     expect(onRequestPartDetail).not.toHaveBeenCalled();
     fireEvent.press(screen.getByRole("button", { name: "read" }));
 
-    await waitFor(() =>
-      expect(onRequestPartDetail).toHaveBeenCalledWith("s1", "tool-1"),
-    );
+    await waitFor(() => {
+      expect(onRequestPartDetail).toHaveBeenCalledWith("s1", "tool-1");
+    });
     expect(screen.getByText("Full output")).toBeTruthy();
     expect(onRequestPartDetail).toHaveBeenCalledTimes(1);
   });
@@ -407,7 +350,8 @@ describe("ChatMessages", () => {
     });
     // Large tool pictures wait for a tap like any chat picture.
     const resolveMedia = Object.assign(
-      jest.fn(() => new Promise<string>(() => {})),
+      // Never settles.
+      jest.fn(() => new Promise<string>(() => undefined)),
       {
         describe: jest.fn().mockResolvedValue({
           size: 6 * 1024 * 1024,
@@ -442,7 +386,9 @@ describe("ChatMessages", () => {
     fireEvent.press(
       await screen.findByRole("button", { name: "Load image cat.png, 6.0 MB" }),
     );
-    await waitFor(() => expect(resolveMedia).toHaveBeenCalledWith(image));
+    await waitFor(() => {
+      expect(resolveMedia).toHaveBeenCalledWith(image);
+    });
     fireEvent.press(
       screen.getByRole("button", { name: "Open attachment spec.pdf" }),
     );
@@ -461,23 +407,18 @@ describe("ChatMessages", () => {
                 {
                   ...part("subtask", "subtask", "", 0),
                   title: "Find renderer",
-                  display: { child_session_id: childId },
+                  display: childId ? { child_session_id: childId } : {},
                 },
               ]),
             ]}
             sessions={[
-              {
+              buildHarnessSession({
                 id: "child",
-                workspace_id: "workspace-1",
                 parent_id: "s1",
                 title: "Find renderer",
-                mode: "build",
                 agent_name: "explore",
                 model: "m",
-                status: "idle",
-                cost: 0,
-                tokens: {},
-              },
+              }),
             ]}
             onOpenSubtask={onOpenSubtask}
           />
@@ -545,7 +486,7 @@ describe("ChatMessages", () => {
     // Below the last text of the message, in the order the apps were sent.
     const texts = screen
       .getAllByText(/Both are on your phone\.|Install Todo|Install Notes/)
-      .map((node) => node.props.children);
+      .map((node) => prop(node, "children"));
     expect(texts).toEqual([
       "Both are on your phone.",
       "Install Todo",
@@ -595,10 +536,10 @@ describe("ChatMessages", () => {
       },
     ];
     const releases: jest.Mock[] = [];
-    const resolveMedia = jest.fn(async (path: string) => {
+    const resolveMedia = jest.fn((path: string) => {
       const release = jest.fn();
       releases.push(release);
-      return { uri: `file:///cache${path}`, release };
+      return Promise.resolve({ uri: `file:///cache${path}`, release });
     });
     const view = render(
       <ThemeProvider>
@@ -635,82 +576,58 @@ describe("ChatMessages", () => {
     expect(within(bar()).getByText("Start")).toBeTruthy();
 
     // Share hands the shown picture's file to the system share sheet.
-    await waitFor(() =>
+    await waitFor(() => {
       expect(
         within(bar()).getByRole("button", { name: "Share" }),
-      ).not.toBeDisabled(),
-    );
+      ).not.toBeDisabled();
+    });
     fireEvent.press(within(bar()).getByRole("button", { name: "Share" }));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(Sharing.shareAsync).toHaveBeenCalledWith(
         "file:///cache/workspace/start.png",
         { dialogTitle: "Start" },
-      ),
-    );
+      );
+    });
 
     // Swiping left pages on; tapping the picture hides and shows the bars.
-    await act(async () =>
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-pan"), [
         { state: State.BEGAN, translationX: 0, velocityX: 0 },
         { state: State.ACTIVE, translationX: -40, velocityX: -900 },
         { state: State.ACTIVE, translationX: -160, velocityX: -900 },
         { state: State.END, translationX: -160, velocityX: -900 },
-      ]),
-    );
-    await waitFor(() => expect(within(bar()).getByText("Login")).toBeTruthy());
-    await act(async () =>
+      ]);
+    });
+    await waitFor(() => {
+      expect(within(bar()).getByText("Login")).toBeTruthy();
+    });
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
         { state: State.END },
-      ]),
-    );
-    await waitFor(() =>
-      expect(screen.queryByTestId("media-viewer-bar")).toBeNull(),
-    );
-    await act(async () =>
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("media-viewer-bar")).toBeNull();
+    });
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
         { state: State.END },
-      ]),
-    );
-    await waitFor(() => expect(bar()).toBeTruthy());
+      ]);
+    });
+    await waitFor(() => {
+      expect(bar()).toBeTruthy();
+    });
 
     // Back closes the viewer and gives up its files.
     fireEvent.press(within(bar()).getByRole("button", { name: "Back" }));
-    await waitFor(() =>
-      expect(screen.queryByTestId("image-preview")).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("image-preview")).toBeNull();
+    });
     view.unmount();
     for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("user message context", () => {
-  it("shows mentions as chips in the flow of their paragraph", () => {
-    const onOpenFile = jest.fn();
-    render(
-      <ThemeProvider>
-        <UserMessageContent
-          markdown={
-            "Open @file:/workspace/src/main.ts with **care**, ask @agent:explore!\n\n```\n@file:/workspace/raw.ts\n```"
-          }
-          onOpenFile={onOpenFile}
-        />
-      </ThemeProvider>,
-    );
-    // One paragraph: the chips flow with the words around them.
-    expect(screen.getByTestId("chat-user-message-content")).toHaveTextContent(
-      /Open main\.ts with care, ask @agent:explore!/,
-    );
-    fireEvent.press(
-      screen.getByRole("button", { name: "Open file src/main.ts" }),
-    );
-    expect(onOpenFile).toHaveBeenCalledWith("/workspace/src/main.ts");
-    expect(screen.getByTestId("prompt-mention-agent")).toBeTruthy();
-    // Code keeps a mention as typed.
-    expect(screen.getByText(/@file:\/workspace\/raw\.ts/)).toBeTruthy();
-    expect(screen.queryByText(/@file:\/workspace\/src/)).toBeNull();
   });
 });

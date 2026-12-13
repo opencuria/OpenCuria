@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable
+from typing import Protocol
 
 from django.http import HttpRequest
 from ninja import Body, Router, Status
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from apps.accounts.api_auth import check_api_key_permission
-from apps.accounts.models import APIKeyPermission
-from common.api_errors import api_key_permission_denied, error_status
-from common.exceptions import ConflictError, NotFoundError
-from common.request_context import get_organization_id
-from common.schemas import ErrorOut
-
-from ..desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
-from ..schemas.workspaces import (
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.models import APIKeyPermission, User
+from apps.runners.models.workspaces import Task
+from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
     DesktopClipboardWriteIn,
@@ -30,12 +27,53 @@ from ..schemas.workspaces import (
     TerminalStartIn,
     TerminalStartOut,
 )
-from ..services import get_runner_service
+from apps.runners.services.composition import get_runner_service
+from apps.runners.services.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
+from common.api_errors import api_key_permission_denied, error_status
+from common.exceptions import ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
 from .common import (
+    Answer,
     get_owned_workspace_async,
+    service_error,
+    validation_error,
 )
 
 interactive_session_router = Router(tags=["workspaces"])
+
+
+class ViewerStep(Protocol):
+    """A desktop viewer lease step (start or stop) for one browser tab."""
+
+    def __call__(
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        user: User,
+        organization_id: uuid.UUID,
+        viewer_client_id: uuid.UUID,
+        intent_revision: int,
+    ) -> Awaitable[Task]:
+        """Dispatch the step and return its task."""
+        ...
+
+
+async def _viewer_step(
+    request: HttpRequest,
+    workspace_id: uuid.UUID,
+    payload: DesktopViewerIntentIn,
+    step: ViewerStep,
+) -> Task:
+    """Run a viewer lease step for the caller's tab and return its task."""
+    return await step(
+        workspace_id,
+        user=authenticated_user(request),
+        organization_id=get_organization_id(request),
+        viewer_client_id=payload.viewer_client_id,
+        intent_revision=payload.intent_revision,
+    )
 
 
 @interactive_session_router.post(
@@ -46,30 +84,25 @@ interactive_session_router = Router(tags=["workspaces"])
 async def start_terminal(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-    payload: TerminalStartIn = None,
-):
+    payload: TerminalStartIn | None = None,
+) -> Answer[TerminalStartOut]:
     """Start an interactive PTY terminal in a workspace VM."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     org_id = get_organization_id(request)
-    service = get_runner_service()
+    size = payload or TerminalStartIn()
     try:
         await get_owned_workspace_async(request, org_id, workspace_id)
-
-        cols = payload.cols if payload else 80
-        rows = payload.rows if payload else 24
-        task = await service.terminal_sessions.start_terminal(
+        task = await get_runner_service().terminal_sessions.start_terminal(
             workspace_id,
-            cols=cols,
-            rows=rows,
-            user_id=request.user.id,
+            cols=size.cols,
+            rows=size.rows,
+            user_id=str(authenticated_user(request).id),
             client_id=payload.client_id if payload else None,
         )
         return Status(202, TerminalStartOut(task_id=task.id))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -81,25 +114,18 @@ async def start_desktop(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: DesktopViewerIntentIn,
-):
+) -> Answer[DesktopStartOut]:
     """Start a KasmVNC desktop session in a workspace VM."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
+    sessions = get_runner_service().desktop_sessions
     try:
-        task = await service.desktop_sessions.start_desktop(
-            workspace_id,
-            user=request.user,
-            organization_id=org_id,
-            viewer_client_id=payload.viewer_client_id,
-            intent_revision=payload.intent_revision,
+        task = await _viewer_step(
+            request, workspace_id, payload, sessions.start_desktop
         )
         return Status(202, DesktopStartOut(task_id=task.id))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -107,14 +133,16 @@ async def start_desktop(
     response={200: DesktopTicketOut, 403: ErrorOut, 404: ErrorOut},
     summary="Issue a desktop viewer ticket",
 )
-async def issue_desktop_ticket(request: HttpRequest, workspace_id: uuid.UUID):
+async def issue_desktop_ticket(
+    request: HttpRequest, workspace_id: uuid.UUID
+) -> Answer[DesktopTicketOut]:
     """Return a short-lived, single-use ticket for the desktop viewer URL."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     try:
         ticket = await get_runner_service().desktop_sessions.issue_desktop_ticket(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=get_organization_id(request),
         )
     except NotFoundError as e:
@@ -133,25 +161,16 @@ async def stop_desktop(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: DesktopViewerIntentIn,
-):
+) -> Answer[DesktopStopOut]:
     """Release the viewer lease. The display stays up if computer-use holds it."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
+    sessions = get_runner_service().desktop_sessions
     try:
-        task = await service.desktop_sessions.stop_desktop(
-            workspace_id,
-            user=request.user,
-            organization_id=org_id,
-            viewer_client_id=payload.viewer_client_id,
-            intent_revision=payload.intent_revision,
-        )
+        task = await _viewer_step(request, workspace_id, payload, sessions.stop_desktop)
         return Status(202, DesktopStopOut(task_id=task.id))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -161,23 +180,21 @@ async def stop_desktop(
 )
 async def renew_desktop(
     request: HttpRequest, workspace_id: uuid.UUID, payload: DesktopViewerIntentIn
-):
+) -> Answer[DesktopRenewOut]:
     """Renew only the authenticated tab's existing held lease."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     try:
         result = await get_runner_service().desktop_sessions.renew_desktop(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=get_organization_id(request),
             viewer_client_id=payload.viewer_client_id,
             intent_revision=payload.intent_revision,
         )
-        return Status(200, DesktopRenewOut(**result))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+        return Status(200, DesktopRenewOut.model_validate(result))
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -188,7 +205,7 @@ async def renew_desktop(
 async def take_desktop_control(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-):
+) -> Answer[DesktopTakeControlOut]:
     """Abort busy computer-use sessions so the viewer can drive the desktop."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
@@ -198,13 +215,11 @@ async def take_desktop_control(
     service = get_runner_service()
     try:
         aborted_ids = await service.desktop_sessions.take_desktop_control(
-            workspace_id, user=request.user, organization_id=org_id
+            workspace_id, user=authenticated_user(request), organization_id=org_id
         )
         return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.get(
@@ -216,7 +231,7 @@ async def desktop_status(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     viewer_client_id: uuid.UUID | None = None,
-):
+) -> Answer[DesktopStatusOut]:
     """Check whether a desktop session is active for the workspace."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
@@ -225,15 +240,13 @@ async def desktop_status(
     try:
         result = await service.desktop_sessions.viewer_desktop_status(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
             viewer_client_id=viewer_client_id,
         )
-        return Status(200, DesktopStatusOut(**result))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+        return Status(200, DesktopStatusOut.model_validate(result))
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -251,26 +264,25 @@ async def desktop_clipboard_write(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: DesktopClipboardWriteIn,
-):
+) -> Answer[DesktopClipboardReadOut]:
     """Write plain text from the browser into the VM desktop clipboard."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     org_id = get_organization_id(request)
-    service = get_runner_service()
+    sessions = get_runner_service().desktop_sessions
+    user = authenticated_user(request)
     try:
-        await service.desktop_sessions.write_desktop_clipboard(
-            workspace_id, payload.text, user=request.user, organization_id=org_id
+        await sessions.write_desktop_clipboard(
+            workspace_id, payload.text, user=user, organization_id=org_id
         )
-        text = await service.desktop_sessions.read_desktop_clipboard(
-            workspace_id, user=request.user, organization_id=org_id
+        text = await sessions.read_desktop_clipboard(
+            workspace_id, user=user, organization_id=org_id
         )
         return Status(200, DesktopClipboardReadOut(text=text))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
     except ValueError as e:
-        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
+        return validation_error(e)
 
 
 @interactive_session_router.post(
@@ -286,32 +298,24 @@ async def desktop_clipboard_write(
 async def desktop_clipboard_read(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-    payload: DesktopClipboardReadIn | None = Body(None),
-):
+    payload: Body[DesktopClipboardReadIn | None] = None,
+) -> Answer[DesktopClipboardReadOut]:
     """Read plain text from the VM desktop clipboard for local copy."""
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     org_id = get_organization_id(request)
-    service = get_runner_service()
     options = payload or DesktopClipboardReadIn()
     try:
-        if options.copy_selection:
-            text = await service.desktop_sessions.read_desktop_clipboard(
-                workspace_id,
-                user=request.user,
-                organization_id=org_id,
-                copy_selection=True,
-                shift=options.shift,
-            )
-        else:
-            text = await service.desktop_sessions.read_desktop_clipboard(
-                workspace_id, user=request.user, organization_id=org_id
-            )
+        text = await get_runner_service().desktop_sessions.read_desktop_clipboard(
+            workspace_id,
+            user=authenticated_user(request),
+            organization_id=org_id,
+            copy_selection=options.copy_selection,
+            shift=options.shift if options.copy_selection else False,
+        )
         return Status(200, DesktopClipboardReadOut(text=text))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return service_error(e)
     except (RuntimeError, TimeoutError, SocketIOTimeoutError):
         if not options.copy_selection:
             raise

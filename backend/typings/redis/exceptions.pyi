@@ -1,0 +1,3 @@
+"""redis-py exceptions the backend uses."""
+
+class RedisError(Exception): ...

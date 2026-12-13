@@ -1,7 +1,8 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notifications'
 
-const router = createRouter({
+export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     // ---- Public routes (no auth required) ----
@@ -59,6 +60,29 @@ const router = createRouter({
   ],
 })
 
+/** The sign-in state the navigation guard decides on. */
+type AuthView = Pick<
+  ReturnType<typeof useAuthStore>,
+  'isAuthenticated' | 'hasOrganizations' | 'activeOrganizationId'
+>
+
+/** Where a signed-in user goes instead of `to`, or undefined to let them pass. */
+function signedInRedirect(to: RouteLocationNormalized, auth: AuthView): string | undefined {
+  // Users with existing organizations should never see create-organization page
+  if (to.name === 'create-organization' && auth.hasOrganizations) return '/'
+  // Guest-only pages send signed-in users home
+  if (to.meta.guest === true) return auth.hasOrganizations ? '/' : '/create-organization'
+  // If route requires an active org and user has none → create one.
+  // Skip this redirect if we have a stored activeOrganizationId —
+  // that means the user had an org before but fetchMe() may have failed to
+  // reload the list (e.g. transient network error on page reload).
+  const requiresOrg = to.matched.some((r) => r.meta.requiresOrg)
+  if (requiresOrg && !auth.hasOrganizations && !auth.activeOrganizationId) {
+    return '/create-organization'
+  }
+  return undefined
+}
+
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
@@ -66,41 +90,47 @@ router.beforeEach(async (to) => {
     await authStore.initialize()
   }
 
-  const requiresAuth = to.matched.some((r) => r.meta.requiresAuth)
-  const requiresOrg = to.matched.some((r) => r.meta.requiresOrg)
-  const isGuestOnly = to.meta.guest === true
-
-  // Users with existing organizations should never see create-organization page
-  if (
-    to.name === 'create-organization' &&
-    authStore.isAuthenticated &&
-    authStore.hasOrganizations
-  ) {
-    return '/'
-  }
-
-  // If authenticated and visiting a guest-only page → redirect home
-  if (isGuestOnly && authStore.isAuthenticated) {
-    return authStore.hasOrganizations ? '/' : '/create-organization'
-  }
-
+  if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
-  if (requiresAuth && !authStore.isAuthenticated) {
-    return '/login'
-  }
-
-  // If route requires an active org and user has none → create one.
-  // Skip this redirect if we have an activeOrganizationId from localStorage —
-  // that means the user had an org before but fetchMe() may have failed to
-  // reload the list (e.g. transient network error on page reload).
-  if (
-    requiresOrg &&
-    authStore.isAuthenticated &&
-    !authStore.hasOrganizations &&
-    !authStore.activeOrganizationId
-  ) {
-    return '/create-organization'
-  }
+  return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
 })
 
-export default router
+/** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */
+const MODULE_LOAD_FAILURE = /dynamically imported module|Importing a module script failed/
+
+/** Navigation errors the user was told about. */
+const reportedErrors = new WeakSet<Error>()
+
+/**
+ * Tell the user when a navigation fails instead of leaving them where they
+ * were without a word. A page whose code did not load (the network changed,
+ * or a deploy replaced the file) offers to load the target page anew.
+ */
+router.onError((error: unknown, to: RouteLocationNormalized) => {
+  if (error instanceof Error) reportedErrors.add(error)
+  const notifications = useNotificationStore()
+  if (!(error instanceof Error) || !MODULE_LOAD_FAILURE.test(error.message)) {
+    notifications.error('Could not open the page', 'Please try again.')
+    return
+  }
+  notifications.add('error', 'Could not open the page', {
+    message: 'Its code did not load. Check your connection and reload.',
+    duration: 15000,
+    action: {
+      label: 'Reload',
+      onClick: () => {
+        window.location.assign(router.resolve(to).href)
+      },
+    },
+  })
+})
+
+/**
+ * `router.push()` still rejects with the error the user was told about, and
+ * most callers start a navigation without waiting for it. That rejection is
+ * handled by the notice; do not report it again as an uncaught error.
+ */
+window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+  const reason: unknown = event.reason
+  if (reason instanceof Error && reportedErrors.has(reason)) event.preventDefault()
+})

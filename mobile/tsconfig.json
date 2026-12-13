@@ -1,11 +1,13 @@
 {
-  "extends": "expo/tsconfig.base",
+  "extends": ["expo/tsconfig.base", "../tsconfig.strictest.json"],
   "compilerOptions": {
-    "strict": true,
     "noEmit": true,
-    "types": ["react", "react-native", "jest"]
+    // expo/types (process.env, require): what the generated, git-ignored
+    // expo-env.d.ts references, so a fresh clone type-checks the same.
+    "types": ["react", "react-native", "expo/types"]
   },
   "include": [
+    "index.ts",
     "app/**/*.tsx",
     "src/**/*.ts",
     "src/**/*.tsx",
@@ -16,6 +18,9 @@
     "src/platform/test-mocks",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
+    "src/**/*.fixtures.ts",
+    "src/**/*.fixtures.tsx",
+    "src/settings/testUtils.tsx",
     "src/platform/test-vite.config.ts"
   ]
 }

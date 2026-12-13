@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -11,19 +11,20 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.runners.domain.json_guards import is_array, is_object
+from apps.runners.enums import ProcessStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
+from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import JsonObject, JsonValue
 
-from ...enums import ProcessStatus
-from ...exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from .process_rpc import ProcessRpc, process_log_paths
 
 if TYPE_CHECKING:
-    from ...models.workspaces import Workspace, WorkspaceProcess
-    from ...repositories.processes import WorkspaceProcessRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
-    from ..ports import HarnessGateway
+    from apps.runners.models.workspaces import Workspace, WorkspaceProcess
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -34,27 +35,21 @@ class ProcessStateService:
     #: Max vanished candidates sent in one process_verify RPC. Mirrors the
     #: runner-side cap (``_BACKGROUND_VERIFY_MAX_ENTRIES``); larger sets
     #: are chunked into multiple RPCs.
-    VERIFY_BATCH_SIZE = 100
+    VERIFY_BATCH_SIZE = runner_events.PROCESS_VERIFY_MAX_ENTRIES
     #: Max age of a RUNNING row that never got a pid (start RPC never
     #: acknowledged, e.g. backend restart during start). Older rows are
     #: swept to FAILED so they cannot stay RUNNING forever.
     UNCONFIRMED_MAX_AGE_SECONDS = 2 * ProcessRpc.RPC_TIMEOUT_SECONDS
 
     def __init__(
-        self,
-        *,
-        processes: type[WorkspaceProcessRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
-        harness: Callable[[], HarnessGateway],
-        ownership: OwnershipService,
-        rpc: ProcessRpc,
+        self, repositories: RunnerRepositories, infra: RunnerInfra, *, rpc: ProcessRpc
     ) -> None:
-        self.processes = processes
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
-        self.harness = harness
-        self.ownership = ownership
+        """Compose this service from explicit collaborators."""
+        self.processes = repositories.processes
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
+        self.harness = infra.harness
+        self.ownership = infra.ownership
         self.rpc = rpc
 
     async def stop_running(
@@ -74,14 +69,14 @@ class ProcessStateService:
         request_id = uuid.uuid4().hex
         result = await self.rpc.call(
             request_id=request_id,
-            event="harness:process_stop",
+            event=runner_events.HARNESS_PROCESS_STOP,
             payload={
                 "request_id": request_id,
                 "workspace_id": str(workspace_id),
                 "process_id": str(process_id),
             },
             runner=workspace.runner,
-            timeout=self.rpc.RPC_TIMEOUT_SECONDS,
+            budget_seconds=self.rpc.RPC_TIMEOUT_SECONDS,
         )
 
         error = result.get("error")
@@ -103,14 +98,14 @@ class ProcessStateService:
                     retry_request_id = uuid.uuid4().hex
                     result = await self.rpc.call(
                         request_id=retry_request_id,
-                        event="harness:process_stop",
+                        event=runner_events.HARNESS_PROCESS_STOP,
                         payload={
                             "request_id": retry_request_id,
                             "workspace_id": str(workspace_id),
                             "process_id": str(process_id),
                         },
                         runner=workspace.runner,
-                        timeout=self.rpc.RPC_TIMEOUT_SECONDS,
+                        budget_seconds=self.rpc.RPC_TIMEOUT_SECONDS,
                     )
                     retry_error = result.get("error")
                     if retry_error:
@@ -141,7 +136,7 @@ class ProcessStateService:
         self,
         workspace: Workspace,
         stored: WorkspaceProcess,
-        result: dict,
+        result: JsonObject,
     ) -> WorkspaceProcess:
         """Persist a successful stop reply (EXITED vs KILLED mapping)."""
         workspace_id = workspace.id
@@ -159,12 +154,14 @@ class ProcessStateService:
             exit_code=exit_code,
         )
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=status,
-            exit_code=exit_code,
-            pid=stored.pid,
-            run_count=stored.run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(process_id),
+                status=status,
+                exit_code=exit_code,
+                pid=stored.pid,
+                run_count=stored.run_count,
+            )
         )
         logger.info(
             "Stopped background process %s in workspace %s (status=%s)",
@@ -193,12 +190,9 @@ class ProcessStateService:
             exit_code=exit_code,
         )
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=ProcessStatus.EXITED,
-            exit_code=exit_code,
-            pid=stored.pid,
-            run_count=stored.run_count,
+            _exit_status(
+                workspace_id, process_id, exit_code, stored.pid, stored.run_count
+            )
         )
         refreshed = await sync_to_async(self.processes.get_for_workspace)(
             process_id, workspace_id
@@ -208,9 +202,9 @@ class ProcessStateService:
     @staticmethod
     def _verify_candidates(
         processes: list[WorkspaceProcess],
-    ) -> list[dict]:
+    ) -> list[JsonObject]:
         """Build ``expected`` payloads for a process_verify RPC."""
-        candidates: list[dict] = []
+        candidates: list[JsonObject] = []
         for process in processes:
             if process.pid is None:
                 continue
@@ -238,7 +232,7 @@ class ProcessStateService:
         self,
         workspace: Workspace,
         processes: list[WorkspaceProcess],
-    ) -> dict[str, dict]:
+    ) -> dict[str, JsonObject]:
         """Verify vanished candidates via ``harness:process_verify`` RPC.
 
         Returns ``{process_id: verify_result}``. An empty dict means the
@@ -250,7 +244,7 @@ class ProcessStateService:
         if not candidates:
             return {}
         runner = workspace.runner
-        merged: dict[str, dict] = {}
+        merged: dict[str, JsonObject] = {}
         try:
             self.ownership.ensure_workspace_available(workspace)
             for offset in range(0, len(candidates), self.VERIFY_BATCH_SIZE):
@@ -258,14 +252,14 @@ class ProcessStateService:
                 request_id = uuid.uuid4().hex
                 result = await self.rpc.call(
                     request_id=request_id,
-                    event="harness:process_verify",
+                    event=runner_events.HARNESS_PROCESS_VERIFY,
                     payload={
                         "request_id": request_id,
                         "workspace_id": str(workspace.id),
                         "expected": batch,
                     },
                     runner=runner,
-                    timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                    budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
                 )
                 if result.get("error"):
                     logger.warning(
@@ -274,17 +268,17 @@ class ProcessStateService:
                         result.get("error"),
                     )
                     return {}
-                reported = result.get("processes") or []
-                if not isinstance(reported, list):
+                reported = result.get("processes") or list[JsonValue]()
+                if not is_array(reported):
                     return {}
                 for entry in reported:
-                    if isinstance(entry, dict) and entry.get("process_id"):
+                    if is_object(entry) and entry.get("process_id"):
                         merged[str(entry["process_id"])] = entry
         except (ConflictError, RunnerOfflineError, RuntimeError) as exc:
             logger.debug(
                 "Process verify unavailable for workspace %s: %s",
                 workspace.id,
-                exc,
+                type(exc).__name__,
             )
             return {}
         return merged
@@ -298,17 +292,17 @@ class ProcessStateService:
             request_id = uuid.uuid4().hex
             result = await self.rpc.call(
                 request_id=request_id,
-                event="harness:process_list",
+                event=runner_events.HARNESS_PROCESS_LIST,
                 payload={
                     "request_id": request_id,
                     "workspace_id": str(workspace.id),
                 },
                 runner=workspace.runner,
-                timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
             if not result.get("error"):
-                reported = result.get("processes") or []
-                if isinstance(reported, list):
+                reported = result.get("processes") or list[JsonValue]()
+                if is_array(reported):
                     _, vanished = await sync_to_async(
                         self.reconcile_workspace_processes
                     )(str(workspace.id), reported)
@@ -335,34 +329,26 @@ class ProcessStateService:
             request_id = uuid.uuid4().hex
             result = await self.rpc.call(
                 request_id=request_id,
-                event="harness:process_get",
+                event=runner_events.HARNESS_PROCESS_GET,
                 payload={
                     "request_id": request_id,
                     "workspace_id": str(workspace_id),
                     "process_id": str(process_id),
                 },
                 runner=process.workspace.runner,
-                timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
-            live = result.get("process") or {}
-            if isinstance(live, dict) and not result.get("error"):
-                live_status = str(live.get("status") or "")
-                live_exit = live.get("exit_code")
-                if live_status == "exited" or (
-                    live_status == "unknown" and live_exit is not None
-                ):
-                    exit_code = int(live_exit) if live_exit is not None else None
+            live = result.get("process") or dict[str, JsonValue]()
+            if is_object(live) and not result.get("error"):
+                exited, exit_code = _reported_exit(live)
+                if exited:
                     await sync_to_async(self.processes.mark_finished)(
                         process_id,
                         status=ProcessStatus.EXITED,
                         exit_code=exit_code,
                     )
                     self.frontend_bus.push_process_status(
-                        workspace_id=str(workspace_id),
-                        process_id=str(process_id),
-                        status=ProcessStatus.EXITED,
-                        exit_code=exit_code,
-                        pid=process.pid,
+                        _exit_status(workspace_id, process_id, exit_code, process.pid)
                     )
                     refreshed = await sync_to_async(self.processes.get_for_workspace)(
                         process_id, workspace_id
@@ -415,12 +401,14 @@ class ProcessStateService:
                 refreshed = await sync_to_async(self.processes.get_by_id)(process.id)
                 current = refreshed or process
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=key,
-                    status=ProcessStatus.RUNNING,
-                    pid=current.pid,
-                    log_path=current.log_path or None,
-                    run_count=current.run_count,
+                    ProcessStatusUpdate(
+                        workspace_id=str(workspace_id),
+                        process_id=key,
+                        status=ProcessStatus.RUNNING,
+                        pid=current.pid,
+                        log_path=current.log_path or None,
+                        run_count=current.run_count,
+                    )
                 )
                 logger.info(
                     "Process %s reattached on runner (pid=%s)",
@@ -442,11 +430,13 @@ class ProcessStateService:
                     exit_code=exit_code,
                 )
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=key,
-                    status=ProcessStatus.EXITED,
-                    exit_code=exit_code,
-                    pid=process.pid,
+                    ProcessStatusUpdate(
+                        workspace_id=str(workspace_id),
+                        process_id=key,
+                        status=ProcessStatus.EXITED,
+                        exit_code=exit_code,
+                        pid=process.pid,
+                    )
                 )
                 logger.info(
                     "Process %s vanished from runner report, marking exited",
@@ -494,10 +484,12 @@ class ProcessStateService:
                 exit_code=None,
             )
             self.frontend_bus.push_process_status(
-                workspace_id=str(workspace_id),
-                process_id=str(process.id),
-                status=ProcessStatus.FAILED,
-                pid=None,
+                ProcessStatusUpdate(
+                    workspace_id=str(workspace_id),
+                    process_id=str(process.id),
+                    status=ProcessStatus.FAILED,
+                    pid=None,
+                )
             )
             logger.info(
                 "Process %s never confirmed start (pid=None), marking failed",
@@ -509,7 +501,7 @@ class ProcessStateService:
     def reconcile_workspace_processes(
         self,
         workspace_id: str,
-        reported: list[dict],
+        reported: Sequence[object],
     ) -> tuple[list[uuid.UUID], list[WorkspaceProcess]]:
         """Reconcile DB running processes with a runner heartbeat list (sync).
 
@@ -531,9 +523,9 @@ class ProcessStateService:
             workspace_uuid = uuid.UUID(str(workspace_id))
         except (ValueError, TypeError):
             return [], []
-        by_id: dict[str, dict] = {}
+        by_id: dict[str, JsonObject] = {}
         for entry in reported or []:
-            if isinstance(entry, dict) and entry.get("process_id"):
+            if is_object(entry) and entry.get("process_id"):
                 by_id[str(entry["process_id"])] = entry
 
         changed: list[uuid.UUID] = []
@@ -550,23 +542,15 @@ class ProcessStateService:
                 # these candidates via harness:process_verify.
                 vanished.append(process)
                 continue
-            live_status = str(live.get("status") or "")
-            live_exit = live.get("exit_code")
-            if live_status == "exited" or (
-                live_status == "unknown" and live_exit is not None
-            ):
-                exit_code = int(live_exit) if live_exit is not None else None
+            exited, exit_code = _reported_exit(live)
+            if exited:
                 self.processes.mark_finished(
                     process.id,
                     status=ProcessStatus.EXITED,
                     exit_code=exit_code,
                 )
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=str(process.id),
-                    status=ProcessStatus.EXITED,
-                    exit_code=exit_code,
-                    pid=process.pid,
+                    _exit_status(workspace_id, process.id, exit_code, process.pid)
                 )
                 logger.info(
                     "Process %s exited on runner (exit_code=%s)",
@@ -597,10 +581,12 @@ class ProcessStateService:
         )
         for process in running:
             self.frontend_bus.push_process_status(
-                workspace_id=str(workspace_id),
-                process_id=str(process.id),
-                status=ProcessStatus.KILLED,
-                pid=process.pid,
+                ProcessStatusUpdate(
+                    workspace_id=str(workspace_id),
+                    process_id=str(process.id),
+                    status=ProcessStatus.KILLED,
+                    pid=process.pid,
+                )
             )
         logger.info(
             "Marked %d processes killed for workspace %s (%s)",
@@ -616,5 +602,35 @@ class ProcessStateService:
                 f"workspace {workspace_id} lifecycle: {reason}",
             )
         except Exception:
-            logger.exception("Failed failing streams for workspace %s", workspace_id)
+            logger.exception(
+                "Failed failing streams for workspace %s",
+                workspace_id,
+                secret_safe=True,
+            )
         return len(running)
+
+
+def _reported_exit(live: JsonObject) -> tuple[bool, int | None]:
+    """Tell whether a runner's live process record reports an exit, and its code."""
+    status = str(live.get("status") or "")
+    exit_code = live.get("exit_code")
+    exited = status == "exited" or (status == "unknown" and exit_code is not None)
+    return exited, int(exit_code) if exit_code is not None else None
+
+
+def _exit_status(
+    workspace_id: uuid.UUID | str,
+    process_id: uuid.UUID | str,
+    exit_code: int | None,
+    pid: int | None,
+    run_count: int | None = None,
+) -> ProcessStatusUpdate:
+    """Describe a process the runner reported exited, as the frontend shows it."""
+    return ProcessStatusUpdate(
+        workspace_id=str(workspace_id),
+        process_id=str(process_id),
+        status=ProcessStatus.EXITED,
+        exit_code=exit_code,
+        pid=pid,
+        run_count=run_count,
+    )

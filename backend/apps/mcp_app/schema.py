@@ -6,52 +6,62 @@ clear validation message instead of being silently ignored.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+
+from pydantic import JsonValue
+
+#: A JSON Schema document or property, as the MCP ``tools/list`` sends it.
+JsonSchema = dict[str, JsonValue]
 
 
-def obj(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
+def obj(
+    properties: Mapping[str, JsonSchema], required: tuple[str, ...] = ()
+) -> JsonSchema:
     """Return a closed object schema."""
-    schema: dict[str, Any] = {
+    closed: dict[str, JsonValue] = dict(properties.items())
+    schema: JsonSchema = {
         "type": "object",
-        "properties": properties,
+        "properties": closed,
         "additionalProperties": False,
     }
     if required:
-        schema["required"] = list(required)
+        names: list[JsonValue] = list(required)
+        schema["required"] = names
     return schema
 
 
-def string(description: str, **extra: Any) -> dict[str, Any]:
+def string(description: str, **extra: JsonValue) -> JsonSchema:
     """Return a string property."""
     return {"type": "string", "description": description, **extra}
 
 
-def integer(description: str, **extra: Any) -> dict[str, Any]:
+def integer(description: str, **extra: JsonValue) -> JsonSchema:
     """Return an integer property (pass ``minimum``/``maximum``/``default``)."""
     return {"type": "integer", "description": description, **extra}
 
 
-def boolean(description: str, **extra: Any) -> dict[str, Any]:
+def boolean(description: str, **extra: JsonValue) -> JsonSchema:
     """Return a boolean property."""
     return {"type": "boolean", "description": description, **extra}
 
 
-def enum(values: list[str], description: str, **extra: Any) -> dict[str, Any]:
+def enum(values: Sequence[str], description: str, **extra: JsonValue) -> JsonSchema:
     """Return a string property restricted to *values*."""
-    return {"type": "string", "enum": values, "description": description, **extra}
+    allowed: list[JsonValue] = list(values)
+    return {"type": "string", "enum": allowed, "description": description, **extra}
 
 
-def array(items: dict[str, Any], description: str, **extra: Any) -> dict[str, Any]:
+def array(items: JsonSchema, description: str, **extra: JsonValue) -> JsonSchema:
     """Return an array property."""
     return {"type": "array", "items": items, "description": description, **extra}
 
 
-def string_list(description: str, **extra: Any) -> dict[str, Any]:
+def string_list(description: str, **extra: JsonValue) -> JsonSchema:
     """Return an array of non-empty strings."""
     return array({"type": "string", "minLength": 1}, description, **extra)
 
 
-def limit(default: int, maximum: int) -> dict[str, Any]:
+def limit(default: int, maximum: int) -> JsonSchema:
     """Return the shared page-size property."""
     return integer(
         f"Maximum number of items to return (default {default}).",

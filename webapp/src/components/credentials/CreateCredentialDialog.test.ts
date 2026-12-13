@@ -4,7 +4,7 @@ import CreateCredentialDialog from './CreateCredentialDialog.vue'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const credentialStore = vi.hoisted(() => ({
-  services: [] as Array<Record<string, unknown>>,
+  services: [] as Record<string, unknown>[],
   servicesLoaded: true,
   servicesError: null as string | null,
   fetchServices: vi.fn(),

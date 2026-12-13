@@ -33,13 +33,32 @@ Activations:
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING, Final, Literal
 
 from django.conf import settings
 from django.db import models
+from pydantic import JsonValue
 
-SCOPE_PERSONAL = "personal"
-SCOPE_ORGANIZATION = "organization"
-SCOPE_BUILTIN = "builtin"
+from apps.organizations.models import optional_organization
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from apps.accounts.models import User
+    from apps.credentials.models import Credential, CredentialService
+    from apps.organizations.models import Organization
+
+SCOPE_PERSONAL: Final = "personal"
+SCOPE_ORGANIZATION: Final = "organization"
+SCOPE_BUILTIN: Final = "builtin"
+#: Who manages a plugin: its owner, its organization's admins, or staff.
+PluginScope = Literal["personal", "organization", "builtin"]
+#: A JSON object column (MCP resources, tool policy, runtime artifact).
+JsonObject = dict[str, JsonValue]
+#: MCP server environment variables or HTTP headers; values may hold
+#: ``{{credential.KEY}}`` placeholders.
+ConfigMap = dict[str, str]
 
 
 class PluginTransport(models.TextChoices):
@@ -58,16 +77,13 @@ class PluginTransport(models.TextChoices):
 class Plugin(models.Model):
     """A plugin definition (built-in, organization or personal)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
+    id = uuid_primary_key()
+    organization = optional_organization(
         related_name="plugins",
         help_text="Null for built-in and personal plugins; set for org plugins.",
     )
-    owner = models.ForeignKey(
+    organization_id: uuid.UUID | None
+    owner: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -75,26 +91,28 @@ class Plugin(models.Model):
         related_name="personal_plugins",
         help_text="Set for personal plugins (mutually exclusive with organization).",
     )
-    created_by = models.ForeignKey(
+    owner_id: int | None
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="created_plugins",
     )
-    name = models.CharField(max_length=255)
-    slug = models.SlugField(max_length=255)
-    description = models.TextField(blank=True, default="")
-    enabled = models.BooleanField(
+    created_by_id: int | None
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    slug: models.SlugField[str, str] = models.SlugField(max_length=255)
+    description: models.TextField[str, str] = models.TextField(blank=True, default="")
+    enabled: models.BooleanField[bool, bool] = models.BooleanField(
         default=True,
         help_text="Whether the plugin definition is enabled (staff switch).",
     )
-    published = models.BooleanField(
+    published: models.BooleanField[bool, bool] = models.BooleanField(
         default=True,
         help_text="Whether the plugin is visible for org/workspace activation.",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_plugin"
@@ -121,11 +139,16 @@ class Plugin(models.Model):
             ),
         ]
 
+    # Reverse relations of the components (declared for the type checker).
+    skills: RelatedManager[PluginSkill]
+    mcp_servers: RelatedManager[PluginMcpServer]
+    credential_requirements: RelatedManager[PluginCredentialRequirement]
+
     def __str__(self) -> str:
         return self.name
 
     @property
-    def scope(self) -> str:
+    def scope(self) -> PluginScope:
         """``personal``, ``organization`` or ``builtin``."""
         if self.owner_id is not None:
             return SCOPE_PERSONAL
@@ -135,24 +158,29 @@ class Plugin(models.Model):
 class PluginSkill(models.Model):
     """Markdown instructions belonging to a plugin (an Agent Skill)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    id = uuid_primary_key()
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="plugin_skills",
     )
-    name = models.CharField(max_length=255)
-    slug = models.SlugField(max_length=255)
-    description = models.TextField(
+    plugin_id: uuid.UUID
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    slug: models.SlugField[str, str] = models.SlugField(max_length=255)
+    description: models.TextField[str, str] = models.TextField(
         blank=True,
         default="",
         help_text="What the skill does and when to use it; agents see only this "
         "until they load the skill.",
     )
-    body = models.TextField(help_text="Markdown instructions of the skill.")
-    position = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    body: models.TextField[str, str] = models.TextField(
+        help_text="Markdown instructions of the skill."
+    )
+    position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=0
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_skill"
@@ -171,56 +199,73 @@ class PluginSkill(models.Model):
 class PluginMcpServer(models.Model):
     """An MCP server definition belonging to a plugin."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    id = uuid_primary_key()
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="mcp_servers",
     )
-    name = models.CharField(max_length=255)
-    slug = models.SlugField(max_length=255)
-    transport = models.CharField(
+    plugin_id: uuid.UUID
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    slug: models.SlugField[str, str] = models.SlugField(max_length=255)
+    transport: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=PluginTransport.choices,
         default=PluginTransport.STDIO,
     )
-    command = models.CharField(
+    command: models.CharField[str, str] = models.CharField(
         max_length=1024,
         blank=True,
         default="",
         help_text="Single executable for stdio transport (no shell).",
     )
-    args = models.JSONField(
+    args: models.JSONField[list[str], list[str]] = models.JSONField(
         default=list,
         blank=True,
         help_text="Argument list (never joined into a shell string).",
     )
-    cwd = models.CharField(max_length=1024, blank=True, default="/workspace")
-    env = models.JSONField(
+    cwd: models.CharField[str, str] = models.CharField(
+        max_length=1024, blank=True, default="/workspace"
+    )
+    env: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Env mapping; values may use {{credential.KEY}} placeholders.",
     )
-    resources = models.JSONField(default=dict, blank=True)
-    tool_policy = models.JSONField(default=dict, blank=True)
-    runtime_artifact = models.JSONField(default=dict, blank=True)
-    url = models.CharField(max_length=2048, blank=True, default="")
-    headers = models.JSONField(
+    resources: models.JSONField[JsonObject, JsonObject] = models.JSONField(
+        default=dict, blank=True
+    )
+    tool_policy: models.JSONField[JsonObject, JsonObject] = models.JSONField(
+        default=dict, blank=True
+    )
+    runtime_artifact: models.JSONField[JsonObject, JsonObject] = models.JSONField(
+        default=dict, blank=True
+    )
+    url: models.CharField[str, str] = models.CharField(
+        max_length=2048, blank=True, default=""
+    )
+    headers: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Header mapping; values may use {{credential.KEY}} placeholders.",
     )
-    auth_type = models.CharField(
+    auth_type: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=[("none", "None"), ("oauth", "OAuth")],
         default="none",
     )
-    oauth_requirement_key = models.SlugField(max_length=255, blank=True, default="")
+    oauth_requirement_key: models.SlugField[str, str] = models.SlugField(
+        max_length=255, blank=True, default=""
+    )
     # Internal tuning for built-in servers; user-defined servers use defaults.
-    startup_timeout_seconds = models.PositiveIntegerField(default=60)
-    request_timeout_seconds = models.PositiveIntegerField(default=600)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    startup_timeout_seconds: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=60)
+    )
+    request_timeout_seconds: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=600)
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_mcp_server"
@@ -239,22 +284,24 @@ class PluginMcpServer(models.Model):
 class PluginCredentialRequirement(models.Model):
     """A credential service a plugin needs, optionally with its credential."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    id = uuid_primary_key()
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="credential_requirements",
     )
-    key = models.SlugField(
+    plugin_id: uuid.UUID
+    key: models.SlugField[str, str] = models.SlugField(
         max_length=255,
         help_text="Stable requirement identifier within the plugin.",
     )
-    credential_service = models.ForeignKey(
+    credential_service: models.ForeignKey[CredentialService] = models.ForeignKey(
         "credentials.CredentialService",
         on_delete=models.PROTECT,
         related_name="plugin_requirements",
     )
-    credential = models.ForeignKey(
+    credential_service_id: uuid.UUID
+    credential: models.ForeignKey[Credential | None] = models.ForeignKey(
         "credentials.Credential",
         on_delete=models.SET_NULL,
         null=True,
@@ -263,10 +310,11 @@ class PluginCredentialRequirement(models.Model):
         help_text="Optional credential of credential_service the plugin always "
         "uses; otherwise each workspace attaches its own.",
     )
-    required = models.BooleanField(default=True)
-    description = models.TextField(blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    credential_id: uuid.UUID | None
+    required: models.BooleanField[bool, bool] = models.BooleanField(default=True)
+    description: models.TextField[str, str] = models.TextField(blank=True, default="")
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_credential_requirement"
@@ -289,26 +337,29 @@ class PluginCredentialRequirement(models.Model):
 class OrgPluginActivation(models.Model):
     """Org-wide release of a plugin (row existence = enabled)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="plugin_activations",
     )
-    plugin = models.ForeignKey(
+    organization_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="org_activations",
     )
-    enabled_by = models.ForeignKey(
+    plugin_id: uuid.UUID
+    enabled_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="org_plugin_activations",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    enabled_by_id: int | None
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_org_activation"
@@ -333,26 +384,30 @@ class WorkspacePluginActivation(models.Model):
     ineffective until the org activation is restored.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace = models.ForeignKey(
+    id = uuid_primary_key()
+    # The runners app owns the workspace model, which plugins may not import.
+    workspace: models.ForeignKey[models.Model] = models.ForeignKey(
         "runners.Workspace",
         on_delete=models.CASCADE,
         related_name="plugin_activations",
     )
-    plugin = models.ForeignKey(
+    workspace_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="workspace_activations",
     )
-    enabled_by = models.ForeignKey(
+    plugin_id: uuid.UUID
+    enabled_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="workspace_plugin_activations",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    enabled_by_id: int | None
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_workspace_activation"

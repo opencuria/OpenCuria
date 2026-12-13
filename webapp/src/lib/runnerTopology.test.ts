@@ -6,6 +6,11 @@ import type {
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
 } from '@opencuria/client/types/runners'
+import {
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 const ws = (id: string): RunnerStorageWorkspace => ({
   id,
   name: `Workspace ${id}`,
@@ -40,37 +45,27 @@ const resource = (
   file_identity: null,
   ...overrides,
 })
-const runtime = (resources: RunnerStorageResource[]): RunnerStorageRuntime => ({
-  resources,
-  fresh: true,
-  snapshot_id: 1,
-  collected_at: null,
-  received_at: null,
-  filesystems: [],
-  diagnostics: null,
-})
-const generation = (overrides: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration => ({
-  id: 'image',
-  name: 'Base image',
-  owner_label: 'Owner',
+const runtime = (resources: RunnerStorageResource[]): RunnerStorageRuntime =>
+  buildStorageRuntime({
+    resources,
+    snapshot_id: 1,
+  })
+const generation = (overrides: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration =>
+  buildStorageGeneration({
+    id: 'image',
+    name: 'Base image',
+    owner_label: 'Owner',
 
-  definition_id: null,
-  definition_name: null,
-  build_job_id: null,
-  generation: 1,
-  status: 'ready',
-  assignment_status: null,
-  runner_ref: 'base-alias',
-  size_bytes: null,
-  size_source: 'unknown',
-  origin_type: 'definition_build',
-  revision_id: null,
-  is_current: true,
-  is_pending: false,
-  observed_state: 'unknown',
-  dependencies: [ws('a')],
-  ...overrides,
-})
+    generation: 1,
+    status: 'ready',
+    runner_ref: 'base-alias',
+    size_source: 'unknown',
+    origin_type: 'definition_build',
+    is_current: true,
+    observed_state: 'unknown',
+    dependencies: [ws('a')],
+    ...overrides,
+  })
 
 describe('runner topology', () => {
   it('resolves recursive aliases once, shares dependencies, preserves cycles and dangling evidence', () => {
@@ -94,7 +89,7 @@ describe('runner topology', () => {
     expect(graph.nodes).toHaveLength(6)
     expect(graph.edges).toHaveLength(5)
     expect(graph.edges.every((e) => e.kind === 'physical')).toBe(true)
-    const base = graph.nodes.find((n) => n.generation)!
+    const base = present(graph.nodes.find((n) => n.generation))
     expect(base.label).toBe('Base image')
     expect(graph.nodes.find((n) => n.unresolved)?.unassigned).toBe(false)
     expect(graph.nodes.find((n) => n.label === 'loose')?.unassigned).toBe(true)
@@ -107,7 +102,7 @@ it('never lets a tombstone take an active physical reference or create domain ed
     [generation({ id: 'deleted', status: 'deleted', name: 'Deleted image' }), generation()],
   )
   expect(graph.nodes.find((node) => node.resource)?.generation?.id).toBe('image')
-  const tombstone = graph.nodes.find((node) => node.generation?.id === 'deleted')!
+  const tombstone = present(graph.nodes.find((node) => node.generation?.id === 'deleted'))
   expect(tombstone.resource).toBeUndefined()
   expect(graph.edges.some((edge) => edge.from === tombstone.key || edge.to === tombstone.key)).toBe(
     false,
@@ -154,7 +149,7 @@ describe('collapsed runner topology', () => {
     const projected = projectRunnerTopology(graph)
     expect(JSON.stringify(graph)).toBe(before)
     expect(projected.nodes).toHaveLength(2)
-    const workspace = projected.nodes.find((node) => node.workspace)!
+    const workspace = present(projected.nodes.find((node) => node.workspace))
     expect(workspace).toMatchObject({
       key: key('workspace', 'a'),
       label: 'Workspace a',
@@ -274,7 +269,6 @@ it('deduplicates allocated hardlinks while retaining all members and runtime/fil
           resource('no-identity', { workspace: ws('a'), allocated_bytes: 5 }),
           resource('unknown', { workspace: ws('a'), allocated_bytes: null }),
         ]),
-
       ],
       [],
     ),
@@ -283,10 +277,7 @@ it('deduplicates allocated hardlinks while retaining all members and runtime/fil
     allocatedBytes: 35,
     unknownCount: 1,
   })
-  expect(projected.nodes[0]?.storage?.resources).toHaveLength(
-    5,
-  )
-
+  expect(projected.nodes[0]?.storage?.resources).toHaveLength(5)
 })
 
 it('counts same-owner hardlink capacity and file size once, excluding boot ISO capacity', () => {

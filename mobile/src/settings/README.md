@@ -14,8 +14,9 @@ webapp. `SettingsScreen` owns the page path and routes (`routes.ts`, `"<page>"` 
   a save). Autosaved settings use `useAutosave`; forms with secrets save with a
   primary action.
 - States come from `ui/formStates.ts` and `sections.ts`: `loadFailure(...)` for a page
-  with nothing to show, `errorRows` next to content, and a list's empty state repeats
-  its primary action. Confirm destructive actions in their own last section.
+  with nothing to show (`MissingItemPage` for a detail page), `errorRows` next to
+  content, and a list's empty state repeats its primary action. Confirm destructive
+  actions in their own last section. Report results with `feedback.ts`.
 - One-time secrets live only in the resource store of this opening (`pages/TextPage`).
 - MCP OAuth finishes in the browser (the server binds that flow to a browser
   session); `useForegroundReload` reloads afterwards.

@@ -8,9 +8,19 @@ pattern in ``PermissionAllowlist`` (org + optional workspace scope).
 
 from __future__ import annotations
 
-import uuid
-
 from django.db import models
+
+from common.models import (
+    blank_char,
+    creation_timestamp,
+    optional_timestamp,
+    optional_uuid_reference,
+    uuid_primary_key,
+    uuid_reference,
+)
+
+#: Help text of the organization column (no FK, so permissions stay standalone).
+_ORGANIZATION_HELP = "Owning organization (scoping, no FK to avoid cycles)."
 
 
 class PermissionRequestStatus(models.TextChoices):
@@ -31,38 +41,30 @@ class PermissionRemember(models.TextChoices):
 class PermissionRequest(models.Model):
     """A tool invocation waiting for (or resolved by) user approval."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization_id = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
-    )
-    workspace_id = models.UUIDField(
-        null=True,
-        blank=True,
-        help_text="Workspace UUID.",
-    )
-    session_id = models.UUIDField(
-        help_text="Harness session UUID.",
-    )
-    message_id = models.UUIDField(null=True, blank=True)
-    call_id = models.CharField(max_length=255, blank=True, default="")
-    tool = models.CharField(max_length=64)
-    pattern = models.CharField(
+    id = uuid_primary_key()
+    organization_id = uuid_reference(help_text=_ORGANIZATION_HELP)
+    workspace_id = optional_uuid_reference(help_text="Workspace UUID.")
+    session_id = uuid_reference(help_text="Harness session UUID.")
+    message_id = optional_uuid_reference()
+    call_id = blank_char(255)
+    tool: models.CharField[str, str] = models.CharField(max_length=64)
+    pattern: models.CharField[str, str] = models.CharField(
         max_length=1024,
         help_text="Action/pattern the user approves (path or command).",
     )
-    title = models.CharField(max_length=512, blank=True, default="")
-    status = models.CharField(
+    title = blank_char(512)
+    status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=PermissionRequestStatus.choices,
         default=PermissionRequestStatus.PENDING,
     )
-    remember = models.CharField(
+    remember: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=PermissionRemember.choices,
         default=PermissionRemember.ONCE,
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = creation_timestamp()
+    resolved_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_permission_request"
@@ -75,20 +77,19 @@ class PermissionRequest(models.Model):
         ]
 
     def __str__(self) -> str:
+        """Return the tool, pattern and status of the request."""
         return f"PermissionRequest({self.tool}:{self.pattern}={self.status})"
 
 
 class PermissionAllowlist(models.Model):
     """Persisted ``always`` approvals: tool + pattern grants."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization_id = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
-    )
-    workspace_id = models.UUIDField(null=True, blank=True)
-    tool = models.CharField(max_length=64)
-    pattern = models.CharField(max_length=1024)
-    created_at = models.DateTimeField(auto_now_add=True)
+    id = uuid_primary_key()
+    organization_id = uuid_reference(help_text=_ORGANIZATION_HELP)
+    workspace_id = optional_uuid_reference()
+    tool: models.CharField[str, str] = models.CharField(max_length=64)
+    pattern: models.CharField[str, str] = models.CharField(max_length=1024)
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "harness_permission_allowlist"
@@ -101,4 +102,5 @@ class PermissionAllowlist(models.Model):
         ]
 
     def __str__(self) -> str:
+        """Return the tool and pattern of the grant."""
         return f"Allowlist({self.tool}:{self.pattern})"

@@ -1,6 +1,4 @@
-"""
-Enums for the credentials app.
-"""
+"""Enums for the credentials app."""
 
 from __future__ import annotations
 

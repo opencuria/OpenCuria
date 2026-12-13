@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspaceStatusPanel from './WorkspaceStatusPanel.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Workspace } from '@/types'
-import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
+import type { Workspace } from '@opencuria/client/types/workspaces'
+import { type RunnerSystemMetrics, type VmSystemMetrics } from '@opencuria/client/types/runners'
+import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
 
@@ -12,13 +14,8 @@ const GIB = 1024 ** 3
 const latest = vi.mocked(getRunnerMetricsLatest)
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id: 'ws-1',
-    runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
-    qemu_disk_size_gb: 20,
     disk_usage: {
       used_bytes: 5 * GIB,
       free_bytes: 13 * GIB,
@@ -26,18 +23,15 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
       observed_at: new Date().toISOString(),
     },
     ...overrides,
-  } as Workspace
+  })
 }
 
 function liveMetrics(timestamp = new Date().toISOString()): RunnerSystemMetrics {
-  return {
-    runner_id: 'runner-1',
+  return buildRunnerSystemMetrics({
     timestamp,
     cpu_usage_percent: 50,
     ram_used_bytes: 8 * GIB,
     ram_total_bytes: 16 * GIB,
-    disk_used_bytes: 0,
-    disk_total_bytes: 0,
     vm_metrics: {
       'ws-1': {
         cpu_usage_percent: 12.4,
@@ -47,7 +41,7 @@ function liveMetrics(timestamp = new Date().toISOString()): RunnerSystemMetrics 
         disk_total_bytes: 20 * GIB,
       },
     },
-  }
+  })
 }
 
 const mounted: ReturnType<typeof mount>[] = []
@@ -64,7 +58,9 @@ describe('WorkspaceStatusPanel', () => {
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
   })
 
   it('shows storage, live memory and CPU of a running workspace calmly', async () => {
@@ -119,6 +115,25 @@ describe('WorkspaceStatusPanel', () => {
     const failed = mountPanel(makeWorkspace())
     await flushPromises()
     expect(failed.find('[data-testid="workspace-status-memory"]').exists()).toBe(false)
+  })
+
+  it('shows only the VM counters the runner could read', async () => {
+    const counters = async (vm: VmSystemMetrics) => {
+      latest.mockResolvedValue({ ...liveMetrics(), vm_metrics: { 'ws-1': vm } })
+      const wrapper = mountPanel(makeWorkspace())
+      await flushPromises()
+      return {
+        memory: wrapper.find('[data-testid="workspace-status-memory"]').exists(),
+        cpu: wrapper.find('[data-testid="workspace-status-cpu"]').exists(),
+      }
+    }
+    expect(await counters({ cpu_usage_percent: 30 })).toEqual({ memory: false, cpu: true })
+    expect(await counters({ ram_used_bytes: GIB, ram_total_bytes: 4 * GIB })).toEqual({
+      memory: true,
+      cpu: false,
+    })
+    expect(await counters({ ram_used_bytes: GIB })).toEqual({ memory: false, cpu: false })
+    expect(await counters({ ram_total_bytes: 4 * GIB })).toEqual({ memory: false, cpu: false })
   })
 
   it('shows the license state of Windows workspaces only', async () => {

@@ -15,7 +15,7 @@ import {
   size,
   width,
 } from "@expo/ui/jetpack-compose/modifiers";
-import { androidIcon } from "./androidIcons";
+import { androidIcon, bundledIcon } from "./androidIcons";
 import { SearchField } from "./SearchField.android";
 import type {
   AccountButtonProps,
@@ -25,13 +25,18 @@ import type {
 } from "./SidebarControls.types";
 import { useTheme } from "./theme";
 
-/** A tonal Material icon button, e.g. Search. */
-export function SidebarIconButton({
-  symbol,
+/** A 48 dp tonal circle in its own Compose host, around an icon or initials. */
+function TonalCircleButton({
   label,
   onPress,
   testID,
-}: SidebarIconButtonProps): React.JSX.Element {
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  testID: string | undefined;
+  children: React.ReactNode;
+}): React.JSX.Element {
   const { theme } = useTheme();
   return (
     <View testID={testID} style={{ width: 48, height: 48 }}>
@@ -49,10 +54,25 @@ export function SidebarIconButton({
           }}
           modifiers={[size(48, 48), semantics({ contentDescription: label })]}
         >
-          <Icon source={androidIcon(symbol)!} size={24} />
+          {children}
         </FilledTonalIconButton>
       </Host>
     </View>
+  );
+}
+
+/** A tonal Material icon button, e.g. Search. */
+export function SidebarIconButton({
+  symbol,
+  label,
+  onPress,
+  testID,
+}: SidebarIconButtonProps): React.JSX.Element {
+  const icon = androidIcon(symbol);
+  return (
+    <TonalCircleButton label={label} onPress={onPress} testID={testID}>
+      {icon ? <Icon source={icon} size={24} /> : null}
+    </TonalCircleButton>
   );
 }
 
@@ -63,29 +83,12 @@ export function AccountButton({
   onPress,
   testID,
 }: AccountButtonProps): React.JSX.Element {
-  const { theme } = useTheme();
   return (
-    <View testID={testID} style={{ width: 48, height: 48 }}>
-      <Host
-        style={{ width: 48, height: 48 }}
-        colorScheme={theme.scheme}
-        seedColor={theme.seed}
-        ignoreSafeAreaKeyboardInsets
-      >
-        <FilledTonalIconButton
-          onClick={onPress}
-          colors={{
-            containerColor: theme.surfaceMuted,
-            contentColor: theme.text,
-          }}
-          modifiers={[size(48, 48), semantics({ contentDescription: label })]}
-        >
-          <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
-            {initials}
-          </Text>
-        </FilledTonalIconButton>
-      </Host>
-    </View>
+    <TonalCircleButton label={label} onPress={onPress} testID={testID}>
+      <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
+        {initials}
+      </Text>
+    </TonalCircleButton>
   );
 }
 
@@ -114,7 +117,7 @@ export function NewChatButton({
           contentPadding={{ start: 18, top: 12, end: 22, bottom: 12 }}
           modifiers={[semantics({ contentDescription: "New chat" })]}
         >
-          <Icon source={androidIcon("pencil")!} size={20} />
+          <Icon source={bundledIcon("pencil")} size={20} />
           <Spacer modifiers={[width(8)]} />
           <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
             New chat
@@ -159,7 +162,7 @@ export function SidebarSearchField({
           colors={{ contentColor: theme.text }}
           modifiers={[semantics({ contentDescription: "Cancel" })]}
         >
-          <Icon source={androidIcon("xmark")!} size={24} />
+          <Icon source={bundledIcon("xmark")} size={24} />
         </IconButton>
       </Host>
     </View>

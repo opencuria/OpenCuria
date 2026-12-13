@@ -5,17 +5,7 @@
  * something builds or is removed, otherwise every 15s.
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import {
-  ChevronRight,
-  Copy,
-  Eye,
-  Layers,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Trash2,
-} from '@lucide/vue'
+import { ChevronRight, Layers, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -27,13 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -49,15 +32,15 @@ import type {
   RunnerImageBuild,
 } from '@opencuria/client/types/images'
 import type { Runner, DeletionTarget } from '@opencuria/client/types/runners'
+import ImageDefinitionMenu from './ImageDefinitionMenu.vue'
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
+import ImageDefinitionSummary from './ImageDefinitionSummary.vue'
 import ImageDeletionDialog from './ImageDeletionDialog.vue'
 import ImageRunnerBuildRow from './ImageRunnerBuildRow.vue'
-import ImageStatusBadge from './ImageStatusBadge.vue'
 import {
   buildNeedsPolling,
   definitionNeedsPolling,
   getDefinitionActions,
-  getDefinitionStatus,
   isDefinitionLocked,
   visibleImageDefinitions,
   type RunnerBuildAction,
@@ -113,13 +96,6 @@ function errorMessage(e: unknown, fallback: string): string {
 
 function runnerName(runner: Runner): string {
   return runner.name || runner.id.slice(0, 8)
-}
-
-/** "Standard · ubuntu:24.04 · Python tools". */
-function definitionMeta(definition: ImageDefinition): string {
-  return [definition.is_standard ? 'Standard' : '', definition.base_distro, definition.description]
-    .filter(Boolean)
-    .join(' · ')
 }
 
 function hasMenu(definition: ImageDefinition): boolean {
@@ -210,7 +186,7 @@ async function onEditorSaved(payload: ImageDefinitionInput): Promise<void> {
     editorOpen.value = false
     await loadDefinitions()
     // A saved recipe is built next: open it so Build or Rebuild is right there.
-    if (saved) await setExpanded(saved, true)
+    await setExpanded(saved, true)
   } catch (e) {
     editorError.value = errorMessage(e, 'Could not save the image definition.')
   } finally {
@@ -247,7 +223,7 @@ function requestDelete(definition: ImageDefinition): void {
 function requestDeleteVersion(definition: ImageDefinition, version: ImageInstance): void {
   deletion.value = {
     target: { target_type: 'image', target_id: version.id },
-    name: version.version ? `${definition.name} · v${version.version}` : definition.name,
+    name: version.version ? `${definition.name} · v${String(version.version)}` : definition.name,
   }
 }
 
@@ -258,7 +234,7 @@ async function showLog(definition: ImageDefinition, runner: Runner): Promise<voi
     const result = await workspacesApi.getRunnerImageBuildLog(definition.id, runner.id)
     log.value = {
       title: `${definition.name} on ${runnerName(runner)}`,
-      text: result.build_log?.trim() || 'No output yet.',
+      text: result.build_log.trim() || 'No output yet.',
     }
   } catch (e) {
     actionError.value = errorMessage(e, 'Could not load the build log.')
@@ -388,86 +364,18 @@ async function onDeletionRequested(): Promise<void> {
                 :class="{ 'rotate-90': expanded === definition.id }"
                 aria-hidden="true"
               />
-              <span class="min-w-0 space-y-0.5">
-                <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span class="truncate text-sm font-medium text-foreground">
-                    {{ definition.name }}
-                  </span>
-                  <ImageStatusBadge :status="getDefinitionStatus(definition)" />
-                </span>
-                <span class="block truncate text-xs text-muted-foreground">
-                  {{ definitionMeta(definition) }}
-                </span>
-              </span>
+              <ImageDefinitionSummary :definition="definition" />
             </CollapsibleTrigger>
 
-            <DropdownMenu v-if="hasMenu(definition)">
-              <DropdownMenuTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="text-muted-foreground"
-                  :disabled="busyKey === definition.id"
-                  :aria-label="`More actions for ${definition.name}`"
-                  title="More actions"
-                  data-testid="image-definition-menu"
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" class="w-44">
-                <DropdownMenuItem
-                  v-if="getDefinitionActions(definition).canEdit"
-                  data-testid="image-definition-edit"
-                  @select="openEdit(definition)"
-                >
-                  <Pencil />
-                  Edit
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="getDefinitionActions(definition).canDuplicate"
-                  data-testid="image-definition-duplicate"
-                  @select="duplicate(definition)"
-                >
-                  <Copy />
-                  Duplicate
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="getDefinitionActions(definition).canEnable"
-                  data-testid="image-definition-enable"
-                  @select="activate(definition)"
-                >
-                  <Eye />
-                  Enable
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="getDefinitionActions(definition).canRestore"
-                  data-testid="image-definition-restore"
-                  @select="activate(definition)"
-                >
-                  <RotateCcw />
-                  Restore
-                </DropdownMenuItem>
-                <template
-                  v-if="
-                    getDefinitionActions(definition).canDelete ||
-                    getDefinitionActions(definition).canRetryDelete
-                  "
-                >
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    data-testid="image-definition-delete"
-                    @select="requestDelete(definition)"
-                  >
-                    <Trash2 />
-                    {{
-                      getDefinitionActions(definition).canRetryDelete ? 'Retry delete' : 'Delete'
-                    }}
-                  </DropdownMenuItem>
-                </template>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ImageDefinitionMenu
+              v-if="hasMenu(definition)"
+              :definition="definition"
+              :busy="busyKey === definition.id"
+              @edit="openEdit(definition)"
+              @duplicate="duplicate(definition)"
+              @activate="activate(definition)"
+              @delete="requestDelete(definition)"
+            />
           </div>
 
           <p

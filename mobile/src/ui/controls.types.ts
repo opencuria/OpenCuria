@@ -9,8 +9,8 @@ export interface NativeActionProps extends Omit<
   "children" | "onPress" | "onLongPress"
 > {
   children?: React.ReactNode;
-  onPress?: () => void;
-  onLongPress?: () => void;
+  onPress?: (() => void) | undefined;
+  onLongPress?: (() => void) | undefined;
   /** Size the native hit surface to its rich label instead of the parent width. */
   fitContent?: boolean;
 }

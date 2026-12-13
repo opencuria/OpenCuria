@@ -3,43 +3,42 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import CommandPalette from './CommandPalette.vue'
-import { WorkspaceStatus } from '@/types'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const routerPush = vi.fn()
 
 const baseConversations = [
-    {
-      session_id: 's-1',
-      workspace_id: 'ws-1',
-      workspace_name: 'Alpha workspace',
-      title: 'First chat',
-      status: 'idle',
-      mode: 'build',
-      agent_name: 'build',
-      model: '',
-      unread: false,
-      needs_attention: false,
-      attention_kind: '',
-      updated_at: new Date().toISOString(),
-      last_message_at: new Date().toISOString(),
-    },
-    {
-      session_id: 's-2',
-      workspace_id: 'ws-2',
-      workspace_name: 'Beta workspace',
-      title: 'Second chat',
-      status: 'idle',
-      mode: 'plan',
-      agent_name: 'plan',
-      model: '',
-      unread: false,
-      needs_attention: false,
-      attention_kind: '',
-      updated_at: new Date().toISOString(),
-      last_message_at: new Date().toISOString(),
-    },
-  ]
+  {
+    session_id: 's-1',
+    workspace_id: 'ws-1',
+    workspace_name: 'Alpha workspace',
+    title: 'First chat',
+    status: 'idle',
+    mode: 'build',
+    agent_name: 'build',
+    model: '',
+    unread: false,
+    needs_attention: false,
+    attention_kind: '',
+    updated_at: new Date().toISOString(),
+    last_message_at: new Date().toISOString(),
+  },
+  {
+    session_id: 's-2',
+    workspace_id: 'ws-2',
+    workspace_name: 'Beta workspace',
+    title: 'Second chat',
+    status: 'idle',
+    mode: 'plan',
+    agent_name: 'plan',
+    model: '',
+    unread: false,
+    needs_attention: false,
+    attention_kind: '',
+    updated_at: new Date().toISOString(),
+    last_message_at: new Date().toISOString(),
+  },
+]
 
 const conversationStore = {
   conversations: [...baseConversations],
@@ -51,7 +50,7 @@ const workspaceStore = {
     {
       id: 'ws-1',
       name: 'Alpha workspace',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -60,7 +59,7 @@ const workspaceStore = {
     {
       id: 'ws-2',
       name: 'Beta workspace',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,

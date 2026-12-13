@@ -1,10 +1,35 @@
 import { nextTick } from 'vue'
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
+import { nth } from '@/components/queries.fixtures'
+import type { ComponentPublicInstance } from 'vue'
+import type { VueWrapper } from '@vue/test-utils'
+
+/** The dialog's setup state these white-box tests drive. */
+type DialogState = ComponentPublicInstance & {
+  open: boolean
+  name: string
+  selectedCredentialIds: string[]
+  selectedPluginIds: string[]
+  repos: string[]
+  runnerId: string
+  qemuMemoryMb: number
+  selectedImageValue: string
+  pluginSelectionValid: boolean
+  handleSubmit: () => Promise<void>
+}
+
+// A dialog left mounted re-renders when its loads settle, also after the
+// file's environment is gone (a late `v-model` hook then warns).
+enableAutoUnmount(afterEach)
+
+function dialogState(wrapper: VueWrapper): DialogState {
+  return wrapper.vm as DialogState
+}
 
 const routerPush = vi.fn()
 const fetchCredentials = vi.fn()
@@ -116,7 +141,12 @@ vi.mock('@/stores/workspaces', () => ({
 vi.mock('@/stores/images', () => ({
   useImageStore: () => imageStore,
 }))
-const authStore = { user: { id: 1 }, activeOrganizationId: 'org-1', initialized: true, isAdmin: false }
+const authStore = {
+  user: { id: 1 },
+  activeOrganizationId: 'org-1',
+  initialized: true,
+  isAdmin: false,
+}
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => authStore,
 }))
@@ -160,16 +190,7 @@ describe('CreateWorkspaceDialog', () => {
     )
     const wrapper = shallowMount(CreateWorkspaceDialog, { props: { resumeDraftId: saved.id } })
     await nextTick()
-    const vm = wrapper.vm as typeof wrapper.vm & {
-      open: boolean
-      name: string
-      selectedCredentialIds: string[]
-      selectedPluginIds: string[]
-      repos: string[]
-      runnerId: string
-      qemuMemoryMb: number
-      selectedImageValue: string
-    }
+    const vm = dialogState(wrapper)
     expect(vm.open).toBe(true)
     expect(vm.name).toBe('Restored configuration')
     expect(vm.selectedCredentialIds).toEqual(['cred-1'])
@@ -181,7 +202,7 @@ describe('CreateWorkspaceDialog', () => {
   })
 
   it('creates with the image runner defaults when resources are left untouched', async () => {
-    const runner = runnerStore.runners[0]!
+    const runner = nth(runnerStore.runners, 0)
     const original = { ...runner }
     Object.assign(runner, {
       qemu_max_vcpus: 4,
@@ -207,12 +228,7 @@ describe('CreateWorkspaceDialog', () => {
     }
     try {
       const wrapper = shallowMount(CreateWorkspaceDialog)
-      const vm = wrapper.vm as typeof wrapper.vm & {
-        open: boolean
-        name: string
-        pluginSelectionValid: boolean
-        handleSubmit: () => Promise<void>
-      }
+      const vm = dialogState(wrapper)
       vm.open = true
       vm.name = 'Small runner'
       vm.pluginSelectionValid = true
@@ -289,7 +305,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
   })
 
   it('labels Windows images and raises untouched resources to their minimums', async () => {
-    const runner = runnerStore.runners[0]!
+    const runner = nth(runnerStore.runners, 0)
     const original = { ...runner }
     Object.assign(runner, { qemu_default_vcpus: 1, qemu_default_memory_mb: 2048 })
     try {
@@ -298,12 +314,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
         global: { stubs },
       })
       await flushPromises()
-      const vm = wrapper.vm as typeof wrapper.vm & {
-        open: boolean
-        name: string
-        pluginSelectionValid: boolean
-        handleSubmit: () => Promise<void>
-      }
+      const vm = dialogState(wrapper)
       vm.open = true
       vm.name = 'Windows box'
       vm.pluginSelectionValid = true
@@ -349,12 +360,15 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     SelectLabel: slot,
   }
   const capturedImages = imageStore.capturedImages
-  const runner = runnerStore.runners[0]!
+  const runner = nth(runnerStore.runners, 0)
 
   async function openDialog(props: Record<string, unknown> = {}) {
-    const wrapper = mount(CreateWorkspaceDialog, { props: { hideTrigger: true, ...props }, global: { stubs } })
+    const wrapper = mount(CreateWorkspaceDialog, {
+      props: { hideTrigger: true, ...props },
+      global: { stubs },
+    })
     await flushPromises()
-    ;(wrapper.vm as typeof wrapper.vm & { open: boolean }).open = true
+    dialogState(wrapper).open = true
     await flushPromises()
     return wrapper
   }
@@ -397,8 +411,8 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     const action = wrapper.get('[data-testid="create-workspace-image-setup"]')
     expect(action.text()).toBe(label)
     await action.trigger('click')
-    expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab })
-    expect((wrapper.vm as typeof wrapper.vm & { open: boolean }).open).toBe(false)
+    expect((nth(listener.mock.calls, 0)[0] as CustomEvent).detail).toEqual({ tab })
+    expect(dialogState(wrapper).open).toBe(false)
     window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
   })
 })

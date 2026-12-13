@@ -1,20 +1,28 @@
 {
   "name": "@opencuria/computer-use",
-  "version": "0.3.7",
+  "version": "0.3.16",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "node build.mjs",
-    "type-check": "tsc --noEmit",
-    "test": "python3 -m unittest discover -s test/native && npm run build && node --test test/*.test.mjs"
+    "type-check": "tsc -b",
+    "lint": "eslint --max-warnings 0 .",
+    "lint:fix": "eslint --fix .",
+    "test": "python3 -W error -m unittest discover -s test/native && npm run build && vitest run",
+    "test:coverage": "python3 -W error -m unittest discover -s test/native && npm run build && vitest run --coverage"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "esbuild": "0.25.12"
+    "@vitest/coverage-v8": "^3.2.7",
+    "esbuild": "0.25.12",
+    "eslint": "9.39.5",
+    "vitest": "^3.2.7"
   },
-  "engines": { "node": ">=22.13.0" }
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

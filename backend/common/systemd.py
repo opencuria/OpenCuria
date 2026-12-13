@@ -20,4 +20,4 @@ def notify_systemd(message: str) -> None:
             client.connect(address)
             client.sendall(message.encode("utf-8"))
     except OSError:
-        logger.exception("systemd_notification_failed")
+        logger.exception("systemd_notification_failed", secret_safe=True)

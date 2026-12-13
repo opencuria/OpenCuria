@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, nextTick, ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { toast } from 'vue-sonner'
 import { useAuthStore } from '@/stores/auth'
 import { provideAutosaveBoundary, useAutosave, type AutosaveState } from './useAutosave'
+import { composableHost, mountComposable } from './composableHost.fixtures'
 
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
 enableAutoUnmount(afterEach)
@@ -24,26 +25,21 @@ function setup() {
   const saved = ref('initial')
   const valid = ref(true)
   const enabled = ref(true)
-  const request = vi.fn(async (_value: string) => {})
-  let state!: AutosaveState
-  const wrapper = mount(
-    defineComponent({
-      setup() {
-        state = useAutosave({
-          source: () => value.value,
-          dirty: () => value.value !== saved.value,
-          valid: () => valid.value,
-          enabled: () => enabled.value,
-          errorMessage: 'Could not save settings',
-          save: async (isCurrent) => {
-            const snapshot = value.value
-            await request(snapshot)
-            if (isCurrent()) saved.value = snapshot
-          },
-        })
-        return () => null
-      },
-    }),
+  const request = vi.fn<(value: string) => Promise<void>>(() => Promise.resolve())
+  const { result: state, wrapper } = mountComposable(
+    (): AutosaveState =>
+      useAutosave({
+        source: () => value.value,
+        dirty: () => value.value !== saved.value,
+        valid: () => valid.value,
+        enabled: () => enabled.value,
+        errorMessage: 'Could not save settings',
+        save: async (isCurrent) => {
+          const snapshot = value.value
+          await request(snapshot)
+          if (isCurrent()) saved.value = snapshot
+        },
+      }),
   )
   return { value, saved, valid, enabled, request, state, wrapper }
 }
@@ -135,34 +131,27 @@ describe('useAutosave', () => {
 
   it('blocks leaving a settings boundary on invalid input or failure and flushes before leaving', async () => {
     let leave!: () => Promise<boolean>
-    const fail = vi.fn(async () => {})
+    const fail = vi.fn(() => Promise.resolve())
     const value = ref('initial')
     const saved = ref('initial')
     const valid = ref(true)
-    const Child = defineComponent({
-      setup() {
-        useAutosave({
-          source: () => value.value,
-          dirty: () => value.value !== saved.value,
-          valid: () => valid.value,
-          errorMessage: 'Could not save',
-          save: async () => {
-            const snapshot = value.value
-            await fail()
-            saved.value = snapshot
-          },
-        })
-        return () => null
-      },
+    const Child = composableHost(() => {
+      useAutosave({
+        source: () => value.value,
+        dirty: () => value.value !== saved.value,
+        valid: () => valid.value,
+        errorMessage: 'Could not save',
+        save: async () => {
+          const snapshot = value.value
+          await fail()
+          saved.value = snapshot
+        },
+      })
     })
     mount(
-      defineComponent({
-        components: { Child },
-        setup() {
-          leave = provideAutosaveBoundary()
-        },
-        template: '<Child />',
-      }),
+      composableHost(() => {
+        leave = provideAutosaveBoundary()
+      }, Child),
     )
     value.value = 'edited'
     valid.value = false

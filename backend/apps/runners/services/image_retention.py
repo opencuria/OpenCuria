@@ -12,20 +12,18 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from common.exceptions import ConflictError, NotFoundError
-
-from ..repositories.deletion import DeletionRepository
-from ..repositories.image_lines import (
+from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.image_lines import (
     ImageLine,
     ImageLineRepository,
     RetentionRepository,
 )
+from apps.runners.schemas.images import ImageVersionRetention
+from common.exceptions import ConflictError, NotFoundError
 
 if TYPE_CHECKING:
-    from ..models.images import (
-        CapturedImage,
-        ImageInstance,
-    )
+    from apps.runners.models.images import CapturedImage, ImageInstance
 
 logger = structlog.get_logger(__name__)
 
@@ -37,17 +35,28 @@ def _kept_ids(
     return set(ready_ids[: max(keep, 1)]) | ({latest.id} if latest else set())
 
 
+def _retention_label(
+    image_id: uuid.UUID, latest: ImageInstance | None, kept: set[uuid.UUID]
+) -> ImageVersionRetention:
+    """Label one ready version by the line's latest and the retention window."""
+    if latest and image_id == latest.id:
+        return "latest"
+    return "kept" if image_id in kept else "expires_when_unused"
+
+
 class ImageRetentionService:
     """Own retention labels, retirement decisions and per-line recovery."""
 
     @staticmethod
     def keep_for(org_id: uuid.UUID) -> int:
-        """Configured retention of an organization (at least one version)."""
+        """Return the configured retention of an organization (at least one)."""
         keep = RetentionRepository.configured_keep(org_id)
         return max(int(keep or 1), 1)
 
     @staticmethod
-    def retention_labels(line: ImageLine, keep: int) -> dict[uuid.UUID, str]:
+    def retention_labels(
+        line: ImageLine, keep: int
+    ) -> dict[uuid.UUID, ImageVersionRetention]:
         """Label ready versions ``latest``, ``kept`` or ``expires_when_unused``."""
         latest = ImageLineRepository.latest_many([line])
         return ImageRetentionService.retention_labels_many({line: keep}, latest)[line]
@@ -56,22 +65,16 @@ class ImageRetentionService:
     def retention_labels_many(
         keep_by_line: dict[ImageLine, int],
         latest_by_line: dict[ImageLine, ImageInstance | None],
-    ) -> dict[ImageLine, dict[uuid.UUID, str]]:
+    ) -> dict[ImageLine, dict[uuid.UUID, ImageVersionRetention]]:
         """Label all requested lines with one ordered read of ready version ids."""
         ready = ImageLineRepository.ready_ids_many(list(keep_by_line))
-        result = {}
+        result: dict[ImageLine, dict[uuid.UUID, ImageVersionRetention]] = {}
         for line, keep in keep_by_line.items():
             ready_ids = ready[(line.kind, line.id)]
             latest = latest_by_line[line]
             kept = _kept_ids(ready_ids, keep, latest)
             result[line] = {
-                image_id: (
-                    "latest"
-                    if latest and image_id == latest.id
-                    else "kept"
-                    if image_id in kept
-                    else "expires_when_unused"
-                )
+                image_id: _retention_label(image_id, latest, kept)
                 for image_id in ready_ids
             }
         return result
@@ -96,13 +99,13 @@ class ImageRetentionService:
     @staticmethod
     def apply(line: ImageLine, org_id: uuid.UUID) -> list[str]:
         """Request deferred deletion of expired, unused versions of one line."""
-        requested = []
+        requested: list[str] = []
         keep = ImageRetentionService.keep_for(org_id)
         with RetentionRepository.lock_line(line.runner_id):
             for image in ImageRetentionService._candidates(line, keep):
                 try:
                     DeletionRepository.request(
-                        org_id, None, "image", image.id, mode="deferred"
+                        DeletionTarget(org_id, "image", image.id), None, mode="deferred"
                     )
                 except (ConflictError, NotFoundError):
                     continue
@@ -125,23 +128,28 @@ class ImageRetentionService:
                 requested += ImageRetentionService.apply(line, org_id)
             except Exception:
                 logger.exception(
-                    "image_retention_failed", line_kind=line.kind, line_id=str(line.id)
+                    "image_retention_failed",
+                    line_kind=line.kind,
+                    line_id=str(line.id),
+                    secret_safe=True,
                 )
         for line in RetentionRepository.pending_lines():
             try:
                 requested += ImageRetentionService.heal(line)
             except Exception:
-                logger.exception("image_line_heal_failed", line_id=str(line.id))
+                logger.exception(
+                    "image_line_heal_failed", line_id=str(line.id), secret_safe=True
+                )
         for line_id in RetentionRepository.finalizable_line_ids():
             ImageLineRepository.finalize_captured(line_id)
         return requested
 
     @staticmethod
     def heal(line: CapturedImage) -> list[str]:
-        """A line being deleted always converges: orphaned versions get a request."""
+        """Request deletion of orphaned versions so a deleted line converges."""
         if RetentionRepository.has_line_deletion(line.id):
             return []
-        requested = []
+        requested: list[str] = []
         with RetentionRepository.lock_line(line.runner_id):
             reserved = ImageLineRepository.reserved_image_ids()
             for image in RetentionRepository.recoverable_versions(line.id):
@@ -149,7 +157,9 @@ class ImageRetentionService:
                     continue
                 try:
                     DeletionRepository.request(
-                        line.organization_id, None, "image", image.id, mode="deferred"
+                        DeletionTarget(line.organization_id, "image", image.id),
+                        None,
+                        mode="deferred",
                     )
                 except (ConflictError, NotFoundError):
                     continue

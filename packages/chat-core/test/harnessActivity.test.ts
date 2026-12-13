@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildActivityBlocks,
   buildActivityMessageBlocks,
   findTodoAnchor,
   summarizeActivity,
+  type ActivityMessageBlock,
 } from "@opencuria/chat-core/harnessActivity";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
-import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
 
 const part = (
   id: string,
@@ -22,6 +21,14 @@ const part = (
   output: "",
   ...extra,
 });
+
+/** The ids an activity block shows, or `kind:id` of a single-part block. */
+function blockIds(block: ActivityMessageBlock): string | string[] {
+  if (block.kind === "workedFor") return block.kind;
+  return block.kind === "activity"
+    ? block.parts.map((item) => item.id)
+    : `${block.kind}:${block.part.id}`;
+}
 
 describe("buildActivityMessageBlocks", () => {
   it("leaves streaming work flat and folds only through the last finished work", () => {
@@ -108,9 +115,9 @@ const tool = (
 ): HarnessPart => part(id, "tool", { tool: name, ...extra });
 const text = (id: string, output = id) => part(id, "text", { output });
 
-describe("buildActivityBlocks", () => {
+describe("buildActivityMessageBlocks without folding", () => {
   it("groups every contiguous kind of work and splits runs only at reader content", () => {
-    const blocks = buildActivityBlocks([
+    const blocks = buildActivityMessageBlocks([
       part("think", "reasoning", { output: "Plan" }),
       tool("read", "read"),
       tool("bash", "bash", { state: "error" }),
@@ -125,13 +132,7 @@ describe("buildActivityBlocks", () => {
       tool("glob", "glob"),
     ]);
 
-    expect(
-      blocks.map((block) =>
-        block.kind === "activity"
-          ? block.parts.map((item) => item.id)
-          : `${block.kind}:${block.part.id}`,
-      ),
-    ).toEqual([
+    expect(blocks.map(blockIds)).toEqual([
       // The edit call is represented by its patch and the step is hidden.
       ["think", "read", "bash", "patch", "sub"],
       "text:between",
@@ -143,7 +144,7 @@ describe("buildActivityBlocks", () => {
   });
 
   it("renders the anchored to-do call in place and keeps other updates as work", () => {
-    const blocks = buildActivityBlocks(
+    const blocks = buildActivityMessageBlocks(
       [
         tool("todo-1", "todowrite"),
         tool("read", "read"),
@@ -166,7 +167,6 @@ describe("buildActivityBlocks", () => {
 });
 
 describe("summarizeActivity", () => {
-
   it("joins edits, commands, delegated tasks and failures", () => {
     expect(
       summarizeActivity([
@@ -240,47 +240,9 @@ describe("published apps", () => {
     );
     expect(blocks.map((block) => block.kind)).toEqual(["workedFor", "text"]);
     expect(
-      buildActivityBlocks([tool("bash", "bash"), published()]).map(
+      buildActivityMessageBlocks([tool("bash", "bash"), published()]).map(
         (block) => block.kind,
       ),
     ).toEqual(["activity"]);
-  });
-
-  it("lists every app of a message once, newest version, in first-sent order", () => {
-    const apps = messagePublishedApps([
-      published("todo-2", "completed", { version_id: "v-3", version: 3 }, 5),
-      text("between"),
-      published("todo-1", "completed", {}, 1),
-      published(
-        "notes",
-        "completed",
-        {
-          app_id: "app-2",
-          version_id: "n-1",
-          name: "Notes",
-          version: 1,
-          version_name: "",
-        },
-        3,
-      ),
-      published("failed", "error", { app_id: "app-3" }, 4),
-    ]);
-    expect(apps).toEqual([
-      {
-        appId: "app-1",
-        versionId: "v-3",
-        name: "Todo",
-        version: 3,
-        versionName: "1.1.0",
-      },
-      {
-        appId: "app-2",
-        versionId: "n-1",
-        name: "Notes",
-        version: 1,
-        versionName: "",
-      },
-    ]);
-    expect(messagePublishedApps([text("no apps")])).toEqual([]);
   });
 });

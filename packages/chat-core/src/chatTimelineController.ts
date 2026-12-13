@@ -26,6 +26,7 @@ import type {
   TimelineRequest,
 } from "./chatTimelineTypes";
 import { withEditedPrompt } from "./optimisticPrompts";
+import { itemAt } from "./lists";
 
 /** The owner changed while transport was in flight; the response is obsolete. */
 export class StaleChatRequestError extends Error {
@@ -37,6 +38,11 @@ export class StaleChatRequestError extends Error {
 /** Held messages a reload checks for a reply that is still streaming. */
 const RECENT_MESSAGES = 6;
 
+/** A request without a current-check, or one whose check passes. */
+function stillCurrent(request: { isCurrent?: (() => boolean) | undefined }) {
+  return !request.isCurrent || request.isCurrent();
+}
+
 /** Retain the latest live answer until a post-idle snapshot has arrived. */
 function preserveLatestStream(
   previous: HarnessMessage[],
@@ -47,28 +53,41 @@ function preserveLatestStream(
     .find((message) => message.role === "assistant");
   if (!live) return settleOpenStreamParts(incoming);
   const index = incoming.findIndex((message) => message.id === live.id);
+  const stored = incoming[index];
   const next = [...incoming];
-  if (index < 0) {
+  if (!stored) {
     if (live.completed_at == null) next.push(cloneMessage(live));
-  } else {
-    const server = cloneMessage(next[index]!);
-    if (server.completed_at == null) {
-      if (server.content.length < live.content.length)
-        server.content = live.content;
-      const parts = new Map(server.parts.map((part) => [part.id, part]));
-      for (const part of live.parts) {
-        const stored = parts.get(part.id);
-        if (!stored) server.parts.push(clonePart(part));
-        else if (stored.output.length < part.output.length)
-          Object.assign(stored, clonePart(part));
-      }
-      server.parts = sortHarnessParts(server.parts);
-      server.model ||= live.model;
-      server.reasoning_effort ||= live.reasoning_effort;
-      next[index] = server;
-    }
+  } else if (stored.completed_at == null) {
+    next[index] = withLiveStream(cloneMessage(stored), live);
   }
   return sortHarnessMessages(next);
+}
+
+/** The server copy of a streaming answer, topped up with what was seen live. */
+function withLiveStream(
+  server: HarnessMessage,
+  live: HarnessMessage,
+): HarnessMessage {
+  if (server.content.length < live.content.length)
+    server.content = live.content;
+  const parts = new Map(server.parts.map((part) => [part.id, part]));
+  for (const part of live.parts) {
+    const stored = parts.get(part.id);
+    if (!stored) server.parts.push(clonePart(part));
+    else if (stored.output.length < part.output.length)
+      Object.assign(stored, clonePart(part));
+  }
+  server.parts = sortHarnessParts(server.parts);
+  if (!server.model && live.model) server.model = live.model;
+  if (!server.reasoning_effort && live.reasoning_effort)
+    server.reasoning_effort = live.reasoning_effort;
+  return server;
+}
+
+/** A part of a transcript together with the transcript holding it. */
+interface FoundPart {
+  messages: HarnessMessage[];
+  part: HarnessPart;
 }
 
 export class ChatTimelineController<
@@ -81,13 +100,39 @@ export class ChatTimelineController<
     const context = request.context ?? "";
     const key = `${sessionId}:${request.variant ?? ""}`;
     const existing = this.flights.get(key);
-    if (existing?.context === context) {
-      if (!request.refreshAfterExisting) return existing.promise;
-      await existing.promise.catch(() => undefined);
-      if (request.isCurrent && !request.isCurrent()) return;
-      return this.fetch(sessionId, { ...request, refreshAfterExisting: false });
-    }
-    if (request.isCurrent && !request.isCurrent()) return;
+    if (existing?.context === context)
+      return this.followFlight(sessionId, existing, request);
+    if (!stillCurrent(request)) return;
+    const flight: Flight = { sessionId, context, promise: Promise.resolve() };
+    flight.promise = this.loadSnapshot(sessionId, request).finally(() => {
+      if (this.flights.get(key) === flight) this.flights.delete(key);
+      this.trim();
+      this.ports.onSettled?.();
+    });
+    this.flights.set(key, flight);
+    return flight.promise;
+  }
+
+  /** Share a flight of the same context, or refresh once it settled. */
+  private async followFlight(
+    sessionId: string,
+    existing: Flight,
+    request: TimelineRequest<T>,
+  ): Promise<void> {
+    if (!request.refreshAfterExisting) return existing.promise;
+    await existing.promise.catch(() => undefined);
+    if (!stillCurrent(request)) return;
+    return this.fetch(sessionId, { ...request, refreshAfterExisting: false });
+  }
+
+  /**
+   * One snapshot request. Its generation, the status it saw and the snapshot
+   * hook are taken when it starts; a newer request makes its result obsolete.
+   */
+  private async loadSnapshot(
+    sessionId: string,
+    request: TimelineRequest<T>,
+  ): Promise<void> {
     const epoch = this.epoch;
     const generation = this.generation(sessionId) + 1;
     this.versions.set(sessionId, generation);
@@ -96,37 +141,37 @@ export class ChatTimelineController<
     const current = () =>
       epoch === this.epoch &&
       generation === this.generation(sessionId) &&
-      (!request.isCurrent || request.isCurrent());
-    const flight: Flight = { sessionId, context, promise: Promise.resolve() };
-    flight.promise = (async () => {
-      try {
-        const range = this.rangeFor(sessionId, request.full);
-        let snapshot = await (range
-          ? this.ports.load(sessionId, range)
-          : this.ports.load(sessionId));
-        if (!current()) return;
-        let messages = this.joinRange(sessionId, snapshot, range);
-        if (!messages) {
-          // The messages held no longer match the server's: start over.
-          snapshot = await this.ports.load(sessionId);
-          if (!current()) return;
-          this.older.delete(sessionId);
-          messages = snapshot.messages;
-        }
-        this.apply(sessionId, messages, statusAtRequest);
-        await onSnapshot?.(snapshot);
-      } catch (error) {
-        if (!current()) return;
-        if (this.ports.onError) this.ports.onError(error);
-        else throw error;
-      }
-    })().finally(() => {
-      if (this.flights.get(key) === flight) this.flights.delete(key);
-      this.trim();
-      this.ports.onSettled?.();
-    });
-    this.flights.set(key, flight);
-    return flight.promise;
+      stillCurrent(request);
+    try {
+      const loaded = await this.loadJoined(sessionId, request.full, current);
+      if (!loaded) return;
+      this.apply(sessionId, loaded.messages, statusAtRequest);
+      await onSnapshot?.(loaded.snapshot);
+    } catch (error) {
+      if (!current()) return;
+      if (this.ports.onError) this.ports.onError(error);
+      else throw error;
+    }
+  }
+
+  /** The snapshot and the messages it stands for; undefined once obsolete. */
+  private async loadJoined(
+    sessionId: string,
+    full: boolean | undefined,
+    current: () => boolean,
+  ): Promise<{ snapshot: T; messages: HarnessMessage[] } | undefined> {
+    const range = this.rangeFor(sessionId, full);
+    const snapshot = await (range
+      ? this.ports.load(sessionId, range)
+      : this.ports.load(sessionId));
+    if (!current()) return undefined;
+    const messages = this.joinRange(sessionId, snapshot, range);
+    if (messages) return { snapshot, messages };
+    // The messages held no longer match the server's: start over.
+    const complete = await this.ports.load(sessionId);
+    if (!current()) return undefined;
+    this.older.delete(sessionId);
+    return { snapshot: complete, messages: complete.messages };
   }
 
   /**
@@ -157,7 +202,7 @@ export class ChatTimelineController<
     );
     return {
       since: Math.min(
-        held[Math.max(0, held.length - 2)]!.position,
+        itemAt(held, Math.max(0, held.length - 2)).position,
         streaming?.position ?? Number.POSITIVE_INFINITY,
       ),
     };
@@ -177,7 +222,8 @@ export class ChatTimelineController<
       this.older.delete(sessionId);
       return snapshot.messages;
     }
-    if (range.since === undefined) {
+    const { since } = range;
+    if (since === undefined) {
       this.older.set(sessionId, snapshot.older_count);
       return snapshot.messages;
     }
@@ -186,7 +232,7 @@ export class ChatTimelineController<
       return (
         !isOptimisticPrompt(message) &&
         position !== undefined &&
-        position < range.since!
+        position < since
       );
     });
     const missing = this.older.get(sessionId) ?? 0;
@@ -206,27 +252,7 @@ export class ChatTimelineController<
   ): Promise<void> {
     const existing = this.backfills.get(sessionId);
     if (existing) return existing;
-    const epoch = this.epoch;
-    const promise = (async () => {
-      while (this.hasOlder(sessionId)) {
-        if (epoch !== this.epoch || (request.isCurrent && !request.isCurrent()))
-          return;
-        const oldest = this.oldestPosition(sessionId);
-        if (oldest === undefined) return;
-        const snapshot = await this.ports.load(sessionId, {
-          limit: this.ports.pageLimit ?? 100,
-          before: oldest,
-        });
-        // A complete reload or forgotten chat leaves nothing to add.
-        if (epoch !== this.epoch || !this.hasOlder(sessionId)) return;
-        // The transcript was replaced meanwhile: the page no longer adjoins it.
-        if (this.oldestPosition(sessionId) !== oldest) continue;
-        if (!this.prepend(sessionId, snapshot)) {
-          this.older.delete(sessionId);
-          return;
-        }
-      }
-    })()
+    const promise = this.runBackfill(sessionId, request)
       // A failed page leaves the shown messages as they are; the next
       // backfill carries on where this one stopped.
       .catch(() => undefined)
@@ -236,6 +262,40 @@ export class ChatTimelineController<
       });
     this.backfills.set(sessionId, promise);
     return promise;
+  }
+
+  private async runBackfill(
+    sessionId: string,
+    request: { isCurrent?: () => boolean },
+  ): Promise<void> {
+    const epoch = this.epoch;
+    while (
+      this.hasOlder(sessionId) &&
+      epoch === this.epoch &&
+      stillCurrent(request)
+    ) {
+      if ((await this.backfillPage(sessionId, epoch)) === "done") return;
+    }
+  }
+
+  /** Load and put in front one page of older messages; "done" ends the run. */
+  private async backfillPage(
+    sessionId: string,
+    epoch: number,
+  ): Promise<"more" | "done"> {
+    const oldest = this.oldestPosition(sessionId);
+    if (oldest === undefined) return "done";
+    const snapshot = await this.ports.load(sessionId, {
+      limit: this.ports.pageLimit ?? 100,
+      before: oldest,
+    });
+    // A complete reload or forgotten chat leaves nothing to add.
+    if (epoch !== this.epoch || !this.hasOlder(sessionId)) return "done";
+    // The transcript was replaced meanwhile: the page no longer adjoins it.
+    if (this.oldestPosition(sessionId) !== oldest) return "more";
+    if (this.prepend(sessionId, snapshot)) return "more";
+    this.older.delete(sessionId);
+    return "done";
   }
 
   private oldestPosition(sessionId: string): number | undefined {
@@ -302,12 +362,7 @@ export class ChatTimelineController<
   ): Promise<R> {
     const previous = this.ports.read(sessionId);
     const edited = previous && withEditedPrompt(previous, messageId, prompt);
-    const discarded = this.discarded.get(sessionId) ?? new Set<string>();
-    const added = (edited?.replaced ?? [])
-      .map((message) => message.id)
-      .filter((id) => !discarded.has(id));
-    for (const id of added) discarded.add(id);
-    if (discarded.size) this.discarded.set(sessionId, discarded);
+    const release = this.discardRows(sessionId, edited?.replaced ?? []);
     // Snapshots in flight, e.g. after Stop, still hold the replaced rows.
     this.invalidate(sessionId);
     this.invalidateDetails(sessionId);
@@ -322,21 +377,38 @@ export class ChatTimelineController<
       return result;
     } catch (error) {
       this.invalidate(sessionId);
+      release();
+      if (previous && edited)
+        this.restoreWhileShown(sessionId, previous, edited.prompt.id);
+      throw error;
+    }
+  }
+
+  /** Mark rows an edit replaced; the returned function takes the marks back. */
+  private discardRows(sessionId: string, rows: HarnessMessage[]): () => void {
+    const discarded = this.discarded.get(sessionId) ?? new Set<string>();
+    const added = rows
+      .map((message) => message.id)
+      .filter((id) => !discarded.has(id));
+    for (const id of added) discarded.add(id);
+    if (discarded.size) this.discarded.set(sessionId, discarded);
+    return () => {
       for (const id of added) discarded.delete(id);
       if (!discarded.size && this.discarded.get(sessionId) === discarded)
         this.discarded.delete(sessionId);
-      // Only while the edit is still shown; a forgotten chat stays forgotten.
-      const shown = this.ports.read(sessionId);
-      if (
-        previous &&
-        edited &&
-        shown?.some((message) => message.id === edited.prompt.id)
-      ) {
-        this.ports.write(sessionId, previous);
-        this.touch(sessionId, true);
-      }
-      throw error;
-    }
+    };
+  }
+
+  /** Only while the edit is still shown; a forgotten chat stays forgotten. */
+  private restoreWhileShown(
+    sessionId: string,
+    previous: HarnessMessage[],
+    promptId: string,
+  ): void {
+    const shown = this.ports.read(sessionId);
+    if (!shown?.some((message) => message.id === promptId)) return;
+    this.ports.write(sessionId, previous);
+    this.touch(sessionId, true);
   }
 
   private apply(
@@ -389,7 +461,7 @@ export class ChatTimelineController<
       isCurrent?: () => boolean;
     } = {},
   ): Promise<HarnessPart> {
-    if (request.isCurrent && !request.isCurrent())
+    if (!stillCurrent(request))
       throw new Error("Part is outside the active conversation");
     const cached = this.cachedDetail(sessionId, partId);
     if (cached) return cached;
@@ -397,64 +469,20 @@ export class ChatTimelineController<
     const context = request.context ?? "";
     const existing = this.detailFlights.get(key);
     if (existing?.context === context) return existing.promise;
-    const find = () =>
-      this.ports
-        .read(sessionId)
-        ?.flatMap((message) => message.parts)
-        .find((part) => part.id === partId);
-    const part = find();
-    if (!part) throw new Error("Part is no longer available");
-    if (part.state === "pending" || part.state === "running")
-      throw new Error("Details are not available until the part is complete");
+    const part = this.completedPart(sessionId, partId);
     if (part.detail_loaded) {
       this.rememberDetail(sessionId, part);
       return clonePart(part);
     }
-    if (!this.ports.loadDetail)
-      throw new Error("Part detail transport is not configured");
-    const version = this.detailVersions.get(sessionId) ?? 0;
-    const epoch = this.epoch;
+    const loadDetail = this.ports.loadDetail?.bind(this.ports);
+    if (!loadDetail) throw new Error("Part detail transport is not configured");
     const flight = { sessionId, context, promise: Promise.resolve(part) };
-    flight.promise = (async () => {
-      const detail = await this.ports.loadDetail!(sessionId, partId);
-      if (
-        epoch !== this.epoch ||
-        version !== (this.detailVersions.get(sessionId) ?? 0) ||
-        (request.isCurrent && !request.isCurrent())
-      )
-        throw new StaleChatRequestError();
-      const current = find();
-      if (
-        !current ||
-        current.state === "pending" ||
-        current.state === "running"
-      )
-        throw new Error("Part changed while loading details");
-      const merged = {
-        ...current,
-        ...detail,
-        session_id: sessionId,
-        message_id: current.message_id,
-        detail_loaded: true,
-      };
-      const messages = this.ports.read(sessionId)!;
-      this.ports.write(
-        sessionId,
-        messages.map((message) =>
-          !message.parts.some((item) => item.id === partId)
-            ? message
-            : {
-                ...message,
-                parts: message.parts.map((item) =>
-                  item.id === partId ? clonePart(merged) : item,
-                ),
-              },
-        ),
-      );
-      this.rememberDetail(sessionId, merged);
-      this.touch(sessionId, true);
-      return clonePart(merged);
-    })().finally(() => {
+    flight.promise = this.fetchDetail(
+      sessionId,
+      partId,
+      () => loadDetail(sessionId, partId),
+      request,
+    ).finally(() => {
       if (this.detailFlights.get(key) === flight)
         this.detailFlights.delete(key);
       this.trimDetails();
@@ -462,5 +490,76 @@ export class ChatTimelineController<
     });
     this.detailFlights.set(key, flight);
     return flight.promise;
+  }
+
+  private findPart(sessionId: string, partId: string): FoundPart | undefined {
+    const messages = this.ports.read(sessionId);
+    const part = messages
+      ?.flatMap((message) => message.parts)
+      .find((item) => item.id === partId);
+    return messages && part && { messages, part };
+  }
+
+  /** The shown part, which must have finished: only then has it details. */
+  private completedPart(sessionId: string, partId: string): HarnessPart {
+    const found = this.findPart(sessionId, partId);
+    if (!found) throw new Error("Part is no longer available");
+    if (found.part.state === "pending" || found.part.state === "running")
+      throw new Error("Details are not available until the part is complete");
+    return found.part;
+  }
+
+  /**
+   * Fetch a part's detail and store it in the transcript and the detail
+   * cache, unless the conversation or its details changed meanwhile.
+   */
+  private async fetchDetail(
+    sessionId: string,
+    partId: string,
+    load: () => Promise<HarnessPart>,
+    request: { isCurrent?: () => boolean },
+  ): Promise<HarnessPart> {
+    const version = this.detailVersions.get(sessionId) ?? 0;
+    const epoch = this.epoch;
+    const detail = await load();
+    if (
+      epoch !== this.epoch ||
+      version !== (this.detailVersions.get(sessionId) ?? 0) ||
+      !stillCurrent(request)
+    )
+      throw new StaleChatRequestError();
+    const found = this.findPart(sessionId, partId);
+    if (
+      !found ||
+      found.part.state === "pending" ||
+      found.part.state === "running"
+    )
+      throw new Error("Part changed while loading details");
+    const { messages, part: current } = found;
+    const merged: HarnessPart = {
+      ...current,
+      ...detail,
+      session_id: sessionId,
+      ...(current.message_id === undefined
+        ? {}
+        : { message_id: current.message_id }),
+      detail_loaded: true,
+    };
+    this.ports.write(
+      sessionId,
+      messages.map((message) =>
+        !message.parts.some((item) => item.id === partId)
+          ? message
+          : {
+              ...message,
+              parts: message.parts.map((item) =>
+                item.id === partId ? clonePart(merged) : item,
+              ),
+            },
+      ),
+    );
+    this.rememberDetail(sessionId, merged);
+    this.touch(sessionId, true);
+    return clonePart(merged);
   }
 }

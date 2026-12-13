@@ -1,0 +1,68 @@
+# Static checks of the Linux driver (native/) and its tests. The driver runs on
+# the guest's system Python (3.8 on Ubuntu 20.04) with the distribution packages
+# python3-gi, python3-xlib, python3-pil and python3-structlog; requirements-dev.txt
+# pins the tools and the typed libraries they check against.
+
+[tool.ruff]
+# pack.py and the stubs in typings/; native/ and test/native/ have their own
+# ruff.toml (their modules are top-level modules, not packages).
+extend = "../../ruff.toml"
+target-version = "py38"
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass the one whose
+# environment has requirements-dev.txt installed, e.g.
+#   .venv/bin/pyright --pythonpath .venv/bin/python
+# test/fixtures: only the stand-in driver; the GTK 3 and PyQt5 programs the
+# desktop tests start have no stubs here (pygobject-stubs needs PyGObject built
+# from source), so Ruff and the Python 3.8 tree test check them.
+include = [
+  "native",
+  "test/native",
+  "test/fixtures/fake_driver.py",
+  "typings",
+  "pack.py",
+]
+exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
+pythonVersion = "3.8"
+# The modules import each other by name, as linux.py runs them.
+extraPaths = ["native"]
+# Ratchet: modules checked in strict mode; only ever add.
+strict = ["native"]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportMissingTypeStubs = "error"
+# Tests: white-box assertions read internals and fakes take untyped arguments,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "test/native", extraPaths = ["native", "test/native"], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]
+
+[tool.vulture]
+# Dead code in the driver (tests excluded, so code only tests use is reported).
+paths = ["native"]
+min_confidence = 60

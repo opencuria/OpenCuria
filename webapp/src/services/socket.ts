@@ -2,30 +2,27 @@
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
 import { RealtimeFileRequests } from '@opencuria/client/realtimeFiles'
-import type { FileListResult, FileFindResult, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
-import { getActivePinia } from 'pinia'
+import type { FileListResult, FileFindResult } from '@opencuria/client/types/workspaces'
+import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { ref } from 'vue'
-import { accessToken } from '@/lib/authStorage'
-import { useWorkspaceStore } from '@/stores/workspaces'
+import { accessToken } from '@/lib/storedSession'
 import { getConfig } from './config'
 import { getApiClient } from './api'
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
-import type {
-  HarnessPartUpdatedEvent,
-  HarnessPermissionRequiredEvent,
-  HarnessQuestionRequiredEvent,
-  HarnessScheduledMessagesEvent,
-  HarnessSessionStatusEvent,
-  HarnessSessionSummaryEvent,
-  HarnessSteerQueueEvent,
-  HarnessSubtaskFinishedEvent,
-  HarnessSubtaskStartedEvent,
-  HarnessTodoUpdatedEvent,
-} from '@opencuria/chat-core/harness'
 
 export const isConnected = ref(false)
 let client: RealtimeClient | null = null
 let fileRequests: RealtimeFileRequests | null = null
+
+/** Whether a workspace is starting, stopping or being replaced; registered by the workspace store. */
+let workspaceTransitioning: (workspaceId: string) => boolean = () => false
+
+/**
+ * Fence terminal and file traffic of transitioning workspaces. The workspace
+ * store registers its lifecycle state, so this transport depends on no store.
+ */
+export function fenceWorkspaceTransitions(isTransitioning: (workspaceId: string) => boolean): void {
+  workspaceTransitioning = isTransitioning
+}
 
 function getClient(): RealtimeClient {
   if (!client) {
@@ -35,7 +32,7 @@ function getClient(): RealtimeClient {
       getAccessToken: accessToken,
       getContextKey: () => {
         const context = api.getContext()
-        return `${context.generation}:${context.baseUrl}:${context.organizationId ?? ''}`
+        return `${String(context.generation)}:${context.baseUrl}:${context.organizationId ?? ''}`
       },
       onContextChange: (callback) => api.onContextChange(callback),
       refreshAccessToken: () => api.refreshAccessToken(),
@@ -58,113 +55,6 @@ function getFileRequests(): RealtimeFileRequests {
 function handleVisibilityChange(): void {
   if (document.visibilityState === 'visible' && client && !client.isConnected) client.connect()
 }
-
-// ---------------------------------------------------------------------------
-// Event callback types
-// ---------------------------------------------------------------------------
-
-export interface WorkspaceStatusEvent {
-  workspace_id: string
-  status: string
-  task_id?: string
-  credentials_present?: boolean
-}
-
-export interface WorkspaceDiskUsageEvent {
-  workspace_id: string
-  disk_usage: WorkspaceDiskUsage
-}
-
-export interface WorkspaceOperationEvent {
-  workspace_id: string
-  active_operation: string | null
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
-}
-
-export interface WorkspaceErrorEvent {
-  workspace_id: string
-  task_id: string
-  error: string
-}
-
-export interface TerminalStartedEvent {
-  workspace_id: string
-  terminal_id: string
-  task_id: string
-}
-
-export interface TerminalOutputEvent {
-  workspace_id: string
-  terminal_id: string
-  data: string // base64-encoded bytes
-}
-
-export interface TerminalClosedEvent {
-  workspace_id: string
-  terminal_id: string
-  /** Why the server ended it, e.g. `idle` or `evicted`. */
-  reason?: string
-}
-
-export interface DesktopStartedEvent {
-  workspace_id: string
-  task_id: string
-  proxy_url: string
-  computer_use_active?: boolean
-}
-
-export interface DesktopStoppedEvent {
-  workspace_id: string
-  task_id: string
-}
-
-export interface DesktopViewerReleasedEvent {
-  workspace_id: string
-  task_id: string
-  computer_use_active: boolean
-}
-
-export interface RunnerOfflineEvent {
-  workspace_id: string
-  runner_id: string
-}
-
-export interface RunnerOnlineEvent {
-  workspace_id: string
-  runner_id: string
-}
-
-// Event name → payload type mapping
-type EventMap = {
-  'workspace:status_changed': WorkspaceStatusEvent
-  'workspace:operation_changed': WorkspaceOperationEvent
-  'workspace:disk_usage_changed': WorkspaceDiskUsageEvent
-  'workspace:error': WorkspaceErrorEvent
-  'harness.part_updated': HarnessPartUpdatedEvent
-  'harness.permission_required': HarnessPermissionRequiredEvent
-  'harness.question_required': HarnessQuestionRequiredEvent
-  'harness.session_status': HarnessSessionStatusEvent
-  'harness.session_summary': HarnessSessionSummaryEvent
-  'harness.conversations_changed': { workspace_id: string }
-  'harness.todo_updated': HarnessTodoUpdatedEvent
-  'harness.steer_queue': HarnessSteerQueueEvent
-  'harness.scheduled_messages': HarnessScheduledMessagesEvent
-  'harness.subtask_started': HarnessSubtaskStartedEvent
-  'harness.subtask_finished': HarnessSubtaskFinishedEvent
-  'terminal:started': TerminalStartedEvent
-  'terminal:output': TerminalOutputEvent
-  'terminal:closed': TerminalClosedEvent
-  'desktop:started': DesktopStartedEvent
-  'desktop:stopped': DesktopStoppedEvent
-  'desktop:viewer_released': DesktopViewerReleasedEvent
-  'runner:offline': RunnerOfflineEvent
-  'runner:online': RunnerOnlineEvent
-  'process:status_changed': ProcessStatusChangedEvent
-  'process:removed': ProcessRemovedEvent
-}
-
-type EventName = keyof EventMap
 
 /** Connect the shared transport and resume it when the browser tab becomes visible. */
 export function connect(): void {
@@ -191,12 +81,12 @@ export function getConnectionId(): string | null {
   return client?.connectionId ?? null
 }
 
-/** Register a typed frontend event listener. */
-export function onEvent<E extends EventName>(
+/** Register a listener for a server event of the realtime contract. */
+export function onEvent<E extends keyof ServerEvents>(
   event: E,
-  callback: (data: EventMap[E]) => void,
+  callback: (data: ServerEvents[E]) => void,
 ): () => void {
-  return getClient().on(event, callback as (data: unknown) => void)
+  return getClient().on(event, callback)
 }
 
 /** Refresh mounted views after an ordinary transport reconnection. */
@@ -212,7 +102,7 @@ export function onReconnect(callback: () => void): () => void {
  * Send terminal stdin input to the backend (base64-encoded).
  */
 export function sendTerminalInput(workspaceId: string, terminalId: string, data: string): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_input', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -229,7 +119,7 @@ export function sendTerminalResize(
   cols: number,
   rows: number,
 ): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_resize', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -242,7 +132,7 @@ export function sendTerminalResize(
  * Request terminal close.
  */
 export function sendTerminalClose(workspaceId: string, terminalId: string): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_close', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -259,7 +149,7 @@ export async function listWorkspaceFiles(
   path: string,
   signal?: AbortSignal,
 ): Promise<FileListResult> {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
+  if (workspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
   return getFileRequests().listFiles(workspaceId, path, signal)
@@ -272,7 +162,7 @@ export async function findWorkspaceFiles(
   limit: number,
   signal?: AbortSignal,
 ): Promise<FileFindResult> {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
+  if (workspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
   return getFileRequests().findFiles(workspaceId, query, limit, signal)

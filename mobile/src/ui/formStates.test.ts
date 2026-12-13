@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  errorRows,
-  loadErrorState,
-  showsEmptyAction,
-  visiblePrimaryAction,
-} from "./formStates";
+import { errorRows, loadErrorState, visiblePrimaryAction } from "./formStates";
 
 const create = { title: "New workspace", onPress: () => undefined };
 const empty = {
@@ -50,7 +45,11 @@ describe("form states", () => {
     });
     state.action?.onPress();
     expect(retry).toHaveBeenCalledTimes(1);
-    expect(showsEmptyAction({ sections: [], empty: state })).toBe(true);
+    // The form shows the failure's Retry, so a second Retry button hides.
+    const toolbarRetry = { title: "Retry" };
+    expect(
+      visiblePrimaryAction(toolbarRetry, { sections: [], empty: state }),
+    ).toBeUndefined();
   });
 
   it("puts an inline error before its Retry button", () => {

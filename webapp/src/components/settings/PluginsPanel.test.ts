@@ -10,10 +10,12 @@ import type {
   PluginMcpServer,
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 const routerPush = vi.fn()
-const routerReplace = vi.fn(async () => undefined)
-const routeState = reactive({ path: '/', query: {} as Record<string, unknown> })
+const routerReplace = vi.fn(() => Promise.resolve(undefined))
+const routeState = reactive({ path: '/', query: {} })
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
   useRoute: () => routeState,
@@ -22,11 +24,11 @@ const pluginStore = reactive({
   plugins: [] as Plugin[],
   loading: false,
   error: null as string | null,
-  loadedOrgId: 'org-1' as string | null,
+  loadedOrgId: 'org-1',
   togglingIds: [] as string[],
   reload: vi.fn(),
-  toggleActivation: vi.fn(async () => true),
-  deletePlugin: vi.fn(async () => true),
+  toggleActivation: vi.fn(() => Promise.resolve(true)),
+  deletePlugin: vi.fn(() => Promise.resolve(true)),
 })
 vi.mock('@/stores/plugins', () => ({ usePluginStore: () => pluginStore }))
 const auth = reactive({ isAdmin: false, activeOrganizationId: 'org-1' })
@@ -39,21 +41,17 @@ vi.mock('vue-sonner', () => ({
 }))
 
 function server(overrides: Partial<PluginMcpServer> = {}): PluginMcpServer {
-  return {
+  return buildPluginMcpServer({
     id: 'm-1',
     name: 'Notion MCP',
     slug: 'notion-mcp',
     transport: 'streamable_http',
-    command: '',
-    args: [],
     cwd: '/workspace',
-    env: {},
     url: 'https://mcp.notion.test/mcp',
-    headers: {},
     auth_type: 'oauth',
     oauth_requirement_key: 'notion',
     ...overrides,
-  }
+  })
 }
 
 function requirement(
@@ -177,7 +175,7 @@ describe('PluginsPanel catalog', () => {
     pluginStore.plugins = [plugin()]
     const wrapper = mountPanel()
     await flushPromises()
-    const own = catalogSections(wrapper)[0]!
+    const own = nth(catalogSections(wrapper), 0)
     expect(own.text()).toContain('No plugins of your own yet')
     expect(own.find('[data-testid="plugin-create-empty"]').exists()).toBe(true)
 
@@ -296,7 +294,9 @@ describe('PluginsPanel details', () => {
     const secret = servers.get('[title="API_TOKEN comes from a credential"]')
     expect(secret.text()).toBe('API_TOKEN')
     expect(secret.find('svg.lucide-lock').exists()).toBe(true)
-    const plain = servers.findAll('.font-mono').find((badge) => badge.text() === 'LOG_LEVEL')!
+    const plain = present(
+      servers.findAll('.font-mono').find((badge) => badge.text() === 'LOG_LEVEL'),
+    )
     expect(plain.attributes('title')).toBeUndefined()
     expect(plain.find('svg').exists()).toBe(false)
   })

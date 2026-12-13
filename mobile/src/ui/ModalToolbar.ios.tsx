@@ -1,0 +1,148 @@
+import React from "react";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
+import {
+  Button,
+  Menu,
+  ProgressView,
+  ToolbarItem,
+  useNativeState,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityLabel,
+  buttonStyle,
+  disabled,
+  labelStyle,
+  searchable,
+  tint,
+  type ModifierConfig,
+} from "@expo/ui/swift-ui/modifiers";
+import type { ModalPrimaryAction, ModalSearch } from "./ModalFrame.types";
+import type { NativeMenuAction } from "./NativeMenu";
+import { ProminentLabel } from "./ProminentLabel.ios";
+import { useTheme } from "./theme";
+import { MenuActionButton } from "./MenuActionButton.ios";
+import { definedProps } from "./definedProps";
+import { useNativeTextSync } from "./useNativeTextSync";
+
+/** A confirmation is a prominent liquid-glass capsule on iOS 26, filled before it. */
+const CONFIRM_STYLE = isLiquidGlassAvailable()
+  ? "glassProminent"
+  : "borderedProminent";
+
+/**
+ * Navigation-bar search whose text SwiftUI owns; JavaScript only learns
+ * about edits. Returns the `searchable` modifier, or none without search.
+ */
+export function useSearchModifiers(
+  search: ModalSearch | undefined,
+): ModifierConfig[] {
+  const text = useNativeState(search?.value ?? "");
+  const onChange = useNativeTextSync(text, search?.value ?? "", (value) =>
+    search?.onChange(value),
+  );
+  if (!search) return [];
+  return [searchable(text, { prompt: search.placeholder, onChange })];
+}
+
+/** The main action: a symbol, a prominent confirm button, or progress. */
+function PrimaryActionButton({
+  action,
+}: {
+  action: ModalPrimaryAction;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const inactive = Boolean(action.disabled);
+  if (action.busy) return <ProgressView />;
+  if (action.symbol)
+    return (
+      <Button
+        label={action.title}
+        systemImage={action.symbol}
+        {...definedProps({ testID: action.testID })}
+        onPress={action.onPress}
+        modifiers={[
+          labelStyle("iconOnly"),
+          tint(theme.primary),
+          disabled(inactive),
+          accessibilityLabel(action.title),
+        ]}
+      />
+    );
+  return (
+    // SwiftUI draws white on the tint, which vanishes on the near-white ink
+    // of dark mode; the label sets its own color.
+    <Button
+      {...definedProps({ testID: action.testID })}
+      onPress={action.onPress}
+      modifiers={[
+        buttonStyle(CONFIRM_STYLE),
+        tint(theme.primary),
+        disabled(inactive),
+        accessibilityLabel(action.title),
+      ]}
+    >
+      <ProminentLabel title={action.title} enabled={!inactive} />
+    </Button>
+  );
+}
+
+/**
+ * The toolbar every sheet and settings page shares: close (×) leading, the
+ * main action and the overflow menu ("…") trailing.
+ */
+export function ModalToolbarItems({
+  onClose,
+  primaryAction,
+  actions,
+  onAction,
+}: {
+  onClose?: (() => void) | undefined;
+  primaryAction?: ModalPrimaryAction | undefined;
+  actions?: NativeMenuAction[] | undefined;
+  onAction?: ((id: string) => void) | undefined;
+}): React.JSX.Element {
+  return (
+    <>
+      {onClose ? (
+        <ToolbarItem placement="topBarLeading">
+          {/* Below iOS 26 the close role is dropped and a bare close button
+              draws nothing, so it carries its own xmark. */}
+          <Button
+            role="close"
+            label="Close"
+            systemImage="xmark"
+            onPress={onClose}
+            modifiers={[labelStyle("iconOnly"), accessibilityLabel("Close")]}
+          />
+        </ToolbarItem>
+      ) : null}
+      {primaryAction ? (
+        <ToolbarItem
+          placement={
+            primaryAction.symbol ? "primaryAction" : "confirmationAction"
+          }
+        >
+          <PrimaryActionButton action={primaryAction} />
+        </ToolbarItem>
+      ) : null}
+      {actions?.length ? (
+        <ToolbarItem placement="topBarTrailing">
+          <Menu
+            label="More"
+            systemImage="ellipsis"
+            modifiers={[labelStyle("iconOnly")]}
+          >
+            {actions.map((action) => (
+              <MenuActionButton
+                key={action.id}
+                action={action}
+                marksSelection
+                onSelect={(id) => onAction?.(id)}
+              />
+            ))}
+          </Menu>
+        </ToolbarItem>
+      ) : null}
+    </>
+  );
+}

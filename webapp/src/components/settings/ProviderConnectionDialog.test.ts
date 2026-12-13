@@ -5,6 +5,8 @@ import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import * as harnessApi from '@/services/harness.api'
 import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildProviderAccount } from '@opencuria/chat-core/providerAccounts.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -21,26 +23,19 @@ vi.mock('@/services/harness.api', async () => {
   }
 })
 
-const personal: ProviderAccount = {
+const personal: ProviderAccount = buildProviderAccount({
   id: 'private-uuid',
-  provider: 'openrouter',
   label: 'Personal',
-  scope: 'personal',
-  connected: true,
-  is_active: true,
-  can_manage: true,
   api_key_hint: '••••cdef',
   base_url: 'https://openrouter.ai/api/v1',
-}
-const shared: ProviderAccount = {
+})
+const shared: ProviderAccount = buildProviderAccount({
   id: 'shared-uuid',
-  provider: 'openrouter',
   label: 'Org key',
   scope: 'organization',
-  connected: true,
   is_active: false,
   can_manage: false,
-}
+})
 const stubs = {
   ...dialogStubs,
   Dialog: { template: '<div><slot /></div>', props: ['open'] },
@@ -70,7 +65,10 @@ describe('ProviderConnectionDialog account management', () => {
       interval: 1,
       expires_in: 600,
     })
-    vi.mocked(harnessApi.getChatGptOAuthStatus).mockResolvedValue({ status: 'pending' })
+    vi.mocked(harnessApi.getChatGptOAuthStatus).mockResolvedValue({
+      status: 'pending',
+      account_id: '',
+    })
     vi.mocked(harnessApi.cancelChatGptOAuth).mockResolvedValue(undefined)
   })
 
@@ -79,10 +77,9 @@ describe('ProviderConnectionDialog account management', () => {
     expect(wrapper.text()).toContain('Personal')
     expect(wrapper.text()).toContain('Org key')
     expect(wrapper.find('[data-testid="edit-account-shared-uuid"]').exists()).toBe(false)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Use')!
-      .trigger('click')
+    await present(wrapper.findAll('button').find((button) => button.text() === 'Use')).trigger(
+      'click',
+    )
     await flushPromises()
     expect(harnessApi.selectProviderAccount).toHaveBeenCalledWith('openrouter', 'shared-uuid')
 
@@ -156,10 +153,9 @@ describe('ProviderConnectionDialog account management', () => {
 
     expect(wrapper.find('[data-testid="edit-account-shared-uuid"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="delete-account"]').exists()).toBe(false)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Use')!
-      .trigger('click')
+    await present(wrapper.findAll('button').find((button) => button.text() === 'Use')).trigger(
+      'click',
+    )
     await flushPromises()
 
     expect(harnessApi.selectProviderAccount).toHaveBeenCalledWith('openrouter', 'shared-uuid')
@@ -220,12 +216,12 @@ describe('ProviderConnectionDialog account management', () => {
   })
 
   it('creates Claude accounts through account API and preserves blank auth secrets', async () => {
-    const claude: ProviderAccount = {
+    const claude: ProviderAccount = buildProviderAccount({
       ...personal,
       id: 'claude-uuid',
       provider: 'claude-agent',
       auth_type: 'api_token',
-    }
+    })
     vi.mocked(harnessApi.updateProviderAccount).mockResolvedValue(claude)
     const wrapper = mountDialog('claude-agent', [claude])
     await wrapper.find('[data-testid="edit-account-claude-uuid"]').trigger('click')
@@ -246,11 +242,11 @@ describe('ProviderConnectionDialog account management', () => {
   })
 
   it('scopes OAuth start, polling and cancellation to this dialog flow and target account', async () => {
-    const chatAccount: ProviderAccount = {
+    const chatAccount: ProviderAccount = buildProviderAccount({
       ...personal,
       id: 'chat-account-uuid',
       provider: 'chatgpt',
-    }
+    })
     const wrapper = mountDialog('chatgpt', [chatAccount])
     await wrapper.find('[data-testid="edit-account-chat-account-uuid"]').trigger('click')
     await wrapper.find('#account-label').setValue('ChatGPT Work')

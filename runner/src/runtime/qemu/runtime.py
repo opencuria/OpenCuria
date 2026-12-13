@@ -6,10 +6,9 @@ own isolated network; all guest commands run over SSH.
 
 from __future__ import annotations
 
-from ..base import RuntimeBackend
 from .image_instances import QemuImageInstances
 from .observation import QemuObservation
 
 
-class QemuRuntime(QemuImageInstances, QemuObservation, RuntimeBackend):
+class QemuRuntime(QemuImageInstances, QemuObservation):
     """Compose the QEMU responsibilities into one runtime backend."""

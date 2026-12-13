@@ -1,63 +1,32 @@
 /** Chat timelines and organization agent settings. */
 
+import type { components } from "@opencuria/chat-core/generated/openapi";
 import type {
-  HarnessId,
   HarnessMessage,
   HarnessPermissionRequest,
   HarnessQuestionRequest,
   HarnessScheduledMessage,
   HarnessSession,
-  HarnessSessionMode,
   HarnessSteer,
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
 
-export interface ProviderConfig {
-  small_model: string;
-  small_effort: string;
-  /** Organization speech default. Empty uses the connected provider default. */
-  speech_model?: string;
-  /** Dictation text editor. Empty inherits Small Model, then Build. */
-  voice_cleanup_model?: string;
-}
+type Schemas = components["schemas"];
 
-export type ProviderConfigInput = Partial<ProviderConfig>;
+/** Organization small-model, speech and dictation-cleanup defaults. */
+export type ProviderConfig = Schemas["ProviderConfigOut"];
 
-export interface ChatGptOAuthStart {
-  flow_id: string;
-  user_code: string;
-  verification_url: string;
-  /** Seconds between status polls. */
-  interval: number;
-  expires_in: number;
-}
+export type ProviderConfigInput = Schemas["ProviderConfigIn"];
 
-export interface ChatGptOAuthStartInput {
-  label?: string;
-  shared?: boolean;
-  /** Reconnect this existing account. */
-  account_id?: string;
-}
+export type ChatGptOAuthStartInput = Schemas["ChatGPTOAuthStartIn"];
 
 /** Org-wide nesting limit for subagents (default 2). */
-export interface SubagentConfig {
-  max_depth: number;
-}
+export type SubagentConfig = Schemas["SubagentConfigOut"];
 
 /** Org-wide Computer Use limits and optional desktop recording. */
-export interface ComputerUseConfig {
-  max_steps: number;
-  enable_recording: boolean;
-  screenshot_max_dimension: number;
-}
+export type ComputerUseConfig = Schemas["ComputerUseConfigOut"];
 
-export interface RecentModelUsage {
-  model: string;
-  effort: string;
-  harness_id: HarnessId;
-  mode: HarnessSessionMode;
-  last_used_at: string;
-}
+export type RecentModelUsage = Schemas["RecentModelOut"];
 
 export interface HarnessTimeline {
   session: HarnessSession;
@@ -77,8 +46,4 @@ export interface HarnessTimeline {
  * Messages a timeline request returns, by message position. `limit` keeps the
  * newest ones of the range from `since` (inclusive) to `before` (exclusive).
  */
-export interface HarnessTimelineRange {
-  limit?: number;
-  before?: number;
-  since?: number;
-}
+export type HarnessTimelineRange = Schemas["TimelineWindowIn"];

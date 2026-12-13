@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { monitorVoiceAudio } from './voiceAudio'
+import { present } from '@/components/queries.fixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -11,14 +12,17 @@ function audioFixture(amplitude: number, state = 'running') {
     disconnect: vi.fn(),
   }
   const close = vi.fn().mockResolvedValue(undefined)
-  vi.stubGlobal('AudioContext', class {
-    state = state
-    resume = vi.fn().mockResolvedValue(undefined)
-    close = close
-    createMediaStreamSource = () => source
-    createAnalyser = () => analyser
-  })
-  const monitor = monitorVoiceAudio({} as MediaStream)!
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      state = state
+      resume = vi.fn().mockResolvedValue(undefined)
+      close = close
+      createMediaStreamSource = () => source
+      createAnalyser = () => analyser
+    },
+  )
+  const monitor = present(monitorVoiceAudio({} as MediaStream))
   return { monitor, source, analyser, close }
 }
 

@@ -1,19 +1,25 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { File, __directories, __files } from "expo-file-system";
+import { File } from "expo-file-system";
+import {
+  __directories,
+  __files,
+} from "../platform/test-mocks/expo-file-system";
+import { nth, present } from "../platform/expectations.fixtures";
 import type {
-  HarnessMessage,
   HarnessSession,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
 import type { AuthUser } from "@opencuria/client/types/account";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { createLocalFiles } from "../platform/localFiles";
-import {
-  MAX_CHAT_MEDIA_BYTES,
-  MAX_SAVED_CHATS,
-  OfflineStore,
-  type SavedTranscript,
-} from "./offlineStore";
+import { OfflineStore, type SavedTranscript } from "./offlineStore";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+
+/** Chats kept per account at most (offlineStore.ts). */
+const MAX_SAVED_CHATS = 100;
+
+/** Bytes of pictures kept per chat at most (offlineStore.ts). */
+const MAX_CHAT_MEDIA_BYTES = 64 * 1024 * 1024;
 
 const ROOT = "file:///cache/opencuria-offline";
 const SCOPE = "https://curia.test/api/v1|org-a|7";
@@ -37,21 +43,16 @@ const user: AuthUser = {
   first_name: "Ada",
   last_name: "Lovelace",
   organizations: [],
-} as unknown as AuthUser;
+};
 
 function session(id: string, parentId: string | null = null): HarnessSession {
-  return {
+  return buildHarnessSession({
     id,
     workspace_id: "ws-1",
     parent_id: parentId,
     title: `Chat ${id}`,
-    mode: "build",
-    agent_name: "build",
     model: "m",
-    status: "idle",
-    cost: 0,
-    tokens: {},
-  };
+  });
 }
 
 function transcript(
@@ -68,7 +69,7 @@ function transcript(
         role: "assistant",
         content: "",
         parts: [],
-      } as HarnessMessage,
+      },
     ],
     todos: [],
   };
@@ -76,6 +77,11 @@ function transcript(
 
 function conversation(id: string): HarnessConversation {
   return {
+    harness_id: "native",
+    reasoning_effort: "",
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
     session_id: id,
     workspace_id: "ws-1",
     workspace_name: "dev",
@@ -126,6 +132,24 @@ describe("OfflineStore", () => {
     for (const uri of [...__files.keys(), ...__directories])
       if (uri.startsWith(ROOT))
         expect(uri.slice(ROOT.length)).not.toMatch(/curia|org-a|s1/);
+  });
+
+  it("ignores a saved profile or list without its save time", async () => {
+    const offline = store();
+    await offline.account(SCOPE).saveProfile(user, []);
+    await offline.account(SCOPE).saveOverview([], []);
+    for (const [uri, file] of __files) {
+      if (!uri.startsWith(ROOT) || !file.data.includes('"savedAt"')) continue;
+      const parsed: unknown = JSON.parse(file.data);
+      if (typeof parsed === "object" && parsed !== null)
+        __files.set(uri, {
+          ...file,
+          data: JSON.stringify({ ...parsed, savedAt: undefined }),
+        });
+    }
+
+    expect(await store().account(SCOPE).loadProfile()).toBeNull();
+    expect(await store().account(SCOPE).loadOverview()).toBeNull();
   });
 
   it("saves the chat being read and opens it again, subtasks without a list row", async () => {
@@ -180,7 +204,7 @@ describe("OfflineStore", () => {
 
     const saved = await account.media("s1", "/workspace/shot.png");
     expect(saved).toMatch(/\.png$/);
-    expect(await new File(saved!).text()).toBe("x".repeat(10));
+    expect(await new File(present(saved)).text()).toBe("x".repeat(10));
     expect(await account.media("s1", "/workspace/demo.mp4")).toBeNull();
     expect(await account.media("s2", "/workspace/shot.png")).toBeNull();
 
@@ -235,7 +259,7 @@ describe("OfflineStore", () => {
     const account = offline.account(SCOPE);
     for (let index = 0; index <= MAX_SAVED_CHATS; index += 1) {
       clock += 1000;
-      await account.saveChat(transcript(`s${index}`), null);
+      await account.saveChat(transcript(`s${String(index)}`), null);
     }
     await offline.cleanUp(SCOPE);
     const chats = await account.chats();
@@ -294,8 +318,12 @@ describe("OfflineStore", () => {
   it("keeps chats, pictures and accounts apart where the native hash ends strings at NUL", async () => {
     const { createHash } = await import("node:crypto");
     // React Native's bridge passes strings as C strings to expo-crypto.
-    const nativeHash = async (value: string) =>
-      createHash("sha256").update(value.split("\0")[0]!).digest("hex");
+    const nativeHash = (value: string) =>
+      Promise.resolve(
+        createHash("sha256")
+          .update(nth(value.split("\0"), 0))
+          .digest("hex"),
+      );
     const offline = new OfflineStore(
       createLocalFiles("opencuria-offline", "cache"),
       nativeHash,
@@ -312,7 +340,7 @@ describe("OfflineStore", () => {
     const a = await account.media("s1", "/workspace/a.png");
     const b = await account.media("s1", "/workspace/b.png");
     expect(a).not.toBe(b);
-    expect(await new File(b!).text()).toBe("xxxxx");
+    expect(await new File(present(b)).text()).toBe("xxxxx");
 
     await offline.account(OTHER).saveProfile(user, []);
     expect(await account.loadProfile()).toBeNull();

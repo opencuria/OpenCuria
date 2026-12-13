@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import HarnessChatPanel from './HarnessChatPanel.vue'
+import ComposerStopButton from './composer/ComposerStopButton.vue'
 import { useHarnessStore } from '@/stores/harness'
 import {
   listHarnessParts,
@@ -14,42 +15,17 @@ import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
-vi.mock('@/services/socket', () => ({
-  subscribeToWorkspace: vi.fn(() => () => {}),
-  unsubscribeFromWorkspace: vi.fn(),
-  onEvent: vi.fn(() => () => {}),
-  onReconnect: vi.fn(() => () => {}),
-}))
+vi.mock('@/services/socket', async () => (await import('./chatPanelModules.fixtures')).socketModule)
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listHarnessSessions: vi.fn().mockResolvedValue([]),
-    listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
-    listHarnessTodos: vi.fn().mockResolvedValue([]),
-    getProviderConfig: vi.fn().mockResolvedValue({
-      small_model: 'model-small',
-      small_effort: '',
-    }),
-    listEngineModels: vi.fn().mockResolvedValue([]),
-    listRecentModels: vi.fn().mockResolvedValue([]),
-    saveRecentModel: vi.fn(),
-    markHarnessSessionRead: vi.fn().mockResolvedValue(undefined),
-    dismissHarnessNotice: vi.fn().mockResolvedValue(undefined),
-  }
-})
+vi.mock('@/services/harness.api', async () =>
+  (await import('./chatPanelModules.fixtures')).harnessApiModule(),
+)
 
-vi.mock('@/stores/skills', () => ({
-  useSkillStore: () => ({
-    skills: [],
-    fetchSkills: vi.fn().mockResolvedValue(undefined),
-  }),
-}))
+vi.mock('@/stores/skills', async () => (await import('./chatPanelModules.fixtures')).skillsModule)
 
 describe('HarnessChatPanel route navigation', () => {
   let router: ReturnType<typeof createRouter>
@@ -66,24 +42,31 @@ describe('HarnessChatPanel route navigation', () => {
       routes: [{ path: '/workspaces/:id', component: { template: '<div />' } }],
     })
     await router.push('/workspaces/ws-1?session=session-root')
-    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({ ...emptyTimeline,
-      session: makeSession({ id: sessionId }),
-      messages: [
-        {
-          id: `message-${sessionId}`,
-          session_id: sessionId,
-          role: 'user',
-          content: `Transcript ${sessionId}`,
-          parts: [],
-        },
-      ],
-    }))
+    vi.mocked(listHarnessParts).mockImplementation((sessionId) =>
+      Promise.resolve({
+        ...emptyTimeline,
+        session: makeSession({ id: sessionId }),
+        messages: [
+          {
+            id: `message-${sessionId}`,
+            session_id: sessionId,
+            role: 'user',
+            content: `Transcript ${sessionId}`,
+            parts: [],
+          },
+        ],
+      }),
+    )
   })
 
   afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
-    vi.mocked(listHarnessParts).mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
+    vi.mocked(listHarnessParts).mockResolvedValue({
+      ...emptyTimeline,
+      session: makeSession(),
+      messages: [],
+    })
   })
 
   async function openChat(sessions = [makeSession()]): Promise<void> {
@@ -105,14 +88,20 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(wrapper!.findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('selection')).toMatchObject({
+      mode: 'plan',
+    })
     expect(listHarnessSessions).toHaveBeenCalledTimes(1)
 
     router.back()
-    await vi.waitFor(() => expect(store.activeSessionId).toBe('session-root'))
+    await vi.waitFor(() => {
+      expect(store.activeSessionId).toBe('session-root')
+    })
     expect(store.activeMessages[0]?.content).toBe('Transcript session-root')
     router.forward()
-    await vi.waitFor(() => expect(store.activeSessionId).toBe('session-second'))
+    await vi.waitFor(() => {
+      expect(store.activeSessionId).toBe('session-second')
+    })
   })
 
   it('marks a run that finished in a hidden tab read once the tab is visible', async () => {
@@ -130,9 +119,9 @@ describe('HarnessChatPanel route navigation', () => {
 
       visibility = 'visible'
       document.dispatchEvent(new Event('visibilitychange'))
-      await vi.waitFor(() =>
-        expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root'),
-      )
+      await vi.waitFor(() => {
+        expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root')
+      })
       expect(markHarnessSessionRead).toHaveBeenCalledTimes(1)
     } finally {
       visibilityState.mockRestore()
@@ -150,7 +139,9 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(wrapper!.findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('selection')).toMatchObject({
+      mode: 'plan',
+    })
     expect(listHarnessSessions).toHaveBeenCalledTimes(2)
   })
 
@@ -193,7 +184,7 @@ describe('HarnessChatPanel route navigation', () => {
     await flushPromises()
 
     expect(useHarnessStore().activeSessionId).toBe('session-root')
-    expect(router.currentRoute.value.query.session).toBe('session-root')
+    expect(router.currentRoute.value.query['session']).toBe('session-root')
   })
 })
 
@@ -223,18 +214,25 @@ describe('HarnessChatPanel', () => {
       .mockResolvedValue(makeSession({ harness_id: 'claude' }))
     const input = wrapper.findComponent(HarnessChatInputStub)
     input.vm.$emit('update:harnessId', 'claude')
-    input.vm.$emit('send', 'prompt', 'plan', 'opus', ['skill-1'], 'low', 'claude')
+    input.vm.$emit('send', {
+      prompt: 'prompt',
+      mode: 'plan',
+      model: 'opus',
+      skillIds: ['skill-1'],
+      effort: 'low',
+      harnessId: 'claude',
+    })
     await flushPromises()
 
-    expect(create).toHaveBeenCalledWith(
-      'ws-1',
-      'prompt',
-      'plan',
-      'opus',
-      ['skill-1'],
-      'low',
-      'claude',
-    )
+    expect(create).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      prompt: 'prompt',
+      mode: 'plan',
+      model: 'opus',
+      skillIds: ['skill-1'],
+      reasoningEffort: 'low',
+      harnessId: 'claude',
+    })
   })
 
   it('hydrates a Claude session fetched on load before native composer defaults can replace it', async () => {
@@ -254,16 +252,16 @@ describe('HarnessChatPanel', () => {
     })
     await flushPromises()
     const input = wrapper.findComponent(HarnessChatInputStub)
-    expect(input.props()).toMatchObject({
+    expect(input.props('session')).toMatchObject({ engineLocked: true })
+    expect(input.props('selection')).toMatchObject({
       harnessId: 'claude',
-      engineLocked: true,
       mode: 'plan',
       model: 'opus',
       effort: 'low',
     })
     expect(listSessions).toHaveBeenCalledTimes(1)
 
-    const session = useHarnessStore().activeSession!
+    const session = present(useHarnessStore().activeSession)
     session.status = 'busy'
     await wrapper.vm.$nextTick()
     expect(listSessions).toHaveBeenCalledTimes(1)
@@ -281,9 +279,14 @@ describe('HarnessChatPanel', () => {
     const store = useHarnessStore()
     const send = vi.spyOn(store, 'sendMessage').mockResolvedValue(true)
     const create = vi.spyOn(store, 'createSession')
-    wrapper
-      .findComponent(HarnessChatInputStub)
-      .vm.$emit('send', 'follow up', 'plan', 'sonnet', ['skill-1'], 'high', 'native')
+    wrapper.findComponent(HarnessChatInputStub).vm.$emit('send', {
+      prompt: 'follow up',
+      mode: 'plan',
+      model: 'sonnet',
+      skillIds: ['skill-1'],
+      effort: 'high',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(send).toHaveBeenCalledWith('session-root', 'follow up', {
@@ -307,7 +310,14 @@ describe('HarnessChatPanel', () => {
     vi.spyOn(useHarnessStore(), 'sendMessage').mockResolvedValue(false)
     const input = wrapper.findComponent(HarnessChatInputStub)
 
-    input.vm.$emit('send', 'Refactor auth', 'build', 'm', ['skill-1'], '', 'native')
+    input.vm.$emit('send', {
+      prompt: 'Refactor auth',
+      mode: 'build',
+      model: 'm',
+      skillIds: ['skill-1'],
+      effort: '',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(input.emitted('prefill')).toEqual([
@@ -324,7 +334,14 @@ describe('HarnessChatPanel', () => {
     vi.spyOn(useHarnessStore(), 'createSession').mockResolvedValue(null)
     const input = wrapper.findComponent(HarnessChatInputStub)
 
-    input.vm.$emit('send', 'New chat prompt', 'build', 'm', [], '', 'native')
+    input.vm.$emit('send', {
+      prompt: 'New chat prompt',
+      mode: 'build',
+      model: 'm',
+      skillIds: [],
+      effort: '',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(input.emitted('prefill')).toEqual([['New chat prompt', { append: true, skillIds: [] }]])
@@ -386,25 +403,23 @@ describe('HarnessChatPanel', () => {
     store.setActiveSession('session-child')
     await wrapper.vm.$nextTick()
 
-    const input = wrapper.findComponent(HarnessChatInputStub)
-    expect(input.exists()).toBe(true)
-    expect(input.props('stopOnly')).toBe(true)
-    expect(input.props('stoppable')).toBe(true)
-    expect(input.props('disabled')).toBe(true)
+    // A subagent transcript offers only Stop, without a composer.
+    expect(wrapper.findComponent(HarnessChatInputStub).exists()).toBe(false)
+    const stopButton = wrapper.findComponent(ComposerStopButton)
+    expect(stopButton.props('canStop')).toBe(true)
     store.stoppingSessionIds = ['session-child']
     await wrapper.vm.$nextTick()
-    expect(input.props('stopping')).toBe(true)
+    expect(stopButton.props('stopping')).toBe(true)
+    expect(stopButton.props('canStop')).toBe(false)
     const stop = vi.spyOn(store, 'abortSession').mockResolvedValue([])
-    input.vm.$emit('stop')
+    stopButton.vm.$emit('stop')
     await flushPromises()
     expect(stop).toHaveBeenCalledWith('session-child')
 
     store.setActiveSession('session-root')
     await wrapper.vm.$nextTick()
     const rootInput = wrapper.findComponent(HarnessChatInputStub)
-    expect(rootInput.props('stopping')).toBe(false)
-    expect(rootInput.props('stopOnly')).toBeFalsy()
-    expect(rootInput.props('stoppable')).toBe(true)
+    expect(rootInput.props('run')).toMatchObject({ stopping: false, stoppable: true })
     rootInput.vm.$emit('stop')
     await flushPromises()
     expect(stop).toHaveBeenCalledWith('session-root')
@@ -460,16 +475,16 @@ describe('HarnessChatPanel', () => {
     ]
     store.setActiveSession('session-root')
     await flushPromises()
-    expect(router.currentRoute.value.query.session).toBe('session-root')
+    expect(router.currentRoute.value.query['session']).toBe('session-root')
 
     store.setActiveSession('session-child')
     await flushPromises()
-    expect(router.currentRoute.value.query.session).toBe('session-child')
+    expect(router.currentRoute.value.query['session']).toBe('session-child')
 
     store.sessions = [...store.sessions]
     await wrapper.vm.$nextTick()
     expect(store.activeSessionId).toBe('session-child')
-    expect(router.currentRoute.value.query.session).toBe('session-child')
+    expect(router.currentRoute.value.query['session']).toBe('session-child')
   })
 
   it('opens a subtask immediately even if that session is not listed yet', async () => {
@@ -513,7 +528,7 @@ describe('HarnessChatPanel', () => {
     const input = wrapper.findComponent(HarnessChatInputStub)
     const stack = wrapper.findComponent({ name: 'HarnessSheetStack' })
     expect(container.props('disabled')).toBe(true)
-    expect(input.props('disabled')).toBe(true)
+    expect(input.props('run')).toMatchObject({ disabled: true })
     expect(stack.props('permissionResolving')).toBe(true)
     expect(stack.props('questionSubmitting')).toBe(true)
     const edit = vi.spyOn(store, 'editMessage').mockResolvedValue(undefined)
@@ -522,13 +537,20 @@ describe('HarnessChatPanel', () => {
     const stop = vi.spyOn(store, 'abortSession').mockResolvedValue([])
     container.vm.$emit('edit', 'user-1', 'edited')
     container.vm.$emit('fork', 'user-1')
-    input.vm.$emit('send', 'blocked', 'build', 'm', [], '')
+    input.vm.$emit('send', {
+      prompt: 'blocked',
+      mode: 'build',
+      model: 'm',
+      skillIds: [],
+      effort: '',
+      harnessId: 'native',
+    })
     input.vm.$emit('stop')
     await flushPromises()
     for (const action of [edit, fork, send, stop]) expect(action).not.toHaveBeenCalled()
     await wrapper.setProps({ canPrompt: true })
     expect(container.props('disabled')).toBe(false)
-    expect(input.props('disabled')).toBe(false)
+    expect(input.props('run')).toMatchObject({ disabled: false })
     wrapper.unmount()
   })
 
@@ -544,13 +566,14 @@ describe('HarnessChatPanel', () => {
     store.setActiveSession('session-root')
     await flushPromises()
     const calls: string[] = []
-    const abort = vi.spyOn(store, 'abortSession').mockImplementation(async () => {
+    const abort = vi.spyOn(store, 'abortSession').mockImplementation(() => {
       calls.push('abort')
       store.sessions = [makeSession({ status: 'idle' })]
-      return ['queued steer']
+      return Promise.resolve(['queued steer'])
     })
-    const edit = vi.spyOn(store, 'editMessage').mockImplementation(async () => {
+    const edit = vi.spyOn(store, 'editMessage').mockImplementation(() => {
       calls.push('edit')
+      return Promise.resolve()
     })
 
     wrapper
@@ -712,5 +735,4 @@ describe('HarnessChatPanel', () => {
     const container = wrapper.findComponent({ name: 'HarnessChatContainer' })
     expect(container.props('streamingMessageId')).toBe('assistant-fresh')
   })
-
 })

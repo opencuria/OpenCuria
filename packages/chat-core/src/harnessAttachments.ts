@@ -11,6 +11,7 @@
 
 import type { HarnessPart } from "./harness";
 import { resolveWorkspaceFilePath } from "./workspaceFileRefs";
+import { isRecord } from "./records";
 
 /** File attachment persisted in `HarnessPart.meta.attachments`. */
 export interface ToolAttachment {
@@ -22,12 +23,10 @@ export interface ToolAttachment {
   filename?: string;
 }
 
-/** Backend cap (`TOOL_ATTACHMENT_MAX_COUNT` in `media/limits.py`): max 2 entries. */
-export const TOOL_ATTACHMENT_MAX_COUNT = 2;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+/**
+ * Backend cap (`TOOL_ATTACHMENT_MAX_COUNT` in `media/limits.py`): max 2 entries.
+ */
+const TOOL_ATTACHMENT_MAX_COUNT = 2;
 
 /**
  * Read sanitized attachments from `part.meta.attachments`.
@@ -91,7 +90,7 @@ export function isPdfAttachment(
 /** Format bytes like the file viewer (`B` / `KB` / `MB`). */
 export function formatAttachmentSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return `${String(bytes)} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

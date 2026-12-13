@@ -19,17 +19,35 @@ import hashlib
 import inspect
 import os
 import stat
+import tempfile
+import weakref
 from collections.abc import Callable, Coroutine
 from functools import wraps
 from pathlib import Path
-from typing import Any, BinaryIO, ParamSpec, TypeVar
+from types import CoroutineType
+from typing import Any, BinaryIO, Concatenate, ParamSpec, TypeVar
 
 import structlog
 
-_owner = contextvars.ContextVar("storage_owner", default=None)
-_workspace_owners = contextvars.ContextVar("workspace_owners", default=None)
 _Params = ParamSpec("_Params")
 _Result = TypeVar("_Result")
+_Owner = TypeVar("_Owner")
+
+#: The runtime and task holding a runtime's storage lock in this context.
+_owner: contextvars.ContextVar[tuple[object, asyncio.Task[Any] | None] | None] = (
+    contextvars.ContextVar("storage_owner", default=None)
+)
+#: (runtime, instance id) -> task holding that guest's lifecycle lock.
+_workspace_owners: contextvars.ContextVar[
+    dict[tuple[object, str], asyncio.Task[Any] | None] | None
+] = contextvars.ContextVar("workspace_owners", default=None)
+#: Locks per runtime, created on first use (runtimes in tests skip __init__).
+_storage_locks: weakref.WeakKeyDictionary[object, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+_workspace_locks: weakref.WeakKeyDictionary[object, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 async def _await_drained(task: asyncio.Task[_Result]) -> _Result:
@@ -50,7 +68,7 @@ async def _await_drained(task: asyncio.Task[_Result]) -> _Result:
 
 def drain_cancellation(
     method: Callable[_Params, Coroutine[Any, Any, _Result]],
-) -> Callable[_Params, Coroutine[Any, Any, _Result]]:
+) -> Callable[_Params, CoroutineType[Any, Any, _Result]]:
     """Drain a long operation without holding the shared storage lock."""
 
     @wraps(method)
@@ -69,19 +87,20 @@ def sha256_digest(stream: BinaryIO) -> str:
 
 
 def storage_mutation(
-    method: Callable[..., Coroutine[Any, Any, _Result]],
-) -> Callable[..., Coroutine[Any, Any, _Result]]:
+    method: Callable[Concatenate[_Owner, _Params], Coroutine[Any, Any, _Result]],
+) -> Callable[Concatenate[_Owner, _Params], CoroutineType[Any, Any, _Result]]:
     """Hold the runtime lock until all effects finish, including SDK threads."""
 
     @wraps(method)
-    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> _Result:
+    async def wrapped(
+        self: _Owner, *args: _Params.args, **kwargs: _Params.kwargs
+    ) -> _Result:
         if _owner.get() == (self, asyncio.current_task()):
             return await method(self, *args, **kwargs)
-        if not hasattr(self, "_storage_lock"):
-            self._storage_lock = asyncio.Lock()
+        lock = _storage_locks.setdefault(self, asyncio.Lock())
 
         async def run() -> _Result:
-            async with self._storage_lock:
+            async with lock:
                 token = _owner.set((self, asyncio.current_task()))
                 try:
                     return await method(self, *args, **kwargs)
@@ -94,8 +113,8 @@ def storage_mutation(
 
 
 def workspace_mutation(
-    method: Callable[..., Coroutine[Any, Any, _Result]],
-) -> Callable[..., Coroutine[Any, Any, _Result]]:
+    method: Callable[Concatenate[_Owner, _Params], Coroutine[Any, Any, _Result]],
+) -> Callable[Concatenate[_Owner, _Params], CoroutineType[Any, Any, _Result]]:
     """Serialize one guest's lifecycle while allowing unrelated guests to run.
 
     Keep the task identity in the context: a spawned child must acquire its
@@ -104,7 +123,9 @@ def workspace_mutation(
     signature = inspect.signature(method)
 
     @wraps(method)
-    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> _Result:
+    async def wrapped(
+        self: _Owner, *args: _Params.args, **kwargs: _Params.kwargs
+    ) -> _Result:
         arguments = signature.bind(self, *args, **kwargs).arguments
         instance_id = arguments.get("instance_id", arguments.get("new_instance_id"))
         if instance_id is None:
@@ -112,9 +133,8 @@ def workspace_mutation(
         key = (self, instance_id)
         if (_workspace_owners.get() or {}).get(key) is asyncio.current_task():
             return await method(self, *args, **kwargs)
-        if not hasattr(self, "_workspace_locks"):
-            self._workspace_locks = {}
-        lock = self._workspace_locks.setdefault(instance_id, asyncio.Lock())
+        locks = _workspace_locks.setdefault(self, {})
+        lock = locks.setdefault(instance_id, asyncio.Lock())
 
         async def run() -> _Result:
             async with lock:
@@ -165,6 +185,31 @@ def ensure_directory(path: Path) -> None:
     path.chmod(DIRECTORY_MODE)
 
 
+def write_private_file(path: Path, text: str) -> None:
+    """Replace *path* with *text* atomically, readable by its owner only.
+
+    The text goes to a new temporary file in the same directory (created
+    ``O_EXCL`` with mode 0600), is flushed to disk and renamed over *path*;
+    then the directory entry is flushed. A failure before the rename leaves
+    the previous file intact and no temporary file behind.
+    """
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def restrict_tree(root: Path) -> int:
     """Remove group and other access below *root*; return changed entries.
 
@@ -192,9 +237,9 @@ def _restrict(path: Path, keep: int) -> int:
         if not mode & ~keep & 0o777:
             return 0
         path.chmod(mode & (keep | ~0o777))
-        return 1
     except FileNotFoundError:
         return 0
     except PermissionError:
         logger.warning("host_storage_permissions_not_restricted", path=str(path))
         return 0
+    return 1

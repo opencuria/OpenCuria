@@ -1,6 +1,6 @@
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-import { defineComponent, ref } from 'vue'
+import { ref } from 'vue'
 import type {
   Runner,
   RunnerStorage,
@@ -8,10 +8,15 @@ import type {
   RunnerStorageResource,
   DeletionRequest,
 } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import RunnerStorageDetail from './RunnerStorageDetail.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import { buildRunnerTopology } from '@/lib/runnerTopology'
+import {
+  buildRunner,
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 const state = vi.hoisted(() => ({
   load: vi.fn(),
@@ -44,11 +49,11 @@ vi.mock('./RunnerResourceOverview.vue', () => ({
   default: { template: '<section aria-label="Resource overview">Resource overview</section>' },
 }))
 vi.mock('./RunnerDependencyMap.vue', () => ({
-  default: defineComponent({
+  default: {
     props: ['runtimes', 'generations', 'selectedKey', 'topology'],
     emits: ['select'],
     template: '<section aria-label="Dependency map">Dependency map</section>',
-  }),
+  },
 }))
 vi.mock('./RunnerOperationsPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./EditRunnerResourcesDialog.vue', () => ({
@@ -58,16 +63,16 @@ vi.mock('./RunnerAdminActions.vue', () => ({
   default: { template: '<button data-testid="runner-actions">Runner actions</button>' },
 }))
 vi.mock('@/components/images/ImageDeletionDialog.vue', () => ({
-  default: defineComponent({
+  default: {
     props: ['target', 'name'],
     emits: ['close', 'requested'],
     template:
       '<section v-if="target" aria-label="Deletion confirmation"><span>{{ target.target_type }}:{{ target.target_id }} · {{ name }}</span><button @click="$emit(\'requested\')">Request deletion</button><button @click="$emit(\'close\')">Close deletion</button></section>',
-  }),
+  },
 }))
 
 function generation(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration {
-  return {
+  return buildStorageGeneration({
     id: 'current',
     name: 'Base v2',
     owner_label: 'Admin',
@@ -79,16 +84,13 @@ function generation(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorage
     status: 'ready',
     assignment_status: 'active',
     runner_ref: '/images/base.qcow2',
-    size_bytes: null,
     size_source: 'unknown',
     origin_type: 'definition_build',
     revision_id: 'revision-secret',
     is_current: true,
-    is_pending: false,
     observed_state: 'unknown',
-    dependencies: [],
     ...patch,
-  }
+  })
 }
 function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageResource {
   return {
@@ -111,28 +113,19 @@ function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageReso
     ...patch,
   }
 }
-const runner: Runner = {
+const runner: Runner = buildRunner({
   id: 'r',
-  name: 'Runner',
-  status: RunnerStatus.OFFLINE,
-  qemu_min_vcpus: 1,
-  qemu_max_vcpus: 8,
-  qemu_default_vcpus: 2,
+  status: 'offline',
   qemu_min_memory_mb: 512,
   qemu_max_memory_mb: 8192,
   qemu_default_memory_mb: 2048,
   qemu_min_disk_size_gb: 1,
   qemu_max_disk_size_gb: 100,
-  qemu_default_disk_size_gb: 20,
-  qemu_max_active_vcpus: null,
-  qemu_max_active_memory_mb: null,
-  qemu_max_active_disk_size_gb: null,
   organization_id: 'org',
   connected_at: null,
-  disconnected_at: null,
   created_at: '2026-10-01',
   updated_at: '2026-10-01',
-}
+})
 let w: VueWrapper
 beforeEach(() => {
   vi.resetAllMocks()
@@ -147,13 +140,19 @@ beforeEach(() => {
     latest_complete: false,
     latest_snapshot_id: 4,
     runtimes: [
-      {
+      buildStorageRuntime({
         fresh: false,
         snapshot_id: 4,
         collected_at: '2026-10-01',
         received_at: '2026-10-01',
         filesystems: [
-          { path: '/images', used_bytes: null, capacity_bytes: 0, available_bytes: null },
+          {
+            filesystem_id: null,
+            path: '/images',
+            used_bytes: 0,
+            capacity_bytes: 0,
+            available_bytes: 0,
+          },
         ],
         resources: [resource()],
         diagnostics: {
@@ -162,7 +161,7 @@ beforeEach(() => {
           foreign_resource_count: 3,
           collected_at: '2026-10-01',
         },
-      },
+      }),
     ],
     generations: [
       generation({
@@ -194,30 +193,31 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
-  w?.unmount()
   document.body.innerHTML = ''
   vi.useRealTimers()
 })
+// Registered last so it runs first: unmount before the document is emptied.
+enableAutoUnmount(afterEach)
 async function setup(selectedRunner: Runner = runner) {
   w = mount(RunnerStorageDetail, {
     props: { runner: selectedRunner },
     attachTo: document.body,
     global: {
       stubs: {
-        RouterLink: defineComponent({
+        RouterLink: {
           props: ['to'],
           template: '<a :href="to" @click.prevent><slot /></a>',
-        }),
+        },
       },
     },
   })
   await flushPromises()
 }
 function button(text: string) {
-  return w.findAll('button').find((b) => b.text().includes(text))!
+  return w.findAll('button').find((b) => b.text().includes(text))
 }
 async function tab(name: string) {
-  const target = w.findAll('[role="tab"]').find((t) => t.text().startsWith(name))!
+  const target = present(w.findAll('[role="tab"]').find((t) => t.text().startsWith(name)))
   await target.trigger('mousedown', { button: 0 })
   await target.trigger('click')
   await flushPromises()
@@ -230,9 +230,11 @@ async function inspect(name = 'Base v2') {
 async function menu(text: string) {
   await w.get('[aria-label="Image actions"]').trigger('keydown', { key: 'Enter' })
   await flushPromises()
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-    el.textContent?.includes(text),
-  )!
+  const item = present(
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent.includes(text),
+    ),
+  )
   expect(item).toBeTruthy()
   item.click()
   await flushPromises()
@@ -269,11 +271,11 @@ describe('runner cockpit progressive disclosure and safety', () => {
       expect(inspector.text()).toContain(text)
     expect(inspector.text()).not.toContain('Current default')
     expect(inspector.text()).not.toContain('revision-secret')
-    await button('Back to runners').trigger('click')
+    await present(button('Back to runners')).trigger('click')
     expect(w.emitted('back')).toHaveLength(1)
   })
   it('excludes tombstones from stored counts and exposes read-only deleted history', async () => {
-    data.value!.generations.push(
+    present(data.value).generations.push(
       generation({
         id: 'deleted',
         name: 'Deleted base',
@@ -287,7 +289,7 @@ describe('runner cockpit progressive disclosure and safety', () => {
     await tab('Inventory')
     expect(w.text()).toContain('Base / build images · 2')
     expect(w.text()).not.toContain('Deleted base')
-    await button('Show deleted history').trigger('click')
+    await present(button('Show deleted history')).trigger('click')
     await inspect('Deleted base')
     const inspector = w.get('[aria-label="Selected resource"]')
     for (const text of [
@@ -303,7 +305,7 @@ describe('runner cockpit progressive disclosure and safety', () => {
   it.each(['deleted', 'retired', 'deactivated'])(
     'does not rebuild or remove a %s assignment',
     async (assignment_status) => {
-      data.value!.generations[1] = generation({ assignment_status })
+      present(data.value).generations[1] = generation({ assignment_status })
       await setup()
       await inspect()
       expect(w.get('[aria-label="Selected resource"]').text()).not.toContain('Current default')
@@ -324,9 +326,9 @@ describe('runner cockpit progressive disclosure and safety', () => {
       expect(w.find('[aria-label="Deletion confirmation"]').exists()).toBe(false)
       await menu(action)
       expect(w.get('[aria-label="Deletion confirmation"]').text()).toContain(`${target} · ${name}`)
-      await button('Request deletion').trigger('click')
+      await present(button('Request deletion')).trigger('click')
       expect(state.load).toHaveBeenCalledTimes(1)
-      await button('Close deletion').trigger('click')
+      await present(button('Close deletion')).trigger('click')
       expect(w.find('[aria-label="Deletion confirmation"]').exists()).toBe(false)
     },
   )
@@ -335,10 +337,10 @@ describe('runner cockpit progressive disclosure and safety', () => {
     state.rebuild.mockReturnValue(request.promise)
     await setup()
     await inspect()
-    await button('Build new generation').trigger('click')
-    await button('Build new generation').trigger('click')
+    await present(button('Build new generation')).trigger('click')
+    await present(button('Build new generation')).trigger('click')
     expect(state.rebuild).toHaveBeenCalledExactlyOnceWith('definition', 'r', { action: 'rebuild' })
-    expect(button('Build new generation').attributes('disabled')).toBeDefined()
+    expect(present(button('Build new generation')).attributes('disabled')).toBeDefined()
     request.reject(new Error('Rebuild refused'))
     await flushPromises()
     expect(w.get('[role="alert"]').text()).toContain('Rebuild refused')
@@ -353,9 +355,8 @@ describe('runner cockpit progressive disclosure and safety', () => {
 })
 
 describe('retained generation selection', () => {
-
   it('inspects the active generation when a deleted-first tombstone shares its physical reference', async () => {
-    data.value!.generations.unshift(
+    present(data.value).generations.unshift(
       generation({
         id: 'deleted',
         name: 'Deleted collision',
@@ -363,11 +364,15 @@ describe('retained generation selection', () => {
         assignment_status: 'deleted',
       }),
     )
-    data.value!.runtimes[0]!.resources = [resource({ image_id: null, state: 'present' })]
+    nth(present(data.value).runtimes, 0).resources = [
+      resource({ image_id: null, state: 'present' }),
+    ]
     await setup()
     const map = w.findComponent(RunnerDependencyMap)
-    const graph = buildRunnerTopology(map.props('runtimes'), data.value!.generations)
-    const physical = graph.nodes.find((n) => n.resource?.physical_id === '/images/base.qcow2')!
+    const graph = buildRunnerTopology(map.props('runtimes'), present(data.value).generations)
+    const physical = present(
+      graph.nodes.find((n) => n.resource?.physical_id === '/images/base.qcow2'),
+    )
     expect(physical.generation?.id).toBe('current')
     map.vm.$emit('select', physical)
     await flushPromises()
@@ -387,11 +392,11 @@ describe('effective cached inventory freshness', () => {
     // Only the clock and its interval are fake: menu/flushPromises scheduling stays real.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date('2026-10-03T12:00:00Z'))
-    data.value!.runner_online = true
-    data.value!.latest_complete = true
+    present(data.value).runner_online = true
+    present(data.value).latest_complete = true
     const timestamp = new Date().toISOString()
-    data.value!.runtimes[0] = {
-      ...data.value!.runtimes[0]!,
+    present(data.value).runtimes[0] = {
+      ...nth(present(data.value).runtimes, 0),
       fresh: true,
       collected_at: timestamp,
       received_at: timestamp,
@@ -400,10 +405,10 @@ describe('effective cached inventory freshness', () => {
 
   async function onlineSetup() {
     await setup()
-    await w.setProps({ runner: { ...runner, status: RunnerStatus.ONLINE } })
+    await w.setProps({ runner: { ...runner, status: 'online' } })
   }
   function effectiveRuntime() {
-    return w.findComponent(RunnerDependencyMap).props('runtimes')[0]!
+    return nth(w.findComponent(RunnerDependencyMap).props('runtimes'), 0)
   }
 
   it('expires confirmed freshness as the clock advances without a new snapshot', async () => {
@@ -412,8 +417,8 @@ describe('effective cached inventory freshness', () => {
     expect(w.text()).toContain('Recent inventory · Cached, not live')
     await vi.advanceTimersByTimeAsync(315_000)
     expect(effectiveRuntime().fresh).toBe(false)
-    expect(effectiveRuntime().resources).toEqual(data.value!.runtimes[0]!.resources)
-    expect(data.value!.runtimes[0]!.fresh).toBe(true)
+    expect(effectiveRuntime().resources).toEqual(nth(present(data.value).runtimes, 0).resources)
+    expect(nth(present(data.value).runtimes, 0).fresh).toBe(true)
     expect(w.text()).toContain('Stale inventory')
     expect(w.text()).not.toContain('Recent inventory')
   })
@@ -428,10 +433,10 @@ describe('effective cached inventory freshness', () => {
     ['collected_at', '2026-10-03T12:00:01Z'],
     ['received_at', '2026-10-03T12:00:01Z'],
   ] as const)('requires recent non-future %s (%s)', async (field, timestamp) => {
-    data.value!.runtimes[0]![field] = timestamp
+    nth(present(data.value).runtimes, 0)[field] = timestamp
     await onlineSetup()
     expect(effectiveRuntime().fresh).toBe(false)
     expect(w.text()).toContain('Stale inventory')
-    expect(data.value!.runtimes[0]!.fresh).toBe(true)
+    expect(nth(present(data.value).runtimes, 0).fresh).toBe(true)
   })
 })

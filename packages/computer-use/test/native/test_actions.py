@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock
 
-from support import driver_for, form, native, tree_text
+from driver_fixtures import driver_for, form, native, raises, tree_text
 
 
 class ActionTests(unittest.IsolatedAsyncioTestCase):
@@ -21,14 +21,14 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         await self.driver._click_element(
             self.bound, self.driver._ref(self.bound, self.nodes["Save"]["id"]), {}
         )
-        self.assertEqual(self.driver.atspi.actions, [("/save", 0)])
+        assert self.driver.atspi.actions == [("/save", 0)]
 
     async def test_stale_elements_are_reported(self):
         identifier = self.nodes["Save"]["id"]
         del self.objects["/save"]
-        with self.assertRaises(native.common.DriverError) as caught:
+        with raises(native.common.DriverError) as caught:
             self.driver._ref(self.bound, identifier)
-        self.assertEqual(caught.exception.code, "STALE_ELEMENT")
+        assert caught.exception.code == "STALE_ELEMENT"
 
     async def test_set_value_uses_editable_text_and_verifies(self):
         self.objects["/entry"]["interfaces"] = ["Accessible", "Text", "EditableText"]
@@ -42,8 +42,8 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             ),
             "1.0.0",
         )
-        self.assertEqual(result, {"value": "1.0.0"})
-        self.assertEqual(self.objects["/entry"]["text"], "1.0.0")
+        assert result == {"value": "1.0.0"}
+        assert self.objects["/entry"]["text"] == "1.0.0"
 
     async def test_set_value_without_editable_text_replaces_by_keyboard(self):
         entry = next(n for n in self.nodes.values() if n["role"] == "entry")
@@ -57,7 +57,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
 
         self.driver._paste_text = paste
         result = await self.driver._set_value(self.bound, ref, "neu")
-        self.assertEqual(result, {"value": "neu"})
+        assert result == {"value": "neu"}
         self.driver._press.assert_any_await(self.bound, "BackSpace")
 
     async def test_mismatching_text_is_an_error_with_the_actual_value(self):
@@ -68,9 +68,9 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.driver._press = AsyncMock()
         self.driver._paste_text = AsyncMock()
         self.driver._wait_text = AsyncMock(return_value="trunc")
-        with self.assertRaises(native.common.DriverError) as caught:
+        with raises(native.common.DriverError) as caught:
             await self.driver._set_value(self.bound, ref, "truncated text")
-        self.assertIn("'trunc'", str(caught.exception))
+        assert "'trunc'" in str(caught.exception)
 
     async def test_boolean_values_toggle_only_when_needed(self):
         radio = next(n for n in self.nodes.values() if n["role"] == "radio button")
@@ -85,13 +85,9 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             ]
 
         self.driver._click_element = click
-        self.assertEqual(
-            await self.driver._set_value(self.bound, ref, True), {"checked": True}
-        )
+        assert await self.driver._set_value(self.bound, ref, True) == {"checked": True}
         self.driver._click_element = AsyncMock()
-        self.assertEqual(
-            await self.driver._set_value(self.bound, ref, True), {"checked": True}
-        )
+        assert await self.driver._set_value(self.bound, ref, True) == {"checked": True}
         self.driver._click_element.assert_not_awaited()
 
     async def test_acted_on_elements_are_reread_without_events(self):
@@ -99,4 +95,4 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.driver._ref(self.bound, entry["id"])
         self.objects["/entry"]["text"] = "changed silently"
         text = tree_text(await self.driver._tree(self.bound, {}))
-        self.assertIn("Value: changed silently", text)
+        assert "Value: changed silently" in text

@@ -58,7 +58,7 @@ export function loadErrorState(
 }
 
 /** Whether a form currently shows its centered empty state with an action. */
-export function showsEmptyAction(
+function showsEmptyAction(
   form: Pick<NativeFormProps, "sections" | "empty" | "loading">,
 ): boolean {
   return Boolean(!form.sections.length && !form.loading && form.empty?.action);
@@ -80,9 +80,4 @@ export function visiblePrimaryAction<T extends { title: string }>(
     form.empty?.action?.title === action.title
     ? undefined
     : action;
-}
-
-/** The message of `error` for display, or `fallback` when it has none. */
-export function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
 }

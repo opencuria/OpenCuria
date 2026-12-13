@@ -12,7 +12,35 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    import uuid
+
+    from apps.harness.models.sessions import HarnessMessage, HarnessSession
+    from apps.harness.providers.base import LLMMessage
+
+
+class AdmittedTurn(TypedDict):
+    """One admitted turn handed from admission to its execution task.
+
+    Every key is required.
+    """
+
+    #: The admitted session (required).
+    session: HarnessSession
+    #: The turn's prompt (required).
+    prompt: str
+    #: Provider history before the prompt (required).
+    history: list[LLMMessage]
+    #: The persisted assistant shell (required).
+    assistant: HarnessMessage
+    #: Organization of the run (required).
+    organization_id: uuid.UUID
+    #: Subagent depth of the session (required).
+    depth: int
+    #: Deepest subagent level allowed (required).
+    max_depth: int
 
 
 class RunPhase(str, Enum):
@@ -31,15 +59,15 @@ class ActiveRun:
     parent_id: str | None = None
     assistant_message_id: str | None = None
     phase: RunPhase = RunPhase.ADMITTING
-    task: asyncio.Task | None = None
-    admission: asyncio.Task | None = None
+    task: asyncio.Task[object] | None = None
+    admission: asyncio.Task[object] | None = None
     abort_requested: bool = False
     execution_started: bool = False
     context: dict[str, Any] | None = None
     event_lock: asyncio.Lock | None = None
     indexed: bool = False
 
-    def begin_execution(self, task: asyncio.Task) -> None:
+    def begin_execution(self, task: asyncio.Task[object]) -> None:
         """Transfer ownership from admission to the dedicated execution task."""
         if self.task is not None and self.task is not task and not self.task.done():
             raise RuntimeError("A run already has a live execution owner")
@@ -75,7 +103,7 @@ class RunRegistry:
     def __init__(self) -> None:
         self._records: dict[str, ActiveRun] = {}
 
-    def begin_admission(self, key: str, owner: asyncio.Task) -> None:
+    def begin_admission(self, key: str, owner: asyncio.Task[object]) -> None:
         """Acquire local startup ownership without replacing another owner."""
         run = self.ensure(key)
         if run.is_running and run.admission is not owner:
@@ -86,19 +114,21 @@ class RunRegistry:
         run.execution_started = False
         run.admission = owner
 
-    def start_execution(self, key: str, task: asyncio.Task) -> None:
+    def start_execution(self, key: str, task: asyncio.Task[object]) -> None:
         """Transfer admission to execution, or install pre-entry finalization."""
         self.ensure(key).begin_execution(task)
 
-    def release_admission(self, key: str, owner: asyncio.Task | None = None) -> None:
+    def release_admission(
+        self, key: str, owner: asyncio.Task[object] | None = None
+    ) -> None:
         """Release only this admission's ownership after transfer or rollback."""
         run = self.get(key)
         if run is not None and (owner is None or run.admission is owner):
             run.admission = None
             self.prune(key)
 
-    def release_task(self, key: str, owner: asyncio.Task | None = None) -> None:
-        """A stale completion callback cannot unregister a replacement task."""
+    def release_task(self, key: str, owner: asyncio.Task[object] | None = None) -> None:
+        """Unregister *owner*; a stale callback never drops a replacement task."""
         run = self.get(key)
         if run is not None and (owner is None or run.task is owner):
             run.task = None
@@ -164,12 +194,12 @@ class RunRegistry:
         """Read local ownership without implicitly creating a run."""
         return self._records.get(str(key))
 
-    def get_task(self, key: str) -> asyncio.Task | None:
+    def get_task(self, key: str) -> asyncio.Task[object] | None:
         """Return the execution owner, including a still-settling done task."""
         run = self.get(key)
         return run.task if run is not None else None
 
-    def get_admission(self, key: str) -> asyncio.Task | None:
+    def get_admission(self, key: str) -> asyncio.Task[object] | None:
         """Return startup ownership before transfer to execution."""
         run = self.get(key)
         return run.admission if run is not None else None

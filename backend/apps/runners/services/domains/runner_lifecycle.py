@@ -2,42 +2,38 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import structlog
 from django.utils import timezone
 
 from apps.organizations.services import OrganizationService
+from apps.runners.domain.json_guards import is_object
+from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
+from apps.runners.repositories.disk_usage import parse_vm_disk_usage
+from apps.runners.repositories.runners import MetricsSample
+from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
+from common.generated import realtime_frontend as frontend_events
 from common.utils import generate_api_token, hash_token
 
-from ...disk_usage import parse_vm_disk_usage
-from ...exceptions import RunnerNotFoundError, WorkspaceNotFoundError
-from ..qemu_resources import validate_runner_qemu_limits
-
-if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models.runners import (
-        Runner,
-        RunnerSystemMetrics,
-    )
-    from ...models.workspaces import Workspace
-
 if TYPE_CHECKING:
-    from ...repositories.runners import (
-        RunnerRepository,
-        RunnerSystemMetricsRepository,
-    )
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.stream_transport import StreamTransportService
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.session_store import SessionStoreService
-    from ..ports import HarnessGateway
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
+    from apps.runners.models.runners import Runner, RunnerSystemMetrics
+    from apps.runners.models.workspaces import Workspace
+    from apps.runners.services.domains.stream_transport import StreamTransportService
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+#: Known numeric counters per workspace id, as stored with a metrics sample.
+VmMetrics = dict[str, dict[str, float]]
 
 #: Runners report every 60 s; faster samples are dropped.
 METRICS_MIN_INTERVAL = timedelta(seconds=30)
@@ -65,20 +61,18 @@ def _counter(value: object) -> float | None:
     return value
 
 
-def _runner_vm_metrics(
-    vm_metrics: object, workspace_ids: set[str]
-) -> dict[str, dict[str, float]] | None:
+def _runner_vm_metrics(vm_metrics: object, workspace_ids: set[str]) -> VmMetrics | None:
     """Keep known numeric VM counters of the runner's own workspaces."""
-    if not isinstance(vm_metrics, dict):
+    if not is_object(vm_metrics):
         return None
     return {
         workspace_id: {
-            key: value
+            key: counter
             for key, value in metric.items()
-            if key in _VM_METRIC_KEYS and _counter(value) is not None
+            if key in _VM_METRIC_KEYS and (counter := _counter(value)) is not None
         }
         for workspace_id, metric in vm_metrics.items()
-        if workspace_id in workspace_ids and isinstance(metric, dict)
+        if workspace_id in workspace_ids and is_object(metric)
     }
 
 
@@ -87,25 +81,23 @@ class RunnerLifecycleService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        runner_metrics: type[RunnerSystemMetricsRepository],
-        runners: type[RunnerRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
-        harness: Callable[[], HarnessGateway],
-        session_store: SessionStoreService,
         stream_transport: StreamTransportService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.runner_metrics = runner_metrics
-        self.runners = runners
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
-        self.harness = harness
-        self.session_store = session_store
+        self.runner_metrics = repositories.runner_metrics
+        self.runners = repositories.runners
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
+        self.harness = infra.harness
+        self.session_store = infra.session_store
         self.stream_transport = stream_transport
 
-    def create_runner(self, *, name: str, organization) -> tuple[Runner, str]:
+    def create_runner(
+        self, *, name: str, organization: Organization
+    ) -> tuple[Runner, str]:
         """Create a runner and return it with its one-time plaintext API token."""
         token = generate_api_token()
         runner = self.runners.create(
@@ -114,6 +106,18 @@ class RunnerLifecycleService:
             organization=organization,
         )
         return runner, token
+
+    def ensure_runner(
+        self, *, name: str, organization: Organization, token: str
+    ) -> Runner:
+        """Return the runner *name* of *organization*, authenticated by *token*.
+
+        A deployment's bootstrap names the token (install.sh hands it to the
+        runner it installs); an existing runner of that name takes it over.
+        """
+        return self.runners.ensure(
+            organization=organization, name=name, api_token_hash=hash_token(token)
+        )
 
     def rotate_runner_token(self, runner_id: uuid.UUID) -> tuple[Runner, str, str]:
         """Replace the runner's API token; the old one stops working at once.
@@ -127,7 +131,7 @@ class RunnerLifecycleService:
         runner, previous_sid = self.runners.replace_token(runner_id, hash_token(token))
         if previous_sid:
             self._runner_went_offline(runner)
-        logger.info("Runner token rotated: %s", runner.id)
+        logger.info("runner_token_rotated", runner_id=str(runner.id))
         return runner, token, previous_sid
 
     def delete_runner(self, runner_id: uuid.UUID) -> str:
@@ -137,7 +141,7 @@ class RunnerLifecycleService:
         Raises ``ConflictError`` while workspaces reference the runner.
         """
         previous_sid = self.runners.delete_unused(runner_id)
-        logger.info("Runner deleted: %s", runner_id)
+        logger.info("runner_deleted", runner_id=runner_id)
         return previous_sid
 
     def authenticate_runner(self, token: str) -> Runner:
@@ -162,6 +166,9 @@ class RunnerLifecycleService:
         """
         Mark a runner as online after it connects and sends runner:register.
 
+        Open clients see its workspaces online again: the offline event of
+        the previous session would otherwise stay until a page reload.
+
         Args:
             runner: The authenticated Runner instance.
             sid: Socket.IO session ID for targeted messaging.
@@ -171,10 +178,8 @@ class RunnerLifecycleService:
             sid=sid,
         )
         self.session_store.set_runner_desktop_epoch(str(runner.id), desktop_epoch)
-        logger.info(
-            "Runner registered: %s",
-            runner.id,
-        )
+        logger.info("runner_registered", runner_id=str(runner.id))
+        self.frontend_bus.forward_runner_status_to_frontend(runner, "online")
         return runner
 
     def unregister_runner(self, sid: str) -> str | None:
@@ -185,11 +190,11 @@ class RunnerLifecycleService:
         """
         runner = self.runners.get_online_by_sid(sid)
         if runner is None:
-            logger.warning("Disconnect from unknown SID: %s", sid)
-            return
+            logger.warning("runner_disconnect_unknown_sid", sid=sid)
+            return None
 
         self.runners.set_offline(runner)
-        logger.info("Runner unregistered: %s", runner.id)
+        logger.info("runner_unregistered", runner_id=str(runner.id))
         self._runner_went_offline(runner)
         return str(runner.id)
 
@@ -200,7 +205,11 @@ class RunnerLifecycleService:
         try:
             self.stream_transport.fail_streams_for_runner(str(runner.id))
         except Exception:
-            logger.exception("Failed failing streams for runner %s", runner.id)
+            logger.exception(
+                "runner_stream_failure_failed",
+                runner_id=str(runner.id),
+                secret_safe=True,
+            )
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
 
     def is_current_runner_session(
@@ -217,7 +226,9 @@ class RunnerLifecycleService:
         """Refresh transport liveness of the runner's current session."""
         return self.runners.update_heartbeat(runner)
 
-    def record_runner_system_metrics(self, runner: Runner, metrics: dict) -> None:
+    def record_runner_system_metrics(
+        self, runner: Runner, metrics: Mapping[str, object]
+    ) -> None:
         """Persist one host metrics sample and prune samples older than 24 h.
 
         Samples carry server time and at most one per ``METRICS_MIN_INTERVAL``
@@ -234,25 +245,24 @@ class RunnerLifecycleService:
             metrics.get("vm_metrics"), self.workspaces.ids_for_runner(runner.id)
         )
         self.runner_metrics.create(
-            runner=runner,
-            timestamp=now,
-            cpu_usage_percent=float(_counter(metrics.get("cpu_usage_percent")) or 0),
-            **{
-                key: int(_counter(metrics.get(key)) or 0)
-                for key in (
-                    "ram_used_bytes",
-                    "ram_total_bytes",
-                    "disk_used_bytes",
-                    "disk_total_bytes",
-                )
-            },
-            vm_metrics=vm_metrics,
+            runner,
+            MetricsSample(
+                timestamp=now,
+                cpu_usage_percent=float(
+                    _counter(metrics.get("cpu_usage_percent")) or 0
+                ),
+                ram_used_bytes=int(_counter(metrics.get("ram_used_bytes")) or 0),
+                ram_total_bytes=int(_counter(metrics.get("ram_total_bytes")) or 0),
+                disk_used_bytes=int(_counter(metrics.get("disk_used_bytes")) or 0),
+                disk_total_bytes=int(_counter(metrics.get("disk_total_bytes")) or 0),
+                vm_metrics=vm_metrics,
+            ),
         )
         self.runner_metrics.purge_old(runner_id=runner.id)
         self._record_workspace_disk_usage(runner, vm_metrics)
 
     def _record_workspace_disk_usage(
-        self, runner: Runner, vm_metrics: dict | None
+        self, runner: Runner, vm_metrics: VmMetrics | None
     ) -> None:
         """Store reported guest filesystem usage and notify open workspaces."""
         # Server time: the UI derives staleness from it, so runner clock skew
@@ -262,7 +272,7 @@ class RunnerLifecycleService:
             return
         for workspace_id in self.workspaces.update_disk_usage(runner.id, usages):
             self.frontend_bus.forward_to_frontend(
-                "workspace:disk_usage_changed",
+                frontend_events.WORKSPACE_DISK_USAGE_CHANGED,
                 {
                     "workspace_id": str(workspace_id),
                     "disk_usage": usages[workspace_id].to_payload(),
@@ -284,9 +294,9 @@ class RunnerLifecycleService:
         return list(self.runner_metrics.get_history(runner_id, since))
 
     def visible_vm_metric_ids(
-        self, runner_id: uuid.UUID, *, organization_id: uuid.UUID, user
+        self, runner_id: uuid.UUID, *, organization_id: uuid.UUID, user: User
     ) -> set[str] | None:
-        """Workspaces whose VM metrics *user* may see; ``None`` means all.
+        """Return workspaces whose VM metrics *user* may see; ``None``: all.
 
         Organization admins see every VM of the runner; members only their
         own workspaces, which are private to their owners.
@@ -303,7 +313,7 @@ class RunnerLifecycleService:
     def update_runner_qemu_settings(
         self,
         runner_id: uuid.UUID,
-        **fields,
+        **fields: int | None,
     ) -> Runner:
         """Update per-runner QEMU resource limits/defaults."""
         runner = self.get_runner(runner_id)
@@ -336,7 +346,7 @@ class RunnerLifecycleService:
         self,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user=None,
+        user: User | None = None,
     ) -> list[Workspace]:
         """Return workspaces filtered by org and owner."""
         workspaces = self.workspaces.list_for_scope(

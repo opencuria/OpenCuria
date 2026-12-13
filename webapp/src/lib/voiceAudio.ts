@@ -12,9 +12,10 @@ export function monitorVoiceAudio(stream: MediaStream): VoiceAudioMonitor | null
   if (typeof AudioContext === 'undefined') return null
   let context: AudioContext | null = null
   try {
-    context = new AudioContext()
-    const source = context.createMediaStreamSource(stream)
-    const analyser = context.createAnalyser()
+    const audio = new AudioContext()
+    context = audio
+    const source = audio.createMediaStreamSource(stream)
+    const analyser = audio.createAnalyser()
     analyser.fftSize = 2048
     source.connect(analyser)
     const samples = new Float32Array(analyser.fftSize)
@@ -22,10 +23,10 @@ export function monitorVoiceAudio(stream: MediaStream): VoiceAudioMonitor | null
     let signal = false
     let closed = false
     // No output connection: never play the user's microphone back to them.
-    void context.resume().catch(() => undefined)
+    void audio.resume().catch(() => undefined)
     return {
       sample() {
-        if (closed || context!.state !== 'running') return 0
+        if (closed || audio.state !== 'running') return 0
         analyser.getFloatTimeDomainData(samples)
         measured = true
         const rms = Math.sqrt(
@@ -42,7 +43,7 @@ export function monitorVoiceAudio(stream: MediaStream): VoiceAudioMonitor | null
         closed = true
         source.disconnect()
         analyser.disconnect()
-        void context!.close().catch(() => undefined)
+        void audio.close().catch(() => undefined)
       },
     }
   } catch {

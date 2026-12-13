@@ -1,3 +1,5 @@
+import type React from "react";
+
 /**
  * Settings routes. A route is "<page>" or "<page>:<argument>", e.g.
  * "plugin:<id>" or "provider-account:openrouter:<id>"; arguments may contain
@@ -36,3 +38,34 @@ export const ADMIN_PAGES: ReadonlySet<string> = new Set([
   "credential-services",
   "credential-service-new",
 ]);
+
+/** A page of a route group drawn from its argument; `undefined` if it does not fit. */
+type RoutePage = (argument: string) => React.ReactNode;
+
+/** A page that needs an argument, e.g. "plugin:<id>". */
+export function withArgument(
+  render: (argument: string) => React.ReactNode,
+): RoutePage {
+  return (argument) => (argument ? render(argument) : undefined);
+}
+
+/** A page whose argument is "<first>:<rest>", both required. */
+export function withPair(
+  render: (first: string, rest: string) => React.ReactNode,
+): RoutePage {
+  return (argument) => {
+    const index = argument.indexOf(":");
+    const first = index < 0 ? argument : argument.slice(0, index);
+    const rest = index < 0 ? "" : argument.slice(index + 1);
+    return first && rest ? render(first, rest) : undefined;
+  };
+}
+
+/** Draws `page` from a group's table; `undefined` for pages it does not own. */
+export function renderFrom(
+  pages: Readonly<Record<string, RoutePage>>,
+  page: string,
+  argument: string,
+): React.ReactNode {
+  return Object.hasOwn(pages, page) ? pages[page]?.(argument) : undefined;
+}

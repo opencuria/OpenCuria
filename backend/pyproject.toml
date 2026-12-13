@@ -1,26 +1,1238 @@
-[project]
-name = "opencuria-backend"
-version = "0.1.0"
-description = "Central control plane for opencuria coding agent platform"
-requires-python = ">=3.11"
-license = { text = "AGPL-3.0-only" }
-
 [tool.ruff]
-line-length = 88
+extend = "../ruff.toml"
 target-version = "py311"
 extend-exclude = ["*/migrations/*"]
 
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP"]
-# StrEnum would change str() and format() of persisted enum members.
-ignore = ["UP042"]
-
 [tool.ruff.lint.isort]
-known-first-party = ["config", "apps", "common"]
+known-first-party = ["config", "apps", "common", "tests"]
+
+[tool.importlinter]
+# Architecture contracts, checked with `lint-imports` (import-linter). They
+# govern production code. The tests live outside the root packages, in
+# tests/ mirroring the source tree, so no contract needs an exception for them.
+root_packages = ["apps", "common", "config"]
+# External packages are nodes too, so forbidden contracts can name them (the
+# tests package as well: it is not a root package).
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+# The composition root (settings, URLs, ASGI app, execution worker) wires the
+# apps, the apps build on common, and common never reaches up.
+name = "config > apps > common"
+type = "layers"
+layers = ["config", "apps", "common"]
+
+[[tool.importlinter.contracts]]
+# Bounded contexts depend in one direction: the MCP adapter on the product
+# features, the features on the agent harness, the harness on runners and
+# workspaces, runners on licensing and plugins, and every context on the
+# tenancy foundation (credentials > organizations > accounts).
+name = "bounded contexts"
+type = "layers"
+containers = ["apps"]
+exhaustive = true
+layers = [
+  "mcp_app",
+  "mobile_apps | notifications | scheduled_tasks | workspace_files",
+  "harness",
+  "runners",
+  "licensing | plugins",
+  "credentials",
+  "organizations",
+  "accounts",
+]
+
+[[tool.importlinter.contracts]]
+# Production code never imports test code (fixtures, fakes, factories) from
+# tests/: only tests import tests. manage.py is no package, so
+# tests/project/test_boundaries.py checks it.
+name = "production never imports tests"
+type = "forbidden"
+source_modules = ["apps", "common", "config"]
+forbidden_modules = ["tests"]
+
+[[tool.importlinter.contracts]]
+# No import cycles between sibling packages or modules, at any depth.
+name = "no import cycles"
+type = "acyclic_siblings"
+ancestors = ["apps", "common", "config"]
+
+# Per-app layers. Every module of an app belongs to exactly one layer
+# (exhaustive; migrations excepted). Higher layers may import lower
+# ones only; "a | b" are independent siblings. The shared vocabulary:
+#   apps (AppConfig wiring) > adapters (admin, api, management, realtime ASGI
+#   and Socket.IO entry points, signals) > services > schemas (API DTOs) >
+#   repositories (ORM) > models > vocabulary (domain rules, enums, exceptions).
+
+[[tool.importlinter.contracts]]
+# api_auth authenticates every app's routers with JWTs and API keys;
+# auth_backends is the pluggable AUTH_BACKEND_CLASS extension point.
+name = "accounts layers"
+type = "layers"
+containers = ["apps.accounts"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "admin | api",
+  "api_auth",
+  "auth_backends | services",
+  "schemas",
+  "repositories",
+  "models",
+]
+
+[[tool.importlinter.contracts]]
+# events: the organization lifecycle signals the apps built on organizations
+# subscribe to, so organizations never imports them.
+name = "organizations layers"
+type = "layers"
+containers = ["apps.organizations"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "admin | api",
+  "services",
+  "events | schemas",
+  "repositories",
+  "models",
+]
+
+[[tool.importlinter.contracts]]
+# oauth: the MCP OAuth workflows (own contract below) the credential services
+# build on; domain: value objects services, persistence and callers share.
+name = "credentials layers"
+type = "layers"
+containers = ["apps.credentials"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "admin | api | signals",
+  "services",
+  "oauth | schemas",
+  "repositories",
+  "models",
+  "domain",
+  "enums | exceptions",
+]
+
+[[tool.importlinter.contracts]]
+# Only the service opens OAuth flows; discovery, tokens and grants use the
+# pinned transport, and integrity rules (metadata) sit below everything.
+name = "credentials oauth layers"
+type = "layers"
+containers = ["apps.credentials.oauth"]
+exhaustive = true
+layers = [
+  "service",
+  "flow | tokens",
+  "discovery | grants",
+  "repositories | transport",
+  "metadata",
+]
+
+[[tool.importlinter.contracts]]
+# bundled: identities of the integrations shipped with OpenCuria.
+name = "plugins layers"
+type = "layers"
+containers = ["apps.plugins"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "admin | api",
+  "services",
+  "schemas",
+  "repositories",
+  "models",
+  "bundled",
+]
+
+[[tool.importlinter.contracts]]
+name = "licensing layers"
+type = "layers"
+containers = ["apps.licensing"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api",
+  "services",
+  "schemas",
+  "repositories",
+  "models",
+]
+
+[[tool.importlinter.contracts]]
+# proxy is the only way out to the push proxy (outbound I/O, beside the
+# repositories); configuration, VAPID identity, message encryption and
+# delivery policy are the vocabulary below.
+name = "notifications layers"
+type = "layers"
+containers = ["apps.notifications"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api | signals",
+  "services",
+  "schemas",
+  "proxy | repositories",
+  "models",
+  "configuration",
+  "vapid",
+  "encryption | policy",
+]
+
+[[tool.importlinter.contracts]]
+# recurrence: pure schedule calculations.
+name = "scheduled tasks layers"
+type = "layers"
+containers = ["apps.scheduled_tasks"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api | signals",
+  "services",
+  "schemas",
+  "repositories",
+  "models",
+  "recurrence",
+]
+
+[[tool.importlinter.contracts]]
+# No persistence: files live in the workspace and links are signed.
+name = "workspace files layers"
+type = "layers"
+containers = ["apps.workspace_files"]
+exhaustive = true
+layers = [
+  "apps",
+  "api | realtime",
+  "services",
+  "schemas",
+  "media_types",
+]
+
+[[tool.importlinter.contracts]]
+# gateway_protocol and runtime: the contract with the mobile app's network
+# interceptor and the native runtime it offers published apps.
+name = "mobile apps layers"
+type = "layers"
+containers = ["apps.mobile_apps"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api | realtime",
+  "services",
+  "schemas",
+  "repositories",
+  "models",
+  "gateway_protocol | runtime",
+]
+
+[[tool.importlinter.contracts]]
+# The MCP app is one adapter: the in-process entry point serves the server,
+# the server registers the tools, the tools share resolution and result
+# shaping over the call context.
+name = "mcp app layers"
+type = "layers"
+containers = ["apps.mcp_app"]
+exhaustive = true
+layers = [
+  "apps",
+  "inprocess",
+  "server",
+  "tools",
+  "registry | resolve | results | schema",
+  "context",
+  "errors",
+]
+
+[[tool.importlinter.contracts]]
+# domain: guest OS, desktop geometry, Git request and provisioning rules and
+# the runner file-channel limits, without persistence.
+name = "runners layers"
+type = "layers"
+containers = ["apps.runners"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "admin | api | management | realtime | signals",
+  "services",
+  "schemas",
+  "repositories",
+  "models",
+  "domain",
+  "enums | exceptions",
+]
+
+[[tool.importlinter.contracts]]
+# The harness is organized by capability. Adapters with their response
+# mapping (presenters) and schemas on top; the process-wide
+# execution owner and the harness facade (services); conversation features;
+# the agent loops and their configuration; tools; persistence; and the
+# foundation every capability shares (runner access, agent definitions,
+# permissions, provider wire formats, redaction, todos, tool naming).
+name = "harness layers"
+type = "layers"
+containers = ["apps.harness"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api | runner_gateway | signals",
+  "presenters",
+  "schemas",
+  "execution",
+  "services",
+  "runs | scheduled_messages",
+  "sessions",
+  "commit_messages | engines | voice",
+  "native",
+  "agent_settings | provider_turns",
+  "interactions | mcp_client | provider_accounts",
+  "compaction | tools",
+  "repositories",
+  "computer_use | contracts | media | models | part_display | prompts",
+  "access | agents | constants | json_types | permissions | providers | redaction | todos | tool_names",
+]
+
+# Subpackage layers of the harness and the runners app. Orchestration on top,
+# primitives below; "a | b" never import each other.
+
+[[tool.importlinter.contracts]]
+# REST routers never import each other; they share request helpers.
+name = "harness api layers"
+type = "layers"
+containers = ["apps.harness.api"]
+exhaustive = true
+layers = [
+  "commit_messages | conversations | engines | provider_accounts | scheduled_messages | sessions | settings | voice",
+  "common",
+]
+
+[[tool.importlinter.contracts]]
+# The execution worker and recovery own the process-wide service; remote
+# commands are the API process's facade below them.
+name = "harness execution layers"
+type = "layers"
+containers = ["apps.harness.execution"]
+exhaustive = true
+layers = [
+  "recovery_worker",
+  "service | worker",
+  "commands",
+]
+
+[[tool.importlinter.contracts]]
+# Composition wires the run phases; phases share run state, events and
+# settings snapshots.
+name = "harness runs layers"
+type = "layers"
+containers = ["apps.harness.runs"]
+exhaustive = true
+layers = [
+  "composition",
+  "admission | child_projection | execution | external_execution | finalization | steering",
+  "cancellation | preparation | provider_turns | subagent_coordinator | timeline",
+  "turn_setup",
+  "background_tasks | events | recovery | settings | settings_snapshot | state | tool_call_parts",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness sessions layers"
+type = "layers"
+containers = ["apps.harness.sessions"]
+exhaustive = true
+layers = [
+  "lifecycle",
+  "conversations | settings",
+  "access | activity | events | history | metadata",
+]
+
+[[tool.importlinter.contracts]]
+# The runtimes compose the Claude and Codex engines, which never import the
+# runtimes; shared engine helpers sit below.
+name = "harness engines layers"
+type = "layers"
+containers = ["apps.harness.engines"]
+exhaustive = true
+layers = [
+  "external_runtime | service_runtime",
+  "claude | service",
+  "catalog",
+  "codex",
+  "connections | runs | schemas | shared",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness claude engine layers"
+type = "layers"
+containers = ["apps.harness.engines.claude"]
+exhaustive = true
+layers = [
+  "engine",
+  "tool_surface",
+  "hooks",
+  "message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
+  "engine_base",
+  "mcp_bridge | permissionbridge | sdk_server | session_store",
+  "materializer | policy | ports | sdk_internals | transcript_media",
+  "errors | events | message_projection | runtime_state | servers | transport",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness codex engine layers"
+type = "layers"
+containers = ["apps.harness.engines.codex"]
+exhaustive = true
+layers = [
+  "engine",
+  "turn",
+  "app_server | configuration",
+  "auth | session_store | tools | turn_stream",
+  "catalog | errors | events | mcp_bridge | media | protocol | rollout_media | state_io",
+]
+
+[[tool.importlinter.contracts]]
+# Provider adapters never import each other; they share wire helpers, the
+# transport error mapping and the egress client below them. The model catalog
+# fetches through the adapters.
+name = "harness providers layers"
+type = "layers"
+containers = ["apps.harness.providers"]
+exhaustive = true
+layers = [
+  "models_catalog",
+  "bedrock | chatgpt | openai_compatible | openrouter",
+  "bedrock_converse | chatgpt_events | chatgpt_oauth | retry",
+  "_openai_chat",
+  "_transport",
+  "_lowering | _streaming | context_errors",
+  "egress",
+  "base | model_ref",
+]
+
+[[tool.importlinter.contracts]]
+# Provider wire adapters stay below the control plane: no Django, no other
+# app (the harness layers already keep them below every harness capability).
+name = "harness providers never reach Django or other apps"
+type = "forbidden"
+source_modules = ["apps.harness.providers"]
+forbidden_modules = [
+  "apps.accounts", "apps.credentials", "apps.licensing", "apps.mcp_app",
+  "apps.mobile_apps", "apps.notifications", "apps.organizations", "apps.plugins",
+  "apps.runners", "apps.scheduled_tasks", "apps.workspace_files", "config", "django",
+]
+
+[[tool.importlinter.contracts]]
+# Invocation dispatches to the tools; tools share the base contract and the
+# file and output helpers.
+name = "harness tools layers"
+type = "layers"
+containers = ["apps.harness.tools"]
+exhaustive = true
+layers = [
+  "invocation",
+  "desktop | files | process | question | shell | skill | subagents | todos | webfetch",
+  "base",
+  "file_diffs | file_locks | spill | truncate",
+]
+
+[[tool.importlinter.contracts]]
+# Run-scoped runtime > per-server connections > transports > byte-stream and
+# HTTP bridges.
+name = "harness mcp client layers"
+type = "layers"
+containers = ["apps.harness.mcp_client"]
+exhaustive = true
+layers = [
+  "reload",
+  "runtime",
+  "server_entries | session_host",
+  "connection",
+  "transports",
+  "public_http",
+  "builtin | discovery | results | scopes | stdio | workspace_http",
+  "streams",
+]
+
+[[tool.importlinter.contracts]]
+# The runner accessor composes file, process and stream RPCs over the
+# accessor contract (base).
+name = "harness access layers"
+type = "layers"
+containers = ["apps.harness.access"]
+exhaustive = true
+layers = [
+  "runner_accessor",
+  "runner_streams",
+  "environment | runner_files | runner_processes | stream_state",
+  "base",
+  "safe_files",
+  "process_launch",
+  "file_types | guest | shielding",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness media layers"
+type = "layers"
+containers = ["apps.harness.media"]
+exhaustive = true
+layers = [
+  "attachments | context",
+  "budget | tool_media",
+  "formats",
+  "image_preview | limits | references",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness provider accounts layers"
+type = "layers"
+containers = ["apps.harness.provider_accounts"]
+exhaustive = true
+layers = [
+  "management | oauth | resolver",
+  "catalog | chatgpt_credentials",
+  "service",
+  "events | validation",
+]
+
+[[tool.importlinter.contracts]]
+# Permission and todo slices keep their own persistence below their service.
+name = "harness permissions layers"
+type = "layers"
+containers = ["apps.harness.permissions"]
+exhaustive = true
+layers = [
+  "service",
+  "repositories",
+  "evaluator | models | scopes | vocabulary",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness todos layers"
+type = "layers"
+containers = ["apps.harness.todos"]
+exhaustive = true
+layers = [
+  "service",
+  "repositories",
+  "domain | models",
+]
+
+[[tool.importlinter.contracts]]
+name = "harness voice layers"
+type = "layers"
+containers = ["apps.harness.voice"]
+exhaustive = true
+layers = [
+  "service",
+  "recording_timeline | transcript",
+  "provider | schemas",
+]
+
+[[tool.importlinter.contracts]]
+# Services built on the process composition root (process controls, reply
+# routing, restart recovery) > the composition root > the lifecycle domains >
+# capture, recreate and storage policies > reads and capacity > primitives.
+name = "runners services layers"
+type = "layers"
+containers = ["apps.runners.services"]
+exhaustive = true
+layers = [
+  "process_controls | recovery | reply_routing",
+  "composition",
+  "domains",
+  "capture",
+  "disposition | recreate | storage | workspace_configuration | workspace_reads",
+  "image_definitions | image_versions | infra | inventory_inspection | operation_results | workspace_capacity",
+  "activity | catalog | deletion | desktop_tickets | image_recipes | image_retention | ports | process_lookup | qemu_resources | runner_diagnostics | session_state | windows_activation | workspace_admission | workspace_plugin_runtime",
+]
+
+[[tool.importlinter.contracts]]
+name = "runners service domains layers"
+type = "layers"
+containers = ["apps.runners.services.domains"]
+exhaustive = true
+layers = [
+  "desktop_sessions | file_transfer | git_operations | heartbeat_reconciler | workspace_provisioning",
+  "process_manager | workspace_access | workspace_lifecycle | workspace_results",
+  "desktop_events | process_state | runner_lifecycle",
+  "credential_sync | image_lifecycle | process_rpc | stream_transport | terminal_sessions",
+]
+
+[[tool.importlinter.contracts]]
+# The shared infrastructure bundle (context) > runner transport and task
+# dispatch > the process-local registries.
+name = "runners service infra layers"
+type = "layers"
+containers = ["apps.runners.services.infra"]
+exhaustive = true
+layers = [
+  "context",
+  "runner_transport | task_dispatch",
+  "desktop_tunnels | frontend_bus | harness_gateway | ownership | rpc_registry | session_store",
+]
+
+[[tool.importlinter.contracts]]
+# Composite lifecycle transactions build on the per-table repositories; the
+# locking boundary is shared by all.
+name = "runners repositories layers"
+type = "layers"
+containers = ["apps.runners.repositories"]
+exhaustive = true
+layers = [
+  "disposition",
+  "deletion | workspace_configuration",
+  "capture | deletion_progress | image_generations | operation_results | recreate",
+  "deletion_graph | lifecycle | workspaces",
+  "image_lines | images | processes | runners | workspace_operations",
+  "capacity | disk_usage | inventory | locking",
+]
+
+[[tool.importlinter.contracts]]
+# REST routers never import each other; they share request helpers and
+# image presenters.
+name = "runners api layers"
+type = "layers"
+containers = ["apps.runners.api"]
+exhaustive = true
+layers = [
+  "git | image_definitions | images | interactive_sessions | processes | runners | workspaces",
+  "common | image_presenters",
+]
+
+[[tool.importlinter.contracts]]
+# MCP tool modules never import each other; they share payload builders.
+name = "mcp tools layers"
+type = "layers"
+containers = ["apps.mcp_app.tools"]
+exhaustive = true
+layers = [
+  "apps | chats | context | plugins | scheduled_tasks | workspaces",
+  "chat_transcripts | plugin_payloads | workspace_views",
+]
+
+# Boundaries between adapters, services and persistence across apps.
+
+[[tool.importlinter.contracts]]
+# OAuth discovery, flows, tokens and grants never open sockets or TLS
+# themselves; they reach the network only through the DNS-pinned transport.
+name = "OAuth workflows reach the network only through the pinned transport"
+type = "forbidden"
+source_modules = [
+  "apps.credentials.oauth.discovery",
+  "apps.credentials.oauth.flow",
+  "apps.credentials.oauth.grants",
+  "apps.credentials.oauth.service",
+  "apps.credentials.oauth.tokens",
+]
+forbidden_modules = ["httpcore", "ipaddress", "socket", "ssl"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# Ninja routers are mounted by the URL configuration only.
+name = "routers are mounted by config.urls only"
+type = "protected"
+protected_modules = ["apps.*.api"]
+allowed_importers = ["config.urls"]
+
+[[tool.importlinter.contracts]]
+# Socket.IO and raw ASGI entry points are mounted by the ASGI router only.
+name = "realtime adapters are mounted by config.routing only"
+type = "protected"
+protected_modules = ["apps.*.realtime"]
+allowed_importers = ["config.routing"]
+
+[[tool.importlinter.contracts]]
+# Realtime adapters reach persistence through services only.
+name = "realtime adapters never import models"
+type = "forbidden"
+source_modules = ["apps.*.realtime"]
+forbidden_modules = ["apps.*.models", "apps.harness.permissions.models", "apps.harness.todos.models"]
+allow_indirect_imports = true
+
+# Repositories (ORM) are private to their app: only its services use them, so
+# consumers go through the owning context's services. Exceptions are named.
+
+[[tool.importlinter.contracts]]
+# auth_backends is the service-level JWT backend (AUTH_BACKEND_CLASS).
+name = "accounts repositories are private"
+type = "protected"
+protected_modules = ["apps.accounts.repositories"]
+allowed_importers = [
+  "apps.accounts.auth_backends",
+  "apps.accounts.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "organizations repositories are private"
+type = "protected"
+protected_modules = ["apps.organizations.repositories"]
+allowed_importers = [
+  "apps.organizations.services",
+]
+
+[[tool.importlinter.contracts]]
+# The OAuth workflows are credential services with their own grant store.
+name = "credentials repositories are private"
+type = "protected"
+protected_modules = ["apps.credentials.repositories", "apps.credentials.oauth.repositories"]
+allowed_importers = [
+  "apps.credentials.oauth",
+  "apps.credentials.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "plugins repositories are private"
+type = "protected"
+protected_modules = ["apps.plugins.repositories"]
+allowed_importers = [
+  "apps.plugins.services",
+]
+
+[[tool.importlinter.contracts]]
+# A confirmed workspace deletion frees its Windows license in the same
+# transaction (runners workspace repository).
+name = "licensing repositories are private"
+type = "protected"
+protected_modules = ["apps.licensing.repositories"]
+allowed_importers = [
+  "apps.licensing.services",
+  "apps.runners.repositories.workspaces",
+]
+
+[[tool.importlinter.contracts]]
+name = "notifications repositories are private"
+type = "protected"
+protected_modules = ["apps.notifications.repositories"]
+allowed_importers = [
+  "apps.notifications.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "scheduled tasks repositories are private"
+type = "protected"
+protected_modules = ["apps.scheduled_tasks.repositories"]
+allowed_importers = [
+  "apps.scheduled_tasks.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "mobile apps repositories are private"
+type = "protected"
+protected_modules = ["apps.mobile_apps.repositories"]
+allowed_importers = [
+  "apps.mobile_apps.services",
+]
+
+[[tool.importlinter.contracts]]
+name = "runners repositories are private"
+type = "protected"
+protected_modules = ["apps.runners.repositories"]
+allowed_importers = [
+  "apps.runners.services",
+]
+
+[[tool.importlinter.contracts]]
+# Other apps refer to workspaces and runners by id and use runner services.
+name = "runners models stay inside the runners app"
+type = "protected"
+protected_modules = ["apps.runners.models"]
+allowed_importers = [
+  "apps.runners",
+]
+
+[[tool.importlinter.contracts]]
+# The harness capabilities that persist state; adapters (api, signals,
+# runner_gateway, schemas) and other apps use their services.
+name = "harness repositories are private"
+type = "protected"
+protected_modules = ["apps.harness.repositories", "apps.harness.permissions.repositories", "apps.harness.todos.repositories"]
+allowed_importers = [
+  "apps.harness.agent_settings",
+  "apps.harness.engines",
+  "apps.harness.execution",
+  "apps.harness.interactions",
+  "apps.harness.permissions",
+  "apps.harness.provider_accounts",
+  "apps.harness.provider_turns",
+  "apps.harness.runs",
+  "apps.harness.scheduled_messages",
+  "apps.harness.services",
+  "apps.harness.sessions",
+  "apps.harness.todos",
+  "apps.harness.voice",
+]
+
+[[tool.importlinter.contracts]]
+# Underscore modules are private to their package.
+name = "private modules stay in their package"
+type = "private_modules"
+
+[tool.vulture]
+# Dead code in production modules; tests/ is not scanned, so code only tests
+# use is reported. Excluded are migrations, generated code and the declarative
+# modules whose fields, options and settings frameworks read by name: ORM
+# models, API schemas, admin registrations and config/settings.
+# tests/project/test_dead_code.py scans them with this configuration and fails
+# on anything there but such declarations.
+paths = ["apps", "common", "config", "manage.py"]
+exclude = [
+  "*/migrations/*",
+  "*/generated/*",
+  "*/models.py",
+  "*/models/*",
+  "*/schemas.py",
+  "*/schemas/*",
+  "*/admin.py",
+  "*/config/settings/*",
+]
+min_confidence = 60
+# Entry points registered by decorator: Ninja routes and exception handlers,
+# admin registrations, MCP tools and server handlers, pydantic validators and
+# serializers, and overrides of base-class or protocol methods
+# (typing_extensions.override). repo_rules.vulture_ignores fails for an entry
+# that hides nothing.
+ignore_decorators = [
+  "@*.get", "@*.post", "@*.put", "@*.patch", "@*.delete",
+  "@*.exception_handler",
+  "@admin.register",
+  "@tool", "@*.list_tools", "@*.call_tool",
+  "@field_validator", "@model_validator", "@model_serializer",
+  "@override",
+]
+# Names frameworks look up: the middleware hook process_response, the Claude
+# SDK Transport hooks the SDK calls (read_messages, end_input), management
+# commands, the createsuperuser hook of the user manager, the LOGGING_CONFIG
+# callable (configure_logging), the URL root, pydantic model_config, Ninja's
+# APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
+# httpx transports, Django's connection close_at, and the runner result
+# handlers apply_result dispatches by name (operation_results.RESULT_METHODS,
+# held to that table by tests/apps/runners/services/test_operation_results.py;
+# AppConfigs and the middleware are named in their modules' __all__).
+# Then data that only reflection reads: model fields written on instances and
+# read through ORM lookups and API schemas, and fields serialized by schema or
+# asdict (license view keys, file link URLs, push message dates, question
+# tool arguments). repo_rules.vulture_ignores fails for an entry that hides
+# nothing.
+ignore_names = [
+  "process_response", "default_auto_field",
+  "verbose_name", "end_input", "read_messages",
+  "Command", "help", "add_arguments", "create_superuser",
+  "configure_logging",
+  "urlpatterns",
+  "model_config",
+  "param_name",
+  "requires_response_body",
+  "_pool", "close_at",
+  "handle_build_result", "handle_capture_result", "handle_credentials_injected",
+  "handle_image_instance_deleted", "handle_workspace_created",
+  "handle_workspace_removed", "handle_workspace_resumed",
+  "handle_workspace_stopped", "handle_workspace_updated",
+  "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
+  "pending_generation", "resolved_at", "revoked_account_id",
+  "dismissal_date", "download_url", "multiple", "product_keys", "stale_date",
+]
+
+[tool.deptry]
+# Runtime dependencies are requirements.txt, test and lint tools
+# requirements-dev.txt (which includes requirements.txt first). Production
+# code only: tests and conftest.py may use the dev tools.
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["requirements-dev.txt"]
+known_first_party = ["apps", "common", "config"]
+extend_exclude = ["media", "systemd", "tests", "conftest\\.py"]
+
+[tool.deptry.per_rule_ignores]
+# Runtime dependencies loaded by name instead of imported: the ASGI server and
+# its WebSocket implementation start from entrypoint.sh (`uvicorn ... --ws
+# websockets-sansio`); Django loads psycopg2 for the PostgreSQL ENGINE and
+# WhiteNoise from MIDDLEWARE in config.settings.
+DEP002 = ["psycopg2-binary", "uvicorn", "websockets", "whitenoise"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 DJANGO_SETTINGS_MODULE = "config.settings.development"
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Unknown markers and settings fail, and so does an xfail test that passes.
+# pytest-randomly shuffles the order with a printed seed (--randomly-seed=<seed>
+# repeats a run); "-p randomly" fails the run where the plugin is missing.
+addopts = ["--strict-markers", "--strict-config", "-p", "randomly"]
+xfail_strict = true
+# tests/project/test_typings.py checks the local stubs with the repository
+# rules' checker (scripts/repo_rules/stub_signatures.py).
+pythonpath = ["../scripts"]
+# Every warning fails its test; a third-party warning we cannot fix would get
+# a narrow ignore here with its reason (none is needed today).
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+# Branch coverage of the production code (pytest --cov); floors per app and
+# per harness/runners package: scripts/repo_rules/coverage/backend.json.
+branch = true
+source = ["apps", "common", "config"]
+omit = ["*/migrations/*"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines only the type checker reads.
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.coverage.json]
+output = "coverage.json"
+
+[tool.mutmut]
+# Mutation testing of the security-critical modules (nightly workflow
+# .github/workflows/mutation.yml): API-key scopes and authentication, the
+# Fernet and token helpers, provider account secrets, public egress (also the
+# MCP OAuth endpoint guard and the pinned transport of OAuth-bound MCP
+# servers), harness permissions and notification encryption/VAPID, each with
+# its own tests.
+# Equivalent mutants: mutation-equivalents.json; score floors:
+# scripts/repo_rules/mutation/backend.json. These tests need no data
+# migration, so --nomigrations builds each mutant's test database in under a
+# second instead of migrating it. mutants/ stands in for the repository root
+# (the copy is mutants/backend), so the tests find ../contracts as usual;
+# pytest-django puts the directory of the nearest manage.py on sys.path.
+# Mutants fork from a process that only collected the tests: a test run in
+# mutmut's main process leaves asgiref's executor thread behind, which a
+# forked child cannot use, so its database teardown would hang.
+mutants_dir = "mutants/backend"
+process_isolation = "forkserver"
+source_paths = ["apps", "common", "config"]
+also_copy = ["conftest.py", "manage.py", "../contracts"]
+only_mutate = [
+  "apps/accounts/api_auth.py",
+  "apps/accounts/auth_backends.py",
+  "apps/accounts/models.py",
+  "apps/accounts/services/api_keys.py",
+  "apps/credentials/oauth/transport.py",
+  "apps/credentials/services/provider_secrets.py",
+  "apps/harness/mcp_client/public_http.py",
+  "apps/harness/permissions/*",
+  "apps/harness/providers/egress.py",
+  "apps/notifications/encryption.py",
+  "apps/notifications/vapid.py",
+  "common/public_egress.py",
+  "common/utils.py",
+]
+pytest_add_cli_args = ["--nomigrations"]
+pytest_add_cli_args_test_selection = [
+  "tests/apps/accounts/services/test_api_keys.py",
+  "tests/apps/accounts/test_api_auth.py",
+  "tests/apps/accounts/test_api_auth_api_keys.py",
+  "tests/apps/accounts/test_api_key_management.py",
+  "tests/apps/accounts/test_auth_backends_login_limits.py",
+  "tests/apps/accounts/test_auth_backends_password.py",
+  "tests/apps/accounts/test_models.py",
+  "tests/apps/credentials/oauth/test_flow_deadlines.py",
+  "tests/apps/credentials/oauth/test_transport.py",
+  "tests/apps/credentials/oauth/test_transport_endpoints.py",
+  "tests/apps/credentials/services/test_provider_secrets.py",
+  "tests/apps/harness/mcp_client/test_public_http.py",
+  "tests/apps/harness/mcp_client/test_public_http_oauth.py",
+  "tests/apps/harness/permissions",
+  "tests/apps/harness/providers/test_egress.py",
+  "tests/apps/harness/providers/test_egress_bodies.py",
+  "tests/apps/harness/providers/test_egress_clients.py",
+  "tests/apps/harness/providers/test_egress_urls.py",
+  "tests/apps/notifications/test_encryption.py",
+  "tests/apps/notifications/test_vapid.py",
+  "tests/common/test_public_egress.py",
+  "tests/common/test_public_egress_backends.py",
+  "tests/common/test_utils.py",
+]
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass the one whose
+# environment has requirements-dev.txt installed, e.g.
+#   .venv/bin/pyright --pythonpath .venv/bin/python
+include = ["apps", "common", "config", "tests", "conftest.py", "manage.py"]
+exclude = ["**/migrations", "**/__pycache__", "**/node_modules", "**/.*", "media"]
+pythonVersion = "3.11"
+# Ratchet: packages and modules checked in strict mode; only ever add.
+strict = [
+  "common/*.py",
+  "common/generated",
+  "apps/accounts/admin.py",
+  "apps/accounts/api.py",
+  "apps/accounts/api_auth.py",
+  "apps/accounts/auth_backends.py",
+  "apps/accounts/models.py",
+  "apps/accounts/repositories.py",
+  "apps/accounts/schemas.py",
+  "apps/accounts/services",
+  "apps/organizations/admin.py",
+  "apps/organizations/api",
+  "apps/organizations/apps.py",
+  "apps/organizations/models.py",
+  "apps/organizations/repositories.py",
+  "apps/organizations/schemas.py",
+  "apps/organizations/services.py",
+  "apps/credentials/admin.py",
+  "apps/credentials/api",
+  "apps/credentials/apps.py",
+  "apps/credentials/domain.py",
+  "apps/credentials/enums.py",
+  "apps/credentials/exceptions.py",
+  "apps/credentials/models.py",
+  "apps/credentials/oauth",
+  "apps/credentials/repositories",
+  "apps/credentials/schemas.py",
+  "apps/credentials/services/catalog.py",
+  "apps/credentials/services/credentials.py",
+  "apps/credentials/services/provider_secrets.py",
+  "apps/credentials/services/service_definitions.py",
+  "apps/harness/access/base.py",
+  "apps/harness/access/environment.py",
+  "apps/harness/access/file_types.py",
+  "apps/harness/access/guest.py",
+  "apps/harness/access/process_launch.py",
+  "apps/harness/access/runner_files.py",
+  "apps/harness/access/runner_processes.py",
+  "apps/harness/access/runner_streams.py",
+  "apps/harness/access/safe_files.py",
+  "apps/harness/access/shielding.py",
+  "apps/harness/access/stream_state.py",
+  "apps/harness/agent_settings",
+  "apps/harness/agents",
+  "apps/harness/api",
+  "apps/harness/apps.py",
+  "apps/harness/commit_messages",
+  "apps/harness/compaction.py",
+  "apps/harness/computer_use",
+  "apps/harness/constants.py",
+  "apps/harness/contracts",
+  "apps/harness/engines/catalog.py",
+  "apps/harness/engines/claude/engine_base.py",
+  "apps/harness/engines/claude/errors.py",
+  "apps/harness/engines/claude/materializer.py",
+  "apps/harness/engines/claude/message_projection.py",
+  "apps/harness/engines/claude/permissionbridge.py",
+  "apps/harness/engines/claude/policy.py",
+  "apps/harness/engines/claude/ports.py",
+  "apps/harness/engines/claude/prompt_input.py",
+  "apps/harness/engines/claude/sdk_internals.py",
+  "apps/harness/engines/claude/sdk_server.py",
+  "apps/harness/engines/claude/teardown.py",
+  "apps/harness/engines/claude/tool_surface.py",
+  "apps/harness/engines/codex/app_server.py",
+  "apps/harness/engines/codex/auth.py",
+  "apps/harness/engines/codex/catalog.py",
+  "apps/harness/engines/codex/configuration.py",
+  "apps/harness/engines/codex/errors.py",
+  "apps/harness/engines/codex/media.py",
+  "apps/harness/engines/codex/state_io.py",
+  "apps/harness/engines/codex/turn.py",
+  "apps/harness/engines/connections.py",
+  "apps/harness/engines/runs.py",
+  "apps/harness/engines/schemas.py",
+  "apps/harness/engines/service.py",
+  "apps/harness/engines/service_runtime.py",
+  "apps/harness/engines/shared",
+  "apps/harness/execution",
+  "apps/harness/interactions",
+  "apps/harness/json_types.py",
+  "apps/harness/mcp_client",
+  "apps/harness/media",
+  "apps/harness/models",
+  "apps/harness/native",
+  "apps/harness/part_display.py",
+  "apps/harness/permissions",
+  "apps/harness/presenters.py",
+  "apps/harness/prompts",
+  "apps/harness/provider_accounts/chatgpt_credentials.py",
+  "apps/harness/provider_accounts/events.py",
+  "apps/harness/provider_accounts/management.py",
+  "apps/harness/provider_accounts/oauth.py",
+  "apps/harness/provider_accounts/resolver.py",
+  "apps/harness/provider_accounts/service.py",
+  "apps/harness/provider_turns",
+  "apps/harness/providers/_streaming.py",
+  "apps/harness/providers/context_errors.py",
+  "apps/harness/providers/egress.py",
+  "apps/harness/providers/model_ref.py",
+  "apps/harness/redaction.py",
+  "apps/harness/repositories",
+  "apps/harness/runner_gateway.py",
+  "apps/harness/runs/admission.py",
+  "apps/harness/runs/background_tasks.py",
+  "apps/harness/runs/cancellation.py",
+  "apps/harness/runs/child_projection.py",
+  "apps/harness/runs/composition.py",
+  "apps/harness/runs/execution.py",
+  "apps/harness/runs/external_execution.py",
+  "apps/harness/runs/finalization.py",
+  "apps/harness/runs/preparation.py",
+  "apps/harness/runs/provider_turns.py",
+  "apps/harness/runs/recovery.py",
+  "apps/harness/runs/settings.py",
+  "apps/harness/runs/settings_snapshot.py",
+  "apps/harness/runs/state.py",
+  "apps/harness/runs/steering.py",
+  "apps/harness/runs/subagent_coordinator.py",
+  "apps/harness/runs/timeline.py",
+  "apps/harness/runs/tool_call_parts.py",
+  "apps/harness/runs/turn_setup.py",
+  "apps/harness/scheduled_messages",
+  "apps/harness/schemas.py",
+  "apps/harness/services.py",
+  "apps/harness/sessions/access.py",
+  "apps/harness/sessions/activity.py",
+  "apps/harness/sessions/conversations.py",
+  "apps/harness/sessions/history.py",
+  "apps/harness/sessions/lifecycle.py",
+  "apps/harness/sessions/metadata.py",
+  "apps/harness/sessions/settings.py",
+  "apps/harness/todos",
+  "apps/harness/tool_names.py",
+  "apps/harness/tools",
+  "apps/harness/voice",
+  "apps/licensing/*.py",
+  "apps/licensing/services",
+  "apps/mcp_app/apps.py",
+  "apps/mcp_app/context.py",
+  "apps/mcp_app/errors.py",
+  "apps/mcp_app/inprocess.py",
+  "apps/mcp_app/registry.py",
+  "apps/mcp_app/resolve.py",
+  "apps/mcp_app/schema.py",
+  "apps/mcp_app/server.py",
+  "apps/mcp_app/tools/__init__.py",
+  "apps/mcp_app/tools/context.py",
+  "apps/mcp_app/tools/scheduled_tasks.py",
+  "apps/notifications/__init__.py",
+  "apps/notifications/api.py",
+  "apps/notifications/apps.py",
+  "apps/notifications/configuration.py",
+  "apps/notifications/encryption.py",
+  "apps/notifications/models.py",
+  "apps/notifications/policy.py",
+  "apps/notifications/proxy.py",
+  "apps/notifications/repositories.py",
+  "apps/notifications/schemas.py",
+  "apps/notifications/services",
+  "apps/notifications/vapid.py",
+  "apps/mobile_apps/__init__.py",
+  "apps/mobile_apps/api.py",
+  "apps/mobile_apps/apps.py",
+  "apps/mobile_apps/gateway_protocol.py",
+  "apps/mobile_apps/models.py",
+  "apps/mobile_apps/realtime",
+  "apps/mobile_apps/repositories.py",
+  "apps/mobile_apps/runtime.py",
+  "apps/mobile_apps/schemas.py",
+  "apps/mobile_apps/services",
+  "apps/scheduled_tasks/__init__.py",
+  "apps/scheduled_tasks/api.py",
+  "apps/scheduled_tasks/apps.py",
+  "apps/scheduled_tasks/models.py",
+  "apps/scheduled_tasks/recurrence.py",
+  "apps/scheduled_tasks/repositories",
+  "apps/scheduled_tasks/schemas.py",
+  "apps/scheduled_tasks/services",
+  "config/__init__.py",
+  "config/apps.py",
+  "config/asgi.py",
+  "config/execution.py",
+  "config/management",
+  "config/routing.py",
+  "config/settings",
+  "config/urls.py",
+  "apps/plugins/admin.py",
+  "apps/plugins/api.py",
+  "apps/plugins/bundled",
+  "apps/plugins/models.py",
+  "apps/plugins/repositories",
+  "apps/plugins/schemas.py",
+  "apps/plugins/services",
+  "apps/workspace_files/*.py",
+  "apps/workspace_files/realtime",
+  "apps/workspace_files/services/__init__.py",
+  "apps/workspace_files/services/guest_scripts.py",
+  "apps/workspace_files/services/thumbnails.py",
+  "apps/workspace_files/services/tokens.py",
+  "apps/workspace_files/services/transfers.py",
+  "apps/runners/__init__.py",
+  "apps/runners/admin.py",
+  "apps/runners/api",
+  "apps/runners/domain",
+  "apps/runners/enums.py",
+  "apps/runners/exceptions.py",
+  "apps/runners/management",
+  "apps/runners/models",
+  "apps/runners/realtime",
+  "apps/runners/repositories/__init__.py",
+  "apps/runners/repositories/capacity.py",
+  "apps/runners/repositories/capture.py",
+  "apps/runners/repositories/deletion.py",
+  "apps/runners/repositories/deletion_graph.py",
+  "apps/runners/repositories/deletion_progress.py",
+  "apps/runners/repositories/disk_usage.py",
+  "apps/runners/repositories/disposition.py",
+  "apps/runners/repositories/image_generations.py",
+  "apps/runners/repositories/images.py",
+  "apps/runners/repositories/inventory.py",
+  "apps/runners/repositories/lifecycle.py",
+  "apps/runners/repositories/locking.py",
+  "apps/runners/repositories/operation_results.py",
+  "apps/runners/repositories/processes.py",
+  "apps/runners/repositories/recreate.py",
+  "apps/runners/repositories/runners.py",
+  "apps/runners/repositories/workspace_operations.py",
+  "apps/runners/repositories/workspaces.py",
+  "apps/runners/schemas",
+  "apps/runners/services",
+]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+# Pyright resolves imports from an environment's root first, and tests/ holds
+# the mirrored packages apps, common and config: the trees that import those
+# names get their own root, the rest of tests/ the last one.
+executionEnvironments = [
+  { root = "tests/apps", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/common", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/config", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/project", extraPaths = [".", "../scripts"], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/support", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]

@@ -10,36 +10,51 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import NotFoundError
-
-from ..agents.definitions import get_agent
-from ..models import HarnessMessage, HarnessSession
-from ..permissions.evaluator import ASK, DENY
-from ..permissions.models import PermissionRequest
-from ..permissions.scopes import (
+from apps.harness.agents.definitions import get_agent
+from apps.harness.json_types import is_array
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.permissions.evaluator import ASK, DENY
+from apps.harness.permissions.models import PermissionRequest
+from apps.harness.permissions.scopes import (
     is_permission_scope,
     permission_display_action,
     permission_scope,
 )
-from ..permissions.service import PermissionService
-from ..redaction import redact_action, redact_title
-from ..sessions.session_repository import HarnessSessionRepository
-from .models import QuestionRequest
-from .repositories import QuestionRequestRepository
+from apps.harness.permissions.service import PermissionService
+from apps.harness.redaction import redact_action, redact_title
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from common.exceptions import NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_PERMISSION = "harness.permission_required"
-FRONTEND_EVENT_QUESTION = "harness.question_required"
+FRONTEND_EVENT_PERMISSION = frontend_events.HARNESS_PERMISSION_REQUIRED
+FRONTEND_EVENT_QUESTION = frontend_events.HARNESS_QUESTION_REQUIRED
 
-EmitFn = Callable[[str, dict[str, Any], str], Awaitable[None]]
+EmitFn = Callable[
+    [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+]
+
+
+@dataclass(frozen=True)
+class InteractionStores:
+    """Persistence and the workspace fence the interaction service settles with."""
+
+    sessions: type[HarnessSessionRepository] = HarnessSessionRepository
+    questions: type[QuestionRequestRepository] = QuestionRequestRepository
+    permissions: PermissionService = field(default_factory=PermissionService)
+    workspace_admission: WorkspaceAdmissionService = field(
+        default_factory=WorkspaceAdmissionService
+    )
 
 
 @dataclass(frozen=True)
@@ -72,23 +87,21 @@ class InteractionService:
         *,
         emit: EmitFn,
         is_running: Callable[[uuid.UUID], bool],
-        sessions: type[HarnessSessionRepository] | None = None,
-        questions: type[QuestionRequestRepository] | None = None,
-        permissions: PermissionService | None = None,
-        workspace_admission: WorkspaceAdmissionService | None = None,
+        stores: InteractionStores | None = None,
     ) -> None:
         """Compose persistence, the workspace fence and the caller's ports."""
-        self.sessions = sessions or HarnessSessionRepository
-        self.workspace_admission = workspace_admission or WorkspaceAdmissionService()
-        self.questions = questions or QuestionRequestRepository
-        self.permissions = permissions or PermissionService()
+        stores = stores or InteractionStores()
+        self.sessions = stores.sessions
+        self.workspace_admission = stores.workspace_admission
+        self.questions = stores.questions
+        self.permissions = stores.permissions
         self._emit = emit
         self._is_running = is_running
         self._pending_permissions: dict[str, asyncio.Future[str]] = {}
         self._pending_questions: dict[str, asyncio.Future[list[Any]]] = {}
 
     def _session_ids(
-        self, session_id: uuid.UUID, include_descendants: bool
+        self, session_id: uuid.UUID, *, include_descendants: bool
     ) -> list[uuid.UUID]:
         """Validate the session and select the requested interaction scope."""
         if self.sessions.get_by_id(session_id) is None:
@@ -120,7 +133,9 @@ class InteractionService:
         Scope and attribution are local to this read; subsequent requests
         always observe newly spawned sessions, gates and agent names.
         """
-        session_ids = self._session_ids(session_id, include_descendants)
+        session_ids = self._session_ids(
+            session_id, include_descendants=include_descendants
+        )
         permissions = self.permissions.requests.list_pending_for_sessions(session_ids)
         questions = self.questions.list_pending_for_sessions(session_ids)
         names = self.sessions.agent_names_by_ids(
@@ -132,33 +147,37 @@ class InteractionService:
         )
 
     @staticmethod
-    def _permission_payload(
-        row: PermissionRequest, names: dict[uuid.UUID, str]
+    def _pending_gate(
+        row: PermissionRequest | QuestionRequest, names: dict[uuid.UUID, str]
     ) -> dict[str, Any]:
+        """Return the fields every pending gate payload carries."""
         return {
             "request_id": str(row.id),
             "session_id": str(row.session_id),
             "workspace_id": str(row.workspace_id) if row.workspace_id else "",
-            "tool": row.tool,
-            "pattern": permission_display_action(row.pattern),
-            "title": row.title or "",
             "call_id": row.call_id or "",
             "status": "pending",
             "agent_name": names.get(row.session_id, ""),
         }
 
-    @staticmethod
-    def _question_payload(
-        row: QuestionRequest, names: dict[uuid.UUID, str]
+    @classmethod
+    def _permission_payload(
+        cls, row: PermissionRequest, names: dict[uuid.UUID, str]
     ) -> dict[str, Any]:
         return {
-            "request_id": str(row.id),
-            "session_id": str(row.session_id),
-            "workspace_id": str(row.workspace_id) if row.workspace_id else "",
+            **cls._pending_gate(row, names),
+            "tool": row.tool,
+            "pattern": permission_display_action(row.pattern),
+            "title": row.title or "",
+        }
+
+    @classmethod
+    def _question_payload(
+        cls, row: QuestionRequest, names: dict[uuid.UUID, str]
+    ) -> dict[str, Any]:
+        return {
+            **cls._pending_gate(row, names),
             "questions": list(row.questions or []),
-            "call_id": row.call_id or "",
-            "status": "pending",
-            "agent_name": names.get(row.session_id, ""),
         }
 
     async def resolve_permission(
@@ -295,7 +314,7 @@ class InteractionService:
         return True
 
     async def request_permission(
-        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: Any
+        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: object
     ) -> str:
         """Persist an effective ask unless its exact action is allowlisted."""
         tool = str(kwargs.get("tool", ""))
@@ -349,10 +368,11 @@ class InteractionService:
         return "once" if decision == "allow" else "reject"
 
     async def ask_question(
-        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: Any
+        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: object
     ) -> list[Any]:
         """Persist a question request and wait for user answers."""
-        questions = list(kwargs.get("questions") or [])
+        asked = kwargs.get("questions")
+        questions = list(asked) if is_array(asked) else []
         call_id = str(kwargs.get("call_id", ""))
         loop = asyncio.get_running_loop()
         future: asyncio.Future[list[Any]] = loop.create_future()

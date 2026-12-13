@@ -6,14 +6,14 @@ import {
   OctagonXIcon,
   Loader2Icon,
   XIcon,
-} from '@lucide/vue';
+} from '@lucide/vue'
 
+import type { ToasterProps } from 'vue-sonner'
+import { Toaster as Sonner } from 'vue-sonner'
+import { cn, definedProps } from '@/lib/utils'
 
-import type { ToasterProps } from "vue-sonner"
-import { Toaster as Sonner } from "vue-sonner"
-import { cn } from "@/lib/utils"
-
-const props = defineProps<ToasterProps>()
+// Only these vue-sonner props are declared and typed; any other reaches the Toaster as an attribute.
+const props = defineProps<Pick<ToasterProps, 'class' | 'theme' | 'closeButton' | 'toastOptions'>>()
 </script>
 
 <template>
@@ -31,7 +31,7 @@ const props = defineProps<ToasterProps>()
       '--gray12': 'var(--popover-foreground)',
     }"
     v-bind="{
-      ...props,
+      ...definedProps(props),
       toastOptions: {
         ...props.toastOptions,
         classes: {

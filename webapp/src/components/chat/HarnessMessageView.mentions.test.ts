@@ -6,12 +6,13 @@ import { nextTick, ref } from 'vue'
 import HarnessMessageView from './HarnessMessageView.vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import { resetProviderCatalogCache } from '@/lib/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import {
   makeFileLink,
   resetWorkspaceFiles,
   workspaceFiles,
 } from '@/services/workspaceFiles.fixtures'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -56,14 +57,9 @@ async function flush(): Promise<void> {
 describe('HarnessMessageView mentions', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
     resetWorkspaceFiles()
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
 
   afterEach(() => {
@@ -94,8 +90,8 @@ describe('HarnessMessageView mentions', () => {
   })
 
   it('asks before loading a large image mention in a user bubble', async () => {
-    vi.mocked(workspaceFiles().link).mockImplementation(async (_workspaceId, path) =>
-      makeFileLink(path, { size: 8 * 1024 * 1024 }),
+    vi.mocked(workspaceFiles().link).mockImplementation((_workspaceId, path) =>
+      Promise.resolve(makeFileLink(path, { size: 8 * 1024 * 1024 })),
     )
     const wrapper = mountView(makeUser('See @file:/workspace/big.png'))
     await flush()

@@ -1,24 +1,29 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { ApiRequestError } from '@opencuria/client/api'
 import { getGitRepos, readGitFileContent, runGitOperation } from './git.api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  localStorage.clear()
 })
 
 it('uses the current web auth context and forwards editor cancellation through the shared client', async () => {
-  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'))
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(() => Promise.resolve(new Response('{}')))
   vi.stubGlobal('fetch', fetchMock)
-  localStorage.setItem(AUTH_KEYS.accessToken, 'access-token')
-  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
+  writeStored(STORED.accessToken, 'access-token')
+  writeStored(STORED.activeOrganization, 'org-a')
   await getGitRepos('ws')
 
-  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-b')
+  writeStored(STORED.activeOrganization, 'org-b')
   const controller = new AbortController()
   fetchMock.mockImplementationOnce(() => new Promise(() => undefined))
-  const pending = readGitFileContent('ws', '/workspace/repo', 'a.txt', 'index', controller.signal)
+  const pending = readGitFileContent(
+    'ws',
+    { repoPath: '/workspace/repo', path: 'a.txt', revision: 'index' },
+    controller.signal,
+  )
   const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 
   expect(
@@ -38,13 +43,11 @@ it('uses the current web auth context and forwards editor cancellation through t
 it('propagates denied Git operations through the web error type', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ detail: 'Permission denied', code: 'permission_denied' }), {
-          status: 403,
-        }),
-      ),
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Permission denied', code: 'permission_denied' }), {
+        status: 403,
+      }),
+    ),
   )
   await expect(
     runGitOperation('ws', {

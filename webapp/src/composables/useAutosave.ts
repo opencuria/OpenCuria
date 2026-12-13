@@ -7,6 +7,7 @@ import {
   ref,
   watch,
   type InjectionKey,
+  type Ref,
 } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
@@ -28,8 +29,7 @@ export function provideAutosaveBoundary(): () => Promise<boolean> {
   return async () => (await Promise.all([...entries].map((entry) => entry.flush()))).every(Boolean)
 }
 
-/** Debounce edits, serialize writes, and flush pending changes before leaving. */
-export function useAutosave(options: {
+interface AutosaveOptions {
   source: () => unknown
   dirty: () => boolean
   save: (isCurrent: () => boolean) => Promise<void>
@@ -38,53 +38,22 @@ export function useAutosave(options: {
   scope?: () => unknown
   errorMessage: string
   delay?: number
-}): AutosaveState {
-  const auth = useAuthStore()
+}
+
+/** One save at a time; a failed save of the current scope is shown and reported. */
+function createSaveRunner(
+  options: AutosaveOptions,
+  saving: Ref<boolean>,
+  error: Ref<string | null>,
+) {
   const notifications = useNotificationStore()
-  const registry = inject(autosaveRegistry, null)
-  const saving = ref(false)
-  const error = ref<string | null>(null)
-  const authKey = () => JSON.stringify([auth.user?.id, auth.activeOrganizationId])
-  const owner = authKey()
-  const enabled = () => owner === authKey() && (options.enabled?.() ?? true)
-  const valid = computed(() => options.valid?.() ?? true)
-  const dirty = computed(() => enabled() && options.dirty())
-  const sourceKey = () => JSON.stringify(options.source())
-  const scopeKey = () =>
-    JSON.stringify([auth.user?.id, auth.activeOrganizationId, options.scope?.()])
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let running: Promise<boolean> | null = null
-  let generation = 0
+  const runner: { running: Promise<boolean> | null } = { running: null }
 
-  function cancelTimer(): void {
-    clearTimeout(timer)
-    timer = undefined
-  }
-
-  function schedule(): void {
-    cancelTimer()
-    if (!dirty.value || !valid.value) return
-    timer = setTimeout(() => void flush(), options.delay ?? 500)
-  }
-
-  async function flush(): Promise<boolean> {
-    cancelTimer()
-    const context = scopeKey()
-    const revision = generation
-    if (running) {
-      if (!(await running)) return false
-      if (context !== scopeKey() || revision !== generation) return true
-      return flush()
-    }
-    if (!dirty.value) return true
-    if (!valid.value) return false
-
-    const sent = sourceKey()
-    const isCurrent = () => context === scopeKey() && revision === generation
+  function start(isCurrent: () => boolean): Promise<boolean> {
     saving.value = true
     error.value = null
     // Defer execution until `running` is assigned, including synchronous failures.
-    running = Promise.resolve().then(async () => {
+    const running = Promise.resolve().then(async () => {
       try {
         if (!isCurrent()) return true
         await options.save(isCurrent)
@@ -97,18 +66,74 @@ export function useAutosave(options: {
         return false
       } finally {
         saving.value = false
-        running = null
+        runner.running = null
       }
     })
-    const success = await running
-    if (isCurrent() && dirty.value && sourceKey() !== sent) return flush()
-    return success && (!isCurrent() || !dirty.value)
+    runner.running = running
+    return running
+  }
+
+  return { start, running: () => runner.running }
+}
+
+/** Debounce edits, serialize writes, and flush pending changes before leaving. */
+export function useAutosave(options: AutosaveOptions): AutosaveState {
+  const auth = useAuthStore()
+  const registry = inject(autosaveRegistry, null)
+  const saving = ref(false)
+  const error = ref<string | null>(null)
+  const authKey = () => JSON.stringify([auth.user?.id, auth.activeOrganizationId])
+  const owner = authKey()
+  const enabled = () => owner === authKey() && (options.enabled?.() ?? true)
+  const valid = computed(() => options.valid?.() ?? true)
+  const dirty = computed(() => enabled() && options.dirty())
+  /** Read anew after every await: edits may land while a save runs. */
+  const isDirty = () => dirty.value
+  const sourceKey = () => JSON.stringify(options.source())
+  const scopeKey = () =>
+    JSON.stringify([auth.user?.id, auth.activeOrganizationId, options.scope?.()])
+  const runner = createSaveRunner(options, saving, error)
+  const timing: { timer: ReturnType<typeof setTimeout> | undefined; generation: number } = {
+    timer: undefined,
+    generation: 0,
+  }
+
+  function cancelTimer(): void {
+    clearTimeout(timing.timer)
+    timing.timer = undefined
+  }
+
+  function schedule(): void {
+    cancelTimer()
+    if (!dirty.value || !valid.value) return
+    timing.timer = setTimeout(() => void flush(), options.delay ?? 500)
+  }
+
+  /** Wait for the running save; flush again unless it failed or the scope changed. */
+  async function flushAfter(running: Promise<boolean>, isCurrent: () => boolean) {
+    if (!(await running)) return false
+    return isCurrent() ? flush() : true
+  }
+
+  async function flush(): Promise<boolean> {
+    cancelTimer()
+    const context = scopeKey()
+    const revision = timing.generation
+    const isCurrent = () => context === scopeKey() && revision === timing.generation
+    const running = runner.running()
+    if (running) return flushAfter(running, isCurrent)
+    if (!dirty.value) return true
+    if (!valid.value) return false
+    const sent = sourceKey()
+    const success = await runner.start(isCurrent)
+    if (isCurrent() && isDirty() && sourceKey() !== sent) return flush()
+    return success && (!isCurrent() || !isDirty())
   }
 
   watch(
     scopeKey,
     () => {
-      generation += 1
+      timing.generation += 1
       cancelTimer()
       error.value = null
     },

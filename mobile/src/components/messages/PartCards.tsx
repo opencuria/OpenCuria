@@ -12,13 +12,13 @@ import {
 } from "lucide-react-native";
 import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
 import type { ToolAttachment } from "@opencuria/chat-core/harnessAttachments";
-import { type PublishedAppReference } from "@opencuria/chat-core/publishedApps";
+import type { PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
-import { NativeAction } from "../../ui/primitives";
+import { NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
 import { MentionImage } from "./PromptBubble";
-import { PartDetailProps } from "./ActivityBlocks";
+import type { PartDetailProps } from "./ChatMessages.types";
 import { PublishedAppContext, styles } from "./transcriptShared";
 
 /** A tool's picture inline; other files open in the file viewer. */
@@ -34,7 +34,7 @@ export function ToolAttachmentCard({
   const { theme } = useTheme();
   const { path, mime } = attachment;
   const filename =
-    attachment.filename ||
+    (attachment.filename ?? "") ||
     (mime.toLowerCase() === "application/pdf"
       ? "PDF attachment"
       : "Tool attachment");
@@ -155,6 +155,61 @@ export function CodePanel({
   );
 }
 
+function isFinished(todo: HarnessTodo): boolean {
+  return todo.status === "completed" || todo.status === "cancelled";
+}
+
+/** One to-do: its status icon and text; finished ones are struck through. */
+function TodoRow({
+  todo,
+  first,
+}: {
+  todo: HarnessTodo;
+  first: boolean;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const finished = isFinished(todo);
+  const color =
+    todo.status === "in_progress"
+      ? theme.text
+      : finished
+        ? theme.subtleText
+        : theme.mutedText;
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${todo.content}, ${todo.status.replace("_", " ")}`}
+      testID={`chat-todo-${todo.id}`}
+      style={styles.todoRow}
+    >
+      <View style={styles.todoIcon}>
+        <TodoStatusIcon status={todo.status} />
+      </View>
+      <View
+        style={[
+          styles.todoTextBox,
+          !first && {
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: theme.border,
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.todoText,
+            {
+              color,
+              textDecorationLine: finished ? "line-through" : "none",
+            },
+          ]}
+        >
+          {todo.content}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 /** The session's to-do list, shown where the agent last updated it. */
 export function TodoCard({
   todos,
@@ -167,9 +222,7 @@ export function TodoCard({
     [todos],
   );
   const done = todos.filter((todo) => todo.status === "completed").length;
-  const settled = todos.every(
-    (todo) => todo.status === "completed" || todo.status === "cancelled",
-  );
+  const settled = todos.every(isFinished);
   // A finished list folds to its header until the reader opens it.
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? !settled;
@@ -180,15 +233,17 @@ export function TodoCard({
     >
       <NativeAction
         accessibilityRole="button"
-        accessibilityLabel={`To-dos, ${done} of ${todos.length} done`}
+        accessibilityLabel={`To-dos, ${String(done)} of ${String(todos.length)} done`}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOverride(!open)}
+        onPress={() => {
+          setOverride(!open);
+        }}
         style={styles.todoHeader}
       >
         <Text style={[styles.todoText, { color: theme.text }]}>
           To-dos
           <Text style={{ color: theme.subtleText }}>
-            {`\u2002${done}/${todos.length}`}
+            {`\u2002${String(done)}/${String(todos.length)}`}
           </Text>
         </Text>
       </NativeAction>
@@ -197,49 +252,9 @@ export function TodoCard({
           <View
             style={[styles.todoDivider, { backgroundColor: theme.border }]}
           />
-          {sorted.map((todo, index) => {
-            const finished =
-              todo.status === "completed" || todo.status === "cancelled";
-            return (
-              <View
-                key={todo.id}
-                accessible
-                accessibilityLabel={`${todo.content}, ${todo.status.replace("_", " ")}`}
-                testID={`chat-todo-${todo.id}`}
-                style={styles.todoRow}
-              >
-                <View style={styles.todoIcon}>
-                  <TodoStatusIcon status={todo.status} />
-                </View>
-                <View
-                  style={[
-                    styles.todoTextBox,
-                    index > 0 && {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.todoText,
-                      {
-                        color:
-                          todo.status === "in_progress"
-                            ? theme.text
-                            : finished
-                              ? theme.subtleText
-                              : theme.mutedText,
-                        textDecorationLine: finished ? "line-through" : "none",
-                      },
-                    ]}
-                  >
-                    {todo.content}
-                  </Text>
-                </View>
-              </View>
-            );
-          })}
+          {sorted.map((todo, index) => (
+            <TodoRow key={todo.id} todo={todo} first={index === 0} />
+          ))}
         </>
       ) : null}
     </View>

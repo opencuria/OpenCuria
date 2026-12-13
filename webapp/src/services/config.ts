@@ -7,12 +7,23 @@
  * The config is fetched once at app startup and cached in memory.
  */
 
+import { readStaticJson } from '@opencuria/client/staticFiles'
+
 export interface RuntimeConfig {
   apiBaseUrl: string
   wsBaseUrl: string
 }
 
 let _config: RuntimeConfig | null = null
+
+/** The served config when it names an API base URL (an empty file falls back). */
+function servedConfig(json: unknown): RuntimeConfig | null {
+  if (typeof json !== 'object' || json === null || !('apiBaseUrl' in json)) return null
+  const { apiBaseUrl } = json
+  if (typeof apiBaseUrl !== 'string' || !apiBaseUrl) return null
+  const wsBaseUrl = 'wsBaseUrl' in json && typeof json.wsBaseUrl === 'string' ? json.wsBaseUrl : ''
+  return { apiBaseUrl, wsBaseUrl }
+}
 
 /**
  * Load runtime configuration.
@@ -24,16 +35,10 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   if (_config) return _config
 
   try {
-    const res = await fetch('/config.json')
-    if (res.ok) {
-      const json = await res.json()
-      if (json.apiBaseUrl) {
-        _config = {
-          apiBaseUrl: json.apiBaseUrl,
-          wsBaseUrl: json.wsBaseUrl || '',
-        }
-        return _config
-      }
+    const served = servedConfig(await readStaticJson('/config.json'))
+    if (served) {
+      _config = served
+      return _config
     }
   } catch {
     // Ignore — fall back to env vars / defaults

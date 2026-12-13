@@ -38,7 +38,10 @@ const baseDirectory = computed(() => {
   const absolute = path.startsWith('/') ? path : `/workspace/${path}`
   return absolute.slice(0, absolute.lastIndexOf('/')) || '/'
 })
-provide(harnessWorkspaceIdKey, computed(() => tab.value?.workspaceId ?? ''))
+provide(
+  harnessWorkspaceIdKey,
+  computed(() => tab.value?.workspaceId ?? ''),
+)
 const pendingReload = ref<string | null>(null)
 const pendingTab = computed(() =>
   store.tabs.find((item) => item.id === (pendingReload.value ?? store.pendingCloseId)),
@@ -93,19 +96,31 @@ async function applyChange(action: 'stage' | 'revert', range: MonacoChangeRange)
     void git.refresh({ silent: true, force: true })
 }
 
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || !store.isOpen) return
-  if (event.key.toLowerCase() === 's' && !event.shiftKey && !event.altKey) {
-    event.preventDefault()
+/** Ctrl/Cmd shortcuts while the editor is open; each returns whether it applied. */
+const shortcuts: Partial<Record<string, () => boolean>> = {
+  s: () => {
     void save()
-  } else if (event.key.toLowerCase() === 'w' && !event.shiftKey && !event.altKey && tab.value) {
-    event.preventDefault()
+    return true
+  },
+  w: () => {
+    if (!tab.value) return false
     store.closeTab(tab.value.id)
-  }
+    return true
+  },
 }
 
-onMounted(() => document.addEventListener('keydown', handleKeydown))
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || !store.isOpen) return
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+  if (shortcuts[event.key.toLowerCase()]?.()) event.preventDefault()
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', handleKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <template>
@@ -192,7 +207,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
         :git-actions-enabled="tab.kind === 'diff' && !tab.dirty"
         :busy="tab.busy || tab.saving || tab.loading"
         class="min-h-0 flex-1"
-        @update:model-value="store.updateContent(tab!.id, $event)"
+        @update:model-value="tab && store.updateContent(tab.id, $event)"
         @save="save"
         @stage="applyChange('stage', $event)"
         @discard="applyChange('revert', $event)"

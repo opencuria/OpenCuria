@@ -8,10 +8,13 @@ without migration headaches.
 from __future__ import annotations
 
 import enum
-import uuid
+from datetime import datetime
+from typing import ClassVar
 
-from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.contrib.auth import models as auth_models
 from django.db import models
+
+from common.models import creation_timestamp, uuid_primary_key
 
 
 class APIKeyPermission(str, enum.Enum):
@@ -84,40 +87,66 @@ class APIKeyPermission(str, enum.Enum):
         return [p.value for p in cls]
 
 
-class UserManager(BaseUserManager):
-    """Custom manager that uses email as the unique identifier."""
+class UserManager(auth_models.UserManager["User"]):
+    """Custom manager that uses email as the unique identifier.
 
-    def create_user(self, email: str, password: str | None = None, **extra_fields):
+    Keeps Django's ``create_user`` signature; ``username`` defaults to the email.
+    Like the original ``BaseUserManager`` subclass it stays out of migrations
+    (Django's ``UserManager`` opts in), so the migration state is unchanged.
+    """
+
+    use_in_migrations = False
+
+    def create_user(
+        self,
+        username: str | None = None,
+        email: str | None = None,
+        password: str | None = None,
+        **extra_fields: object,
+    ) -> User:
         """Create and return a regular user with the given email and password."""
         if not email:
             raise ValueError("Email is required")
         email = self.normalize_email(email)
-        extra_fields.setdefault("username", email)
-        user = self.model(email=email, **extra_fields)
+        user = self.model(email=email, username=username or email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
         return user
 
-    def create_superuser(self, email: str, password: str | None = None, **extra_fields):
+    def create_superuser(
+        self,
+        username: str | None = None,
+        email: str | None = None,
+        password: str | None = None,
+        **extra_fields: object,
+    ) -> User:
         """Create and return a superuser."""
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
-        return self.create_user(email, password, **extra_fields)
+        return self.create_user(username, email, password, **extra_fields)
 
 
-class User(AbstractUser):
+class User(auth_models.AbstractUser):
     """
     Custom user model for opencuria.
 
     Uses email as the primary login field instead of username.
     """
 
-    email = models.EmailField(unique=True)
+    id: int
+    email: models.EmailField[str, str] = models.EmailField(unique=True)
+    # Inherited fields, typed here: django-stubs leaves their generics unsolved.
+    password: models.CharField[str, str]
+    username: models.CharField[str, str]
+    first_name: models.CharField[str, str]
+    last_name: models.CharField[str, str]
+    is_staff: models.BooleanField[bool, bool]
+    is_superuser: models.BooleanField[bool, bool]
 
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS: list[str] = []
+    REQUIRED_FIELDS: ClassVar[list[str]] = []
 
-    objects = UserManager()  # type: ignore[assignment]
+    objects = UserManager()
 
     class Meta:
         db_table = "accounts_user"
@@ -135,12 +164,13 @@ class SsoIdentity(models.Model):
     mutable ``email`` claim alone.
     """
 
-    user = models.ForeignKey(
+    user: models.ForeignKey[User] = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="sso_identities"
     )
-    issuer = models.CharField(max_length=255)
-    subject = models.CharField(max_length=255)
-    created_at = models.DateTimeField(auto_now_add=True)
+    user_id: int
+    issuer: models.CharField[str, str] = models.CharField(max_length=255)
+    subject: models.CharField[str, str] = models.CharField(max_length=255)
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "accounts_ssoidentity"
@@ -164,16 +194,23 @@ class APIKey(models.Model):
     returned exactly once at creation time and cannot be retrieved again.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="api_keys")
-    name = models.CharField(max_length=255)
-    key_hash = models.CharField(max_length=64, unique=True)
-    key_prefix = models.CharField(max_length=12)
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    last_used_at = models.DateTimeField(null=True, blank=True)
-    expires_at = models.DateTimeField(null=True, blank=True)
-    permissions = models.JSONField(
+    id = uuid_primary_key()
+    user: models.ForeignKey[User] = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="api_keys"
+    )
+    user_id: int
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    key_hash: models.CharField[str, str] = models.CharField(max_length=64, unique=True)
+    key_prefix: models.CharField[str, str] = models.CharField(max_length=12)
+    is_active: models.BooleanField[bool, bool] = models.BooleanField(default=True)
+    created_at = creation_timestamp()
+    last_used_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    expires_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    permissions: models.JSONField[list[str], list[str]] = models.JSONField(
         default=list,
         blank=True,
         help_text=("List of permission strings. An empty list grants no access."),

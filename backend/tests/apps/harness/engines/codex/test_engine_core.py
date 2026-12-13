@@ -1,0 +1,237 @@
+"""Codex core contracts; never contacts a provider or needs real credentials."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
+from apps.harness.permissions.evaluator import PermissionEvaluator
+from tests.apps.harness.engines.codex.codex_fixtures import (
+    QueueStream,
+    fixture_cancelled_run,
+    fixture_run,
+    no_server_requests,
+)
+
+
+async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
+    result, events, accessor, requests, permissions, state = await fixture_run(
+        tmp_path, resume=True
+    )
+    assert result.output == "Local done."
+    assert result.usage.total_tokens > 0
+    assert not permissions
+    assert not state["codex_dirty"]
+    assert sum(e["type"] == "tool_completed" for e in events) == 2, events
+    deltas = [e["delta"] for e in events if e["type"] == "part_updated"]
+    assert sum("text" in delta for delta in deltas) == 2
+    assert sum("context" in delta for delta in deltas) == 4
+    assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
+    assert all(s.process.returncode is not None for s in accessor.streams)
+    assert any("function_call_output" in json.dumps(r) for r in requests)
+
+
+async def test_real_codex_plan_managed_write_denied(tmp_path):
+    result, events, accessor, _requests, permissions, _state = await fixture_run(
+        tmp_path, mode="plan", agent="plan"
+    )
+    assert result.output == "Local done."
+    assert permissions
+    assert not accessor.path("/workspace/note.txt").exists()
+    assert any(e["type"] == "tool_error" for e in events)
+
+
+async def test_real_codex_explore_write_denied(tmp_path):
+    _, events, accessor, _, permissions, _ = await fixture_run(
+        tmp_path, agent="explore"
+    )
+    assert not accessor.path("/workspace/note.txt").exists()
+    assert not permissions
+    # Stored signatures are a ceiling; live dispatch still rejects explore writes.
+    assert not any(e["type"] == "tool_started" for e in events)
+
+
+async def test_rpc_server_request_does_not_block_response_pump():
+    stream = QueueStream()
+    gate = asyncio.Event()
+
+    async def handler(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        await gate.wait()
+        return {"success": False}
+
+    rpc = CodexProtocol(stream, handler)
+    request = asyncio.create_task(rpc.request("test", {}))
+    sent = await stream.output.get()
+    await stream.input.put(
+        (
+            json.dumps({"id": 0, "method": "item/tool/call", "params": {}})
+            + "\n"
+            + json.dumps({"id": sent["id"], "result": {"ok": True}})
+            + "\n"
+        ).encode()
+    )
+    assert await asyncio.wait_for(request, 1) == {"ok": True}
+    gate.set()
+    assert (await stream.output.get())["id"] == 0
+    await rpc.close()
+
+
+@pytest.mark.parametrize(
+    "payload", [b"\xff\n", b"[]\n", b"{" + b"x" * (16 * 1024 * 1024)]
+)
+async def test_rpc_invalid_oversized_frames_fail_pending(payload):
+    stream = QueueStream()
+    rpc = CodexProtocol(stream, no_server_requests)
+    request = asyncio.create_task(rpc.request("test", {}))
+    await stream.output.get()
+    await stream.input.put(payload)
+    with pytest.raises(CodexProtocolError):
+        await request
+    await rpc.close()
+
+
+async def test_rpc_timeout_never_retries(monkeypatch):
+    monkeypatch.setattr(CodexProtocol, "REPLY_TIMEOUTS", {"turn/start": 0.01})
+    stream = QueueStream()
+    rpc = CodexProtocol(stream, no_server_requests)
+    with pytest.raises(TimeoutError):
+        await rpc.request("turn/start", {})
+    assert stream.output.qsize() == 1
+    assert rpc.failure is not None
+    await rpc.close()
+
+
+async def test_real_codex_build_native_shell_write_no_approvals(tmp_path):
+    result, events, accessor, _, permissions, _ = await fixture_run(
+        tmp_path,
+        tool="exec_command",
+        args={"cmd": "printf native-verified > native.txt", "yield_time_ms": 1000},
+    )
+    assert result.output == "Local done."
+    assert not permissions
+    assert accessor.path("/workspace/native.txt").exists(), events
+    assert accessor.path("/workspace/native.txt").read_text() == "native-verified"
+    assert sum(e["type"] == "tool_started" and e["tool"] == "bash" for e in events) == 1
+    assert (
+        sum(e["type"] == "tool_completed" and e["tool"] == "bash" for e in events) == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("agent", "mode", "deny", "allowed", "asks"),
+    [
+        ("build", "build", False, True, 0),
+        ("build", "plan", False, False, 1),
+        ("general", "plan", False, True, 0),
+        ("explore", "build", False, False, 0),
+        ("build", "build", True, False, 0),
+    ],
+    ids=["build", "plan", "general-under-plan", "explore", "global-deny"],
+)
+async def test_real_codex_code_mode_managed_write_respects_permissions(
+    tmp_path: Path,
+    agent: str,
+    mode: str,
+    deny: bool,
+    allowed: bool,
+    asks: int,
+) -> None:
+    """Model-issued exec calls reach the shared managed-tool permission checks."""
+    result, events, accessor, requests, permissions, _ = await fixture_run(
+        tmp_path,
+        agent=agent,
+        mode=mode,
+        tool="exec",
+        code=(
+            "text(await tools.mcp_test_write("
+            '{path:"note.txt",content:"code-mode write"}));'
+        ),
+        evaluator=PermissionEvaluator(global_rules={"edit": "deny"}) if deny else None,
+    )
+    assert result.output == "Local done."
+    assert "code-mode host is disabled" not in json.dumps(requests)
+    assert len(permissions) == asks
+    if allowed:
+        assert accessor.path("/workspace/note.txt").read_text() == "code-mode write"
+        assert any(e["type"] == "tool_completed" for e in events)
+    else:
+        assert not accessor.path("/workspace/note.txt").exists()
+        assert any(e["type"] == "tool_error" for e in events)
+
+
+async def test_real_codex_code_mode_native_shell(tmp_path: Path) -> None:
+    """Required code mode also supports native workspace commands in Build."""
+    _, events, accessor, requests, permissions, _ = await fixture_run(
+        tmp_path,
+        tool="exec",
+        code=(
+            "text(await tools.exec_command({"
+            'cmd:"printf code-mode-native > native.txt",yield_time_ms:1000}));'
+        ),
+    )
+    assert not permissions
+    assert accessor.path("/workspace/native.txt").read_text() == "code-mode-native"
+    assert any(e["type"] == "tool_completed" for e in events)
+    assert "code-mode host is disabled" not in json.dumps(requests)
+
+
+async def test_real_codex_code_mode_script_failure_is_returned(tmp_path: Path) -> None:
+    """A script error reaches the model without running unrelated workspace tools."""
+    result, events, accessor, requests, _, state = await fixture_run(
+        tmp_path, tool="exec", code='throw new Error("local script failure");'
+    )
+    assert result.output == "Local done."
+    assert "local script failure" in json.dumps(requests[-1]["input"])
+    assert not any(e["type"] == "tool_started" for e in events)
+    assert not accessor.path("/workspace/note.txt").exists()
+    assert not state["codex_dirty"]
+
+
+@pytest.mark.parametrize("fail_checkpoint", [False, True])
+async def test_real_codex_cancel_interrupts_then_releases_process(
+    tmp_path, fail_checkpoint
+):
+    _events, accessor, state = await fixture_cancelled_run(
+        tmp_path,
+        tool="exec_command",
+        args={"cmd": "sleep 30", "yield_time_ms": 1000},
+        fail_checkpoint=fail_checkpoint,
+    )
+    assert "release" in accessor.actions
+    assert all(stream.process.returncode is not None for stream in accessor.streams)
+    assert state["codex_dirty"] is fail_checkpoint
+
+
+async def test_real_codex_plan_build_plan_same_thread(tmp_path):
+    """Cold resumes retain primary tool signatures while edit policy changes."""
+    result, events, accessor, _requests, permissions, state = await fixture_run(
+        tmp_path,
+        agent="plan",
+        mode="plan",
+        resume_modes=[("build", "build"), ("plan", "plan")],
+    )
+    assert result.output == "Local done."
+    assert len(permissions) == 2
+    assert sum(e["type"] == "tool_completed" for e in events) == 1
+    assert sum(e["type"] == "tool_error" for e in events) == 2
+    assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
+    assert not state["codex_dirty"]
+
+
+async def test_real_codex_general_native_shell_under_plan_parent(tmp_path):
+    """The general subagent remains YOLO even with inherited parent plan mode."""
+    _, events, accessor, _, permissions, _ = await fixture_run(
+        tmp_path,
+        agent="general",
+        mode="plan",
+        tool="exec_command",
+        args={"cmd": "printf general > child.txt", "yield_time_ms": 1000},
+    )
+    assert not permissions
+    assert accessor.path("/workspace/child.txt").read_text() == "general"
+    assert any(e["type"] == "tool_completed" for e in events)

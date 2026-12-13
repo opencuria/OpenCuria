@@ -8,27 +8,35 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import structlog
 
-from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-
-from ..enums import TaskType, WorkspaceStatus
-from ..models.images import ImageInstance
-from ..models.workspaces import (
-    Task,
-    Workspace,
-    WorkspaceRecreateRequest,
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.provisioning import (
+    ProvisioningRequest,
+    disk_size_for,
+    provisioning_command,
 )
-from ..provisioning import disk_size_for, provisioning_command
-from ..repositories.image_lines import ImageLineRepository
-from ..repositories.recreate import RecreateRepository
-from ..repositories.workspace_operations import (
+from apps.runners.enums import TaskType
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import Task, Workspace, WorkspaceRecreateRequest
+from apps.runners.repositories.image_lines import ImageLineRepository
+from apps.runners.repositories.lifecycle import ChildFenceNotice
+from apps.runners.repositories.recreate import RecreateRepository
+from apps.runners.repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
+from apps.runners.services.windows_activation import LicensedWorkspaceView
+from common.exceptions import ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
+
 from .workspace_capacity import WorkspaceCapacityService
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
 
 logger = structlog.get_logger("apps.runners.recreate_repository")
 
@@ -37,6 +45,15 @@ RECREATABLE_STATUSES = {
     WorkspaceStatus.STOPPED,
     WorkspaceStatus.FAILED,
 }
+
+
+@dataclass(frozen=True)
+class RecreateResources:
+    """Resources a recreated workspace boots with; None keeps the stored value."""
+
+    qemu_disk_size_gb: int | None = None
+    qemu_vcpus: int | None = None
+    qemu_memory_mb: int | None = None
 
 
 class RecreateService:
@@ -48,10 +65,8 @@ class RecreateService:
         image_id: uuid.UUID,
         *,
         has_busy_agent: Callable[[uuid.UUID], bool],
-        requested_by: object | None = None,
-        qemu_disk_size_gb: int | None = None,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
+        requested_by: User | None = None,
+        resources: RecreateResources | None = None,
     ) -> tuple[Workspace, Task, WorkspaceRecreateRequest]:
         """Validate and reserve recreation atomically with the first command.
 
@@ -60,6 +75,7 @@ class RecreateService:
         Given vCPU and RAM sizes (raised to the target's guest OS minimum)
         replace the stored ones.
         """
+        resources = resources or RecreateResources()
         with RecreateRepository.lock_workspace(workspace_id) as ws:
             RecreateService._ensure_idle(ws, has_busy_agent)
             target = RecreateService._lock_target(ws, image_id)
@@ -68,22 +84,18 @@ class RecreateService:
                 if target.id == ws.base_image_instance_id
                 else WorkspaceRecreateRequest.Reason.UPDATE
             )
-            qemu_disk_size_gb = disk_size_for(
-                qemu_disk_size_gb
-                if qemu_disk_size_gb is not None
+            ws.qemu_disk_size_gb = disk_size_for(
+                resources.qemu_disk_size_gb
+                if resources.qemu_disk_size_gb is not None
                 else ws.qemu_disk_size_gb,
                 target,
             )
-            if qemu_disk_size_gb is not None:
-                ws.qemu_disk_size_gb = qemu_disk_size_gb
-                RecreateRepository.save_workspace(
-                    ws, ["qemu_disk_size_gb", "updated_at"]
-                )
+            RecreateRepository.save_workspace(ws, ["qemu_disk_size_gb", "updated_at"])
             raised = {
                 name: value
                 for name, value in (
-                    ("qemu_vcpus", qemu_vcpus),
-                    ("qemu_memory_mb", qemu_memory_mb),
+                    ("qemu_vcpus", resources.qemu_vcpus),
+                    ("qemu_memory_mb", resources.qemu_memory_mb),
                 )
                 if value is not None and value != getattr(ws, name)
             }
@@ -95,7 +107,7 @@ class RecreateService:
                 ws,
                 target,
                 reason=reason,
-                final_running=ws.status != WorkspaceStatus.STOPPED,
+                final_running=ws.status != WorkspaceStatus.STOPPED.value,
                 requested_by=requested_by,
             )
             RecreateRepository.refresh_workspace(ws)
@@ -106,12 +118,10 @@ class RecreateService:
         ws: Workspace, has_busy_agent: Callable[[uuid.UUID], bool]
     ) -> None:
         """Reject every state in which destroying the runtime is not well defined."""
-        approvals = WorkspaceOperationRepository.forced_deletion_approvals(
-            ws.runner.organization_id
-        )
-        for approval in approvals:
-            if str(ws.id) in [w["id"] for w in approval.get("workspaces", [])]:
-                raise ConflictError("Workspace is reserved by approved image deletion")
+        if WorkspaceOperationRepository.reserved_by_forced_deletion(
+            ws.runner.organization_id, ws.id
+        ):
+            raise ConflictError("Workspace is reserved by approved image deletion")
         if ws.status not in RECREATABLE_STATUSES:
             raise ConflictError(
                 "Only running, stopped or failed workspaces can be reset"
@@ -171,7 +181,7 @@ class RecreateService:
         *,
         reason: str,
         final_running: bool,
-        requested_by: object | None = None,
+        requested_by: User | None = None,
     ) -> tuple[WorkspaceRecreateRequest, Task]:
         """Reserve removal for an admitted workspace; caller holds the locks.
 
@@ -180,14 +190,12 @@ class RecreateService:
         disk_size_gb = disk_size_for(ws.qemu_disk_size_gb, target)
         WorkspaceCapacityService.ensure(
             ws.runner_id,
-            vcpus=ws.qemu_vcpus,
-            memory_mb=ws.qemu_memory_mb,
-            disk_size_gb=disk_size_gb,
+            (ws.qemu_vcpus, ws.qemu_memory_mb, disk_size_gb),
             exclude_workspace_id=ws.id,
         )
         # Same identity: the workspace keeps its license (the guest OS of an
         # image line never changes).
-        WindowsLicenseAdmission().admit_recreate(ws)
+        WindowsLicenseAdmission().admit_recreate(LicensedWorkspaceView(ws))
         ws.qemu_disk_size_gb = disk_size_gb
         ws.pending_base_image_instance = target
         RecreateRepository.save_workspace(
@@ -208,13 +216,15 @@ class RecreateService:
             task_type = TaskType.STOP_WORKSPACE
         else:
             command = provisioning_command(
-                workspace_id=ws.id,
-                workspace_name=ws.name,
-                image=ws.base_image_instance,
-                repos=ws.repos or [],
-                qemu_vcpus=ws.qemu_vcpus,
-                qemu_memory_mb=ws.qemu_memory_mb,
-                qemu_disk_size_gb=ws.qemu_disk_size_gb,
+                ProvisioningRequest(
+                    workspace_id=ws.id,
+                    workspace_name=ws.name,
+                    image=ws.base_image_instance,
+                    repos=ws.repos or [],
+                    qemu_vcpus=ws.qemu_vcpus,
+                    qemu_memory_mb=ws.qemu_memory_mb,
+                    qemu_disk_size_gb=ws.qemu_disk_size_gb,
+                )
             )
             task_type = command.task_type
             operation_payload = command.payload
@@ -224,8 +234,11 @@ class RecreateService:
 
     @staticmethod
     def removed(workspace: Workspace) -> None:
-        """The old runtime is gone: the workspace is now based on the target."""
-        updates = {"status": WorkspaceStatus.CREATING, "credentials_present": False}
+        """Switch the workspace to the target once its old runtime is gone."""
+        updates: dict[str, object] = {
+            "status": WorkspaceStatus.CREATING,
+            "credentials_present": False,
+        }
         if workspace.pending_base_image_instance_id:
             updates.update(
                 base_image_instance_id=workspace.pending_base_image_instance_id,
@@ -234,21 +247,26 @@ class RecreateService:
         RecreateRepository.update_workspace(workspace.id, updates)
 
     @staticmethod
-    def tick() -> list[dict]:
+    def tick() -> list[ChildFenceNotice]:
         """Allocate the next child after terminal evidence of the previous one."""
         ids = RecreateRepository.pending_ids()
-        finished = []
+        finished: list[ChildFenceNotice] = []
         for request_id in ids:
+            # One broken recreation must not stop the others from advancing.
             try:
                 result = RecreateService.advance(request_id)
                 if result:
                     finished.append(result)
             except Exception:
-                logger.exception("recreate_advance_failed", request_id=str(request_id))
+                logger.exception(
+                    "recreate_advance_failed",
+                    request_id=str(request_id),
+                    secret_safe=True,
+                )
         return finished
 
     @staticmethod
-    def advance(request_id: uuid.UUID) -> dict | None:
+    def advance(request_id: uuid.UUID) -> ChildFenceNotice | None:
         """Progress one child and return a final notification after commit."""
         with RecreateRepository.lock_request(request_id) as request:
             if request.phase in REQUEST_TERMINAL_PHASES:
@@ -261,39 +279,8 @@ class RecreateService:
             )
             if fenced:
                 return notification
-            if request.phase == "remove":
-                if child.status == "completed":
-                    if ws.pending_base_image_instance_id:
-                        RecreateService.removed(ws)
-                        RecreateRepository.refresh_workspace(ws)
-                    RecreateService._child(request, ws, "create")
-                    return None
-                request.phase = "failed"
-                request.diagnostic = (
-                    "Could not remove the previous workspace: "
-                    f"{child.error}. Retry the reset or delete the workspace."
-                )
-                ws.status = WorkspaceStatus.FAILED
-            elif request.phase == "create":
-                if child.status == "completed":
-                    if not request.final_running:
-                        RecreateService._child(request, ws, "stop")
-                        return None
-                    request.phase = "completed"
-                else:
-                    request.phase = "failed"
-                    request.diagnostic = (
-                        "Could not create the workspace from the image: "
-                        f"{child.error}. Retry the reset or delete the workspace."
-                    )
-                    ws.status = WorkspaceStatus.FAILED
-            elif request.phase == "stop":
-                request.phase = "completed"
-                if child.status == "failed":
-                    request.diagnostic = (
-                        "The workspace runs on the new image version, but stopping "
-                        f"it failed: {child.error}"
-                    )
+            if RecreateService._next_child(request, ws, child):
+                return None
             RecreateRepository.save_request(
                 request, ["phase", "diagnostic", "updated_at"]
             )
@@ -301,9 +288,52 @@ class RecreateService:
             RecreateRepository.save_workspace(
                 ws, ["status", "active_operation", "updated_at"]
             )
-            return {
-                "workspace_id": str(ws.id),
-                "phase": request.phase,
-                "status": ws.status,
-                "diagnostic": request.diagnostic,
-            }
+            return ChildFenceNotice(
+                workspace_id=str(ws.id),
+                phase=request.phase,
+                status=ws.status,
+                diagnostic=request.diagnostic,
+            )
+
+    @staticmethod
+    def _next_child(
+        request: WorkspaceRecreateRequest, ws: Workspace, child: Task
+    ) -> bool:
+        """Act on a finished child per phase; True when the next child started."""
+        succeeded = child.status == "completed"
+        match request.phase:
+            case "remove" if succeeded:
+                if ws.pending_base_image_instance_id:
+                    RecreateService.removed(ws)
+                    RecreateRepository.refresh_workspace(ws)
+                RecreateService._child(request, ws, "create")
+                return True
+            case "remove":
+                request.phase = "failed"
+                request.diagnostic = (
+                    "Could not remove the previous workspace: "
+                    f"{child.error}. Retry the reset or delete the workspace."
+                )
+                ws.status = WorkspaceStatus.FAILED
+            case "create" if succeeded and not request.final_running:
+                RecreateService._child(request, ws, "stop")
+                return True
+            case "create" if succeeded:
+                request.phase = "completed"
+            case "create":
+                request.phase = "failed"
+                request.diagnostic = (
+                    "Could not create the workspace from the image: "
+                    f"{child.error}. Retry the reset or delete the workspace."
+                )
+                ws.status = WorkspaceStatus.FAILED
+            case "stop":
+                request.phase = "completed"
+                if not succeeded:
+                    request.diagnostic = (
+                        "The workspace runs on the new image version, but stopping "
+                        f"it failed: {child.error}"
+                    )
+            case _:
+                pass
+        return False

@@ -2,8 +2,12 @@
 
 import { ref } from 'vue'
 
-import { activeOrganizationId } from '@/lib/authStorage'
-import type { Workspace, WorkspaceDetail, WorkspaceOperation, WorkspaceStatus } from '@/types'
+import { activeOrganizationId } from '@/lib/storedSession'
+import type {
+  Workspace,
+  WorkspaceOperation,
+  WorkspaceStatus,
+} from '@opencuria/client/types/workspaces'
 
 export type PendingWorkspaceOperationType = 'create' | 'start' | 'stop' | 'remove'
 
@@ -13,11 +17,11 @@ export interface PendingWorkspaceOperation {
 }
 
 /** Lifecycle fields of the last socket event per organization and workspace. */
-interface OperationEvent {
+export interface OperationEvent {
   revision: number
   operation: WorkspaceOperation | null
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
+  intervention_required?: boolean | undefined
+  lifecycle_diagnostic?: string | undefined
 }
 
 /** Organization requests run for; responses for another one are dropped. */
@@ -27,7 +31,7 @@ export function requestContext(): string {
 
 export function createWorkspaceState() {
   const workspaces = ref<Workspace[]>([])
-  const activeWorkspace = ref<WorkspaceDetail | null>(null)
+  const activeWorkspace = ref<Workspace | null>(null)
   const loading = ref(false)
   /** True once the list loaded for the active organization; polls then refresh silently. */
   const loaded = ref(false)

@@ -14,10 +14,10 @@ export function NavigationTitle({
   testID,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   /** Keeps a centered title clear of the bar items on both sides. */
   maxWidth?: number;
-  testID?: string;
+  testID?: string | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (

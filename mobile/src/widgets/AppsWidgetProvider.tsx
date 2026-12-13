@@ -4,16 +4,17 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import * as Linking from "expo-linking";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { parseAppLink, type AppLink } from "../apps/appLinks";
-import { appScope } from "../apps/appPresentation";
+import { appScope } from "../state/session/accountScope";
 import { closeOpenApp } from "../apps/appRuntime";
 import { appInstaller, openApp } from "../apps/useApps";
 import type { NativeAuthSession } from "../platform/storage";
-import { useSession } from "../screens/SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import { showToast } from "../ui/toast";
 import { appsWidget } from "./appsWidget";
 import { AppsWidgetSync } from "./appsWidgetSync";
@@ -61,7 +62,9 @@ export function AppsWidgetProvider({
   const [link, setLink] = useState<AppLink | null>(null);
 
   useEffect(() => widgetSync().start(), []);
-  useEffect(() => widgetSync().setScope(scope), [scope]);
+  useEffect(() => {
+    widgetSync().setScope(scope);
+  }, [scope]);
 
   useEffect(() => {
     const receive = (url: string | null) => {
@@ -75,15 +78,20 @@ export function AppsWidgetProvider({
     // a recreated activity can still report its predecessor's intent to
     // React Native's `getInitialURL`.
     receive(Linking.getLinkingURL());
-    const subscription = Linking.addEventListener("url", ({ url }) =>
-      receive(url),
-    );
-    return () => subscription.remove();
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      receive(url);
+    });
+    return () => {
+      subscription.remove();
+    };
   }, []);
 
+  // An app link is handled once, as soon as the account is known.
+  const handled = useRef<AppLink | null>(null);
   useEffect(() => {
     if (link?.kind !== "app" || scope === undefined) return;
-    setLink(null);
+    if (handled.current === link) return;
+    handled.current = link;
     // Signed out, OpenCuria opens on the sign-in screen.
     if (scope === null) return;
     // Offline, the app opens at once instead of waiting for a route.
@@ -104,10 +112,9 @@ export function AppsWidgetProvider({
     if (link?.kind === "apps") void closeOpenApp().catch(() => undefined);
   }, [link]);
 
-  const consumeAppsRequest = useCallback(
-    () => setLink((current) => (current?.kind === "apps" ? null : current)),
-    [],
-  );
+  const consumeAppsRequest = useCallback(() => {
+    setLink((current) => (current?.kind === "apps" ? null : current));
+  }, []);
   const value = useMemo(
     () => ({ appsRequested: link?.kind === "apps", consumeAppsRequest }),
     [link, consumeAppsRequest],

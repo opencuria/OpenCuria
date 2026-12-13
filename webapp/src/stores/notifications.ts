@@ -15,14 +15,16 @@ export interface NotificationAction {
   onClick: () => void
 }
 
+/** Optional parts of a toast; the duration defaults to five seconds. */
+interface NotificationDetails {
+  message?: string | undefined
+  duration?: number
+  action?: NotificationAction | undefined
+}
+
 export const useNotificationStore = defineStore('notifications', () => {
-  function add(
-    type: NotificationType,
-    title: string,
-    message?: string,
-    duration = 5000,
-    action?: NotificationAction,
-  ): void {
+  function add(type: NotificationType, title: string, details: NotificationDetails = {}): void {
+    const { message, duration = 5000, action } = details
     const options = {
       ...(message ? { description: message } : {}),
       duration,
@@ -46,19 +48,19 @@ export const useNotificationStore = defineStore('notifications', () => {
   }
 
   function success(title: string, message?: string, action?: NotificationAction): void {
-    add('success', title, message, action ? 8000 : 5000, action)
+    add('success', title, { message, duration: action ? 8000 : 5000, action })
   }
 
   function error(title: string, message?: string): void {
-    add('error', title, message, 8000)
+    add('error', title, { message, duration: 8000 })
   }
 
   function warning(title: string, message?: string): void {
-    add('warning', title, message)
+    add('warning', title, { message })
   }
 
   function info(title: string, message?: string): void {
-    add('info', title, message)
+    add('info', title, { message })
   }
 
   return { add, success, error, warning, info }

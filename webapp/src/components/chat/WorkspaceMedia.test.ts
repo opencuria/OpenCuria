@@ -18,7 +18,9 @@ const files = workspaceFiles()
 const IMAGE = '/workspace/shots/cat.png'
 
 function withSize(size: number) {
-  files.link.mockImplementation(async (_workspaceId, path) => makeFileLink(path, { size }))
+  files.link.mockImplementation((_workspaceId, path) =>
+    Promise.resolve(makeFileLink(path, { size })),
+  )
 }
 
 function mountMedia(props: Record<string, unknown> = {}) {

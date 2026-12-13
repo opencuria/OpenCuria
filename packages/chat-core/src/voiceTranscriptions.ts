@@ -13,6 +13,7 @@ import {
   type DictationRecordingKind,
   type VoiceFailure,
 } from "./voiceInput";
+import { Subscribers } from "./subscribers";
 
 /** Text of a recording as the server returns it (see `@opencuria/client`). */
 export interface VoiceTranscriptText {
@@ -20,12 +21,12 @@ export interface VoiceTranscriptText {
   /** The text is the verbatim transcript because cleanup failed. */
   cleanup_warning?: string;
   /** Timed source phrases; kept for recordings with a visual timeline. */
-  segments?: Array<{
+  segments?: {
     start_ms: number;
     end_ms: number;
     text: string;
     raw_text?: string;
-  }>;
+  }[];
   timing?: "provider" | "approximate";
   raw_text?: string;
   speech_model?: string;
@@ -45,7 +46,7 @@ export interface VoiceConnectivity {
 }
 
 /** A pause before the next attempt; `retryAt` is null while offline. */
-export interface VoiceWait {
+interface VoiceWait {
   failure: VoiceFailure;
   retryAt: number | null;
 }
@@ -62,24 +63,25 @@ export class VoiceTranscriptionError extends Error {
 }
 
 /** Pauses after failed attempts; the last one repeats. */
-export const VOICE_RETRY_DELAYS_MS: readonly number[] = [
+const VOICE_RETRY_DELAYS_MS: readonly number[] = [
   2_000, 5_000, 15_000, 30_000, 60_000,
 ];
 /** Automatic attempts after the speech service failed, before asking the user. */
-export const VOICE_SERVICE_RETRIES = 3;
+const VOICE_SERVICE_RETRIES = 3;
 
+/** Options of `runVoiceTranscription`; absent ones take the defaults. */
 export interface VoiceTranscriptionOptions<T> {
   /** One attempt; `signal` aborts it. */
   transcribe: (signal: AbortSignal) => Promise<T>;
   /** Cancels the transcription; it then rejects with the abort reason. */
-  signal?: AbortSignal;
-  connectivity?: VoiceConnectivity | null;
+  signal?: AbortSignal | undefined;
+  connectivity?: VoiceConnectivity | null | undefined;
   /** A pause began (`VoiceWait`) or an attempt starts (`null`). */
-  onWait?: (wait: VoiceWait | null) => void;
-  timeoutMs?: number;
-  retryDelaysMs?: readonly number[];
-  serviceRetries?: number;
-  now?: () => number;
+  onWait?: ((wait: VoiceWait | null) => void) | undefined;
+  timeoutMs?: number | undefined;
+  retryDelaysMs?: readonly number[] | undefined;
+  serviceRetries?: number | undefined;
+  now?: (() => number) | undefined;
 }
 
 function abortError(): Error {
@@ -88,8 +90,10 @@ function abortError(): Error {
   return error;
 }
 
-function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? abortError();
+/** The reason the caller aborted with; an AbortError when it gave none. */
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : abortError();
 }
 
 /** Resolve after `delay` ms (never when null) or a connectivity nudge. */
@@ -99,23 +103,152 @@ function pause(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let unwatch: (() => void) | undefined;
-    const finish = (error?: unknown) => {
-      if (timer !== undefined) clearTimeout(timer);
-      unwatch?.();
-      signal?.removeEventListener("abort", onAbort);
+    if (signal?.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const cleanups: (() => void)[] = [];
+    const finish = (error?: Error) => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
       if (error === undefined) resolve();
       else reject(error);
     };
-    const onAbort = () => finish(abortReason(signal!));
-    if (signal?.aborted) return onAbort();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    if (delay !== null) timer = setTimeout(() => finish(), delay);
-    unwatch = connectivity?.watch((online) => {
+    if (signal) {
+      const onAbort = () => {
+        finish(abortReason(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      cleanups.push(() => {
+        signal.removeEventListener("abort", onAbort);
+      });
+    }
+    if (delay !== null) {
+      const timer = setTimeout(() => {
+        finish();
+      }, delay);
+      cleanups.push(() => {
+        clearTimeout(timer);
+      });
+    }
+    const unwatch = connectivity?.watch((online) => {
       if (online) finish();
     });
+    if (unwatch) cleanups.push(unwatch);
   });
+}
+
+/** Why an attempt was cut short by the run itself, if it was. */
+type AttemptEnd = "timeout" | "offline" | null;
+
+/** The outcome of one attempt that was not cancelled. */
+type AttemptOutcome<T> =
+  | { done: true; value: T }
+  | { done: false; failure: VoiceFailure };
+
+/** A failed attempt: timeouts like a server deadline, aborts as offline. */
+function attemptFailure(end: AttemptEnd, error: unknown): VoiceFailure {
+  if (end === "timeout") return voiceFailure({ status: 0 });
+  if (end === "offline" || isVoiceAbort(error))
+    return { kind: "offline", message: VOICE_OFFLINE_MESSAGE };
+  return voiceFailure(error);
+}
+
+/** One `runVoiceTranscription` call with its defaults and failure counts. */
+class VoiceTranscriptionRun<T> {
+  private failures = 0;
+  private serviceFailures = 0;
+  private readonly timeoutMs: number;
+  private readonly retryDelaysMs: readonly number[];
+  private readonly serviceRetries: number;
+  private readonly now: () => number;
+
+  constructor(private readonly options: VoiceTranscriptionOptions<T>) {
+    this.timeoutMs = options.timeoutMs ?? VOICE_TRANSCRIBE_TIMEOUT_MS;
+    this.retryDelaysMs = options.retryDelaysMs ?? VOICE_RETRY_DELAYS_MS;
+    this.serviceRetries = options.serviceRetries ?? VOICE_SERVICE_RETRIES;
+    this.now = options.now ?? Date.now;
+  }
+
+  async run(): Promise<T> {
+    const { signal, connectivity, onWait } = this.options;
+    for (;;) {
+      if (signal?.aborted) throw abortReason(signal);
+      if (connectivity && !connectivity.online()) {
+        onWait?.({
+          failure: { kind: "offline", message: VOICE_OFFLINE_MESSAGE },
+          retryAt: null,
+        });
+        await pause(null, connectivity, signal);
+        continue;
+      }
+      onWait?.(null);
+      const outcome = await this.attempt();
+      if (outcome.done) return outcome.value;
+      await this.pauseBeforeRetry(outcome.failure);
+    }
+  }
+
+  /**
+   * One attempt, abandoned when the caller cancels, the attempt times out
+   * or the device goes offline.
+   */
+  private async attempt(): Promise<AttemptOutcome<T>> {
+    const { signal } = this.options;
+    const attempt = new AbortController();
+    const ended: { cause: AttemptEnd } = { cause: null };
+    const release = this.bound(attempt, ended);
+    try {
+      return {
+        done: true,
+        value: await this.options.transcribe(attempt.signal),
+      };
+    } catch (error) {
+      if (signal?.aborted) throw abortReason(signal);
+      return { done: false, failure: attemptFailure(ended.cause, error) };
+    } finally {
+      release();
+    }
+  }
+
+  /** Abort `attempt` on cancel, timeout or loss of network; returns cleanup. */
+  private bound(
+    attempt: AbortController,
+    ended: { cause: AttemptEnd },
+  ): () => void {
+    const { signal, connectivity } = this.options;
+    const onAbort = () => {
+      if (signal) attempt.abort(abortReason(signal));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+      ended.cause = "timeout";
+      attempt.abort(abortError());
+    }, this.timeoutMs);
+    const unwatch = connectivity?.watch((online) => {
+      if (online) return;
+      ended.cause = "offline";
+      attempt.abort(abortError());
+    });
+    return () => {
+      clearTimeout(timer);
+      unwatch?.();
+      signal?.removeEventListener("abort", onAbort);
+    };
+  }
+
+  /** Wait before the next attempt, or reject when the user must decide. */
+  private async pauseBeforeRetry(failure: VoiceFailure): Promise<void> {
+    const retry =
+      failure.kind === "offline" ||
+      (failure.kind === "unavailable" &&
+        this.serviceFailures++ < this.serviceRetries);
+    if (!retry) throw new VoiceTranscriptionError(failure);
+    const delays = this.retryDelaysMs;
+    const delay = delays[Math.min(this.failures++, delays.length - 1)] ?? 0;
+    this.options.onWait?.({ failure, retryAt: this.now() + delay });
+    // Ends early when the network returns or the user retries.
+    await pause(delay, this.options.connectivity, this.options.signal);
+  }
 }
 
 /**
@@ -126,69 +259,10 @@ function pause(
  * attempt that is in flight when the device goes offline is abandoned and
  * repeated, since a stalled upload would otherwise only end at the timeout.
  */
-export async function runVoiceTranscription<T>(
+export function runVoiceTranscription<T>(
   options: VoiceTranscriptionOptions<T>,
 ): Promise<T> {
-  const {
-    signal,
-    connectivity,
-    onWait,
-    timeoutMs = VOICE_TRANSCRIBE_TIMEOUT_MS,
-    retryDelaysMs = VOICE_RETRY_DELAYS_MS,
-    serviceRetries = VOICE_SERVICE_RETRIES,
-    now = Date.now,
-  } = options;
-  let failures = 0;
-  let serviceFailures = 0;
-  for (;;) {
-    if (signal?.aborted) throw abortReason(signal);
-    if (connectivity && !connectivity.online()) {
-      onWait?.({
-        failure: { kind: "offline", message: VOICE_OFFLINE_MESSAGE },
-        retryAt: null,
-      });
-      await pause(null, connectivity, signal);
-      continue;
-    }
-    onWait?.(null);
-    const attempt = new AbortController();
-    const ended: { cause: "timeout" | "offline" | null } = { cause: null };
-    const onAbort = () => attempt.abort(abortReason(signal!));
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      ended.cause = "timeout";
-      attempt.abort(abortError());
-    }, timeoutMs);
-    const unwatch = connectivity?.watch((online) => {
-      if (online) return;
-      ended.cause = "offline";
-      attempt.abort(abortError());
-    });
-    try {
-      return await options.transcribe(attempt.signal);
-    } catch (error) {
-      if (signal?.aborted) throw abortReason(signal);
-      const failure: VoiceFailure =
-        ended.cause === "timeout"
-          ? voiceFailure({ status: 0 })
-          : ended.cause === "offline" || isVoiceAbort(error)
-            ? { kind: "offline", message: VOICE_OFFLINE_MESSAGE }
-            : voiceFailure(error);
-      const retry =
-        failure.kind === "offline" ||
-        (failure.kind === "unavailable" && serviceFailures++ < serviceRetries);
-      if (!retry) throw new VoiceTranscriptionError(failure);
-      const delay =
-        retryDelaysMs[Math.min(failures++, retryDelaysMs.length - 1)] ?? 0;
-      onWait?.({ failure, retryAt: now() + delay });
-      // Ends early when the network returns or the user retries.
-      await pause(delay, connectivity, signal);
-    } finally {
-      clearTimeout(timer);
-      unwatch?.();
-      signal?.removeEventListener("abort", onAbort);
-    }
-  }
+  return new VoiceTranscriptionRun(options).run();
 }
 
 /** A recording waiting for its text. `target` says where the text goes. */
@@ -277,7 +351,7 @@ export interface VoiceQueueOptions {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Recordings no one came back for go after a month, like drafts. */
-export const VOICE_CLIP_MAX_AGE_MS = 30 * DAY_MS;
+const VOICE_CLIP_MAX_AGE_MS = 30 * DAY_MS;
 
 /**
  * Recordings waiting for their text, transcribed one at a time in recording
@@ -289,7 +363,7 @@ export class VoiceTranscriptionQueue<Target = string> {
   /** Settles once the saved clips are back in the queue. */
   readonly ready: Promise<void>;
   private entries: VoiceClipEntry<Target>[] = [];
-  private readonly listeners = new Set<() => void>();
+  private readonly subscribers = new Subscribers();
   private readonly nudges = new Set<(online: boolean) => void>();
   private running: { id: string; abort: AbortController } | null = null;
   private disposed = false;
@@ -318,10 +392,7 @@ export class VoiceTranscriptionQueue<Target = string> {
     this.ready = this.restore();
   }
 
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  readonly subscribe = this.subscribers.subscribe;
 
   getSnapshot = (): readonly VoiceClipEntry<Target>[] => this.entries;
 
@@ -339,14 +410,14 @@ export class VoiceTranscriptionQueue<Target = string> {
   /** Try a failed clip again, or every waiting clip now instead of later. */
   retry(id?: string): void {
     if (this.disposed) return;
-    let changed = false;
-    const next = this.entries.map((entry) => {
-      if (entry.status.kind !== "failed" || (id && entry.clip.id !== id))
-        return entry;
-      changed = true;
-      return { ...entry, status: { kind: "queued" } as const };
-    });
-    if (changed) this.publish(next);
+    const retried = (entry: VoiceClipEntry<Target>) =>
+      entry.status.kind === "failed" && (!id || entry.clip.id === id);
+    if (this.entries.some(retried))
+      this.publish(
+        this.entries.map((entry) =>
+          retried(entry) ? { ...entry, status: { kind: "queued" } } : entry,
+        ),
+      );
     for (const nudge of [...this.nudges]) nudge(true);
     this.pump();
   }
@@ -370,7 +441,7 @@ export class VoiceTranscriptionQueue<Target = string> {
     this.disposed = true;
     this.running?.abort.abort();
     this.running = null;
-    this.listeners.clear();
+    this.subscribers.clear();
   }
 
   private async restore(): Promise<void> {
@@ -408,7 +479,7 @@ export class VoiceTranscriptionQueue<Target = string> {
 
   private publish(entries: VoiceClipEntry<Target>[]): void {
     this.entries = entries;
-    for (const listener of [...this.listeners]) listener();
+    this.subscribers.notify();
   }
 
   private update(id: string, change: Partial<VoiceClipEntry<Target>>): void {
@@ -441,62 +512,35 @@ export class VoiceTranscriptionQueue<Target = string> {
     });
   }
 
+  private clip(id: string): VoiceClip<Target> | undefined {
+    return this.entries.find((entry) => entry.clip.id === id)?.clip;
+  }
+
+  /** The clip while its work still counts: not cancelled, still queued. */
+  private liveClip(
+    id: string,
+    signal: AbortSignal,
+  ): VoiceClip<Target> | undefined {
+    return signal.aborted ? undefined : this.clip(id);
+  }
+
+  /** A clip an attempt works on; discarding one cancels its attempts first. */
+  private queuedClip(id: string): VoiceClip<Target> {
+    const clip = this.clip(id);
+    if (!clip) throw new Error("The recording was discarded.");
+    return clip;
+  }
+
   private async process(id: string, signal: AbortSignal): Promise<void> {
-    const current = () =>
-      this.entries.find((entry) => entry.clip.id === id)?.clip;
     try {
-      let transcript = current()?.transcript;
-      if (!transcript) {
-        transcript = await runVoiceTranscription({
-          transcribe: (attempt) => this.ports.transcribe(current()!, attempt),
-          signal,
-          connectivity: this.connectivity,
-          timeoutMs: this.options.timeoutMs,
-          retryDelaysMs: this.options.retryDelaysMs,
-          now: this.now,
-          onWait: (wait) =>
-            this.update(id, {
-              status: wait
-                ? { kind: "waiting", ...wait }
-                : { kind: "transcribing" },
-            }),
-        });
-        if (signal.aborted || !current()) return;
-        this.update(id, { clip: { ...current()!, transcript } });
-        await this.persist();
-      }
-      const attach = this.ports.attach;
-      if (attach && transcript.text.trim() && !transcript.recording_path) {
-        const known = transcript;
-        transcript = await runVoiceTranscription({
-          transcribe: (attempt) => attach(current()!, known, attempt),
-          signal,
-          connectivity: this.connectivity,
-          timeoutMs: this.options.timeoutMs,
-          retryDelaysMs: this.options.retryDelaysMs,
-          now: this.now,
-          onWait: (wait) =>
-            this.update(id, {
-              status: wait
-                ? { kind: "waiting", ...wait }
-                : { kind: "transcribing" },
-            }),
-        });
-        if (signal.aborted || !current()) return;
-        if (transcript !== known) {
-          this.update(id, { clip: { ...current()!, transcript } });
-          await this.persist();
-        }
-      }
-      if (signal.aborted || !current()) return;
-      await this.ports.deliver(current()!, transcript);
-      const clip = current();
-      if (!clip) return;
-      this.publish(this.entries.filter((entry) => entry.clip.id !== id));
-      await this.persist();
-      await this.ports.store.remove(clip).catch(() => undefined);
+      const transcript = await this.transcribed(id, signal);
+      const text = transcript && (await this.attached(id, signal, transcript));
+      const clip = text && this.liveClip(id, signal);
+      if (!text || !clip) return;
+      await this.ports.deliver(clip, text);
+      await this.drop(id);
     } catch (error) {
-      if (signal.aborted || !current()) return;
+      if (!this.liveClip(id, signal)) return;
       this.update(id, {
         status: {
           kind: "failed",
@@ -511,5 +555,92 @@ export class VoiceTranscriptionQueue<Target = string> {
         },
       });
     }
+  }
+
+  /** One step of a clip, retried like a transcription, its status shown. */
+  private retried(
+    id: string,
+    signal: AbortSignal,
+    step: (
+      clip: VoiceClip<Target>,
+      attempt: AbortSignal,
+    ) => Promise<VoiceTranscriptText>,
+  ): Promise<VoiceTranscriptText> {
+    return runVoiceTranscription({
+      transcribe: (attempt) => step(this.queuedClip(id), attempt),
+      signal,
+      connectivity: this.connectivity,
+      timeoutMs: this.options.timeoutMs,
+      retryDelaysMs: this.options.retryDelaysMs,
+      now: this.now,
+      onWait: (wait) => {
+        this.update(id, {
+          status: wait
+            ? { kind: "waiting", ...wait }
+            : { kind: "transcribing" },
+        });
+      },
+    });
+  }
+
+  /**
+   * The clip's text, asked for once and saved with the clip; undefined when
+   * the clip's work no longer counts.
+   */
+  private async transcribed(
+    id: string,
+    signal: AbortSignal,
+  ): Promise<VoiceTranscriptText | undefined> {
+    const saved = this.clip(id)?.transcript;
+    if (saved) return saved;
+    const transcript = await this.retried(id, signal, (clip, attempt) =>
+      this.ports.transcribe(clip, attempt),
+    );
+    return (await this.saveTranscript(id, signal, transcript))
+      ? transcript
+      : undefined;
+  }
+
+  /**
+   * The transcript once the clip's visual references are stored beside it
+   * (clips with text and no saved recording); undefined when the clip's
+   * work no longer counts.
+   */
+  private async attached(
+    id: string,
+    signal: AbortSignal,
+    transcript: VoiceTranscriptText,
+  ): Promise<VoiceTranscriptText | undefined> {
+    const attach = this.ports.attach;
+    if (!attach || !transcript.text.trim() || transcript.recording_path)
+      return transcript;
+    const stored = await this.retried(id, signal, (clip, attempt) =>
+      attach(clip, transcript, attempt),
+    );
+    if (stored === transcript)
+      return this.liveClip(id, signal) ? stored : undefined;
+    return (await this.saveTranscript(id, signal, stored)) ? stored : undefined;
+  }
+
+  /** Keep a new transcript with its clip; false when the work no longer counts. */
+  private async saveTranscript(
+    id: string,
+    signal: AbortSignal,
+    transcript: VoiceTranscriptText,
+  ): Promise<boolean> {
+    const clip = this.liveClip(id, signal);
+    if (!clip) return false;
+    this.update(id, { clip: { ...clip, transcript } });
+    await this.persist();
+    return true;
+  }
+
+  /** A delivered clip leaves the queue, the saved list and its audio. */
+  private async drop(id: string): Promise<void> {
+    const clip = this.clip(id);
+    if (!clip) return;
+    this.publish(this.entries.filter((entry) => entry.clip.id !== id));
+    await this.persist();
+    await this.ports.store.remove(clip).catch(() => undefined);
   }
 }

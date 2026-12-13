@@ -1,6 +1,14 @@
 // Adapted from t3code's JavaScriptSourceFileSurface (https://github.com/pingdotgg/t3code),
 // MIT License, Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-highlights/LICENSE.
-import React, { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   FlatList,
   Platform,
@@ -14,16 +22,19 @@ import {
   type NativeSyntheticEvent,
   type ViewToken,
 } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector } from "react-native-gesture-handler";
 import type { VisualSurface } from "@opencuria/chat-core/visualRecorder";
 import {
   PointerOverlay,
   type PointerOverlayEvent,
 } from "../../components/PointerOverlay";
 import { useTheme } from "../../ui/theme";
+import { useLatest } from "../../ui/useLatest";
 import { usePointMode } from "../../voice/voiceRecording";
 import { resolveHighlightLanguage } from "./highlightLanguage";
 import { tokenizeCode, type HighlightedToken } from "./highlights";
+import { highlightedTokens } from "./HighlightedTokens";
+import { useRecordingTap } from "./recordingTap";
 
 const MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
 const FONT_SIZE = 12.5;
@@ -51,7 +62,7 @@ const SourceLine = memo(function SourceLine({
 }: {
   index: number;
   line: string;
-  tokens: ReadonlyArray<HighlightedToken> | undefined;
+  tokens: readonly HighlightedToken[] | undefined;
   gutter: number;
   wrap: boolean;
   color: string;
@@ -67,69 +78,33 @@ const SourceLine = memo(function SourceLine({
         numberOfLines={wrap ? undefined : 1}
         style={[styles.code, { color }, wrap && styles.wrap]}
       >
-        {tokens && tokens.length
-          ? tokens.map((token, tokenIndex) => (
-              <Text
-                key={tokenIndex}
-                style={{
-                  color: token.color ?? color,
-                  fontWeight:
-                    token.fontStyle !== null && (token.fontStyle & 2) === 2
-                      ? "700"
-                      : "400",
-                  fontStyle:
-                    token.fontStyle !== null && (token.fontStyle & 1) === 1
-                      ? "italic"
-                      : "normal",
-                }}
-              >
-                {visibleWhitespace(token.content) || " "}
-              </Text>
-            ))
-          : visibleWhitespace(line) || " "}
+        {highlightedTokens(
+          tokens,
+          color,
+          (content) => visibleWhitespace(content) || " ",
+        ) ??
+          (visibleWhitespace(line) || " ")}
       </Text>
     </View>
   );
 });
 
-/**
- * Highlighted source with a line-number gutter: native @pierre/highlights
- * lexers (plain text without the module), virtualized lines, horizontal
- * scrolling unless wrapped. With a recording's `surface` it reports the
- * lines on screen and the line under a finger: a tap in Use mode, the laser
- * pointer in Point mode.
- */
-export function SourceView({
-  path,
-  contents,
-  lines: givenLines,
-  wrap,
-  bottomInset = 0,
-  surface = null,
-}: {
-  path: string;
-  contents: string;
-  /** `contents` split into lines, when the caller has them. */
-  lines?: readonly string[];
+/** What maps a point of the view to a line and column. */
+interface LineGeometry {
+  lines: readonly string[];
   wrap: boolean;
-  bottomInset?: number;
-  surface?: VisualSurface | null;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  const lines = useMemo(
-    () => givenLines ?? contents.split(/\r?\n/),
-    [contents, givenLines],
-  );
-  const source = useMemo(
-    () => tokenizeCode(contents, resolveHighlightLanguage(path)),
-    [contents, path],
-  );
-  const gutter = String(lines.length).length * 7.6 + 14;
-  const pointMode = usePointMode();
+  gutter: number;
+}
 
-  // Where the user looks: scroll offsets, rendered rows and visible lines.
-  const surfaceRef = useRef(surface);
-  surfaceRef.current = surface;
+/**
+ * Where the user looks: scroll offsets, rendered rows and visible lines,
+ * reported to a recording's `surface` (read when it fires).
+ */
+function useSourceTracking(
+  surface: VisualSurface | null,
+  { lines, wrap, gutter }: LineGeometry,
+) {
+  const currentSurface = useLatest(surface);
   const scrollY = useRef(0);
   const scrollX = useRef(0);
   const visible = useRef<[number, number] | null>(null);
@@ -137,18 +112,18 @@ export function SourceView({
   const reportView = useCallback(() => {
     const range = visible.current;
     if (!range) return;
-    surfaceRef.current?.view([
+    currentSurface()?.view([
       0,
       range[0],
       Number.MAX_SAFE_INTEGER,
       range[1] - range[0] + 1,
     ]);
-  }, []);
+  }, [currentSurface]);
   useEffect(() => {
     if (surface) reportView();
   }, [reportView, surface]);
-  // FlatList keeps its first viewability callback; read the surface by ref.
-  const onViewableItemsChanged = useRef(
+  // FlatList keeps its first viewability callback: this one stays the same.
+  const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
       const indexes = viewableItems
         .map((item) => item.index)
@@ -157,19 +132,12 @@ export function SourceView({
       visible.current = [Math.min(...indexes), Math.max(...indexes)];
       reportView();
     },
-  ).current;
+    [reportView],
+  );
   /** The zero-based line and column under a point of this view. */
   const lineAt = useCallback(
     (x: number, y: number): { x: number; y: number } | null => {
-      const contentY = y + scrollY.current;
-      let line: number | null = null;
-      if (!wrap) line = Math.floor((contentY - PADDING_TOP) / ROW_HEIGHT);
-      else
-        for (const [index, cell] of cells.current)
-          if (contentY >= cell.y && contentY < cell.y + cell.height) {
-            line = index;
-            break;
-          }
+      const line = lineOf(y + scrollY.current, wrap, cells.current);
       if (line === null || line < 0 || line >= lines.length) return null;
       // Wrapped lines have no fixed columns.
       const column = wrap
@@ -179,70 +147,76 @@ export function SourceView({
     },
     [gutter, lines.length, wrap],
   );
-  const pointed = useCallback<PointerOverlayEvent>(
-    (event, x, y) =>
-      surfaceRef.current?.pointer({
-        event,
-        point: lineAt(x, y),
-        mode: "point",
-      }),
-    [lineAt],
-  );
-  // One stable gesture; it only records while a recording runs in Use mode.
-  const tapping = useRef<((x: number, y: number) => void) | null>(null);
-  tapping.current =
-    surface && !pointMode
-      ? (x, y) => {
-          const point = lineAt(x, y);
-          surface.pointer({ event: "down", point, mode: "use" });
-          surface.pointer({ event: "up", point, mode: "use" });
-        }
-      : null;
-  const tap = useMemo(
-    () =>
-      Gesture.Tap()
-        .withTestId("file-source-tap")
-        .maxDistance(10)
-        .runOnJS(true)
-        .onEnd((event, success) => {
-          if (success) tapping.current?.(event.x, event.y);
-        }),
-    [],
-  );
-  const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+  return {
+    ...{ cells, lineAt, onViewableItemsChanged, currentSurface },
+    onScroll: useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollY.current = event.nativeEvent.contentOffset.y;
-    },
-    [],
-  );
-  const onScrollX = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    }, []),
+    onScrollX: useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollX.current = event.nativeEvent.contentOffset.x;
-    },
-    [],
-  );
-  // Wrapped rows vary in height: their measured cells find the line.
-  const Cell = useMemo(
-    () =>
-      function SourceCell({
-        index,
-        onLayout,
-        ...props
-      }: React.ComponentProps<typeof View> & { index: number }) {
-        return (
-          <View
-            {...props}
-            onLayout={(event: LayoutChangeEvent) => {
-              cells.current.set(index, event.nativeEvent.layout);
-              onLayout?.(event);
-            }}
-          />
-        );
-      },
-    [],
-  );
+    }, []),
+  };
+}
 
-  const list = (
+/** The line at a content offset: fixed rows, or the measured wrapped cells. */
+function lineOf(
+  contentY: number,
+  wrap: boolean,
+  cells: ReadonlyMap<number, LayoutRectangle>,
+): number | null {
+  if (!wrap) return Math.floor((contentY - PADDING_TOP) / ROW_HEIGHT);
+  for (const [index, cell] of cells)
+    if (contentY >= cell.y && contentY < cell.y + cell.height) return index;
+  return null;
+}
+
+type CellProps = React.ComponentProps<typeof View> & { index: number };
+
+/** Wrapped rows vary in height: their measured cells find the line. */
+function measuredCell(cells: RefObject<Map<number, LayoutRectangle>>) {
+  return function SourceCell({ index, onLayout, ...props }: CellProps) {
+    return (
+      <View
+        {...props}
+        onLayout={(event: LayoutChangeEvent) => {
+          cells.current.set(index, event.nativeEvent.layout);
+          onLayout?.(event);
+        }}
+      />
+    );
+  };
+}
+
+/** Fixed-height rows lay out without measuring. */
+function fixedRow(_data: unknown, index: number) {
+  return { length: ROW_HEIGHT, offset: ROW_HEIGHT * index, index };
+}
+
+/** The virtualized, highlighted lines. */
+function SourceList({
+  lines,
+  source,
+  gutter,
+  wrap,
+  bottomInset,
+  throttle,
+  Cell,
+  onViewableItemsChanged,
+  onScroll,
+}: {
+  lines: readonly string[];
+  source: ReturnType<typeof tokenizeCode>;
+  gutter: number;
+  wrap: boolean;
+  bottomInset: number;
+  /** Offsets only matter while a recording looks. */
+  throttle: number | undefined;
+  Cell: ReturnType<typeof measuredCell>;
+  onViewableItemsChanged: (info: { viewableItems: ViewToken[] }) => void;
+  onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
     <FlatList
       data={lines}
       keyExtractor={(_line, index) => String(index)}
@@ -262,18 +236,11 @@ export function SourceView({
       windowSize={12}
       {...(wrap
         ? { CellRendererComponent: Cell }
-        : {
-            getItemLayout: (_data: unknown, index: number) => ({
-              length: ROW_HEIGHT,
-              offset: ROW_HEIGHT * index,
-              index,
-            }),
-          })}
+        : { getItemLayout: fixedRow })}
       onViewableItemsChanged={onViewableItemsChanged}
       viewabilityConfig={VIEWABILITY}
       onScroll={onScroll}
-      // Offsets only matter while a recording looks.
-      scrollEventThrottle={surface ? 16 : undefined}
+      scrollEventThrottle={throttle}
       contentContainerStyle={{
         paddingTop: PADDING_TOP,
         paddingBottom: bottomInset + ROW_HEIGHT * 2,
@@ -281,18 +248,69 @@ export function SourceView({
       testID="file-source"
     />
   );
-  const body = wrap ? (
-    list
-  ) : (
-    <ScrollView
-      horizontal
-      bounces={false}
-      onScroll={onScrollX}
-      scrollEventThrottle={surface ? 16 : undefined}
-      contentContainerStyle={{ minWidth: "100%" }}
-    >
-      <View style={{ width: CONTENT_WIDTH }}>{list}</View>
-    </ScrollView>
+}
+
+interface SourceViewProps {
+  path: string;
+  contents: string;
+  /** `contents` split into lines, when the caller has them. */
+  lines?: readonly string[] | undefined;
+  wrap: boolean;
+  bottomInset?: number;
+  surface?: VisualSurface | null;
+}
+
+/**
+ * Highlighted source with a line-number gutter: native @pierre/highlights
+ * lexers (plain text without the module), virtualized lines, horizontal
+ * scrolling unless wrapped. With a recording's `surface` it reports the
+ * lines on screen and the line under a finger: a tap in Use mode, the laser
+ * pointer in Point mode.
+ */
+export function SourceView({
+  path,
+  contents,
+  lines: givenLines,
+  wrap,
+  bottomInset = 0,
+  surface = null,
+}: SourceViewProps): React.JSX.Element {
+  const lines = useMemo(
+    () => givenLines ?? contents.split(/\r?\n/),
+    [contents, givenLines],
+  );
+  const source = useMemo(
+    () => tokenizeCode(contents, resolveHighlightLanguage(path)),
+    [contents, path],
+  );
+  const gutter = String(lines.length).length * 7.6 + 14;
+  const pointMode = usePointMode();
+  const tracking = useSourceTracking(surface, { lines, wrap, gutter });
+  const { lineAt, currentSurface } = tracking;
+  const pointed = useCallback<PointerOverlayEvent>(
+    (event, x, y) =>
+      currentSurface()?.pointer({ event, point: lineAt(x, y), mode: "point" }),
+    [lineAt, currentSurface],
+  );
+  // It only records while a recording runs in Use mode.
+  const tap = useRecordingTap(
+    "file-source-tap",
+    surface && !pointMode
+      ? (x, y) => {
+          const point = lineAt(x, y);
+          surface.pointer({ event: "down", point, mode: "use" });
+          surface.pointer({ event: "up", point, mode: "use" });
+        }
+      : null,
+  );
+  const [Cell] = useState(() => measuredCell(tracking.cells));
+  const throttle = surface ? 16 : undefined;
+  const list = (
+    <SourceList
+      {...{ lines, source, gutter, wrap, bottomInset, throttle, Cell }}
+      onViewableItemsChanged={tracking.onViewableItemsChanged}
+      onScroll={tracking.onScroll}
+    />
   );
   // One structure whether or not a recording runs, so the list keeps its
   // scroll position when one starts, ends or changes mode.
@@ -300,7 +318,19 @@ export function SourceView({
     <View style={styles.fill}>
       <GestureDetector gesture={tap}>
         <View style={styles.fill} collapsable={false}>
-          {body}
+          {wrap ? (
+            list
+          ) : (
+            <ScrollView
+              horizontal
+              bounces={false}
+              onScroll={tracking.onScrollX}
+              scrollEventThrottle={throttle}
+              contentContainerStyle={styles.wide}
+            >
+              <View style={styles.content}>{list}</View>
+            </ScrollView>
+          )}
         </View>
       </GestureDetector>
       {surface && pointMode ? (
@@ -327,4 +357,6 @@ const styles = StyleSheet.create({
   },
   wrap: { flex: 1 },
   fill: { flex: 1 },
+  wide: { minWidth: "100%" },
+  content: { width: CONTENT_WIDTH },
 });

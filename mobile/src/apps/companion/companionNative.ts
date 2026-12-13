@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 import type { PointerElement } from "@opencuria/chat-core/visualRecording";
 
 /**
@@ -188,24 +188,17 @@ const noSubscription: Subscription = { remove: () => undefined };
 
 /** Native asks to show the companion (shake, three fingers, menu button). */
 export function onCompanionOpen(listener: () => void): Subscription {
-  return (
-    native?.addListener?.("onCompanionOpen", listener as never) ??
-    noSubscription
-  );
+  return native?.addListener?.("onCompanionOpen", listener) ?? noSubscription;
 }
 
 export function onAppTouch(
   listener: (event: AppTouchEvent) => void,
 ): Subscription {
-  return (
-    native?.addListener?.("onAppTouch", listener as never) ?? noSubscription
-  );
+  return native?.addListener?.("onAppTouch", listener) ?? noSubscription;
 }
 
 export function onAppEvent(
   listener: (event: AppEventRecord) => void,
 ): Subscription {
-  return (
-    native?.addListener?.("onAppEvent", listener as never) ?? noSubscription
-  );
+  return native?.addListener?.("onAppEvent", listener) ?? noSubscription;
 }

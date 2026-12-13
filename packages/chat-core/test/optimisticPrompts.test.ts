@@ -12,6 +12,7 @@ import {
   withEditedPrompt,
   withoutOptimisticPrompt,
 } from "../src/optimisticPrompts";
+import { itemAt } from "../src/lists";
 
 function user(id: string, content: string, position?: number): HarnessMessage {
   return {
@@ -80,7 +81,7 @@ describe("optimistic prompts", () => {
       user("u2", "next", 2),
       answer("a2", 3),
     ]);
-    expect(messageRenderKey(later[2]!)).toBe(prompt.id);
+    expect(messageRenderKey(itemAt(later, 2))).toBe(prompt.id);
   });
 
   it("keeps prompts through a busy merge until their echo arrives", () => {
@@ -107,7 +108,7 @@ describe("optimistic prompts", () => {
       "u2",
       "a2",
     ]);
-    expect(messageRenderKey(echoed[2]!)).toBe(prompt.id);
+    expect(messageRenderKey(itemAt(echoed, 2))).toBe(prompt.id);
   });
 
   it("drops only a prompt the server did not store", () => {
@@ -125,7 +126,8 @@ describe("optimistic prompts", () => {
     const edited = withEditedPrompt(messages, "u2", {
       content: "second, fixed ",
       skillIds: ["skill"],
-    })!;
+    });
+    if (!edited) throw new Error("expected the prompt to be editable");
 
     expect(edited.messages.slice(0, 2)).toEqual(history);
     expect(edited.prompt).toMatchObject({

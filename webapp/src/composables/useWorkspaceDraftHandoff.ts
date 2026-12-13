@@ -41,6 +41,37 @@ export function workspaceReturnPath(path: string): string {
   return path === '/workspaces' || /^\/workspaces\/[\w-]+$/.test(path) ? path : '/'
 }
 
+/** Restore the draft to resume once the signed-in user and organization are known. */
+function watchDraftRestore(
+  options: WorkspaceDraftHandoffOptions,
+  restoringDraftId: Ref<string | null>,
+  draftError: Ref<string | null>,
+): void {
+  const { resumeDraftId, restore } = options
+  if (!resumeDraftId || !restore) return
+  const authStore = useAuthStore()
+  watch(
+    [
+      resumeDraftId,
+      () => authStore.initialized,
+      () => authStore.user?.id,
+      () => authStore.activeOrganizationId,
+    ],
+    ([id, initialized, userId, organizationId]) => {
+      if (!id || !initialized || userId === undefined || !organizationId) return
+      const result = readWorkspaceDraft(id, { userId, organizationId })
+      if (result.status !== 'ok' || !restore(result.draft.fields)) {
+        const reason = result.status === 'ok' ? 'mismatch' : result.status
+        draftError.value = `Workspace draft could not be restored (${reason}). Start a new configuration.`
+        return
+      }
+      restoringDraftId.value = id
+      options.open.value = true
+    },
+    { immediate: true },
+  )
+}
+
 export function useWorkspaceDraftHandoff(options: WorkspaceDraftHandoffOptions) {
   const router = useRouter()
   const authStore = useAuthStore()
@@ -49,29 +80,7 @@ export function useWorkspaceDraftHandoff(options: WorkspaceDraftHandoffOptions) 
   const draftError = ref<string | null>(null)
   let resetTimer: ReturnType<typeof setTimeout> | undefined
 
-  const { resumeDraftId, restore } = options
-  if (resumeDraftId && restore) {
-    watch(
-      [
-        resumeDraftId,
-        () => authStore.initialized,
-        () => authStore.user?.id,
-        () => authStore.activeOrganizationId,
-      ],
-      ([id, initialized, userId, organizationId]) => {
-        if (!id || !initialized || userId === undefined || !organizationId) return
-        const result = readWorkspaceDraft(id, { userId, organizationId })
-        if (result.status !== 'ok' || !restore(result.draft.fields)) {
-          const reason = result.status === 'ok' ? 'mismatch' : result.status
-          draftError.value = `Workspace draft could not be restored (${reason}). Start a new configuration.`
-          return
-        }
-        restoringDraftId.value = id
-        options.open.value = true
-      },
-      { immediate: true },
-    )
-  }
+  watchDraftRestore(options, restoringDraftId, draftError)
 
   watch(options.open, (isOpen) => {
     if (isOpen && resetTimer) {

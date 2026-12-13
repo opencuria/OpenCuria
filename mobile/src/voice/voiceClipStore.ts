@@ -4,6 +4,7 @@ import type {
   VoiceClip,
   VoiceClipStore,
 } from "@opencuria/chat-core/voiceTranscriptions";
+import { isRecord } from "@opencuria/chat-core/records";
 import {
   createLocalFiles,
   joinUri,
@@ -37,39 +38,63 @@ type Hash = (value: string) => Promise<string>;
 const sha256: Hash = (value) =>
   digestStringAsync(CryptoDigestAlgorithm.SHA256, value);
 
+/** The id names the audio file. */
+const CLIP_ID = /^[\w-]{1,64}$/;
+const RECORDING_ID = /^[0-9a-f-]{36}$/i;
+
+/** The clip fields every saved clip has, with their types. */
+const CLIP_FIELDS = {
+  workspaceId: "string",
+  mimeType: "string",
+  durationMs: "number",
+  bytes: "number",
+  createdAt: "string",
+} as const;
+
 function optionalString(value: unknown): boolean {
   return value === undefined || value === null || typeof value === "string";
 }
 
 function isScope(value: unknown): value is ChatInputScope {
-  const scope = value as Partial<ChatInputScope> | null;
-  return Boolean(
-    scope &&
-    typeof scope.workspaceId === "string" &&
-    optionalString(scope.sessionId) &&
-    optionalString(scope.harnessId),
+  return (
+    isRecord(value) &&
+    typeof value["workspaceId"] === "string" &&
+    optionalString(value["sessionId"]) &&
+    optionalString(value["harnessId"])
+  );
+}
+
+function isTranscript(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) && typeof value["text"] === "string")
+  );
+}
+
+function isVisual(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  const kind = value["kind"];
+  const recordingId = value["recordingId"];
+  return (
+    (kind === "app" || kind === "pointing") &&
+    typeof recordingId === "string" &&
+    RECORDING_ID.test(recordingId)
   );
 }
 
 function isClip(value: unknown): value is ChatVoiceClip {
-  const clip = value as Partial<ChatVoiceClip> | null;
-  return Boolean(
-    clip &&
-    typeof clip.id === "string" &&
-    // The id names the audio file.
-    /^[\w-]{1,64}$/.test(clip.id) &&
-    typeof clip.workspaceId === "string" &&
-    isScope(clip.target) &&
-    typeof clip.mimeType === "string" &&
-    typeof clip.durationMs === "number" &&
-    typeof clip.bytes === "number" &&
-    typeof clip.createdAt === "string" &&
-    (clip.transcript === undefined ||
-      typeof clip.transcript?.text === "string") &&
-    (clip.visual === undefined ||
-      ((clip.visual?.kind === "app" || clip.visual?.kind === "pointing") &&
-        typeof clip.visual.recordingId === "string" &&
-        /^[0-9a-f-]{36}$/i.test(clip.visual.recordingId))),
+  if (!isRecord(value)) return false;
+  const id = value["id"];
+  return (
+    typeof id === "string" &&
+    CLIP_ID.test(id) &&
+    Object.entries(CLIP_FIELDS).every(
+      ([field, type]) => typeof value[field] === type,
+    ) &&
+    isScope(value["target"]) &&
+    isTranscript(value["transcript"]) &&
+    isVisual(value["visual"])
   );
 }
 
@@ -137,15 +162,12 @@ export class VoiceClipFiles implements VoiceClipStore<ChatInputScope> {
   async load(): Promise<ChatVoiceClip[]> {
     const uri = joinUri(await this.directory(), INDEX);
     if (!this.files.exists(uri)) return [];
-    const stored = JSON.parse(await this.files.readText(uri)) as {
-      version?: unknown;
-      scope?: unknown;
-      clips?: unknown;
-    } | null;
-    if (stored?.version !== VERSION || stored.scope !== this.scope) return [];
-    const clips = Array.isArray(stored.clips)
-      ? stored.clips.filter(isClip)
-      : [];
+    const stored: unknown = JSON.parse(await this.files.readText(uri));
+    if (!isRecord(stored)) return [];
+    if (stored["version"] !== VERSION || stored["scope"] !== this.scope)
+      return [];
+    const saved = stored["clips"];
+    const clips = Array.isArray(saved) ? saved.filter(isClip) : [];
     const kept: ChatVoiceClip[] = [];
     for (const clip of clips)
       // Without its audio, only a known transcript is worth keeping.
@@ -163,7 +185,7 @@ export class VoiceClipFiles implements VoiceClipStore<ChatInputScope> {
     );
   }
 
-  async remove(clip: ChatVoiceClip): Promise<void> {
+  async remove(clip: Pick<ChatVoiceClip, "id" | "visual">): Promise<void> {
     this.files.remove(await this.audioUri(clip));
     if (clip.visual) this.files.remove(await this.visualUri(clip));
   }

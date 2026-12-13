@@ -1,5 +1,5 @@
 import type { PublishedApp } from "@opencuria/client/types/apps";
-import { describeServerUrl } from "../screens/serverConfig";
+import { scopeServerLabel } from "../state/session/accountScope";
 import type { InstalledApp } from "./appInstaller";
 
 export type AppPlatform = "android" | "ios";
@@ -34,23 +34,8 @@ export interface AppRow {
 
 /** Major Expo SDK of a version such as "57.0.0". */
 export function sdkMajor(version: string | null | undefined): number | null {
-  const major = Number.parseInt(String(version ?? ""), 10);
+  const major = Number.parseInt(version ?? "", 10);
   return Number.isFinite(major) ? major : null;
-}
-
-/** The server, organization and user an install belongs to. */
-export function appScope(
-  serverUrl: string,
-  organizationId: string | null | undefined,
-  userId: string | number | null | undefined,
-): string {
-  return `${serverUrl}|${organizationId ?? ""}|${userId ?? ""}`;
-}
-
-/** The server of an {@link appScope}, as people know it: "curia.example". */
-export function scopeServerLabel(scope: string): string {
-  const api = scope.split("|").slice(0, -2).join("|");
-  return describeServerUrl(api.replace(/\/api\/v1$/, "")) || "another server";
 }
 
 function publishedState(
@@ -145,15 +130,51 @@ export function appSections(rows: AppRow[]): {
   };
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024)
+    return `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** Download progress (0–1) of an install, e.g. "Downloading… 42%". */
 export function downloadLabel(progress: number): string {
-  return `Downloading… ${Math.round(progress * 100)}%`;
+  return `Downloading… ${String(Math.round(progress * 100))}%`;
 }
+
+/** "Version 1.2" for a published app's version name, empty without one. */
+function appVersionText(name: string | null | undefined): string {
+  return name ? `Version ${name}` : "";
+}
+
+/** What a subtitle is made of besides the row. */
+interface SubtitleContext {
+  row: AppRow;
+  platform: AppPlatform;
+  latest: PublishedApp["latest_version"];
+}
+
+const SUBTITLES: Readonly<
+  Record<AppState, (context: SubtitleContext) => string>
+> = {
+  update: ({ row, latest }) =>
+    `Version ${row.installed?.versionName ?? "?"} → ${latest?.version_name ?? "new"}`,
+  // Another account's copy never updates here: where it came from matters.
+  installed: ({ row }) =>
+    row.otherAccount ??
+    (appVersionText(row.installed?.versionName) || "Installed"),
+  incompatible: ({ latest }) => {
+    const sdk = sdkMajor(latest?.sdk_version);
+    return `Needs Expo SDK ${sdk === null ? "?" : String(sdk)}; update OpenCuria`;
+  },
+  unsupported: ({ platform }) =>
+    platform === "ios" ? "Not built for iPhone" : "Not built for Android",
+  available: ({ latest, platform }) => {
+    const size = latest?.platforms[platform];
+    return [appVersionText(latest?.version_name), size ? formatBytes(size) : ""]
+      .filter(Boolean)
+      .join(" · ");
+  },
+};
 
 /**
  * One line under the app's name: version and what can happen next, or the
@@ -166,27 +187,7 @@ export function appSubtitle(
 ): string {
   if (progress !== undefined) return downloadLabel(progress);
   const latest = row.published?.latest_version ?? null;
-  const version = (name: string | undefined) => (name ? `Version ${name}` : "");
-  switch (row.state) {
-    case "update":
-      return `Version ${row.installed?.versionName ?? "?"} → ${latest?.version_name ?? "new"}`;
-    case "installed":
-      // Another account's copy never updates here: where it came from matters.
-      if (row.otherAccount !== null) return row.otherAccount;
-      return version(row.installed?.versionName) || "Installed";
-    case "incompatible":
-      return `Needs Expo SDK ${sdkMajor(latest?.sdk_version) ?? "?"}; update OpenCuria`;
-    case "unsupported":
-      return platform === "ios"
-        ? "Not built for iPhone"
-        : "Not built for Android";
-    case "available": {
-      const size = latest?.platforms[platform];
-      return [version(latest?.version_name), size ? formatBytes(size) : ""]
-        .filter(Boolean)
-        .join(" · ");
-    }
-  }
+  return SUBTITLES[row.state]({ row, platform, latest });
 }
 
 /**

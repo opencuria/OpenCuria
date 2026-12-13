@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
+
+from src.generated import realtime_runner as protocol
+from src.services.operation_journal import Journal
 
 from .config import RunnerSettings
 from .interfaces.websocket.connection import (
@@ -15,7 +17,6 @@ from .interfaces.websocket.interface import WebSocketInterface
 from .operations.commands import LifecycleCommands
 from .operations.evidence import WorkspaceEvidence
 from .operations.executor import OperationExecutor
-from .operations.journal import Journal
 from .service import WorkspaceService
 
 
@@ -27,7 +28,7 @@ class RunnerApplication:
         service: WorkspaceService,
         settings: RunnerSettings,
         *,
-        publish: Callable[[str, dict], Awaitable[None]] | None = None,
+        publish: protocol.RunnerToBackendEventEmitter | None = None,
     ) -> None:
         sio = ReconnectingAsyncClient(
             reconnection=True,
@@ -54,7 +55,6 @@ class RunnerApplication:
                 journal,
                 commands,
                 publisher,
-                reconciler=getattr(service, "publication_evidence", None),
                 observer=service,
                 is_connected=lambda: sio.connected,
             )
@@ -82,4 +82,4 @@ class RunnerApplication:
         try:
             await self.interface.stop()
         finally:
-            await self.journal.call("close")
+            await self.journal.call(self.journal.close)

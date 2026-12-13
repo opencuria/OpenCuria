@@ -4,8 +4,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import ComputerUseConfigPanel from './ComputerUseConfigPanel.vue'
 import * as api from '@/services/harness.api'
 vi.mock('@/services/harness.api', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/services/harness.api')>(),
-  getComputerUseConfig: vi.fn(), saveComputerUseConfig: vi.fn(),
+  ...(await importOriginal<typeof import('@/services/harness.api')>()),
+  getComputerUseConfig: vi.fn(),
+  saveComputerUseConfig: vi.fn(),
 }))
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -16,7 +17,12 @@ describe('ComputerUseConfigPanel', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     vi.mocked(api.getComputerUseConfig).mockResolvedValue(defaults)
-    vi.mocked(api.saveComputerUseConfig).mockImplementation(async data => ({ ...defaults, ...data }))
+    vi.mocked(api.saveComputerUseConfig).mockImplementation((data) =>
+      Promise.resolve({
+        ...defaults,
+        ...data,
+      }),
+    )
   })
   it('loads and autosaves only changed execution limits', async () => {
     const wrapper = mount(ComputerUseConfigPanel)

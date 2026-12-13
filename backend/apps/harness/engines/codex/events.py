@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 MAX_OUTPUT = 100_000
@@ -21,14 +22,14 @@ NON_TOOL_ITEMS = {
 def workspace_paths(
     item: dict[str, Any], to_workspace_path: Callable[[str], str | None]
 ) -> dict[str, Any]:
-    """Return *item* with native guest paths of workspace files as /workspace.
+    r"""Return *item* with native guest paths of workspace files as /workspace.
 
-    Native Windows Codex reports ``C:\\workspace\\...`` in ``cwd``, command
+    Native Windows Codex reports ``C:\workspace\...`` in ``cwd``, command
     actions, file changes and image paths. *to_workspace_path* is the guest's
     translation; paths it cannot place in the workspace keep their spelling.
     """
 
-    def mapped(value: Any) -> Any:
+    def mapped(value: object) -> object:
         if not isinstance(value, str) or not value:
             return value
         path = to_workspace_path(value)
@@ -50,104 +51,220 @@ def workspace_paths(
     return result
 
 
-def presentation(item: dict[str, Any]) -> tuple[str, str, dict[str, Any], str]:
-    """Return canonical display tool, title, arguments and bounded native result."""
-    kind = item.get("type", "tool")
-    tool, title = "tool_call", str(item.get("tool") or item.get("name") or kind)
-    args: dict[str, Any] = {"name": title, "native_type": kind}
-    if "arguments" in item:
-        args["arguments"] = item["arguments"]
-    output: Any = item
-    if kind == "commandExecution":
-        tool, title = "bash", f"$ {item.get('command', '')}"
-        args = {"command": item.get("command", ""), "cwd": item.get("cwd", "")}
-        output = item.get("aggregatedOutput") or ""
-        actions = item.get("commandActions") or []
-        if any(
-            x in args["command"]
-            for x in ("/memories/", "/memories_v2/", "$CODEX_HOME/memories")
-        ):
-            tool, title = "memory", "Memory"
-            args["operation"] = "Read/update native memory"
-        elif len(actions) == 1:
-            action = actions[0]
-            path = action.get("path") or ""
-            if action.get("type") == "read":
-                tool, title = "read", f"Read {path}"
-                args["path"] = path
-            elif action.get("type") == "listFiles":
-                tool, title = "list", f"List {path}".strip()
-                args["path"] = path
-            elif action.get("type") == "search":
-                tool, title = "grep", f"Grep {action.get('query') or ''}".strip()
-                args.update(path=path, pattern=action.get("query") or "")
-    elif kind == "fileChange":
-        tool, title = "edit", "Edit files"
-        args = {"changes": item.get("changes", [])}
-        output = args["changes"]
-        if any(
-            root in str(change.get("path", ""))
-            for change in args["changes"]
-            for root in ("/memories/", "/memories_v2/")
-        ):
-            tool, title = "memory", "Update memory"
-            args["operation"] = "Update"
-    elif kind == "webSearch":
-        tool, title = "websearch", f"Search {item.get('query', '')}".strip()
-        args = {"query": item.get("query", ""), "action": item.get("action")}
-        output = {"results": item.get("results"), "action": item.get("action")}
-    elif kind == "mcpToolCall":
-        title = f"{item.get('server', 'MCP')}: {item.get('tool', 'tool')}"
-        args = {
+@dataclass
+class _Shown:
+    """How one native item is displayed: tool, title, arguments, result."""
+
+    tool: str
+    title: str
+    args: dict[str, Any]
+    output: object
+
+
+_MEMORY_COMMAND_MARKERS = ("/memories/", "/memories_v2/", "$CODEX_HOME/memories")
+_MEMORY_ROOTS = ("/memories/", "/memories_v2/")
+
+
+def _command_action(action: dict[str, Any], args: dict[str, Any]) -> tuple[str, str]:
+    """Return the display tool and title of a single-action command, or bash."""
+    path = action.get("path") or ""
+    kind = action.get("type")
+    if kind == "read":
+        args["path"] = path
+        return "read", f"Read {path}"
+    if kind == "listFiles":
+        args["path"] = path
+        return "list", f"List {path}".strip()
+    if kind == "search":
+        args.update(path=path, pattern=action.get("query") or "")
+        return "grep", f"Grep {action.get('query') or ''}".strip()
+    return "bash", f"$ {args['command']}"
+
+
+def _command(item: dict[str, Any], _default: _Shown) -> _Shown:
+    args = {"command": item.get("command", ""), "cwd": item.get("cwd", "")}
+    shown = _Shown(
+        "bash", f"$ {item.get('command', '')}", args, item.get("aggregatedOutput") or ""
+    )
+    actions = item.get("commandActions") or []
+    if any(marker in args["command"] for marker in _MEMORY_COMMAND_MARKERS):
+        shown.tool, shown.title = "memory", "Memory"
+        args["operation"] = "Read/update native memory"
+    elif len(actions) == 1:
+        shown.tool, shown.title = _command_action(actions[0], args)
+    return shown
+
+
+def _file_change(item: dict[str, Any], _default: _Shown) -> _Shown:
+    changes = item.get("changes", [])
+    shown = _Shown("edit", "Edit files", {"changes": changes}, changes)
+    if any(
+        root in str(change.get("path", ""))
+        for change in changes
+        for root in _MEMORY_ROOTS
+    ):
+        shown.tool, shown.title = "memory", "Update memory"
+        shown.args["operation"] = "Update"
+    return shown
+
+
+def _web_search(item: dict[str, Any], _default: _Shown) -> _Shown:
+    return _Shown(
+        "websearch",
+        f"Search {item.get('query', '')}".strip(),
+        {"query": item.get("query", ""), "action": item.get("action")},
+        {"results": item.get("results"), "action": item.get("action")},
+    )
+
+
+def _mcp_tool_call(item: dict[str, Any], default: _Shown) -> _Shown:
+    title = f"{item.get('server', 'MCP')}: {item.get('tool', 'tool')}"
+    return _Shown(
+        default.tool,
+        title,
+        {
             "name": title,
             "server": item.get("server"),
             "arguments": item.get("arguments"),
-        }
-        output = item.get("error") or item.get("result") or ""
-    elif kind == "imageGeneration":
-        tool, title = "image_generation", "Generate image"
-        args = {
+        },
+        item.get("error") or item.get("result") or "",
+    )
+
+
+def _image_generation(item: dict[str, Any], _default: _Shown) -> _Shown:
+    # The image result can be several MB of base64. Persist it only as a
+    # checked attachment, never as truncated JSON or text.
+    return _Shown(
+        "image_generation",
+        "Generate image",
+        {
             "prompt": item.get("revisedPrompt", ""),
             "transparent_background": item.get("transparentBackground"),
-        }
-        # The image result can be several MB of base64. Persist it only as a
-        # checked attachment, never as truncated JSON or text.
-        output = {k: item.get(k) for k in ("savedPath", "status", "failure")}
-    elif kind == "imageView":
-        tool, title = "read", f"Read {item.get('path', 'image')}"
-        args = {"path": item.get("path", "")}
-    elif kind == "collabAgentToolCall":
-        name = str(item.get("tool", ""))
-        tool = "task" if name == "spawnAgent" else "tool_call"
-        title = "Subagent: " + str(item.get("prompt") or name)[:160]
-        args = {
+        },
+        {k: item.get(k) for k in ("savedPath", "status", "failure")},
+    )
+
+
+def _image_view(item: dict[str, Any], default: _Shown) -> _Shown:
+    return _Shown(
+        "read",
+        f"Read {item.get('path', 'image')}",
+        {"path": item.get("path", "")},
+        default.output,
+    )
+
+
+def _collaboration(item: dict[str, Any], _default: _Shown) -> _Shown:
+    name = str(item.get("tool", ""))
+    return _Shown(
+        "task" if name == "spawnAgent" else "tool_call",
+        "Subagent: " + str(item.get("prompt") or name)[:160],
+        {
             "name": name,
             "prompt": item.get("prompt"),
             "receiver_thread_ids": item.get("receiverThreadIds", []),
-        }
-        output = item.get("agentsStates") or {}
-    elif kind == "dynamicToolCall":
-        args = {"name": title, "arguments": item.get("arguments")}
-        output = item.get("contentItems") or ""
-        if "memory" in title.lower():
-            tool = "memory"
-            args["operation"] = title
-    elif kind == "functionCallOutput":
-        output = item.get("output") or ""
-        if "memor" in title.lower():
-            tool = "memory"
-            args["operation"] = title
-    elif kind == "memory":
-        tool, title = "memory", "Memory citations"
-        args = {"operation": "Recall", "thread_ids": item.get("threadIds", [])}
-        output = {"entries": item.get("entries", [])}
+        },
+        item.get("agentsStates") or {},
+    )
+
+
+def _dynamic_tool_call(item: dict[str, Any], default: _Shown) -> _Shown:
+    shown = _Shown(
+        default.tool,
+        default.title,
+        {"name": default.title, "arguments": item.get("arguments")},
+        item.get("contentItems") or "",
+    )
+    if "memory" in default.title.lower():
+        shown.tool = "memory"
+        shown.args["operation"] = default.title
+    return shown
+
+
+def _function_call_output(item: dict[str, Any], default: _Shown) -> _Shown:
+    default.output = item.get("output") or ""
+    if "memor" in default.title.lower():
+        default.tool = "memory"
+        default.args["operation"] = default.title
+    return default
+
+
+def _memory(item: dict[str, Any], _default: _Shown) -> _Shown:
+    return _Shown(
+        "memory",
+        "Memory citations",
+        {"operation": "Recall", "thread_ids": item.get("threadIds", [])},
+        {"entries": item.get("entries", [])},
+    )
+
+
+#: Native item type -> its display mapping; other types show as a generic call.
+_PRESENTERS: dict[str, Callable[[dict[str, Any], _Shown], _Shown]] = {
+    "commandExecution": _command,
+    "fileChange": _file_change,
+    "webSearch": _web_search,
+    "mcpToolCall": _mcp_tool_call,
+    "imageGeneration": _image_generation,
+    "imageView": _image_view,
+    "collabAgentToolCall": _collaboration,
+    "dynamicToolCall": _dynamic_tool_call,
+    "functionCallOutput": _function_call_output,
+    "memory": _memory,
+}
+
+
+def presentation(item: dict[str, Any]) -> tuple[str, str, dict[str, Any], str]:
+    """Return canonical display tool, title, arguments and bounded native result."""
+    kind = item.get("type", "tool")
+    title = str(item.get("tool") or item.get("name") or kind)
+    args: dict[str, Any] = {"name": title, "native_type": kind}
+    if "arguments" in item:
+        args["arguments"] = item["arguments"]
+    shown = _Shown("tool_call", title, args, item)
+    presenter = _PRESENTERS.get(kind)
+    if presenter is not None:
+        shown = presenter(item, shown)
+    output = shown.output
     return (
-        tool,
-        title[:500],
-        args,
+        shown.tool,
+        shown.title[:500],
+        shown.args,
         (output if isinstance(output, str) else json.dumps(output, ensure_ascii=False))[
             :MAX_OUTPUT
         ],
+    )
+
+
+@dataclass(frozen=True)
+class _NativeCall:
+    """One projected native tool call."""
+
+    key: str
+    item: dict[str, Any]
+    tool: str
+    title: str
+    args: dict[str, Any]
+    output: str
+    parent: str | None
+
+    def started(self) -> dict[str, Any]:
+        """Return the call's identity and input event fields."""
+        return {
+            "step": 1,
+            "call_id": self.key,
+            "tool": self.tool,
+            "title": self.title,
+            "arguments": json.dumps(self.args, ensure_ascii=False),
+        }
+
+
+def _failed(item: dict[str, Any]) -> bool:
+    """Return whether a completed native item reports a failure."""
+    return (
+        item.get("status") in {"failed", "declined", "interrupted"}
+        or item.get("exitCode", 0) not in {0, None}
+        or bool(item.get("error") or item.get("failure"))
+        or item.get("success") is False
     )
 
 
@@ -185,94 +302,87 @@ class CodexEventProjector:
         """Map observed tool items, including unknown future native tools."""
         kind, key = item.get("type"), str(item.get("id") or "")
         if kind == "subAgentActivity":
-            if item.get("kind") == "started":
-                await self.collaboration(
-                    {
-                        "id": key,
-                        "tool": "spawnAgent",
-                        "receiverThreadIds": [item["agentThreadId"]],
-                        # This event identifies the child, but does not expose
-                        # its delegated instructions. Never use its name as a prompt.
-                        "agentPath": item.get("agentPath"),
-                        "model": item.get("model"),
-                        "reasoningEffort": item.get("reasoningEffort"),
-                    }
-                )
+            await self._sub_agent_activity(item, key)
             return
-        if not key or kind in NON_TOOL_ITEMS:
-            return
-        if kind == "dynamicToolCall" and self._is_managed_tool(item.get("tool")):
-            return  # The managed dispatcher already owns this lifecycle.
-        if kind == "mcpToolCall" and self._is_managed_tool(
-            f"mcp__{item.get('server')}__{item.get('tool')}"
-        ):
+        if not key or kind in NON_TOOL_ITEMS or self._managed(item):
             return
         if len(self.calls) >= 4096:
             raise ValueError("Codex native tool count limit reached")
         item = workspace_paths(item, self._to_workspace_path)
-        tool, title, args, output = presentation(item)
+        call = _NativeCall(key, item, *presentation(item), parent)
         if key in self.finished:
             return
         if key not in self.calls:
-            self.calls[key] = (tool, parent)
-            event = {
-                "step": 1,
-                "call_id": key,
-                "tool": tool,
-                "title": title,
-                "arguments": json.dumps(args, ensure_ascii=False),
-            }
-            await self._emit({"type": "tool_queued", **event}, parent)
-            await self._emit({"type": "tool_started", **event}, parent)
+            self.calls[key] = (call.tool, parent)
+            await self._emit({"type": "tool_queued", **call.started()}, parent)
+            await self._emit({"type": "tool_started", **call.started()}, parent)
         if kind == "collabAgentToolCall":
             await self.collaboration(item)
-        if not completed:
+        if completed:
+            await self._complete(call)
+
+    async def _sub_agent_activity(self, item: dict[str, Any], key: str) -> None:
+        """Open a native child announced by a started sub-agent activity."""
+        if item.get("kind") != "started":
             return
-        self.finished.add(key)
+        await self.collaboration(
+            {
+                "id": key,
+                "tool": "spawnAgent",
+                "receiverThreadIds": [item["agentThreadId"]],
+                # This event identifies the child, but does not expose
+                # its delegated instructions. Never use its name as a prompt.
+                "agentPath": item.get("agentPath"),
+                "model": item.get("model"),
+                "reasoningEffort": item.get("reasoningEffort"),
+            }
+        )
+
+    def _managed(self, item: dict[str, Any]) -> bool:
+        """Return whether the managed dispatcher already owns this call's lifecycle."""
+        kind = item.get("type")
+        if kind == "dynamicToolCall":
+            return self._is_managed_tool(str(item.get("tool") or ""))
+        if kind == "mcpToolCall":
+            return self._is_managed_tool(
+                f"mcp__{item.get('server')}__{item.get('tool')}"
+            )
+        return False
+
+    async def _complete(self, call: _NativeCall) -> None:
+        """Emit the terminal result (and file patches) of a completed call."""
+        self.finished.add(call.key)
+        item, parent = call.item, call.parent
         # Native image prompts/paths often arrive only on completion. Enrich
         # the existing call's input before its terminal result is persisted.
-        await self._emit(
-            {
-                "type": "tool_queued",
-                "step": 1,
-                "call_id": key,
-                "tool": tool,
-                "title": title,
-                "arguments": json.dumps(args, ensure_ascii=False),
-            },
-            parent,
-        )
-        failed = (
-            item.get("status") in {"failed", "declined", "interrupted"}
-            or item.get("exitCode", 0) not in {0, None}
-            or bool(item.get("error") or item.get("failure"))
-            or item.get("success") is False
-        )
-        attachments = await self._image_attachments(item) if not failed else []
+        await self._emit({"type": "tool_queued", **call.started()}, parent)
+        failed = _failed(item)
+        attachments = [] if failed else await self._image_attachments(item)
         await self._emit(
             {
                 "type": "tool_error" if failed else "tool_completed",
                 "step": 1,
-                "call_id": key,
-                "tool": tool,
-                "error" if failed else "output": output,
+                "call_id": call.key,
+                "tool": call.tool,
+                "error" if failed else "output": call.output,
                 "attachments": attachments,
             },
             parent,
         )
-        if kind == "fileChange":
-            for change in item.get("changes", []):
-                await self._emit(
-                    {
-                        "type": "patch",
-                        "step": 1,
-                        "call_id": key,
-                        "tool": "edit",
-                        "path": change.get("path", ""),
-                        "unified_diff": str(change.get("diff") or "")[:131072],
-                    },
-                    parent,
-                )
+        if item.get("type") != "fileChange":
+            return
+        for change in item.get("changes", []):
+            await self._emit(
+                {
+                    "type": "patch",
+                    "step": 1,
+                    "call_id": call.key,
+                    "tool": "edit",
+                    "path": change.get("path", ""),
+                    "unified_diff": str(change.get("diff") or "")[:131072],
+                },
+                parent,
+            )
 
     async def collaboration(self, item: dict[str, Any]) -> None:
         """Use native child IDs, not OpenCuria delegation or fabricated runs."""

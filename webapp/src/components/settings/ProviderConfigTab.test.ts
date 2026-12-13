@@ -6,12 +6,15 @@ import ProviderConfigTab from './ProviderConfigTab.vue'
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import * as harnessApi from '@/services/harness.api'
-import * as providerCatalog from '@/lib/providerCatalog'
+import * as providerCatalog from '@/services/providerCatalog'
 import { getVoiceSettings } from '@/services/voice.api'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { buildProviderAccount } from '@opencuria/chat-core/providerAccounts.fixtures'
+import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -37,16 +40,11 @@ vi.mock('@/services/harness.api', async () => {
   }
 })
 
-const account: ProviderAccount = {
+const account: ProviderAccount = buildProviderAccount({
   id: 'account-openrouter-1',
-  provider: 'openrouter',
   label: 'Personal',
-  scope: 'personal',
-  connected: true,
-  is_active: true,
-  can_manage: true,
   api_key_hint: '••••cdef',
-}
+})
 const catalog: ProviderModel[] = [
   {
     id: 'openrouter/model-big',
@@ -92,15 +90,24 @@ describe('ProviderConfigTab', () => {
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue(catalog)
     vi.spyOn(providerCatalog, 'loadEngineModelsCached').mockResolvedValue([])
     vi.mocked(harnessApi.getProviderConfig).mockResolvedValue(config)
-    vi.mocked(harnessApi.saveProviderConfig).mockImplementation(async (payload) => ({
-      ...config,
-      ...payload,
-    }))
+    vi.mocked(harnessApi.saveProviderConfig).mockImplementation((payload) =>
+      Promise.resolve({
+        ...config,
+        ...payload,
+        speech_model: payload.speech_model ?? '',
+        voice_cleanup_model: payload.voice_cleanup_model ?? '',
+      }),
+    )
     vi.mocked(harnessApi.listProviderAccounts).mockResolvedValue([account])
-    vi.mocked(getVoiceSettings).mockResolvedValue({
-      available: true, default_model: 'openrouter/speech', cleanup_model: config.small_model,
-      models: [{ id: 'openrouter/speech', name: 'Speech' }], max_duration_ms: 300000, max_audio_bytes: 1500000,
-    })
+    vi.mocked(getVoiceSettings).mockResolvedValue(
+      buildVoiceSettings({
+        default_model: 'openrouter/speech',
+        cleanup_model: config.small_model,
+        models: [{ id: 'openrouter/speech', name: 'Speech' }],
+        max_duration_ms: 300000,
+        max_audio_bytes: 1500000,
+      }),
+    )
   })
 
   it('saves the small model and effort', async () => {
@@ -126,15 +133,25 @@ describe('ProviderConfigTab', () => {
   it('persists speech and cleanup choices through the existing defaults endpoint', async () => {
     const wrapper = mountTab()
     await flushPromises()
-    const speech = wrapper.findAllComponents(ModelPicker).find((picker) => picker.props('inputId') === 'provider-speech-model')!
-    const cleanup = wrapper.findAllComponents(ModelPicker).find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model')!
+    const speech = present(
+      wrapper
+        .findAllComponents(ModelPicker)
+        .find((picker) => picker.props('inputId') === 'provider-speech-model'),
+    )
+    const cleanup = present(
+      wrapper
+        .findAllComponents(ModelPicker)
+        .find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model'),
+    )
     expect(speech.props('models').map((model) => model.id)).toEqual(['openrouter/speech'])
     expect(speech.props('showEffort')).toBe(false)
     await speech.vm.$emit('update:model', 'openrouter/speech')
     await cleanup.vm.$emit('update:model', 'openrouter/cleaner')
     await autosave()
     expect(harnessApi.saveProviderConfig).toHaveBeenCalledExactlyOnceWith({
-      ...config, speech_model: 'openrouter/speech', voice_cleanup_model: 'openrouter/cleaner',
+      ...config,
+      speech_model: 'openrouter/speech',
+      voice_cleanup_model: 'openrouter/cleaner',
     })
     expect(wrapper.get('[data-testid="voice-defaults-status"]').text()).toBe('All changes saved')
   })

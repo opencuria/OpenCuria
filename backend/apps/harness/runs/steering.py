@@ -1,185 +1,214 @@
-"""Live steering: user messages that flow into an already running turn.
+"""Live steering: messages a user sends into a running turn.
 
-A :class:`SteeringChannel` is the single hand-off point between the service
-(which accepts a message while a run is active) and the engine (which decides
-*when* the model sees it). Native runs drain it between steps; the Claude
-engine streams entries to the CLI as they arrive. Entries still pending when a
-run settles are turned into a follow-up run by the service, so nothing a user
-typed is silently lost.
+The run owns its ``SteeringChannel`` (see ``runs.steering``); this service
+queues and withdraws entries, delivers consumed ones as timeline parts,
+publishes the reconnect snapshot and turns late leftovers into a follow-up run.
 """
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from typing import Any
 
-from common.exceptions import ConflictError
+import structlog
+from asgiref.sync import sync_to_async
 
-#: Machine-readable ``ConflictError.code`` when no run can take a steer.
-NO_ACTIVE_RUN_CODE = "no_active_run"
+from apps.harness.contracts.runs import StartRunOptions
+from apps.harness.contracts.steering import (
+    NO_ACTIVE_RUN_CODE,
+    SteerEntry,
+    SteeringChannel,
+)
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.commands import SteeringSnapshotRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.runs.state import RunRegistry
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART, RunTimeline
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
+from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
-#: Upper bound for one steered message (characters).
-MAX_STEER_CHARS = 100_000
+log = structlog.get_logger(__name__)
 
-#: Upper bound for messages waiting at the same time.
-MAX_PENDING_STEERS = 20
-
-DeliverFn = Callable[[list["SteerEntry"]], Awaitable[None]]
+FRONTEND_EVENT_STEER_QUEUE = frontend_events.HARNESS_STEER_QUEUE
 
 
 @dataclass(frozen=True)
-class SteerEntry:
-    """One queued user message addressed to a running turn."""
+class SteeringPorts:
+    """Run ownership, persistence and emission collaborators."""
 
-    id: str
-    content: str
-    created_at: datetime
-    user_id: int | None = None
+    closing: Callable[[], bool]
+    conversations: ConversationService
+    emit_frontend: Callable[
+        [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+    ]
+    is_running: Callable[[uuid.UUID], bool]
+    parts: type[HarnessPartRepository]
+    run_registry: RunRegistry
+    spawn_background: Callable[..., Any]
+    start_run: Callable[..., Awaitable[Any]]
+    timeline: RunTimeline
+    user_abort_requested: Callable[[HarnessSession], bool]
 
-    def to_payload(self) -> dict[str, Any]:
-        """Return the secret-free wire shape shared by REST and Socket.IO."""
-        return {
-            "id": self.id,
-            "content": self.content,
-            "created_at": self.created_at.isoformat(),
-        }
 
+class SteeringService:
+    """Queue, deliver and persist live steering messages of active runs."""
 
-@dataclass
-class SteeringChannel:
-    """FIFO of steers for one run, consumed by exactly one engine.
+    def __init__(self, ports: SteeringPorts) -> None:
+        self.ports = ports
 
-    ``deliver`` persists and publishes entries the engine has taken; it runs
-    before the engine hands the text to the model so the transcript order
-    matches what the model saw.
-    """
+    def channel(self, session_id: uuid.UUID | str) -> SteeringChannel | None:
+        """Return the open steering channel of an active run, if any."""
+        channel = self.ports.run_registry.get_context(str(session_id)).get("steering")
+        return channel if isinstance(channel, SteeringChannel) else None
 
-    deliver: DeliverFn
-    _pending: list[SteerEntry] = field(default_factory=list)
-    _reserved: set[str] = field(default_factory=set)
-    _closed: bool = False
-    _feed_ended: bool = False
-    _wakeup: asyncio.Event = field(default_factory=asyncio.Event)
+    def pending(self, session_id: uuid.UUID) -> list[SteerEntry]:
+        """Return queued steers a running turn has not picked up yet."""
+        channel = self.channel(session_id)
+        return channel.pending() if channel is not None else []
 
-    @property
-    def closed(self) -> bool:
-        """True once the run settled and no further steer is accepted."""
-        return self._closed
+    async def submit(
+        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+    ) -> SteerEntry:
+        """Queue *prompt* so the active run receives it at its next boundary.
 
-    def pending(self) -> list[SteerEntry]:
-        """Return a snapshot of entries not yet taken by the engine."""
-        return list(self._pending)
-
-    def submit(self, content: str, *, user_id: int | None = None) -> SteerEntry:
-        """Queue *content*; raises :class:`ConflictError` when the run is over."""
-        text = (content or "").strip()
-        if not text:
-            raise ValueError("prompt must not be empty")
-        if len(text) > MAX_STEER_CHARS:
-            raise ValueError(f"prompt exceeds {MAX_STEER_CHARS} characters")
-        if self._closed:
-            raise ConflictError("The run has already ended", code=NO_ACTIVE_RUN_CODE)
-        if len(self._pending) >= MAX_PENDING_STEERS:
-            raise ConflictError(
-                "Too many queued messages; wait for the agent to pick them up",
-                code="steer_queue_full",
-            )
-        entry = SteerEntry(
-            id=str(uuid.uuid4()),
-            content=text,
-            created_at=datetime.now(UTC),
-            user_id=user_id,
-        )
-        self._pending.append(entry)
-        self._wakeup.set()
-        return entry
-
-    def withdraw(self, steer_id: str) -> SteerEntry | None:
-        """Remove a still-pending entry; ``None`` when already taken."""
-        if steer_id in self._reserved:
-            raise ConflictError(
-                "The message is already being delivered", code="steer_in_flight"
-            )
-        for index, entry in enumerate(self._pending):
-            if entry.id == steer_id:
-                return self._pending.pop(index)
-        return None
-
-    def reserve(self, steer_id: str) -> SteerEntry | None:
-        """Fence withdrawal while an external engine waits for acceptance."""
-        if self._closed or self._feed_ended or steer_id in self._reserved:
-            return None
-        entry = next((row for row in self._pending if row.id == steer_id), None)
-        if entry is not None:
-            self._reserved.add(steer_id)
-        return entry
-
-    def release(self, steer_id: str, *, uncertain: bool = False) -> None:
-        """Release a rejected steer; uncertain delivery must never be replayed."""
-        self._reserved.discard(steer_id)
-        if uncertain:
-            self._pending = [row for row in self._pending if row.id != steer_id]
-
-    async def acknowledge(self, steer_id: str) -> None:
-        """Persist only an accepted steer; never requeue after an uncertain ACK."""
-        if steer_id not in self._reserved:
-            return  # Explicit Stop may already have discarded the queue.
-        self._reserved.remove(steer_id)
-        entry = next((row for row in self._pending if row.id == steer_id), None)
-        self._pending = [row for row in self._pending if row.id != steer_id]
-        if entry is not None:
-            await self.deliver([entry])
-
-    def discard(self) -> list[SteerEntry]:
-        """Drop and return every pending entry (user stop)."""
-        dropped = [row for row in self._pending if row.id not in self._reserved]
-        self._pending = []
-        self._reserved.clear()
-        return dropped
-
-    def close(self) -> list[SteerEntry]:
-        """Stop accepting entries and return those nobody consumed."""
-        self._closed = True
-        self.end_feed()
-        return self.discard()
-
-    def end_feed(self) -> None:
-        """Tell streaming consumers to stop waiting; entries stay pending."""
-        self._feed_ended = True
-        self._wakeup.set()
-
-    async def take(self) -> list[SteerEntry]:
-        """Pop and deliver all pending entries without waiting."""
-        if self._feed_ended or not self._pending:
-            return []
-        taken, self._pending = self._pending, []
-        try:
-            await self.deliver(taken)
-        except BaseException:
-            self._pending = taken + self._pending
-            raise
-        return taken
-
-    async def next(self) -> SteerEntry | None:
-        """Wait for one entry, deliver it, and return it.
-
-        Returns ``None`` once the feed ended; entries that arrived after that
-        remain pending for the follow-up run.
+        Raises:
+            ConflictError: ``no_active_run`` when nothing can take the message
+                (idle, stopping, or already settled).
+            ValueError: For empty/oversized prompts and subagent sessions.
         """
-        while True:
-            if self._feed_ended:
-                return None
-            if self._pending:
-                entry = self._pending.pop(0)
-                try:
-                    await self.deliver([entry])
-                except BaseException:
-                    self._pending.insert(0, entry)
-                    raise
-                return entry
-            self._wakeup.clear()
-            await self._wakeup.wait()
+        SessionAccessService.require_user_promptable(session.parent_id)
+        channel = self.channel(session.id)
+        if (
+            self.ports.closing()
+            or channel is None
+            or channel.closed
+            or not self.ports.is_running(session.id)
+            or self.ports.user_abort_requested(session)
+        ):
+            raise ConflictError(
+                f"Harness session '{session.id}' has no active run to steer",
+                code=NO_ACTIVE_RUN_CODE,
+            )
+        entry = channel.submit(prompt, user_id=user_id)
+        await self.emit_queue(session)
+        log.info("harness_steer_queued", session_id=str(session.id), steer_id=entry.id)
+        return entry
+
+    async def withdraw(self, session: HarnessSession, steer_id: str) -> SteerEntry:
+        """Remove a queued steer the run has not consumed yet."""
+        channel = self.channel(session.id)
+        entry = channel.withdraw(steer_id) if channel is not None else None
+        if entry is None:
+            raise NotFoundError("Steer", steer_id)
+        await self.emit_queue(session)
+        return entry
+
+    async def discard(self, session: HarnessSession) -> None:
+        """Drop queued steers (user stop) and publish the empty queue."""
+        channel = self.channel(session.id)
+        if channel is not None and channel.discard():
+            await self.emit_queue(session)
+
+    async def emit_queue(self, session: HarnessSession) -> None:
+        """Commit and publish the owner's replaceable reconnect projection."""
+        entries = [entry.to_payload() for entry in self.pending(session.id)]
+        await sync_to_async(SteeringSnapshotRepository.set)(session.id, entries)
+        await self.ports.emit_frontend(
+            FRONTEND_EVENT_STEER_QUEUE,
+            {
+                "workspace_id": str(session.workspace_id),
+                "session_id": str(session.id),
+                "steers": entries,
+            },
+            str(session.workspace_id),
+        )
+
+    async def emit_empty_queue(self, session_id: str, workspace_id: str) -> None:
+        """Clear the saved queue before telling connected clients it is empty."""
+        await sync_to_async(SteeringSnapshotRepository.set)(uuid.UUID(session_id), [])
+        await self.ports.emit_frontend(
+            FRONTEND_EVENT_STEER_QUEUE,
+            {"workspace_id": workspace_id, "session_id": session_id, "steers": []},
+            workspace_id,
+        )
+
+    async def deliver(
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        entries: list[SteerEntry],
+    ) -> None:
+        """Persist steers the engine took as ordered parts of the live turn.
+
+        The part is created where the engine actually received the message so
+        the transcript reads exactly as the model saw it. Running text streams
+        are closed first: the answer continues in a fresh part after it.
+        """
+        workspace_id = str(session.workspace_id)
+        session_id = str(session.id)
+        async with self.ports.run_registry.event_lock(session_id):
+            await self.ports.timeline.close_stream_parts(session)
+            for entry in entries:
+                part = await sync_to_async(self.ports.parts.create)(
+                    message_id=assistant.id,
+                    type="steer",
+                    state="completed",
+                    call_id=entry.id,
+                    output=entry.content,
+                    meta={"steer_id": entry.id},
+                )
+                await self.ports.emit_frontend(
+                    FRONTEND_EVENT_PART,
+                    {
+                        "workspace_id": workspace_id,
+                        "session_id": session_id,
+                        "message_id": str(assistant.id),
+                        "delta": {"steer": entry.content, "steer_id": entry.id},
+                        "part_id": str(part.id),
+                    },
+                    workspace_id,
+                )
+        await self.emit_queue(session)
+
+    def close(self, key: str) -> list[SteerEntry]:
+        """Close the run's channel; return entries nobody consumed."""
+        channel = self.ports.run_registry.get_context(key).pop("steering", None)
+        return channel.close() if isinstance(channel, SteeringChannel) else []
+
+    def schedule_followup(
+        self, session: HarnessSession, entries: list[SteerEntry]
+    ) -> None:
+        """Turn steers left over after a settled run into the next run."""
+        if not entries or self.ports.closing():
+            return
+        self.ports.spawn_background(self._start_followup(session, entries))
+
+    async def _start_followup(
+        self, session: HarnessSession, entries: list[SteerEntry]
+    ) -> None:
+        """Start a normal run with steers that arrived too late to flow in."""
+        try:
+            fresh = await sync_to_async(self.ports.conversations.get_session)(
+                session.id
+            )
+            await self.ports.start_run(
+                fresh,
+                "\n\n".join(entry.content for entry in entries),
+                StartRunOptions(
+                    organization_id=fresh.organization_id,
+                    workspace_id=str(fresh.workspace_id),
+                    user_id=entries[-1].user_id,
+                ),
+            )
+        except Exception:
+            log.exception(
+                "harness_steer_followup_failed",
+                session_id=str(session.id),
+                secret_safe=True,
+            )
+        finally:
+            await self.emit_queue(session)

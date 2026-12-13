@@ -13,7 +13,7 @@ const props = withDefaults(
     label: string
     class?: HTMLAttributes['class']
   }>(),
-  { level: 'ok' },
+  { level: 'ok', class: undefined },
 )
 
 const fill = computed(() => Math.min(100, Math.max(0, props.percent)))

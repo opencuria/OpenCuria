@@ -1,5 +1,5 @@
 /** Material input rows of `NativeForm`: text, pickers, weekdays and dates. */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Box,
   Column,
@@ -29,7 +29,7 @@ import {
   tween,
   weight,
 } from "@expo/ui/jetpack-compose/modifiers";
-import { androidIcon } from "../androidIcons";
+import { bundledIcon } from "../androidIcons";
 import type {
   NativeFormDateRow,
   NativeFormPickerRow,
@@ -41,7 +41,7 @@ import {
   fieldSelectionColors,
   outlinedFieldColors,
   outlinedFieldShape,
-} from "../NativeTextField.android";
+} from "../outlinedField.android";
 import { useTheme } from "../theme";
 import { pickerOption, toneColor } from "./shared";
 import {
@@ -54,11 +54,48 @@ import {
 } from "../wallClock";
 
 import {
-  LeadingIcon,
+  RowHeadline,
+  listRowModifiers,
   menuItemColors,
   pickerColors,
   rowColors,
 } from "./parts.android";
+import { definedProps } from "../definedProps";
+import expandMoreIcon from "../../../assets/native-icons/expand-more.xml";
+import { useNativeTextSync } from "../useNativeTextSync";
+
+const KEYBOARD_TYPES: Record<
+  NonNullable<NativeFormTextRow["keyboard"]>,
+  "uri" | "email" | "number" | "text"
+> = {
+  url: "uri",
+  email: "email",
+  number: "number",
+  default: "text",
+};
+
+function textKeyboardOptions(row: NativeFormTextRow) {
+  return {
+    capitalization: row.prose ? ("sentences" as const) : ("none" as const),
+    autoCorrectEnabled: Boolean(row.prose),
+    keyboardType: row.secure
+      ? ("password" as const)
+      : KEYBOARD_TYPES[row.keyboard ?? "default"],
+    // Enter starts a new line in multiline prose.
+    imeAction:
+      row.multiline && row.prose ? ("default" as const) : ("done" as const),
+  };
+}
+
+/** Multiline fields grow between their line bounds; others stay one line. */
+function lineBounds(row: NativeFormTextRow) {
+  if (!row.multiline) return { singleLine: true };
+  return {
+    singleLine: false,
+    minLines: row.lines?.[0] ?? 2,
+    maxLines: row.lines?.[1] ?? 6,
+  };
+}
 
 export function TextRow({
   row,
@@ -67,46 +104,21 @@ export function TextRow({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const text = useNativeState(row.value);
-  const latest = useRef(row.value);
-  useEffect(() => {
-    if (row.value !== latest.current) {
-      latest.current = row.value;
-      text.set(row.value);
-    }
-  }, [row.value, text]);
+  const onValueChange = useNativeTextSync(text, row.value, row.onChange);
   return (
     <OutlinedTextField
       value={text}
-      autoFocus={row.autoFocus}
+      {...definedProps({ autoFocus: row.autoFocus })}
       enabled={!row.disabled}
-      singleLine={!row.multiline}
-      minLines={row.multiline ? (row.lines?.[0] ?? 2) : undefined}
-      maxLines={row.multiline ? (row.lines?.[1] ?? 6) : undefined}
-      onValueChange={(value) => {
-        latest.current = value;
-        row.onChange(value);
-      }}
+      {...lineBounds(row)}
+      onValueChange={onValueChange}
       shape={outlinedFieldShape()}
       colors={outlinedFieldColors(theme)}
       textSelectionColors={fieldSelectionColors(theme)}
-      textStyle={row.monospace ? { fontFamily: "monospace" } : undefined}
+      {...(row.monospace ? { textStyle: { fontFamily: "monospace" } } : {})}
       visualTransformation={row.secure ? "password" : "none"}
-      keyboardOptions={{
-        capitalization: row.prose ? "sentences" : "none",
-        autoCorrectEnabled: Boolean(row.prose),
-        keyboardType: row.secure
-          ? "password"
-          : row.keyboard === "url"
-            ? "uri"
-            : row.keyboard === "email"
-              ? "email"
-              : row.keyboard === "number"
-                ? "number"
-                : "text",
-        // Enter starts a new line in multiline prose.
-        imeAction: row.multiline && row.prose ? "default" : "done",
-      }}
-      keyboardActions={row.onSubmit ? { onDone: row.onSubmit } : undefined}
+      keyboardOptions={textKeyboardOptions(row)}
+      {...(row.onSubmit ? { keyboardActions: { onDone: row.onSubmit } } : {})}
       modifiers={[
         fillMaxWidth(),
         padding(16, 8, 16, 14),
@@ -127,6 +139,100 @@ export function TextRow({
   );
 }
 
+/** The closed picker: label, chosen option and a disclosure arrow. */
+function PickerTrigger({
+  row,
+  onOpen,
+}: {
+  row: NativeFormPickerRow;
+  onOpen: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const selected = pickerOption(row, row.value);
+  return (
+    <ListItem
+      colors={rowColors(theme)}
+      modifiers={listRowModifiers(
+        row,
+        `${row.label}, ${selected?.label ?? ""}`,
+        row.disabled ? null : onOpen,
+      )}
+    >
+      <RowHeadline
+        label={row.label}
+        symbol={row.symbol}
+        inactive={row.disabled}
+      />
+      <ListItem.SupportingContent>
+        <Text
+          color={theme.mutedText}
+          maxLines={1}
+          overflow="ellipsis"
+          style={{ typography: "bodyMedium" }}
+        >
+          {selected?.label ?? "Choose"}
+        </Text>
+      </ListItem.SupportingContent>
+      <ListItem.TrailingContent>
+        <Icon source={expandMoreIcon} tint={theme.mutedText} size={24} />
+      </ListItem.TrailingContent>
+    </ListItem>
+  );
+}
+
+function GroupTitle({ title }: { title: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <DropdownMenuItem
+      enabled={false}
+      elementColors={{ disabledTextColor: theme.mutedText }}
+    >
+      <DropdownMenuItem.Text>
+        <Text style={{ typography: "labelMedium", fontWeight: "600" }}>
+          {title}
+        </Text>
+      </DropdownMenuItem.Text>
+    </DropdownMenuItem>
+  );
+}
+
+function PickerOptionItem({
+  option,
+  chosen,
+  onChoose,
+}: {
+  option: NativeFormPickerRow["groups"][number]["options"][number];
+  chosen: boolean;
+  onChoose: (value: string) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <DropdownMenuItem
+      enabled={!option.disabled}
+      {...definedProps({ elementColors: menuItemColors(theme) })}
+      onClick={() => {
+        onChoose(option.value);
+      }}
+    >
+      <DropdownMenuItem.Text>
+        <Text
+          style={{
+            typography: "labelLarge",
+            fontWeight: chosen ? "600" : "400",
+          }}
+        >
+          {option.label}
+        </Text>
+      </DropdownMenuItem.Text>
+      {chosen ? (
+        <DropdownMenuItem.TrailingIcon>
+          <Icon source={bundledIcon("checkmark")} size={20} />
+        </DropdownMenuItem.TrailingIcon>
+      ) : null}
+    </DropdownMenuItem>
+  );
+}
+
 export function PickerRow({
   row,
 }: {
@@ -134,107 +240,45 @@ export function PickerRow({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const [open, setOpen] = useState(false);
-  const selected = pickerOption(row, row.value);
+  const choose = (value: string) => {
+    setOpen(false);
+    row.onChange(value);
+  };
   return (
     <DropdownMenu
       expanded={open}
       color={theme.raised}
-      onDismissRequest={() => setOpen(false)}
+      onDismissRequest={() => {
+        setOpen(false);
+      }}
       modifiers={[fillMaxWidth()]}
     >
       <DropdownMenu.Trigger>
-        <ListItem
-          colors={rowColors(theme)}
-          modifiers={[
-            fillMaxWidth(),
-            composeTestID(row.testID ?? row.id),
-            semantics({
-              contentDescription: `${row.label}, ${selected?.label ?? ""}`,
-            }),
-            ...(row.disabled ? [] : [clickable(() => setOpen(true))]),
-          ]}
-        >
-          {row.symbol ? (
-            <ListItem.LeadingContent>
-              <LeadingIcon symbol={row.symbol} />
-            </ListItem.LeadingContent>
-          ) : null}
-          <ListItem.HeadlineContent>
-            <Text
-              color={row.disabled ? theme.subtleText : theme.text}
-              style={{ typography: "bodyLarge" }}
-            >
-              {row.label}
-            </Text>
-          </ListItem.HeadlineContent>
-          <ListItem.SupportingContent>
-            <Text
-              color={theme.mutedText}
-              maxLines={1}
-              overflow="ellipsis"
-              style={{ typography: "bodyMedium" }}
-            >
-              {selected?.label ?? "Choose"}
-            </Text>
-          </ListItem.SupportingContent>
-          <ListItem.TrailingContent>
-            <Icon
-              source={require("../../../assets/native-icons/expand-more.xml")}
-              tint={theme.mutedText}
-              size={24}
-            />
-          </ListItem.TrailingContent>
-        </ListItem>
+        <PickerTrigger
+          row={row}
+          onOpen={() => {
+            setOpen(true);
+          }}
+        />
       </DropdownMenu.Trigger>
       <DropdownMenu.Items>
         {row.groups.flatMap((group, index) => [
           ...(group.title
             ? [
-                <DropdownMenuItem
-                  key={`group-${index}`}
-                  enabled={false}
-                  elementColors={{ disabledTextColor: theme.mutedText }}
-                >
-                  <DropdownMenuItem.Text>
-                    <Text
-                      style={{ typography: "labelMedium", fontWeight: "600" }}
-                    >
-                      {group.title}
-                    </Text>
-                  </DropdownMenuItem.Text>
-                </DropdownMenuItem>,
+                <GroupTitle
+                  key={`group-${String(index)}`}
+                  title={group.title}
+                />,
               ]
             : []),
-          ...group.options.map((option) => {
-            const chosen = option.value === row.value;
-            return (
-              <DropdownMenuItem
-                key={`${index}-${option.value}`}
-                enabled={!option.disabled}
-                elementColors={menuItemColors(theme)}
-                onClick={() => {
-                  setOpen(false);
-                  row.onChange(option.value);
-                }}
-              >
-                <DropdownMenuItem.Text>
-                  <Text
-                    style={{
-                      typography: "labelLarge",
-                      fontWeight: chosen ? "600" : "400",
-                    }}
-                  >
-                    {option.label}
-                  </Text>
-                </DropdownMenuItem.Text>
-                {chosen ? (
-                  <DropdownMenuItem.TrailingIcon>
-                    <Icon source={androidIcon("checkmark")!} size={20} />
-                  </DropdownMenuItem.TrailingIcon>
-                ) : null}
-              </DropdownMenuItem>
-            );
-          }),
+          ...group.options.map((option) => (
+            <PickerOptionItem
+              key={`${String(index)}-${option.value}`}
+              option={option}
+              chosen={option.value === row.value}
+              onChoose={choose}
+            />
+          )),
         ])}
       </DropdownMenu.Items>
     </DropdownMenu>
@@ -251,26 +295,17 @@ export function NavigationRow({
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({ contentDescription: `${row.label}, ${row.value}` }),
-        ...(row.disabled ? [] : [clickable(row.onPress)]),
-      ]}
+      modifiers={listRowModifiers(
+        row,
+        `${row.label}, ${row.value}`,
+        row.disabled ? null : row.onPress,
+      )}
     >
-      {row.symbol ? (
-        <ListItem.LeadingContent>
-          <LeadingIcon symbol={row.symbol} />
-        </ListItem.LeadingContent>
-      ) : null}
-      <ListItem.HeadlineContent>
-        <Text
-          color={row.disabled ? theme.subtleText : theme.text}
-          style={{ typography: "bodyLarge" }}
-        >
-          {row.label}
-        </Text>
-      </ListItem.HeadlineContent>
+      <RowHeadline
+        label={row.label}
+        symbol={row.symbol}
+        inactive={row.disabled}
+      />
       <ListItem.SupportingContent>
         <Text
           color={toneColor(theme, row.tone)}
@@ -283,7 +318,7 @@ export function NavigationRow({
       </ListItem.SupportingContent>
       <ListItem.TrailingContent>
         <Icon
-          source={androidIcon("chevron.right")!}
+          source={bundledIcon("chevron.right")}
           tint={theme.subtleText}
           size={24}
         />
@@ -340,12 +375,14 @@ export function WeekdaysRow({
                   : [
                       toggleable(
                         on,
-                        () => row.onChange(toggleWeekday(row.value, day.value)),
+                        () => {
+                          row.onChange(toggleWeekday(row.value, day.value));
+                        },
                         { role: "checkbox" },
                       ),
                     ]),
                 semantics({ contentDescription: day.name }),
-                composeTestID(`${row.testID ?? row.id}-${day.value}`),
+                composeTestID(`${row.testID ?? row.id}-${String(day.value)}`),
               ]}
             >
               <Text
@@ -368,6 +405,81 @@ export function WeekdaysRow({
   );
 }
 
+/** Material dates are UTC midnights; times are device-local. */
+function WallClockDialog({
+  row,
+  onClose,
+}: {
+  row: NativeFormDateRow;
+  onClose: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const choose = (value: string) => {
+    onClose();
+    if (value !== row.value) row.onChange(value);
+  };
+  if (row.mode === "time")
+    return (
+      <TimePickerDialog
+        initialDate={wallClockDate("time", row.value).toISOString()}
+        is24Hour={uses24HourClock()}
+        color={theme.primary}
+        elementColors={pickerColors(theme)}
+        onDateSelected={(date) => {
+          choose(wallClockValue("time", date));
+        }}
+        onDismissRequest={onClose}
+      />
+    );
+  return (
+    <DatePickerDialog
+      initialDate={`${row.value}T00:00:00Z`}
+      {...(row.minimumDate
+        ? {
+            selectableDates: {
+              start: new Date(`${row.minimumDate}T00:00:00Z`),
+            },
+          }
+        : {})}
+      // The tint also colors the dialog's buttons.
+      color={theme.primary}
+      elementColors={pickerColors(theme)}
+      // Text input mode keeps seeded colors that `elementColors` can't reach.
+      showVariantToggle={false}
+      onDateSelected={(date) => {
+        choose(date.toISOString().slice(0, 10));
+      }}
+      onDismissRequest={onClose}
+    />
+  );
+}
+
+function RemoveDateButton({
+  row,
+  onRemove,
+}: {
+  row: NativeFormDateRow;
+  onRemove: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <IconButton
+      onClick={onRemove}
+      enabled={!row.disabled}
+      colors={{
+        contentColor: theme.mutedText,
+        disabledContentColor: theme.subtleText,
+      }}
+      modifiers={[
+        semantics({ contentDescription: `Remove ${row.label}` }),
+        composeTestID(`${row.testID ?? row.id}-remove`),
+      ]}
+    >
+      <Icon source={bundledIcon("xmark")} size={20} />
+    </IconButton>
+  );
+}
+
 /**
  * The value opens Material's date or time picker dialog. Material dates are
  * UTC midnights; times are device-local, like the pickers' own calendars.
@@ -380,7 +492,7 @@ export function DateRow({
   const { theme } = useTheme();
   const [open, setOpen] = useState(false);
   const shown = formatWallClock(row.mode, row.value);
-  const close = () => setOpen(false);
+  const ink = row.disabled ? theme.subtleText : theme.text;
   return (
     <>
       <ListItem
@@ -389,77 +501,37 @@ export function DateRow({
           fillMaxWidth(),
           composeTestID(row.testID ?? row.id),
           semantics({ contentDescription: `${row.label}, ${shown}` }),
-          ...(row.disabled ? [] : [clickable(() => setOpen(true))]),
+          ...(row.disabled
+            ? []
+            : [
+                clickable(() => {
+                  setOpen(true);
+                }),
+              ]),
         ]}
       >
         <ListItem.HeadlineContent>
-          <Text
-            color={row.disabled ? theme.subtleText : theme.text}
-            style={{ typography: "bodyLarge" }}
-          >
+          <Text color={ink} style={{ typography: "bodyLarge" }}>
             {row.label}
           </Text>
         </ListItem.HeadlineContent>
         <ListItem.TrailingContent>
           <Row verticalAlignment="center">
-            <Text
-              color={row.disabled ? theme.subtleText : theme.text}
-              style={{ typography: "titleMedium" }}
-            >
+            <Text color={ink} style={{ typography: "titleMedium" }}>
               {shown}
             </Text>
             {row.onRemove ? (
-              <IconButton
-                onClick={row.onRemove}
-                enabled={!row.disabled}
-                colors={{
-                  contentColor: theme.mutedText,
-                  disabledContentColor: theme.subtleText,
-                }}
-                modifiers={[
-                  semantics({ contentDescription: `Remove ${row.label}` }),
-                  composeTestID(`${row.testID ?? row.id}-remove`),
-                ]}
-              >
-                <Icon source={androidIcon("xmark")!} size={20} />
-              </IconButton>
+              <RemoveDateButton row={row} onRemove={row.onRemove} />
             ) : null}
           </Row>
         </ListItem.TrailingContent>
       </ListItem>
-      {open && row.mode === "date" ? (
-        <DatePickerDialog
-          initialDate={`${row.value}T00:00:00Z`}
-          selectableDates={
-            row.minimumDate
-              ? { start: new Date(`${row.minimumDate}T00:00:00Z`) }
-              : undefined
-          }
-          // The tint also colors the dialog's buttons.
-          color={theme.primary}
-          elementColors={pickerColors(theme)}
-          // Text input mode keeps seeded colors that `elementColors` can't reach.
-          showVariantToggle={false}
-          onDateSelected={(date) => {
-            close();
-            const value = date.toISOString().slice(0, 10);
-            if (value !== row.value) row.onChange(value);
+      {open ? (
+        <WallClockDialog
+          row={row}
+          onClose={() => {
+            setOpen(false);
           }}
-          onDismissRequest={close}
-        />
-      ) : null}
-      {open && row.mode === "time" ? (
-        <TimePickerDialog
-          initialDate={wallClockDate("time", row.value).toISOString()}
-          is24Hour={uses24HourClock()}
-          color={theme.primary}
-          elementColors={pickerColors(theme)}
-          onDateSelected={(date) => {
-            close();
-            const value = wallClockValue("time", date);
-            if (value !== row.value) row.onChange(value);
-          }}
-          onDismissRequest={close}
         />
       ) : null}
     </>

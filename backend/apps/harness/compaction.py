@@ -17,9 +17,6 @@ from typing import Any
 from .media.limits import IMAGE_TOKEN_ESTIMATE
 from .providers.base import LLMMessage
 
-#: Reserved headroom hint for future compaction selection (not used in usable).
-COMPACTION_BUFFER = 20_000
-
 #: Cap on resolved max output tokens (matches OpenCode).
 OUTPUT_TOKEN_MAX = 32_000
 
@@ -61,7 +58,7 @@ Rules:
 - Keep every section, even when empty.
 - Use terse bullets, not prose paragraphs.
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers when known.
-- Do not mention the summary process or that context was compacted."""  # noqa: E501
+- Do not mention the summary process or that context was compacted."""
 
 SUMMARY_UPDATE_INSTRUCTIONS = """The <prior-summary> summarizes everything that happened before the <conversation>. Construct a new summary that combines both. The <prior-summary> is discarded after this: anything you do not carry into the new summary is lost.
 
@@ -71,7 +68,7 @@ When combining:
 - Add new progress, decisions, constraints, and context from the conversation.
 - Move completed work from "Active" to "Completed".
 - If a blocker has been resolved, update the summary to reflect that while keeping any details still needed to continue the work.
-- Update "Objective" and "Next Move" to reflect the current work state."""  # noqa: E501
+- Update "Objective" and "Next Move" to reflect the current work state."""
 
 
 @dataclass(frozen=True)
@@ -181,27 +178,8 @@ def _attached_file_placeholder(part: dict[str, Any]) -> str:
     return f"[Attached file: {name}]"
 
 
-def _format_user_content(content: str | list[dict[str, Any]] | None) -> str:
-    """Serialize user content for compaction (media becomes placeholders)."""
-    if not content:
-        return ""
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    for part in content:
-        if not isinstance(part, dict):
-            continue
-        if part.get("type") in ("text", "input_text", "output_text"):
-            parts.append(str(part.get("text", "")))
-        elif part.get("type") in ("image_url", "input_image"):
-            parts.append("[image]")
-        elif part.get("type") == "file":
-            parts.append(_file_placeholder(part))
-    return "".join(parts)
-
-
-def _format_tool_content(content: str | list[dict[str, Any]] | None) -> str:
-    """Serialize tool content for compaction (media becomes placeholders).
+def _format_content(content: str | list[dict[str, Any]] | None) -> str:
+    """Serialize message content for compaction (media becomes placeholders).
 
     Image parts become ``[image]``; canonical PDF ``file`` parts become
     ``[file: <filename>]``. Base64 payloads are never serialized.
@@ -212,8 +190,6 @@ def _format_tool_content(content: str | list[dict[str, Any]] | None) -> str:
         return content
     parts: list[str] = []
     for part in content:
-        if not isinstance(part, dict):
-            continue
         if part.get("type") in ("text", "input_text", "output_text"):
             parts.append(str(part.get("text", "")))
         elif part.get("type") in ("image_url", "input_image"):
@@ -228,12 +204,12 @@ def serialize(message: LLMMessage) -> str:
     if message.role == "system":
         return ""
     if message.role == "user":
-        text = _format_user_content(message.content)
+        text = _format_content(message.content)
         lines = [f"[User]: {text}"] if text else []
         return "\n".join(lines)
     if message.role == "assistant":
         lines: list[str] = []
-        content = _format_user_content(message.content)
+        content = _format_content(message.content)
         if content:
             lines.append(f"[Assistant]: {content}")
         for call in message.tool_calls or ():
@@ -244,7 +220,7 @@ def serialize(message: LLMMessage) -> str:
             lines.append(f"[Assistant tool call]: {name}({args})")
         return "\n".join(lines)
     if message.role == "tool":
-        output = _truncate(_format_tool_content(message.content))
+        output = _truncate(_format_content(message.content))
         return f"[Tool result]: {output}"
     return ""
 
@@ -300,8 +276,6 @@ def _estimate_content_tokens(content: str | list[dict[str, Any]] | None) -> int:
         return max(len(content) // 4, 0)
     total = 0
     for part in content:
-        if not isinstance(part, dict):
-            continue
         if part.get("type") in ("text", "input_text", "output_text"):
             total += len(str(part.get("text", ""))) // 4
         elif part.get("type") in ("image_url", "input_image"):
@@ -447,8 +421,6 @@ def strip_media(message: LLMMessage) -> LLMMessage:
     if isinstance(content, list):
         parts: list[str] = []
         for part in content:
-            if not isinstance(part, dict):
-                continue
             if part.get("type") in ("image_url", "input_image"):
                 parts.append("[Attached image: file]")
             elif part.get("type") == "file":

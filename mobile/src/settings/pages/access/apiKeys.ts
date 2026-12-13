@@ -1,4 +1,7 @@
-import type { ApiKey, ApiKeyPermission } from "@opencuria/client/types/credentials";
+import type {
+  ApiKey,
+  ApiKeyPermission,
+} from "@opencuria/client/types/credentials";
 import { wallClockDate, wallClockValue } from "../../../ui/wallClock";
 import { count, formatDate } from "../../format";
 
@@ -7,7 +10,7 @@ const DAY_MS = 86_400_000;
 /** Permissions grouped as the server lists them, in first-seen group order. */
 export function groupPermissions(
   permissions: ApiKeyPermission[],
-): Array<{ group: string; permissions: ApiKeyPermission[] }> {
+): { group: string; permissions: ApiKeyPermission[] }[] {
   const groups = new Map<string, ApiKeyPermission[]>();
   for (const permission of permissions) {
     const list = groups.get(permission.group) ?? [];
@@ -25,7 +28,7 @@ export function groupPermissions(
  * permissions grants all that exist at that moment, and the server then
  * lists them all, so a key holding every available permission counts too.
  */
-export function hasFullAccess(
+function hasFullAccess(
   permissions: string[],
   available: ApiKeyPermission[] | undefined,
 ): boolean {
@@ -47,7 +50,7 @@ export function accessSummary(
 }
 
 /** Expired keys are rejected even while they are still active. */
-export function isExpired(key: ApiKey, now = Date.now()): boolean {
+function isExpired(key: ApiKey, now = Date.now()): boolean {
   return Boolean(key.expires_at && new Date(key.expires_at).getTime() <= now);
 }
 

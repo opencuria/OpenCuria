@@ -11,23 +11,33 @@ handlers when it builds the app; this module owns no application policy.
 
 from __future__ import annotations
 
-import logging
-import os
 from collections import defaultdict
+from dataclasses import dataclass
+from typing import TypeVar
 
 import socketio
+import structlog
+from django.conf import settings as django_settings
+from typing_extensions import override
 
-logger = logging.getLogger(__name__)
+from common.generated import realtime_runner as runner_protocol
+from common.generated.realtime_frontend import ServerEvent
 
-#: Largest Socket.IO message (one WebSocket frame) in either direction. Engine.IO
-#: decodes every message before authentication, so this bounds anonymous work.
-#: ``entrypoint.sh`` (``--ws-max-size``) and the runner
-#: (``src/interfaces/websocket/connection.py``) use the same value; larger
-#: payloads travel as chunk events.
-SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
+P = TypeVar("P")
+
+logger = structlog.get_logger(__name__)
+
+#: Largest Socket.IO message (one WebSocket frame) in either direction, from the
+#: realtime contract (``entrypoint.sh`` passes it to Uvicorn as ``--ws-max-size``).
+#: Engine.IO decodes every message before authentication, so this bounds
+#: anonymous work; larger payloads travel as chunk events.
+SOCKETIO_MAX_FRAME_BYTES = runner_protocol.SOCKETIO_MAX_FRAME_BYTES
 #: Binary attachments one packet may announce. Clients send base64 JSON, so
 #: this only stops a client from pinning many frames in memory per packet.
 MAX_BINARY_ATTACHMENTS = 8
+#: Redis pub/sub channel of the Socket.IO server every backend process shares;
+#: the lifecycle worker publishes on it too (``recover_lifecycle``).
+SOCKETIO_REDIS_CHANNEL = "opencuria-runner"
 
 
 class BoundedPacket(socketio.packet.Packet):
@@ -39,31 +49,30 @@ class BoundedPacket(socketio.packet.Packet):
     closing the whole connection; the emitting caller gets ``ValueError``.
     """
 
-    def decode(self, encoded_packet):  # type: ignore[no-untyped-def]
+    @override
+    def decode(self, encoded_packet: str | bytes) -> int:
         """Decode like python-socketio, then enforce the attachment cap."""
         attachments = super().decode(encoded_packet)
         if attachments and attachments > MAX_BINARY_ATTACHMENTS:
             raise ValueError(f"Socket.IO packet announces {attachments} attachments")
         return attachments
 
-    def encode(self):  # type: ignore[no-untyped-def]
+    @override
+    def encode(self) -> str | bytes | list[str | bytes]:
         """Encode like python-socketio, then enforce the frame limit."""
         encoded = super().encode()
-        for frame in encoded if isinstance(encoded, list) else [encoded]:
-            size = len(frame)
-            if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
-                size = len(frame.encode())  # only large frames need exact bytes
-            # Engine.IO prefixes text messages with a one-byte packet type.
-            if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
-                raise ValueError(
-                    f"Socket.IO message of {size} bytes exceeds the "
-                    f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
-                )
+        runner_protocol.check_frame_size(encoded)
         return encoded
 
 
-# The Socket.IO server — created once, shared across the app
-_sio: socketio.AsyncServer | None = None
+@dataclass
+class _ServerHolder:
+    """The process-wide Socket.IO server, created on first use."""
+
+    server: socketio.AsyncServer | None = None
+
+
+_server = _ServerHolder()
 
 # Frontend subscription tracking: workspace_id -> set of frontend sids
 _frontend_subscriptions: dict[str, set[str]] = defaultdict(set)
@@ -73,19 +82,26 @@ _frontend_sid_workspaces: dict[str, set[str]] = defaultdict(set)
 _frontend_users: dict[str, str] = {}
 
 
+def _client_manager() -> socketio.AsyncManager:
+    """Return the manager that fans events out to the clients of every process.
+
+    The API server and the execution service share clients through Redis
+    pub/sub; without ``SOCKETIO_REDIS_URL`` (the test suite) events stay in
+    this process and no Redis connection is opened.
+    """
+    redis_url: str | None = django_settings.SOCKETIO_REDIS_URL
+    if redis_url is None:
+        return socketio.AsyncManager()
+    return socketio.AsyncRedisManager(redis_url, channel=SOCKETIO_REDIS_CHANNEL)
+
+
 def get_sio_server() -> socketio.AsyncServer:
     """Get or create the Socket.IO server singleton (without handlers)."""
-    global _sio
-    if _sio is None:
-        from django.conf import settings as django_settings
-
+    if _server.server is None:
         cors_origins = getattr(django_settings, "SIO_CORS_ALLOWED_ORIGINS", "*")
-        _sio = socketio.AsyncServer(
+        _server.server = socketio.AsyncServer(
             async_mode="asgi",
-            client_manager=socketio.AsyncRedisManager(
-                os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
-                channel="opencuria-runner",
-            ),
+            client_manager=_client_manager(),
             cors_allowed_origins=cors_origins,
             logger=False,
             engineio_logger=False,
@@ -100,7 +116,7 @@ def get_sio_server() -> socketio.AsyncServer:
             ping_interval=25,
             ping_timeout=20,
         )
-    return _sio
+    return _server.server
 
 
 def user_room(user_id: str) -> str:
@@ -152,8 +168,8 @@ def drop_frontend(sid: str) -> None:
 
 
 async def emit_to_frontend(
-    event: str,
-    data: dict,
+    event: ServerEvent[P],
+    data: P,
     workspace_id: str,
     *,
     user_id: str | None = None,
@@ -177,4 +193,11 @@ async def emit_to_frontend(
             namespace="/frontend",
         )
     except Exception:
-        logger.warning("Failed to emit %s to workspace %s", event, workspace_id)
+        # Best effort: a failed fan-out must never fail the publishing service.
+        logger.warning(
+            "frontend_emit_failed",
+            event_name=str(event),
+            workspace_id=workspace_id,
+            exc_info=True,
+            secret_safe=True,
+        )

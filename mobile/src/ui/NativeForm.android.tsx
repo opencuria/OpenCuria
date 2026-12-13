@@ -86,7 +86,7 @@ function Segment({
  * keys items by position, so a row inserted into a section must stay inside
  * its item; otherwise every later item, e.g. a focused field, is rebuilt.
  */
-export function FormSection({
+function FormSection({
   section,
   first,
 }: {
@@ -109,9 +109,9 @@ export function FormSection({
         const top = index ? 8 : lead;
         return row.kind === "header" ? (
           <HeaderRow key={`${section.id}/${row.id}`} row={row} top={top} />
-        ) : row.kind === "profile" ? (
+        ) : (
           <ProfileRow key={`${section.id}/${row.id}`} row={row} top={top} />
-        ) : null;
+        );
       })}
       {section.title ? (
         <Text
@@ -287,7 +287,9 @@ export function NativeForm({
             isRefreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void onRefresh().finally(() => setRefreshing(false));
+              void onRefresh().finally(() => {
+                setRefreshing(false);
+              });
             }}
             indicator={{ color: theme.text, containerColor: theme.raised }}
             modifiers={[fillMaxSize(), background(theme.background)]}

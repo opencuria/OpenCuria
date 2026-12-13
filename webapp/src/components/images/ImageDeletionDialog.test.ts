@@ -1,6 +1,7 @@
 import { describe, it, vi, beforeEach, expect } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ImageDeletionDialog from './ImageDeletionDialog.vue'
+import { buttonNamed } from '@/components/queries.fixtures'
 const api = vi.hoisted(() => ({
   listDeletions: vi.fn(),
   previewDeletion: vi.fn(),
@@ -58,10 +59,7 @@ describe('durable deletion confirmation', () => {
   it('defaults deferred, displays waiting diagnostic, cancels only server-authorized request', async () => {
     const w = mountDialog()
     await flushPromises()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Delete')!
-      .trigger('click')
+    await buttonNamed(w, 'Delete').trigger('click')
     await flushPromises()
     expect(api.requestDeletion).toHaveBeenCalledWith(
       { target_type: 'image', target_id: 'i' },
@@ -75,10 +73,7 @@ describe('durable deletion confirmation', () => {
     expect(labels()).not.toContain('Delete')
     expect(labels()).toContain('Close')
     api.cancelDeletion.mockResolvedValue({ id: 'd', phase: 'cancelled', can_cancel: false })
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Cancel deletion')!
-      .trigger('click')
+    await buttonNamed(w, 'Cancel deletion').trigger('click')
     await flushPromises()
     expect(api.cancelDeletion).toHaveBeenCalledWith('d')
     expect(w.text()).not.toContain('Cancel deletion')
@@ -103,17 +98,11 @@ describe('durable deletion confirmation', () => {
   it('requires explicit fingerprint approval and a second approval for a changed graph', async () => {
     const w = mountDialog()
     await flushPromises()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Force delete…')!
-      .trigger('click')
+    await buttonNamed(w, 'Force delete…').trigger('click')
     expect(w.text()).toContain('Workspace · Bob')
-    const confirm = () => w.findAll('button').find((b) => b.text() === 'Delete permanently')!
+    const confirm = () => buttonNamed(w, 'Delete permanently')
     expect(confirm().attributes('disabled')).toBeDefined()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Approve')!
-      .trigger('click')
+    await buttonNamed(w, 'Approve').trigger('click')
     api.requestDeletion.mockRejectedValue(new Error('Graph changed'))
     api.previewDeletion.mockResolvedValue({ ...graph, fingerprint: 'new-graph' })
     await confirm().trigger('click')
@@ -124,10 +113,7 @@ describe('durable deletion confirmation', () => {
       'force',
       'exact-graph',
     )
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Approve')!
-      .trigger('click')
+    await buttonNamed(w, 'Approve').trigger('click')
     api.requestDeletion.mockResolvedValue({ id: 'd', phase: 'executing', can_cancel: false })
     await confirm().trigger('click')
     await flushPromises()
@@ -142,17 +128,9 @@ describe('durable deletion confirmation', () => {
     api.previewDeletion.mockResolvedValue({ ...graph, blockers: ['Runner offline / stale scan'] })
     const w = mountDialog()
     await flushPromises()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Force delete…')!
-      .trigger('click')
+    await buttonNamed(w, 'Force delete…').trigger('click')
     expect(w.text()).toContain('Runner offline / stale scan')
-    expect(
-      w
-        .findAll('button')
-        .find((b) => b.text() === 'Delete permanently')!
-        .attributes('disabled'),
-    ).toBeDefined()
+    expect(buttonNamed(w, 'Delete permanently').attributes('disabled')).toBeDefined()
     w.unmount()
   })
 })

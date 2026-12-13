@@ -8,7 +8,7 @@ const iconUrlModules = import.meta.glob<string>('../assets/file-icons/*.svg', {
 
 const iconUrls: Record<string, string> = {}
 for (const [modulePath, url] of Object.entries(iconUrlModules)) {
-  const match = modulePath.match(/([^/]+)\.svg$/)
+  const match = /([^/]+)\.svg$/.exec(modulePath)
   if (match?.[1]) iconUrls[match[1]] = url
 }
 

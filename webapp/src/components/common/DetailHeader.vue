@@ -16,6 +16,7 @@ defineProps<{
   description?: string
 }>()
 const emit = defineEmits<{ back: [] }>()
+const slots = defineSlots<{ meta?(): unknown; actions?(): unknown }>()
 </script>
 
 <template>
@@ -39,14 +40,14 @@ const emit = defineEmits<{ back: [] }>()
         <div class="min-w-0 space-y-1">
           <h2 class="truncate text-xl font-semibold tracking-tight">{{ title }}</h2>
           <div
-            v-if="$slots.meta"
+            v-if="slots.meta"
             class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
           >
             <slot name="meta" />
           </div>
         </div>
       </div>
-      <div v-if="$slots.actions" class="flex min-h-8 flex-wrap items-center gap-2">
+      <div v-if="slots.actions" class="flex min-h-8 flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </div>

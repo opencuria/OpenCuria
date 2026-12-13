@@ -5,7 +5,6 @@ import {
 } from '@opencuria/chat-core/workspaceCreation'
 import { useImageStore } from '@/stores/images'
 import { useRunnerStore } from '@/stores/runners'
-import { RunnerStatus } from '@/types'
 
 /**
  * Whether a new workspace can start right now: runners online and images
@@ -32,14 +31,17 @@ export function useWorkspaceImageReadiness() {
     ...imageOptions.value.captured,
   ])
   const onlineRunner = computed(
-    () => runnerStore.runners.find((runner) => runner.status === RunnerStatus.ONLINE) ?? null,
+    () => runnerStore.runners.find((runner) => runner.status === 'online') ?? null,
   )
   const buildableDefinition = computed(
     () => imageStore.imageDefinitions.find(isDefinitionSelectableForWorkspace) ?? null,
   )
   /** A failed list makes readiness unknown rather than "nothing available". */
   const error = computed(
-    () => runnerStore.error || imageStore.error || imageStore.definitionsError || null,
+    () =>
+      [runnerStore.error, imageStore.error, imageStore.definitionsError].find(
+        (message) => message,
+      ) ?? null,
   )
   const ready = computed(() => readyImages.value.length > 0)
 

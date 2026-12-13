@@ -8,6 +8,7 @@ API keys.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from django.contrib.auth.hashers import make_password
@@ -52,6 +53,35 @@ class UserRepository:
         return User.objects.create_user(email=email, password=None, **profile)
 
     @staticmethod
+    def ensure_superuser(email: str, password: str) -> User:
+        """Return the user with *email* as staff and superuser.
+
+        A new user is created with *password*; an existing one gets it when it
+        is not empty.
+        """
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={"username": email, "is_staff": True, "is_superuser": True},
+        )
+        if created:
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            return user
+        updated: list[str] = []
+        if not user.is_staff:
+            user.is_staff = True
+            updated.append("is_staff")
+        if not user.is_superuser:
+            user.is_superuser = True
+            updated.append("is_superuser")
+        if password:
+            user.set_password(password)
+            updated.append("password")
+        if updated:
+            user.save(update_fields=updated)
+        return user
+
+    @staticmethod
     def update_profile(user: User, **fields: str) -> User:
         """Persist only the supplied profile changes."""
         for field, value in fields.items():
@@ -85,6 +115,18 @@ class SsoIdentityRepository:
         return SsoIdentity.objects.create(user=user, issuer=issuer, subject=subject)
 
 
+@dataclass(frozen=True)
+class NewAPIKey:
+    """Fields of a key to insert; the token is already hashed."""
+
+    user: User
+    name: str
+    key_hash: str
+    key_prefix: str
+    expires_at: datetime | None
+    permissions: list[str]
+
+
 class APIKeyRepository:
     """Data access for APIKey records."""
 
@@ -112,23 +154,15 @@ class APIKeyRepository:
         )
 
     @staticmethod
-    def create(
-        *,
-        user: User,
-        name: str,
-        key_hash: str,
-        key_prefix: str,
-        expires_at: datetime | None,
-        permissions: list[str],
-    ) -> APIKey:
+    def create(new_key: NewAPIKey) -> APIKey:
         """Create a new key from an already hashed token."""
         return APIKey.objects.create(
-            user=user,
-            name=name,
-            key_hash=key_hash,
-            key_prefix=key_prefix,
-            expires_at=expires_at,
-            permissions=permissions,
+            user=new_key.user,
+            name=new_key.name,
+            key_hash=new_key.key_hash,
+            key_prefix=new_key.key_prefix,
+            expires_at=new_key.expires_at,
+            permissions=new_key.permissions,
         )
 
     @staticmethod

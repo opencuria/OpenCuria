@@ -40,7 +40,11 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 p-3" data-testid="schedule-task-rail" @mouseleave="emit('focus', null)">
+  <div
+    class="flex flex-col gap-4 p-3"
+    data-testid="schedule-task-rail"
+    @mouseleave="emit('focus', null)"
+  >
     <section v-for="group in groups" :key="group.workspaceId" class="space-y-1">
       <h3
         class="flex items-center gap-2 px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"

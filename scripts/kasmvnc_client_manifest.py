@@ -1,4 +1,5 @@
-"""Print a pinned desktop web client manifest served by the desktop proxy.
+#!/usr/bin/env python3
+r"""Print a pinned desktop web client manifest served by the desktop proxy.
 
 The backend serves only files listed here, and only when the bytes the
 desktop upstream returns match the recorded SHA-256. Two clients exist:
@@ -8,17 +9,17 @@ desktop upstream returns match the recorded SHA-256. Two clients exist:
   changes, from the official release package::
 
     dpkg-deb -x kasmvncserver_jammy_<version>_amd64.deb /tmp/kasmvnc
-    python3 scripts/kasmvnc_client_manifest.py <version> \\
-        /tmp/kasmvnc/usr/share/kasmvnc/www \\
-        > backend/apps/runners/kasmvnc_client.json
+    python3 scripts/kasmvnc_client_manifest.py <version> \
+        /tmp/kasmvnc/usr/share/kasmvnc/www \
+        > backend/apps/runners/realtime/kasmvnc_client.json
 
 * ``novnc``: the noVNC client of Windows guests, whose display QEMU serves.
   Regenerate it when ``runner/src/runtime/assets/novnc-<version>.tar.gz``
   changes::
 
     tar -xzf runner/src/runtime/assets/novnc-<version>.tar.gz -C /tmp
-    python3 scripts/kasmvnc_client_manifest.py --client novnc <version> \\
-        /tmp/noVNC-<version> > backend/apps/runners/novnc_client.json
+    python3 scripts/kasmvnc_client_manifest.py --client novnc <version> \
+        /tmp/noVNC-<version> > backend/apps/runners/realtime/novnc_client.json
 """
 
 from __future__ import annotations
@@ -51,12 +52,24 @@ _PATTERNS = {
     ),
 }
 _EXTENSIONS = {
-    ".css", ".gif", ".html", ".jpg", ".js", ".json", ".mp3", ".oga", ".png",
-    ".svg", ".ttf", ".woff",
+    ".css",
+    ".gif",
+    ".html",
+    ".jpg",
+    ".js",
+    ".json",
+    ".mp3",
+    ".oga",
+    ".png",
+    ".svg",
+    ".ttf",
+    ".woff",
 }
 
 
-def build_manifest(version: str, root: Path, client: str = "kasmvnc") -> dict[str, object]:
+def build_manifest(
+    version: str, root: Path, client: str = "kasmvnc"
+) -> dict[str, object]:
     """Return the manifest of runtime client files below *root*."""
     files: dict[str, str] = {}
     for pattern in _PATTERNS[client]:
@@ -72,7 +85,7 @@ def build_manifest(version: str, root: Path, client: str = "kasmvnc") -> dict[st
 
 def main() -> None:
     """Parse arguments and print the manifest as JSON."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--client", choices=sorted(_PATTERNS), default="kasmvnc")
     parser.add_argument("version", help="Client release, e.g. 1.3.3")
     parser.add_argument("www", type=Path, help="Extracted client directory")

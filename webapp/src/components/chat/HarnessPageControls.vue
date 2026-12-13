@@ -6,7 +6,7 @@ import { HARNESS_PAGE_SIZE } from '@opencuria/chat-core/harnessPagination'
 const props = withDefaults(
   defineProps<{
     page: number
-    totalItems: number
+    totalItems?: number
     label: string
   }>(),
   { totalItems: 0 },

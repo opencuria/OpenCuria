@@ -4,12 +4,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import { resourcePercent, sampleOutdated, useRunnerMetrics } from './useRunnerMetrics'
+import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
 
 vi.mock('@/services/runners.api', () => ({
   getRunnerMetricsLatest: vi.fn(),
   getRunnerMetricsHistory: vi.fn(),
 }))
-const sample: RunnerSystemMetrics = {
+const sample: RunnerSystemMetrics = buildRunnerSystemMetrics({
   runner_id: 'a',
   timestamp: '2026-10-03T00:00:00Z',
   cpu_usage_percent: 30,
@@ -17,7 +18,7 @@ const sample: RunnerSystemMetrics = {
   ram_total_bytes: 100,
   disk_used_bytes: 20,
   disk_total_bytes: 100,
-}
+})
 const latest = vi.mocked(getRunnerMetricsLatest)
 const history = vi.mocked(getRunnerMetricsHistory)
 function setup() {

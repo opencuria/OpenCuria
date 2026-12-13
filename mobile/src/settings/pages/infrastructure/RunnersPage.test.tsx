@@ -1,0 +1,50 @@
+import { fireEvent, screen } from "@testing-library/react-native";
+import { mockClient, renderSettingsPage } from "../../testUtils";
+import { RunnersPage } from "./RunnersPage";
+import { runner } from "./infrastructure.fixtures";
+
+type Fixtures = typeof import("../../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .lucideIconsHidden(),
+);
+
+jest.mock("react-native-safe-area-context", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .noSafeAreaInsets(),
+);
+
+jest.mock("expo-clipboard", () =>
+  jest.requireActual<Fixtures>("../../../ui/testing.fixtures").expoClipboard(),
+);
+
+describe("runners", () => {
+  it("lists runners with their connection and opens one", async () => {
+    const offline = {
+      ...runner,
+      id: "r2",
+      name: "Lab",
+      status: "offline" as const,
+      connected_at: null,
+      disconnected_at: null,
+    };
+    const { navigation } = renderSettingsPage(<RunnersPage />, {
+      client: mockClient({
+        runners: {
+          list: jest.fn(() => Promise.resolve([runner, offline])),
+          latestMetrics: jest.fn(() => Promise.resolve(null)),
+        },
+      }),
+    });
+    fireEvent.press(
+      await screen.findByRole("button", { name: /^Office, Online · / }),
+    );
+    expect(navigation.push).toHaveBeenCalledWith("runner:r1");
+    expect(
+      screen.getByRole("button", { name: "Lab, Never connected" }),
+    ).toBeTruthy();
+  });
+});

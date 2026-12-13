@@ -4,15 +4,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacesView from './WorkspacesView.vue'
 import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Workspace } from '@/types'
-import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
+import type { Workspace } from '@opencuria/client/types/workspaces'
+import {
+  type Runner,
+  type RunnerSystemMetrics,
+  type VmSystemMetrics,
+} from '@opencuria/client/types/runners'
+import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const workspaceStore = {
   workspaces: [] as Workspace[],
   loading: false,
   loaded: true,
   error: null,
-  getWorkspaceTransitionLabel: () => null,
+  getWorkspaceTransitionLabel: (): string | null => null,
 }
 const runnerStore = {
   runners: [{ id: 'runner-1' }, { id: 'runner-2' }] as Runner[],
@@ -26,51 +33,21 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
 
 function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id,
-    runner_id: 'runner-1',
     name: id,
-    status: WorkspaceStatus.RUNNING,
-    active_operation: null,
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 128,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-10-16T12:00:00Z',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-10-16T12:00:00Z',
     updated_at: '2026-10-16T12:00:00Z',
-    has_active_session: false,
-    runner_online: true,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 const GIB = 1024 ** 3
 
 function metrics(cpuPercent = 85): RunnerSystemMetrics {
-  return {
-    runner_id: 'runner-1',
+  return buildRunnerSystemMetrics({
     timestamp: '2026-10-16T12:00:00Z',
     cpu_usage_percent: 10,
     ram_used_bytes: GIB,
@@ -87,7 +64,7 @@ function metrics(cpuPercent = 85): RunnerSystemMetrics {
         disk_total_bytes: 128 * GIB,
       },
     },
-  }
+  })
 }
 
 function diskUsage(usedGib: number, freeGib: number, observedAt = new Date().toISOString()) {
@@ -116,20 +93,25 @@ describe('WorkspacesView workspace storage', () => {
     workspaceStore.workspaces = [
       makeWorkspace('running', { disk_usage: diskUsage(4, 12) }),
       makeWorkspace('stopped', {
-        status: WorkspaceStatus.STOPPED,
+        status: 'stopped',
         disk_usage: diskUsage(19, 1, new Date(Date.now() - 3 * 3600_000).toISOString()),
       }),
       makeWorkspace('unknown', { runner_id: 'runner-2', disk_usage: null }),
     ]
-    latest.mockReset().mockImplementation(async (runnerId) => {
-      if (runnerId === 'runner-2') throw new Error('No metrics available')
-      return metrics()
-    })
+    latest
+      .mockReset()
+      .mockImplementation((runnerId) =>
+        runnerId === 'runner-2'
+          ? Promise.reject(new Error('No metrics available'))
+          : Promise.resolve(metrics()),
+      )
     push.mockReset()
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.useRealTimers()
     vi.restoreAllMocks()
     workspaceStore.loading = false
@@ -148,7 +130,7 @@ describe('WorkspacesView workspace storage', () => {
 
   it('F080 prioritizes runner offline on cards while an operation is interrupted', async () => {
     workspaceStore.workspaces = [makeWorkspace('offline', { runner_online: false })]
-    vi.spyOn(workspaceStore, 'getWorkspaceTransitionLabel').mockReturnValue('Capturing' as never)
+    vi.spyOn(workspaceStore, 'getWorkspaceTransitionLabel').mockReturnValue('Capturing')
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.getComponent(WorkspaceCard).get('[title="Runner offline"]').text()).toBe(
@@ -159,11 +141,32 @@ describe('WorkspacesView workspace storage', () => {
   it("highlights an almost full disk and dates a stopped workspace's last measurement", async () => {
     const wrapper = mountView()
     await flushPromises()
-    const stopped = wrapper
-      .findAllComponents(WorkspaceCard)[1]!
-      .get('[data-testid="workspace-card-disk"]')
+    const stopped = present(wrapper.findAllComponents(WorkspaceCard)[1]).get(
+      '[data-testid="workspace-card-disk"]',
+    )
     expect(stopped.get('span').classes()).toContain('text-amber-600')
     expect(stopped.attributes('title')).toBe('19.0 GiB of 20.0 GiB used (95%) · measured 3h ago')
+  })
+
+  it('warns about high VM CPU or memory, never about counters the runner could not read', async () => {
+    const warns = async (vm: VmSystemMetrics) => {
+      latest.mockResolvedValue({ ...metrics(), vm_metrics: { running: vm } })
+      const wrapper = mountView()
+      await flushPromises()
+      const card = present(wrapper.findAllComponents(WorkspaceCard)[0])
+      return card.find('[title="High usage"]').exists()
+    }
+    expect(
+      await warns({ cpu_usage_percent: 85, ram_used_bytes: GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(true)
+    expect(
+      await warns({ cpu_usage_percent: 10, ram_used_bytes: 3.5 * GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(true)
+    expect(
+      await warns({ cpu_usage_percent: 10, ram_used_bytes: GIB, ram_total_bytes: 4 * GIB }),
+    ).toBe(false)
+    expect(await warns({ disk_used_bytes: 127 * GIB, disk_total_bytes: 128 * GIB })).toBe(false)
+    expect(await warns({ ram_used_bytes: 4 * GIB })).toBe(false)
   })
 
   it('keeps a blocked operation visible without opening its actions menu', async () => {

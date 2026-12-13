@@ -14,7 +14,9 @@ import {
 } from '@/components/ui/dialog'
 
 const clipboard = useClipboardStore()
-onBeforeUnmount(() => clipboard.finish())
+onBeforeUnmount(() => {
+  clipboard.finish()
+})
 function selectText(event: FocusEvent): void {
   const textarea = event.target
   if (textarea instanceof HTMLTextAreaElement) textarea.select()

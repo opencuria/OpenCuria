@@ -5,7 +5,7 @@ export function profileName(
   user: Pick<AuthUser, "first_name" | "last_name" | "email">,
 ): string {
   const name = [user.first_name, user.last_name]
-    .map((part) => part?.trim())
+    .map((part) => part.trim())
     .filter(Boolean)
     .join(" ");
   return name || user.email || "Account";
@@ -15,14 +15,15 @@ export function profileName(
 export function profileInitials(
   user: Pick<AuthUser, "first_name" | "last_name" | "email">,
 ): string {
-  const first = user.first_name?.trim();
-  const last = user.last_name?.trim();
-  if (first || last)
-    return `${first?.[0] ?? ""}${last?.[0] ?? ""}`.toUpperCase();
-  const local = (user.email ?? "").split("@")[0] ?? "";
-  const parts = local.split(/[._-]+/).filter(Boolean);
+  const first = user.first_name.trim();
+  const last = user.last_name.trim();
+  if (first || last) return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  const local = user.email.split("@")[0] ?? "";
+  const [head, next] = local.split(/[._-]+/).filter(Boolean);
   const letters =
-    parts.length > 1 ? `${parts[0]![0]}${parts[1]![0]}` : (local[0] ?? "?");
+    head && next
+      ? `${head.charAt(0)}${next.charAt(0)}`
+      : local.charAt(0) || "?";
   return letters.toUpperCase();
 }
 

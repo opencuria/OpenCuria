@@ -27,19 +27,24 @@ import {
   padding,
   resizable,
   shapes,
+  tag,
   tint,
   type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
 import type { NativeSymbol } from "../controls.types";
 import type {
-  NativeFormAccessory,
   NativeFormStatus,
   NativeFormSwipeAction,
-  NativeFormTone,
 } from "../NativeForm.types";
 import { actionFill, statusColor } from "../statusColors";
 import { useTheme } from "../theme";
-import { toneColor } from "./shared";
+import {
+  accessoryLabel,
+  toneColor,
+  type AccessoryButtonProps,
+  type StatusLineProps,
+} from "./shared";
+import { definedProps } from "../definedProps";
 
 /** Glass on iOS 26 for floating controls; bordered styles before it. */
 const GLASS = isLiquidGlassAvailable();
@@ -51,6 +56,70 @@ export const CLEAR = "#00000000";
 
 /** Modifiers every row adds at its top level, e.g. the card background. */
 export type RowSurface = ModifierConfig[];
+
+/** One segment of a segmented picker. */
+interface Segment {
+  value: string;
+  label: string;
+  /** Spoken label when the visible one is abbreviated. */
+  accessibilityLabel?: string | undefined;
+}
+
+/** A segmented picker's segments, tagged with their values. */
+export function segmentTags(segments: readonly Segment[]): React.JSX.Element[] {
+  return segments.map((segment) => (
+    <Text
+      key={segment.value}
+      modifiers={[
+        tag(segment.value),
+        ...(segment.accessibilityLabel
+          ? [accessibilityLabel(segment.accessibilityLabel)]
+          : []),
+      ]}
+    >
+      {segment.label}
+    </Text>
+  ));
+}
+
+/** What a row needs for its tap target. */
+interface PressableRow {
+  id: string;
+  testID?: string | undefined;
+  disabled?: boolean | undefined;
+  onPress?: (() => void) | undefined;
+}
+
+/**
+ * The row's tap target: borderless, spoken as `label`, and disabled when
+ * the row is disabled or has no action.
+ */
+export function RowButton({
+  row,
+  label,
+  modifiers = [],
+  children,
+}: {
+  row: PressableRow;
+  label: string;
+  modifiers?: RowSurface;
+  children: React.ReactElement;
+}): React.JSX.Element {
+  return (
+    <Button
+      {...definedProps({ onPress: row.onPress })}
+      testID={row.testID ?? row.id}
+      modifiers={[
+        buttonStyle("borderless"),
+        disabled(row.disabled === true || !row.onPress),
+        accessibilityLabel(label),
+        ...modifiers,
+      ]}
+    >
+      {children}
+    </Button>
+  );
+}
 
 /**
  * A symbol on a neutral rounded tile, or a small image filling it: the
@@ -64,8 +133,8 @@ export function Tile({
   fill,
   symbolSize,
 }: {
-  symbol?: NativeSymbol;
-  image?: string;
+  symbol?: NativeSymbol | undefined;
+  image?: string | undefined;
   size: number;
   radius: number;
   fill: string;
@@ -109,7 +178,7 @@ export function LeadingSymbol({
   color,
 }: {
   symbol: NativeSymbol;
-  color?: string;
+  color?: string | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
@@ -149,13 +218,7 @@ export function StatusLine({
   status,
   busy,
   centered,
-}: {
-  text: string;
-  tone?: NativeFormTone;
-  status?: NativeFormStatus;
-  busy?: boolean;
-  centered?: boolean;
-}): React.JSX.Element {
+}: StatusLineProps): React.JSX.Element {
   const { theme } = useTheme();
   return (
     <HStack spacing={6}>
@@ -183,15 +246,17 @@ export function SwipeButtons({
   onAction,
 }: {
   actions: NativeFormSwipeAction[];
-  onAction?: (id: string) => void;
-}): React.JSX.Element[] {
+  onAction?: ((id: string) => void) | undefined;
+}): React.JSX.Element {
   const { theme } = useTheme();
-  return actions.map((action) => (
+  const buttons = actions.map((action) => (
     <Button
       key={action.id}
       label={action.title}
       systemImage={action.symbol}
-      role={action.destructive ? "destructive" : undefined}
+      {...definedProps({
+        role: action.destructive ? ("destructive" as const) : undefined,
+      })}
       onPress={() => onAction?.(action.id)}
       modifiers={
         action.destructive
@@ -209,6 +274,7 @@ export function SwipeButtons({
       }
     />
   ));
+  return <>{buttons}</>;
 }
 
 /**
@@ -218,20 +284,17 @@ export function SwipeButtons({
 export function AccessoryButton({
   accessory,
   inactive,
-}: {
-  accessory: NativeFormAccessory;
-  inactive?: boolean;
-}): React.JSX.Element {
+}: AccessoryButtonProps): React.JSX.Element {
   const { theme } = useTheme();
-  const label = accessory.accessibilityLabel ?? accessory.title;
+  const label = accessoryLabel(accessory);
   if (accessory.busy)
     return (
       <ProgressView
-        testID={accessory.testID}
+        {...definedProps({ testID: accessory.testID })}
         modifiers={[accessibilityLabel(label)]}
       />
     );
-  const off = Boolean(inactive || accessory.disabled);
+  const off = inactive === true || accessory.disabled === true;
   const fill = off
     ? theme.controlFill
     : accessory.prominent
@@ -245,7 +308,7 @@ export function AccessoryButton({
   return (
     <Button
       onPress={accessory.onPress}
-      testID={accessory.testID}
+      {...definedProps({ testID: accessory.testID })}
       modifiers={[
         buttonStyle("borderless"),
         disabled(off),

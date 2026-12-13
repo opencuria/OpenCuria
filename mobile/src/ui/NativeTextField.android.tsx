@@ -1,94 +1,91 @@
-import React, { useEffect, useImperativeHandle, useRef } from "react";
+import React, { useImperativeHandle, useRef } from "react";
 import {
   Host,
   Icon,
   IconButton,
   OutlinedTextField,
-  Shape,
   Text,
   useNativeState,
-  type ShapeJSXElement,
-  type TextFieldColors,
   type TextFieldRef,
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, semantics } from "@expo/ui/jetpack-compose/modifiers";
 import { androidIcon } from "./androidIcons";
 import type { NativeTextFieldProps } from "./NativeTextField.types";
-import { useTheme, type OpenCuriaTheme } from "./theme";
+import { useTheme } from "./theme";
+import { useNativeTextSync } from "./useNativeTextSync";
+import {
+  fieldSelectionColors,
+  outlinedFieldColors,
+  outlinedFieldShape,
+} from "./outlinedField.android";
+import { definedProps } from "./definedProps";
 
-const TRANSPARENT = "#00000000";
-const RADIUS = 12;
+/** Autofill reads the field's content type. */
+const CONTENT_TYPES: Partial<Record<string, string>> = {
+  Email: "email",
+  Password: "password",
+};
 
-/** Ink outlined field: border and label ink when focused, neutral otherwise. */
-export function outlinedFieldColors(theme: OpenCuriaTheme): TextFieldColors {
+const KEYBOARD_TYPES: Record<
+  NonNullable<NativeTextFieldProps["keyboardType"]>,
+  "email" | "uri" | "text"
+> = {
+  "email-address": "email",
+  url: "uri",
+  default: "text",
+};
+
+function keyboardOptions(props: NativeTextFieldProps) {
   return {
-    focusedTextColor: theme.text,
-    unfocusedTextColor: theme.text,
-    disabledTextColor: theme.subtleText,
-    focusedContainerColor: TRANSPARENT,
-    unfocusedContainerColor: TRANSPARENT,
-    disabledContainerColor: TRANSPARENT,
-    cursorColor: theme.text,
-    errorCursorColor: theme.danger,
-    focusedIndicatorColor: theme.text,
-    unfocusedIndicatorColor: theme.separator,
-    disabledIndicatorColor: theme.separator,
-    errorIndicatorColor: theme.danger,
-    focusedLabelColor: theme.text,
-    unfocusedLabelColor: theme.mutedText,
-    disabledLabelColor: theme.subtleText,
-    errorLabelColor: theme.danger,
-    focusedPlaceholderColor: theme.subtleText,
-    unfocusedPlaceholderColor: theme.subtleText,
-    focusedLeadingIconColor: theme.mutedText,
-    unfocusedLeadingIconColor: theme.mutedText,
-    focusedTrailingIconColor: theme.mutedText,
-    unfocusedTrailingIconColor: theme.mutedText,
-    disabledTrailingIconColor: theme.subtleText,
+    capitalization: props.prose ? ("sentences" as const) : ("none" as const),
+    autoCorrectEnabled: Boolean(props.prose),
+    keyboardType: props.secureTextEntry
+      ? ("password" as const)
+      : KEYBOARD_TYPES[props.keyboardType ?? "default"],
+    imeAction: props.returnKeyType ?? "done",
   };
 }
 
-/** Rounded 12dp outline shared by text and picker fields. */
-export function outlinedFieldShape(): ShapeJSXElement {
-  return Shape.RoundedCorner({
-    cornerRadii: {
-      topStart: RADIUS,
-      topEnd: RADIUS,
-      bottomStart: RADIUS,
-      bottomEnd: RADIUS,
-    },
-  });
+function TrailingIcon({
+  action,
+}: {
+  action: NativeTextFieldProps["trailingAction"];
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const icon = androidIcon(action?.symbol);
+  if (!action || !icon) return null;
+  return (
+    <OutlinedTextField.TrailingIcon>
+      <IconButton
+        onClick={action.onPress}
+        colors={{ contentColor: theme.mutedText }}
+        modifiers={[semantics({ contentDescription: action.label })]}
+      >
+        <Icon source={icon} size={24} />
+      </IconButton>
+    </OutlinedTextField.TrailingIcon>
+  );
 }
 
-/** Ink caret handles over a neutral highlight instead of the seed color. */
-export function fieldSelectionColors(theme: OpenCuriaTheme): {
-  handleColor: string;
-  backgroundColor: string;
-} {
-  return { handleColor: theme.text, backgroundColor: theme.separator };
-}
-
-export function NativeTextField(
-  props: NativeTextFieldProps,
-): React.JSX.Element {
+export function NativeTextField({
+  ref,
+  ...props
+}: NativeTextFieldProps): React.JSX.Element {
   const { theme } = useTheme();
   const text = useNativeState(props.value);
-  const latest = useRef(props.value);
+  const onValueChange = useNativeTextSync(
+    text,
+    props.value,
+    props.onChangeText,
+  );
   const field = useRef<TextFieldRef>(null);
-  useEffect(() => {
-    if (props.value !== latest.current) {
-      latest.current = props.value;
-      text.set(props.value);
-    }
-  }, [props.value, text]);
-  useImperativeHandle(props.ref, () => ({
+  useImperativeHandle(ref, () => ({
     focus: () => {
       void field.current?.focus();
     },
   }));
   const submit = () => props.onSubmitEditing?.();
-  const action = props.trailingAction;
-  const actionIcon = androidIcon(action?.symbol);
+  const contentType = CONTENT_TYPES[props.label];
   return (
     <Host
       matchContents={{ vertical: true }}
@@ -98,46 +95,28 @@ export function NativeTextField(
     >
       <OutlinedTextField
         ref={field}
-        autoFocus={props.autoFocus}
+        {...definedProps({ autoFocus: props.autoFocus })}
         value={text}
         singleLine
         shape={outlinedFieldShape()}
         colors={outlinedFieldColors(theme)}
         textSelectionColors={fieldSelectionColors(theme)}
         visualTransformation={props.secureTextEntry ? "password" : "none"}
-        onValueChange={(value) => {
-          latest.current = value;
-          props.onChangeText(value);
-        }}
+        onValueChange={onValueChange}
         onFocusChanged={(focused) => {
           if (focused) props.onFocus?.();
         }}
-        keyboardOptions={{
-          capitalization: props.prose ? "sentences" : "none",
-          autoCorrectEnabled: Boolean(props.prose),
-          keyboardType: props.secureTextEntry
-            ? "password"
-            : props.keyboardType === "email-address"
-              ? "email"
-              : props.keyboardType === "url"
-                ? "uri"
-                : "text",
-          imeAction: props.returnKeyType ?? "done",
-        }}
-        keyboardActions={
-          props.onSubmitEditing
-            ? { onDone: submit, onNext: submit, onGo: submit }
-            : undefined
-        }
+        keyboardOptions={keyboardOptions(props)}
+        {...(props.onSubmitEditing
+          ? {
+              keyboardActions: { onDone: submit, onNext: submit, onGo: submit },
+            }
+          : {})}
         modifiers={[
           fillMaxWidth(),
           semantics({
             contentDescription: props.accessibilityLabel ?? props.label,
-            ...(props.label === "Email"
-              ? { contentType: "email" }
-              : props.label === "Password"
-                ? { contentType: "password" }
-                : {}),
+            ...(contentType ? { contentType } : {}),
           }),
         ]}
       >
@@ -149,17 +128,7 @@ export function NativeTextField(
             <Text>{props.placeholder}</Text>
           </OutlinedTextField.Placeholder>
         ) : null}
-        {action && actionIcon ? (
-          <OutlinedTextField.TrailingIcon>
-            <IconButton
-              onClick={action.onPress}
-              colors={{ contentColor: theme.mutedText }}
-              modifiers={[semantics({ contentDescription: action.label })]}
-            >
-              <Icon source={actionIcon} size={24} />
-            </IconButton>
-          </OutlinedTextField.TrailingIcon>
-        ) : null}
+        <TrailingIcon action={props.trailingAction} />
       </OutlinedTextField>
     </Host>
   );

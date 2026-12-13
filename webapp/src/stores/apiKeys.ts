@@ -7,7 +7,12 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import type { ApiKey, ApiKeyCreateInput, ApiKeyCreated, ApiKeyPermission } from '@opencuria/client/types/credentials'
+import type {
+  ApiKey,
+  ApiKeyCreateInput,
+  ApiKeyCreated,
+  ApiKeyPermission,
+} from '@opencuria/client/types/credentials'
 import * as authApi from '@/services/auth.api'
 import { useNotificationStore } from './notifications'
 
@@ -53,13 +58,18 @@ export const useApiKeyStore = defineStore('apiKeys', () => {
     }
   }
 
-  async function updateKeyPermissions(id: string, permissions: string[], options: { silent?: boolean } = {}): Promise<boolean> {
+  async function updateKeyPermissions(
+    id: string,
+    permissions: string[],
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> {
     const notifications = useNotificationStore()
     try {
       const updated = await authApi.updateApiKey(id, permissions)
       const idx = keys.value.findIndex((k) => k.id === id)
       if (idx !== -1) keys.value[idx] = updated
-      if (!options.silent) notifications.success('Permissions updated', 'API key permissions saved.')
+      if (!options.silent)
+        notifications.success('Permissions updated', 'API key permissions saved.')
       return true
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to update permissions'

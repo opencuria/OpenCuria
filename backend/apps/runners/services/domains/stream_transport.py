@@ -2,23 +2,38 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import uuid
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
+
+import structlog
+
+from apps.runners.domain.json_guards import is_object
+from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..ports import HarnessGateway, RunnerTransport
+    from apps.runners.models.runners import Runner
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+P = TypeVar("P")
 
 #: Base64 alphabet (whitespace tolerated); strict decoding happens once, in
 #: the consuming byte stream.
 _BASE64 = re.compile(r"[A-Za-z0-9+/\s]+={0,2}\s*")
+
+
+class _StreamReply(NamedTuple):
+    """A well-formed stream reply and the ids it names."""
+
+    payload: dict[str, object]
+    workspace_id: str
+    workspace_uuid: uuid.UUID
+    connection_id: str
 
 
 class StreamTransportService:
@@ -52,43 +67,51 @@ class StreamTransportService:
 
     _STREAM_RESULT_EVENTS = frozenset(
         {
-            "workspace:stream_output",
-            "workspace:stream_closed",
+            runner_events.WORKSPACE_STREAM_OUTPUT,
+            runner_events.WORKSPACE_STREAM_CLOSED,
         }
     )
 
-    def _validate_stream_payload(
-        self, event: str, data: dict
-    ) -> tuple[str, str] | None:
+    def _validate_stream_payload(self, event: str, data: object) -> _StreamReply | None:
         """Fail-closed validation for stream events (ids + ownership).
 
-        Returns ``(workspace_id, connection_id)`` when the payload is
-        well-formed and owned by the sending runner; otherwise logs and
-        returns ``None``.  Never raises, never touches the frontend bus.
+        Returns the payload with its workspace and connection ids when it is
+        well-formed; otherwise logs and returns ``None``.  Never raises, never
+        touches the frontend bus.
         """
-        if not isinstance(data, dict):
-            logger.warning("%s rejected: malformed payload", event)
-            return None
-        workspace_id = data.get("workspace_id", "")
-        connection_id = data.get("connection_id", "")
-        if not isinstance(workspace_id, str) or not workspace_id.strip():
-            logger.warning("%s rejected: missing workspace_id", event)
-            return None
-        if not isinstance(connection_id, str) or not connection_id.strip():
-            logger.warning("%s rejected: missing connection_id", event)
-            return None
-        try:
-            uuid.UUID(workspace_id)
-        except (ValueError, TypeError, AttributeError):
+        if not is_object(data):
             logger.warning(
-                "%s rejected: invalid workspace_id %s",
-                event,
-                workspace_id,
+                "stream_event_rejected", event_name=event, reason="malformed payload"
             )
             return None
-        return workspace_id, connection_id
+        payload = data
+        workspace_id = payload.get("workspace_id", "")
+        connection_id = payload.get("connection_id", "")
+        if not isinstance(workspace_id, str) or not workspace_id.strip():
+            logger.warning(
+                "stream_event_rejected", event_name=event, reason="missing workspace_id"
+            )
+            return None
+        if not isinstance(connection_id, str) or not connection_id.strip():
+            logger.warning(
+                "stream_event_rejected",
+                event_name=event,
+                reason="missing connection_id",
+            )
+            return None
+        try:
+            workspace_uuid = uuid.UUID(workspace_id)
+        except ValueError:
+            logger.warning(
+                "stream_event_rejected",
+                event_name=event,
+                reason="invalid workspace_id",
+                workspace_id=workspace_id,
+            )
+            return None
+        return _StreamReply(payload, workspace_id, workspace_uuid, connection_id)
 
-    def _validate_stream_chunk_payload(self, data: dict) -> bool:
+    def _validate_stream_chunk_payload(self, data: Mapping[str, object]) -> bool:
         """Bound one ``workspace:stream_output`` chunk before routing it.
 
         Only the size is checked here; the consuming byte stream decodes the
@@ -107,10 +130,37 @@ class StreamTransportService:
             return True
         return 0 < len("".join(content.split())) <= encoded_limit
 
+    def _stream_workspace_accepted(
+        self, event: str, reply: _StreamReply, runner_id: str | None
+    ) -> bool:
+        """Tell whether the sending runner owns the workspace (or it exists)."""
+        if runner_id:
+            if self.ownership.validate_harness_workspace_runner(
+                reply.workspace_uuid, runner_id
+            ):
+                return True
+            logger.warning(
+                "stream_event_rejected",
+                event_name=event,
+                reason="workspace of another runner",
+                workspace_id=reply.workspace_id,
+                runner_id=runner_id,
+            )
+            return False
+        if self.workspaces.get_runner_id(reply.workspace_uuid) is not None:
+            return True
+        logger.warning(
+            "stream_event_rejected",
+            event_name=event,
+            reason="workspace not found",
+            workspace_id=reply.workspace_id,
+        )
+        return False
+
     def handle_stream_reply(
         self,
         event: str,
-        data: dict,
+        data: object,
         runner_id: str | None = None,
     ) -> bool:
         """Route a workspace:stream_* reply to its byte stream (sync).
@@ -126,75 +176,48 @@ class StreamTransportService:
         """
         if event not in self._STREAM_RESULT_EVENTS:
             return False
-        validated = self._validate_stream_payload(event, data)
-        if validated is None:
+        reply = self._validate_stream_payload(event, data)
+        if reply is None or not self._stream_workspace_accepted(
+            event, reply, runner_id
+        ):
             return False
-        workspace_id, connection_id = validated
-        if runner_id:
-            try:
-                workspace_uuid = uuid.UUID(workspace_id)
-            except (ValueError, TypeError):
-                return False
-            if not self.ownership.validate_harness_workspace_runner(
-                workspace_uuid, runner_id
-            ):
-                logger.warning(
-                    "%s rejected: workspace %s does not belong to runner %s",
-                    event,
-                    workspace_id,
-                    runner_id,
-                )
-                return False
-        else:
-            try:
-                workspace_uuid = uuid.UUID(workspace_id)
-            except (ValueError, TypeError):
-                return False
-            if self.workspaces.get_runner_id(workspace_uuid) is None:
-                logger.warning(
-                    "%s rejected: workspace %s not found",
-                    event,
-                    workspace_id,
-                )
-                return False
-        if event == "workspace:stream_output":
-            if not self._validate_stream_chunk_payload(
-                data if isinstance(data, dict) else {}
-            ):
-                logger.warning(
-                    "%s rejected: invalid chunk payload for connection %s",
-                    event,
-                    connection_id,
-                )
-                return False
+        output = event == runner_events.WORKSPACE_STREAM_OUTPUT
+        if output and not self._validate_stream_chunk_payload(reply.payload):
+            logger.warning(
+                "stream_event_rejected",
+                event_name=event,
+                reason="invalid chunk payload",
+                connection_id=reply.connection_id,
+            )
+            return False
         harness = self.harness()
-        if event == "workspace:stream_output":
-            return harness.route_stream_output(data)
-        return harness.route_stream_closed(data)
+        if output:
+            return harness.route_stream_output(reply.payload)
+        return harness.route_stream_closed(reply.payload)
 
-    async def pace_stream_reply(self, event: str, data: dict) -> None:
+    async def pace_stream_reply(self, event: str, data: dict[str, object]) -> None:
         """Delay the ACK of accepted output until its consumer catches up.
 
         The runner sends one chunk per ACK, so holding the ACK applies
         backpressure up to the workspace process instead of overflowing
         the byte stream's bounded queue.
         """
-        if event == "workspace:stream_output" and isinstance(data, dict):
+        if event == runner_events.WORKSPACE_STREAM_OUTPUT:
             await self.harness().wait_stream_capacity(data)
 
     async def call_stream_event(
         self,
         runner: Runner,
-        event: str,
-        payload: dict,
-        timeout: float | None = None,
-    ) -> dict:
+        event: runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+        ack_timeout: float | None = None,
+    ) -> dict[str, Any]:
         """ACKed call for stream control events (start/input/close)."""
         return await self.runner_transport.call_runner(
             runner,
             event,
             payload,
-            timeout=int(timeout or self._STREAM_CALL_TIMEOUT_SECONDS),
+            ack_timeout=int(ack_timeout or self._STREAM_CALL_TIMEOUT_SECONDS),
         )
 
     def fail_streams_for_runner(self, runner_id: str) -> None:
@@ -202,7 +225,9 @@ class StreamTransportService:
         try:
             claimed = uuid.UUID(str(runner_id))
         except (ValueError, TypeError, AttributeError):
-            logger.warning("stream fail rejected: invalid runner_id %s", runner_id)
+            logger.warning(
+                "stream_fail_rejected", reason="invalid runner_id", runner_id=runner_id
+            )
             return
 
         def owned_by_runner(workspace_id: str) -> bool:

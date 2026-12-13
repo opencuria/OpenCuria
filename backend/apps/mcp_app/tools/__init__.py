@@ -6,7 +6,8 @@ are thin adapters over the same services as the REST API.
 
 from __future__ import annotations
 
-from ..registry import ToolSpec
+from apps.mcp_app.registry import ToolSpec
+
 from . import apps, chats, context, plugins, scheduled_tasks, workspaces
 
 DOMAINS = (context, workspaces, chats, plugins, scheduled_tasks, apps)

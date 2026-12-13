@@ -3,29 +3,44 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import shutil
-import subprocess
-import urllib.request
 import uuid
 from pathlib import Path
 
 import structlog
 
-from ..diagnostics import (
+from src.runtime.diagnostics import (
     DISK_BELOW_IMAGE_MINIMUM,
     IMAGE_INVALID,
     IMAGE_UNAVAILABLE,
     WORKSPACE_EXISTS,
     OperationRejectedError,
 )
+
+from .downloads import download
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
+from .host_commands import host_program, run_host_program, run_tool
 from .storage import FILE_MODE, IMAGE_FILE_MODE
 
 logger = structlog.get_logger(__name__)
+
+#: Programs that write a cloud-init seed ISO, in order of preference.
+_ISO_TOOLS = ("genisoimage", "mkisofs")
+
+
+def _iso_tool() -> str:
+    """Return the absolute path of the first installed seed ISO writer."""
+    for tool in _ISO_TOOLS:
+        with contextlib.suppress(FileNotFoundError):
+            return host_program(tool)
+    raise RuntimeError(
+        "Neither genisoimage nor mkisofs found — install one to create cloud-init ISOs"
+    )
 
 
 class QemuDisks(QemuHost):
@@ -49,12 +64,16 @@ class QemuDisks(QemuHost):
                 IMAGE_UNAVAILABLE,
                 "QEMU overlay creation requires an explicit base image",
             )
-        if disk.exists() or disk.is_symlink():
+        disk_present = await asyncio.to_thread(
+            lambda: disk.exists() or disk.is_symlink()
+        )
+        if disk_present:
             raise OperationRejectedError(
                 WORKSPACE_EXISTS, f"Workspace disk already exists: {disk}"
             )
-        backing = str(Path(base_image).absolute())
-        if not Path(backing).exists():
+        backing_path = await asyncio.to_thread(Path(base_image).absolute)
+        backing = str(backing_path)
+        if not await asyncio.to_thread(backing_path.exists):
             raise OperationRejectedError(
                 IMAGE_UNAVAILABLE, f"QEMU base image not found: {backing}"
             )
@@ -78,26 +97,21 @@ class QemuDisks(QemuHost):
                 f"Requested QEMU disk size is smaller than image minimum {minimum} GiB",
             )
         temp = disk.with_name(disk.name + ".tmp-" + uuid.uuid4().hex)
-        cmd = [
-            "qemu-img",
-            "create",
-            "-f",
-            "qcow2",
-            "-F",
-            "qcow2",
-            "-b",
-            backing,
-            str(temp),
-            str(disk_size_bytes),
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        await run_tool(
+            [
+                "qemu-img",
+                "create",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                backing,
+                str(temp),
+                str(disk_size_bytes),
+            ],
+            failure="Failed to create overlay disk",
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"Failed to create overlay disk: {stderr.decode()}")
 
         def commit_overlay() -> None:
             # Exclusive publication also protects against another runner process
@@ -146,10 +160,8 @@ class QemuDisks(QemuHost):
         def validate(path: Path) -> None:
             if path.is_symlink():
                 raise RuntimeError("Symlink cloud image refused")
-            proc = subprocess.run(
-                ["qemu-img", "info", "--output=json", str(path)],
-                capture_output=True,
-                check=True,
+            proc = run_host_program(
+                [host_program("qemu-img"), "info", "--output=json", str(path)],
                 timeout=60,
             )
             info = json.loads(proc.stdout)
@@ -169,13 +181,8 @@ class QemuDisks(QemuHost):
         )
         tmp_target = target.with_suffix(f"{target.suffix}.{uuid.uuid4().hex}.tmp")
         try:
-            with urllib.request.urlopen(url, timeout=300) as response:
-                with tmp_target.open("wb") as f:
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        f.write(chunk)
+            with tmp_target.open("wb") as f:
+                download(url, f, timeout=300)
             validate(tmp_target)
             tmp_target.chmod(IMAGE_FILE_MODE)
             with tmp_target.open("rb") as downloaded:
@@ -244,7 +251,7 @@ class QemuDisks(QemuHost):
 
         def write_seed() -> list[str]:
             work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            paths = []
+            paths: list[str] = []
             for name, content in files.items():
                 (work_dir / name).write_text(content)
                 paths.append(str(work_dir / name))
@@ -252,35 +259,19 @@ class QemuDisks(QemuHost):
 
         files_to_include = await asyncio.to_thread(write_seed)
 
-        # Use genisoimage or mkisofs to create the ISO
-        for tool in ("genisoimage", "mkisofs"):
-            if shutil.which(tool):
-                cmd = [
-                    tool,
-                    "-output",
-                    str(iso_path),
-                    "-volid",
-                    "cidata",
-                    "-joliet",
-                    "-rock",
-                    *files_to_include,
-                ]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                _, stderr = await proc.communicate()
-                if proc.returncode != 0:
-                    raise RuntimeError(
-                        f"Failed to create cloud-init ISO: {stderr.decode()}"
-                    )
-                break
-        else:
-            raise RuntimeError(
-                "Neither genisoimage nor mkisofs found — "
-                "install one to create cloud-init ISOs"
-            )
+        await run_tool(
+            [
+                _iso_tool(),
+                "-output",
+                str(iso_path),
+                "-volid",
+                "cidata",
+                "-joliet",
+                "-rock",
+                *files_to_include,
+            ],
+            failure="Failed to create cloud-init ISO",
+        )
 
         # libvirt hands the ISO to the QEMU user while the domain runs.
         await asyncio.to_thread(iso_path.chmod, FILE_MODE)

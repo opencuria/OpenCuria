@@ -8,16 +8,19 @@ tool using the ``log_path`` returned by ``process_start``/``process_get``.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+import abc
+from collections.abc import Awaitable
+from typing import Any, TypeVar
 
-from ..access.base import (
-    HARNESS_WORKSPACE_ROOT,
-    RunnerAccessorError,
-    sanitize_exec_workdir,
-    validate_harness_env,
-)
-from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from .base import Tool, ToolContext, ToolError, ToolResult
+from pydantic import BaseModel, Field
+from typing_extensions import override
+
+from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, RunnerAccessorError
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
+from apps.harness.access.process_launch import BackgroundProcessLaunch
+from apps.runners.enums import ProcessKind
+
+from .base import ArgsT, Tool, ToolContext, ToolError, ToolResult, command_target
 
 
 class ProcessStartArgs(BaseModel):
@@ -25,7 +28,7 @@ class ProcessStartArgs(BaseModel):
 
     command: str = Field(description="Shell command to run in the background.")
     workdir: str = Field(default=HARNESS_WORKSPACE_ROOT)
-    env: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict[str, str])
     name: str = Field(
         description=(
             "Process name: the identity per workspace. Reusing an existing "
@@ -47,31 +50,37 @@ class ProcessListArgs(BaseModel):
     """Arguments for the process_list tool (no arguments)."""
 
 
-class ProcessGetArgs(BaseModel):
+class ProcessRefArgs(BaseModel):
+    """Arguments naming one background process."""
+
+    process_id: str = Field(description="Background process UUID or exact name.")
+
+
+class ProcessGetArgs(ProcessRefArgs):
     """Arguments for the process_get tool."""
 
-    process_id: str = Field(description="Background process UUID or exact name.")
 
-
-class ProcessStopArgs(BaseModel):
+class ProcessStopArgs(ProcessRefArgs):
     """Arguments for the process_stop tool."""
 
-    process_id: str = Field(description="Background process UUID or exact name.")
 
-
-class ProcessRestartArgs(BaseModel):
+class ProcessRestartArgs(ProcessRefArgs):
     """Arguments for the process_restart tool."""
 
-    process_id: str = Field(description="Background process UUID or exact name.")
 
-
-class ProcessDeleteArgs(BaseModel):
+class ProcessDeleteArgs(ProcessRefArgs):
     """Arguments for the process_delete tool."""
 
-    process_id: str = Field(description="Background process UUID or exact name.")
+
+#: What a failed process call raises (runner errors, timeouts, bad input).
+_PROCESS_FAILURES = (RunnerAccessorError, TimeoutError, ValueError)
+
+_Record = dict[str, Any]
+_T = TypeVar("_T")
+_RefT = TypeVar("_RefT", bound=ProcessRefArgs)
 
 
-def _status_line(record: dict) -> str:
+def _status_line(record: _Record) -> str:
     """Render one compact status line for a process record."""
     name = str(record.get("name") or "")
     process_id = str(record.get("process_id", ""))
@@ -94,7 +103,7 @@ def _status_line(record: dict) -> str:
     return " ".join(part for part in parts if part).rstrip()
 
 
-def _run_count(record: dict) -> int:
+def _run_count(record: _Record) -> int:
     """Return the record's run count (defaults to 1 when missing)."""
     try:
         return int(record.get("run_count") or 1)
@@ -102,7 +111,29 @@ def _run_count(record: dict) -> int:
         return 1
 
 
-class ProcessStartTool(Tool):
+_FOLLOW_UP = "Status via process_get, stop via process_stop. Logs: read {log_path}."
+
+
+class _ProcessTool(Tool[ArgsT]):
+    """A background-process tool; bad arguments and failed calls are tool errors."""
+
+    permission_key = "process"
+
+    def _validated(self, args: BaseModel | dict[str, object]) -> ArgsT:
+        try:
+            return self.coerce_args(args)
+        except ValueError as exc:
+            raise ToolError(str(exc), tool=self.name) from exc
+
+    async def _call(self, operation: Awaitable[_T]) -> _T:
+        """Await an accessor call, reporting its failure as a tool error."""
+        try:
+            return await operation
+        except _PROCESS_FAILURES as exc:
+            raise ToolError(str(exc), tool=self.name) from exc
+
+
+class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
     """Start a detached background process in the workspace."""
 
     name = "process_start"
@@ -113,81 +144,58 @@ class ProcessStartTool(Tool):
         "workspace (same name restarts in place). Returns id, pid, and "
         "log path; status via process_get, logs via read."
     )
-    args_schema: type[BaseModel] = ProcessStartArgs
-    permission_key = "process"
+    args_schema = ProcessStartArgs
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessStartArgs) -> str:
         """Return a short title for a process_start invocation."""
-        assert isinstance(args, ProcessStartArgs)
         command = args.command.strip().splitlines()[0] if args.command else ""
         if args.for_user:
             return f"Keep {command[:80]}"
         return f"Start {command[:80]}"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:
         """Start a background process via the workspace accessor."""
-        try:
-            validated = self.coerce_args(args)
-        except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessStartArgs)
-        args = validated
-        if not args.command.strip():
+        validated = self._validated(args)
+        if not validated.command.strip():
             raise ToolError("command must not be empty", tool=self.name)
-        name = (args.name or "").strip()
+        name = (validated.name or "").strip()
         if not name:
             raise ToolError("name must not be empty", tool=self.name)
-        try:
-            workdir = sanitize_exec_workdir(
-                args.workdir or ctx.directory, guest_of(ctx.accessor)
+        workdir, env = command_target(self.name, validated.workdir, validated.env, ctx)
+        kind = ProcessKind.PERSISTENT if validated.for_user else ProcessKind.TEMP
+        record = await self._call(
+            ctx.accessor.process_start(
+                BackgroundProcessLaunch(
+                    validated.command,
+                    name=name,
+                    workdir=workdir,
+                    env=env,
+                    session_id=ctx.session_id or None,
+                    kind=kind,
+                )
             )
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        try:
-            env = validate_harness_env(args.env or {})
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        kind = "persistent" if args.for_user else "temp"
-        try:
-            record = await ctx.accessor.process_start(
-                args.command,
-                workdir=workdir,
-                env=env,
-                name=name,
-                session_id=ctx.session_id or None,
-                kind=kind,
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+        )
         process_id = str(record.get("process_id", ""))
         pid = record.get("pid")
         log_path = str(record.get("log_path", ""))
         run_count = _run_count(record)
         lifetime_hint = (
             " It will keep running after this run so the user can use it."
-            if kind == "persistent"
+            if validated.for_user
             else " It is a work process and will be stopped when this run finishes."
         )
-        if run_count > 1:
-            output = (
-                f"Restarted background process '{name}' (run {run_count}, "
-                f"id {process_id}, pid {pid}).{lifetime_hint} "
-                "Status via process_get, stop via process_stop. "
-                f"Logs: read {log_path}."
-            )
-        else:
-            output = (
-                f"Started background process {process_id} (pid {pid})."
-                f"{lifetime_hint} "
-                "Status via process_get, stop via process_stop. "
-                f"Logs: read {log_path}."
-            )
+        started = (
+            f"Restarted background process '{name}' (run {run_count}, "
+            f"id {process_id}, pid {pid})."
+            if run_count > 1
+            else f"Started background process {process_id} (pid {pid})."
+        )
         return ToolResult(
-            output=output,
+            output=f"{started}{lifetime_hint} {_FOLLOW_UP.format(log_path=log_path)}",
             metadata={
                 "process_id": process_id,
                 "pid": pid,
@@ -200,7 +208,7 @@ class ProcessStartTool(Tool):
         )
 
 
-class ProcessListTool(Tool):
+class ProcessListTool(_ProcessTool[ProcessListArgs]):
     """List background processes of the workspace."""
 
     name = "process_list"
@@ -208,37 +216,56 @@ class ProcessListTool(Tool):
         "List background processes of the workspace with status, pid, "
         "exit code, and command. for_user processes are marked [user]."
     )
-    args_schema: type[BaseModel] = ProcessListArgs
-    permission_key = "process"
+    args_schema = ProcessListArgs
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessListArgs) -> str:
         """Return a short title for a process_list invocation."""
         return "List processes"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:
         """List background processes via the workspace accessor."""
         self.coerce_args(args)
-        try:
-            records = await ctx.accessor.process_list(session_id=ctx.session_id or None)
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+        records = await self._call(
+            ctx.accessor.process_list(session_id=ctx.session_id or None)
+        )
         if not records:
             return ToolResult(
                 output="No background processes running.",
                 metadata={"count": 0, "processes": []},
             )
-        lines = [_status_line(record) for record in records]
         return ToolResult(
-            output="\n".join(lines),
+            output="\n".join(_status_line(record) for record in records),
             metadata={"count": len(records), "processes": records},
         )
 
 
-class ProcessGetTool(Tool):
+class _ProcessIdTool(_ProcessTool[_RefT]):
+    """A tool acting on one background process named by ``process_id``."""
+
+    @abc.abstractmethod
+    def _operate(self, ctx: ToolContext, key: str) -> Awaitable[_Record]:
+        """Start the accessor call for the process *key*."""
+
+    @abc.abstractmethod
+    def _result(self, record: _Record, key: str) -> ToolResult:
+        """Describe the call's outcome to the model."""
+
+    @override
+    async def execute(
+        self, args: BaseModel | dict[str, object], ctx: ToolContext
+    ) -> ToolResult:
+        """Run the tool's accessor call for the named process."""
+        key = self._validated(args).process_id.strip()
+        if not key:
+            raise ToolError("process_id must not be empty", tool=self.name)
+        return self._result(await self._call(self._operate(ctx, key)), key)
+
+
+class ProcessGetTool(_ProcessIdTool[ProcessGetArgs]):
     """Return the status of one background process."""
 
     name = "process_get"
@@ -246,43 +273,27 @@ class ProcessGetTool(Tool):
         "Get the status of one background process (status, pid, exit "
         "code, log path). Takes the process UUID or its exact name."
     )
-    args_schema: type[BaseModel] = ProcessGetArgs
-    permission_key = "process"
+    args_schema = ProcessGetArgs
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessGetArgs) -> str:
         """Return a short title for a process_get invocation."""
-        assert isinstance(args, ProcessGetArgs)
         return f"Process {args.process_id}"
 
-    async def execute(
-        self, args: BaseModel | dict[str, object], ctx: ToolContext
-    ) -> ToolResult:
-        """Return one process status via the workspace accessor."""
-        try:
-            validated = self.coerce_args(args)
-        except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessGetArgs)
-        args = validated
-        if not args.process_id.strip():
-            raise ToolError("process_id must not be empty", tool=self.name)
-        try:
-            record = await ctx.accessor.process_get(
-                args.process_id.strip(), session_id=ctx.session_id or None
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+    @override
+    def _operate(self, ctx: ToolContext, key: str) -> Awaitable[_Record]:
+        return ctx.accessor.process_get(key, session_id=ctx.session_id or None)
+
+    @override
+    def _result(self, record: _Record, key: str) -> ToolResult:
         return ToolResult(output=_status_line(record), metadata=dict(record))
 
 
-class ProcessStopTool(Tool):
+class ProcessStopTool(_ProcessIdTool[ProcessStopArgs]):
     """Stop a background process the way the workspace guest OS ends it."""
 
     name = "process_stop"
-    args_schema: type[BaseModel] = ProcessStopArgs
-    permission_key = "process"
+    args_schema = ProcessStopArgs
 
     def __init__(self, guest: GuestPlatform = LINUX_GUEST) -> None:
         self.description = (
@@ -291,32 +302,18 @@ class ProcessStopTool(Tool):
             "Already-finished processes are returned unchanged."
         )
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessStopArgs) -> str:
         """Return a short title for a process_stop invocation."""
-        assert isinstance(args, ProcessStopArgs)
         return f"Stop {args.process_id}"
 
-    async def execute(
-        self, args: BaseModel | dict[str, object], ctx: ToolContext
-    ) -> ToolResult:
-        """Stop a background process via the workspace accessor."""
-        try:
-            validated = self.coerce_args(args)
-        except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessStopArgs)
-        args = validated
-        if not args.process_id.strip():
-            raise ToolError("process_id must not be empty", tool=self.name)
-        try:
-            record = await ctx.accessor.process_stop(
-                args.process_id.strip(), session_id=ctx.session_id or None
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        process_id = str(record.get("process_id", args.process_id.strip()))
+    @override
+    def _operate(self, ctx: ToolContext, key: str) -> Awaitable[_Record]:
+        return ctx.accessor.process_stop(key, session_id=ctx.session_id or None)
+
+    @override
+    def _result(self, record: _Record, key: str) -> ToolResult:
+        process_id = str(record.get("process_id", key))
         status = str(record.get("status", ""))
         if status in ("exited", "killed", "failed"):
             output = (
@@ -328,7 +325,7 @@ class ProcessStopTool(Tool):
         return ToolResult(output=output, metadata=dict(record))
 
 
-class ProcessRestartTool(Tool):
+class ProcessRestartTool(_ProcessIdTool[ProcessRestartArgs]):
     """Restart a background process on the same row (stable id, new log)."""
 
     name = "process_restart"
@@ -338,50 +335,29 @@ class ProcessRestartTool(Tool):
         "stored command/workdir. Returns the new pid, run count, and "
         "log path; check status with process_get."
     )
-    args_schema: type[BaseModel] = ProcessRestartArgs
-    permission_key = "process"
+    args_schema = ProcessRestartArgs
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessRestartArgs) -> str:
         """Return a short title for a process_restart invocation."""
-        assert isinstance(args, ProcessRestartArgs)
         return f"Restart {args.process_id}"
 
-    async def execute(
-        self, args: BaseModel | dict[str, object], ctx: ToolContext
-    ) -> ToolResult:
-        """Restart a background process via the workspace accessor."""
-        try:
-            validated = self.coerce_args(args)
-        except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessRestartArgs)
-        args = validated
-        if not args.process_id.strip():
-            raise ToolError("process_id must not be empty", tool=self.name)
-        key = args.process_id.strip()
-        try:
-            record = await ctx.accessor.process_restart(
-                key, session_id=ctx.session_id or None
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        process_id = str(record.get("process_id", key))
-        name = str(record.get("name", "") or key)
-        pid = record.get("pid")
+    @override
+    def _operate(self, ctx: ToolContext, key: str) -> Awaitable[_Record]:
+        return ctx.accessor.process_restart(key, session_id=ctx.session_id or None)
+
+    @override
+    def _result(self, record: _Record, key: str) -> ToolResult:
         log_path = str(record.get("log_path", ""))
-        run_count = _run_count(record)
         output = (
-            f"Restarted background process '{name}' (run {run_count}, "
-            f"id {process_id}, pid {pid}). "
-            "Status via process_get, stop via process_stop. "
-            f"Logs: read {log_path}."
+            f"Restarted background process '{record.get('name', '') or key}' "
+            f"(run {_run_count(record)}, id {record.get('process_id', key)}, "
+            f"pid {record.get('pid')}). {_FOLLOW_UP.format(log_path=log_path)}"
         )
         return ToolResult(output=output, metadata=dict(record))
 
 
-class ProcessDeleteTool(Tool):
+class ProcessDeleteTool(_ProcessIdTool[ProcessDeleteArgs]):
     """Delete a background process from the workspace list."""
 
     name = "process_delete"
@@ -389,31 +365,19 @@ class ProcessDeleteTool(Tool):
         "Delete a background process from the list (stops it first if "
         "running). Takes the process UUID or its exact name."
     )
-    args_schema: type[BaseModel] = ProcessDeleteArgs
-    permission_key = "process"
+    args_schema = ProcessDeleteArgs
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: ProcessDeleteArgs) -> str:
         """Return a short title for a process_delete invocation."""
-        assert isinstance(args, ProcessDeleteArgs)
         return f"Delete {args.process_id}"
 
-    async def execute(
-        self, args: BaseModel | dict[str, object], ctx: ToolContext
-    ) -> ToolResult:
-        """Delete a background process via the workspace accessor."""
-        try:
-            validated = self.coerce_args(args)
-        except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessDeleteArgs)
-        args = validated
-        if not args.process_id.strip():
-            raise ToolError("process_id must not be empty", tool=self.name)
-        key = args.process_id.strip()
-        try:
-            record = await ctx.accessor.process_delete(key)
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+    @override
+    def _operate(self, ctx: ToolContext, key: str) -> Awaitable[_Record]:
+        return ctx.accessor.process_delete(key)
+
+    @override
+    def _result(self, record: _Record, key: str) -> ToolResult:
         process_id = str(record.get("process_id", key))
         return ToolResult(
             output=f"Deleted background process {process_id}.",

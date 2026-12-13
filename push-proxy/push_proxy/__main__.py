@@ -7,27 +7,70 @@ import os
 
 import structlog
 import uvicorn
+from structlog.typing import Processor
+
+from push_proxy.app import create_app_from_env
+from push_proxy.logs import exception_type_only
+
+#: Uvicorn's loggers. ``main`` passes no log config, so they keep no handlers
+#: of their own and their records reach the root logger's JSON handler.
+SERVER_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+def _remove_handlers(logger: logging.Logger) -> None:
+    """Detach every handler *logger* has of its own."""
+    for handler in logger.handlers[:]:
+        logger.removeHandler(handler)
+
+
+def configure_logging(level: int) -> None:
+    """Log JSON lines at *level* and above, without request data or exception text.
+
+    Records of standard-library loggers (Uvicorn's lifecycle lines and the
+    tracebacks of failed requests) go through the same processors as the
+    proxy's own events.
+    """
+    shared: list[Processor] = [
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        exception_type_only,
+    ]
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=shared,
+            processors=[
+                structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                structlog.processors.JSONRenderer(),
+            ],
+        )
+    )
+    root = logging.getLogger()
+    _remove_handlers(root)
+    root.addHandler(handler)
+    root.setLevel(level)
+    for name in SERVER_LOGGERS:
+        server = logging.getLogger(name)
+        _remove_handlers(server)
+        server.propagate = True
+    # Provider URLs contain device tokens: never log HTTP client internals.
+    for name in ("httpx", "httpcore", "hpack", "h2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    structlog.configure(
+        processors=[*shared, structlog.processors.JSONRenderer()],
+        wrapper_class=structlog.make_filtering_bound_logger(level),
+    )
 
 
 def main() -> None:
     """Serve on PORT; the app reads X-Forwarded-For from FORWARDED_ALLOW_IPS only."""
     level = getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO)
-    logging.basicConfig(level=level, format="%(message)s")
-    # Provider URLs contain device tokens: never log HTTP client internals.
-    for name in ("httpx", "httpcore", "hpack", "h2"):
-        logging.getLogger(name).setLevel(logging.WARNING)
-    structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(level),
-    )
+    configure_logging(level)
     uvicorn.run(
-        "push_proxy.app:create_app_from_env",
+        create_app_from_env,
         factory=True,
-        host=os.environ.get("HOST", "0.0.0.0"),
+        # The image listens on every interface (HOST in the Dockerfile).
+        host=os.environ.get("HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT", "8080")),
         # Uvicorn would take the first X-Forwarded-For entry from trusted
         # peers, which the client chooses; the app takes the last one.
@@ -37,6 +80,9 @@ def main() -> None:
         access_log=False,
         server_header=False,
         log_level=logging.getLevelName(level).lower(),
+        # configure_logging owns the handlers; Uvicorn's default config would
+        # add plain-text ones that print exception text.
+        log_config=None,
     )
 
 

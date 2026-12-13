@@ -97,8 +97,9 @@ final class AppSandbox {
  would see and answer OpenCuria's) and expo-image (it loads any path for the
  app and shares OpenCuria's image cache).
  `mobile/scripts/sync-app-runtime.mjs` keeps the same packages out of the
- runtime apps are built against, and `src/apps/appRuntimeHostModules.test.ts`
- checks that their native code matches these names.
+ runtime apps are built against, and
+ `mobile/scripts/sync-app-runtime.hostModules.test.ts` checks that their native
+ code matches these names.
  */
 final class SandboxModulesProvider: ModulesProvider {
   private static let hostOnlySwiftModules: Set<String> = [

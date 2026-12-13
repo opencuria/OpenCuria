@@ -6,10 +6,12 @@ import asyncio
 import contextlib
 import os
 import re
+import select
 import shutil
+import tempfile
 import time
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import quote
 
 from Xlib import X, Xatom, display, error, protocol
@@ -20,22 +22,169 @@ from common import (
     FILE_DIALOG_TITLE,
     OPTION_ROLES,
     BoundWindow,
+    Click,
     DriverError,
     Ref,
+    Request,
+    is_list,
 )
+from desktop import Desktop
+
+if TYPE_CHECKING:
+    from Xlib.protocol.rq import Event
+
+XDND_ATOMS = (
+    "XdndAware", "XdndProxy", "XdndSelection", "XdndEnter", "XdndPosition",
+    "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndActionCopy",
+    "TARGETS", "text/uri-list", "UTF8_STRING", "text/plain",
+    "text/plain;charset=utf-8", "_OPENCURIA_TIME",
+)  # fmt: skip
+#: The formats a file drop offers its URI list in.
+URI_FORMATS = ("text/uri-list", "UTF8_STRING", "text/plain", "text/plain;charset=utf-8")
+#: How long a drag stays over its position until the target accepts the files.
+OFFER_SECONDS = 3.0
 
 
-class FileMixin:
+class _Xdnd:
+    """One XDND drag of a URI list from a hidden source window to a window.
+
+    The exchange a file manager has with a drop target, on its own X
+    connection (it runs in a worker thread).
+    """
+
+    def __init__(
+        self, connection: display.Display, window: int, payload: bytes
+    ) -> None:
+        self.connection = connection
+        self.payload = payload
+        self.atoms = {name: connection.intern_atom(name) for name in XDND_ATOMS}
+        self.target = connection.create_resource_object("window", window)
+        aware = self.target.get_full_property(
+            self.atoms["XdndAware"], X.AnyPropertyType
+        )
+        if not aware or not len(aware.value):
+            raise DriverError(
+                "UNSUPPORTED_ACTION", "This window does not accept dropped files"
+            )
+        self.version = min(5, int(aware.value[0]))
+        proxy = self.target.get_full_property(self.atoms["XdndProxy"], Xatom.WINDOW)
+        self.receiver = (
+            connection.create_resource_object("window", int(proxy.value[0]))
+            if proxy and len(proxy.value) else self.target
+        )  # fmt: skip
+        self.source = connection.screen().root.create_window(
+            -10, -10, 1, 1, 0, 0, window_class=X.InputOnly,
+            event_mask=X.PropertyChangeMask,
+        )  # fmt: skip
+        self.accepted: bool | None = None
+        self.finished: bool | None = None
+
+    def _wait(self, seconds: float) -> None:
+        """Wait until the X server sends something, at most *seconds*."""
+        select.select([self.connection.fileno()], [], [], max(0.0, seconds))
+
+    def stamp(self) -> int:
+        """Return a server timestamp for the selection (from a property change)."""
+        self.source.change_property(
+            self.atoms["_OPENCURIA_TIME"], Xatom.STRING, 8, b"t"
+        )
+        self.connection.flush()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if self.connection.pending_events():
+                event = self.connection.next_event()
+                if event.type == X.PropertyNotify:
+                    return event.time
+            else:
+                self._wait(deadline - time.monotonic())
+        return X.CurrentTime
+
+    def message(self, kind: str, data: list[int]) -> None:
+        """Send an XDND client message to the drop target."""
+        self.receiver.send_event(
+            protocol.event.ClientMessage(
+                window=self.target,
+                client_type=self.atoms[kind],
+                data=(32, data + [0] * (5 - len(data))),
+            ),
+            event_mask=0,
+        )
+        self.connection.flush()
+
+    def _serve(self, event: Event) -> None:
+        """Answer the target's request for the dropped data or its formats."""
+        prop = event.property or event.target
+        if event.target == self.atoms["TARGETS"]:
+            event.requestor.change_property(
+                prop, Xatom.ATOM, 32,
+                [self.atoms[name] for name in ("TARGETS", *URI_FORMATS[:3])],
+            )  # fmt: skip
+        elif event.target in {self.atoms[name] for name in URI_FORMATS}:
+            event.requestor.change_property(prop, event.target, 8, self.payload)
+        else:
+            prop = X.NONE
+        event.requestor.send_event(
+            protocol.event.SelectionNotify(
+                time=event.time, requestor=event.requestor,
+                selection=event.selection, target=event.target, property=prop,
+            ),
+            event_mask=0,
+        )  # fmt: skip
+        self.connection.flush()
+
+    def _handle(self, event: Event) -> None:
+        if event.type == X.SelectionRequest:
+            self._serve(event)
+        elif event.type == X.ClientMessage and event.window.id == self.source.id:
+            _, data = event.data
+            if event.client_type == self.atoms["XdndStatus"]:
+                self.accepted = bool(data[1] & 1)
+            elif event.client_type == self.atoms["XdndFinished"]:
+                self.finished = bool(data[1] & 1) if self.version >= 5 else True
+
+    def pump(self, until: Callable[[], bool], seconds: float) -> None:
+        """Handle the target's events until *until* holds or *seconds* pass."""
+        end = time.monotonic() + seconds
+        while not until() and time.monotonic() < end:
+            if self.connection.pending_events():
+                self._handle(self.connection.next_event())
+            else:
+                self._wait(end - time.monotonic())
+
+    def offer(self, x: int, y: int, stamp: int, seconds: float = OFFER_SECONDS) -> bool:
+        """Hold the drag over (x, y), one pixel to and fro, until the target accepts.
+
+        The target answers every position at once, but a browser asks the page
+        (its dragover handler) on the side, so it may refuse the first ones: a
+        refusal is asked again after a short pause, for at most *seconds*.
+        """
+        deadline = time.monotonic() + seconds
+        offset = 0
+        while True:
+            self.accepted = None
+            position = ((x + offset) << 16) | (y & 0xFFFF)
+            self.message(
+                "XdndPosition",
+                [self.source.id, 0, position, stamp, self.atoms["XdndActionCopy"]],
+            )
+            self.pump(lambda: self.accepted is not None, 2)
+            if self.accepted or time.monotonic() >= deadline:
+                return bool(self.accepted)
+            offset = 1 - offset
+            self.pump(lambda: False, 0.05)
+
+
+class FileMixin(Desktop):
     """Choose files in open dialogs and drop files onto windows."""
 
     @staticmethod
-    def _paths(values: Any) -> list[str]:
+    def _paths(values: object) -> list[str]:
         if isinstance(values, str):
             values = [values]
-        if not isinstance(values, list) or not values or len(values) > 500:
+        if not is_list(values) or not values or len(values) > 500:
             raise DriverError("INVALID_ARGUMENT", "Pass one path or a list of paths")
-        paths = []
-        missing = []
+        paths: list[str] = []
+        missing: list[str] = []
         for value in values:
             if not isinstance(value, str) or not value:
                 raise DriverError("INVALID_ARGUMENT", "Paths must be non-empty strings")
@@ -50,7 +199,7 @@ class FileMixin:
     @staticmethod
     def _stage(paths: list[str]) -> str:
         """Collect files from any folders in one fresh folder of symbolic links."""
-        base = "/tmp/opencuria-cua-files"
+        base = os.path.join(tempfile.gettempdir(), "opencuria-cua-files")
         os.makedirs(base, mode=0o700, exist_ok=True)
         for entry in os.scandir(base):
             with contextlib.suppress(OSError):
@@ -95,47 +244,60 @@ class FileMixin:
                 best, best_score = window, score
         return best if best_score >= 3 else None
 
+    async def _trigger(
+        self, bound: BoundWindow, args: dict[str, Any]
+    ) -> set[int] | None:
+        """Click what opens the dialog, if the request names it.
+
+        Returns the windows that were open before (None without a trigger).
+        """
+        if (
+            args.get("triggerElementId") is None
+            and args.get("triggerCoordinates") is None
+        ):
+            return None
+        before = {w["id"] for w in self._list_windows()}
+        if args.get("triggerElementId") is not None:
+            await self._click_element(
+                bound, self._ref(bound, args["triggerElementId"]), {}
+            )
+        else:
+            x, y = self._point(bound, {"coordinates": args["triggerCoordinates"]})
+            await self._click(bound, Click(x, y))
+        self._mark()
+        return before
+
+    async def _dialog(
+        self, bound: BoundWindow, before: set[int] | None, deadline: float
+    ) -> tuple[dict[str, Any], BoundWindow]:
+        """Wait for the file dialog and its accessibility tree; bind it."""
+        dialog = self._find_dialog(bound, before)
+        while dialog is None:
+            if time.monotonic() >= deadline:
+                raise DriverError(
+                    "NOT_FOUND", "No file dialog appeared for this window"
+                )
+            await asyncio.sleep(0.1)
+            dialog = self._find_dialog(bound, before)
+        target = self._bind(dialog["id"])
+        await asyncio.sleep(0.3)
+        while await self._root_for(target) is None:
+            if time.monotonic() >= deadline:
+                raise DriverError(
+                    "UNSUPPORTED_ACTION",
+                    "The file dialog exposes no accessibility tree",
+                )
+            await asyncio.sleep(0.2)
+        return dialog, target
+
     async def _choose_files(
         self, bound: BoundWindow, args: dict[str, Any]
     ) -> dict[str, Any]:
         paths = self._paths(args.get("paths"))
         timeout = min(120.0, max(1.0, float(args.get("timeoutMs") or 15000) / 1000))
-        before = None
-        if (
-            args.get("triggerElementId") is not None
-            or args.get("triggerCoordinates") is not None
-        ):
-            before = {w["id"] for w in self._list_windows()}
-            if args.get("triggerElementId") is not None:
-                await self._click_element(
-                    bound, self._ref(bound, args["triggerElementId"]), {}
-                )
-            else:
-                x, y = self._point(bound, {"coordinates": args["triggerCoordinates"]})
-                await self._click(bound, x, y, 1)
-            self._mark()
+        before = await self._trigger(bound, args)
         deadline = time.monotonic() + timeout
-        dialog = None
-        while dialog is None:
-            dialog = self._find_dialog(bound, before)
-            if dialog is None:
-                if time.monotonic() >= deadline:
-                    raise DriverError(
-                        "NOT_FOUND", "No file dialog appeared for this window"
-                    )
-                await asyncio.sleep(0.1)
-        target = self._bind(dialog["id"])
-        await asyncio.sleep(0.3)
-        root = None
-        while root is None:
-            root = self._root_for(target)
-            if root is None:
-                if time.monotonic() >= deadline:
-                    raise DriverError(
-                        "UNSUPPORTED_ACTION",
-                        "The file dialog exposes no accessibility tree",
-                    )
-                await asyncio.sleep(0.2)
+        dialog, target = await self._dialog(bound, before, deadline)
         staged = None
         location = paths[0]
         if len(paths) > 1:
@@ -155,7 +317,7 @@ class FileMixin:
             await self._press_accept(target)
             closed = await self._wait_closed(target, 4)
         if not closed:
-            notice = self._dialog_text(target)
+            notice = await self._dialog_text(target)
             raise DriverError(
                 "ACTION_FAILED",
                 "The file dialog did not accept the selection"
@@ -180,7 +342,7 @@ class FileMixin:
                 if re.search(
                     r"location|file ?name|name|pfad|dateiname|ort",
                     f"{node['name']} {node['context']}",
-                    re.I,
+                    re.IGNORECASE,
                 )
             ]
             choice = (focused or named or fields)[:1]
@@ -197,30 +359,35 @@ class FileMixin:
 
     async def _fill_location(self, target: BoundWindow, entry: Ref, text: str) -> None:
         """Set the path and remove inline completion that GTK appends."""
-        bus = self.atspi
-        assert bus is not None
-        info = self._info(entry)
+        bus = self._accessibility()
+        editable = "EditableText" in self._info(entry)["interfaces"]
+        actual = ""
         for _ in range(4):
-            if "EditableText" in info["interfaces"]:
+            if editable:
                 bus.call(
-                    entry.bus, entry.path, EDITABLE, "SetTextContents", (text,), "(s)"
+                    Request(
+                        entry.bus,
+                        entry.path,
+                        EDITABLE,
+                        "SetTextContents",
+                        (text,),
+                        "(s)",
+                    )
                 )
             else:
                 await self._set_value(target, entry, text)
             await asyncio.sleep(0.35)
             actual = self._text(entry)
-            if (
-                actual != text
-                and actual.startswith(text)
-                and "EditableText" in info["interfaces"]
-            ):
+            if actual != text and actual.startswith(text) and editable:
                 bus.call(
-                    entry.bus,
-                    entry.path,
-                    EDITABLE,
-                    "DeleteText",
-                    (len(text), len(actual)),
-                    "(ii)",
+                    Request(
+                        entry.bus,
+                        entry.path,
+                        EDITABLE,
+                        "DeleteText",
+                        (len(text), len(actual)),
+                        "(ii)",
+                    )
                 )
                 await asyncio.sleep(0.15)
                 actual = self._text(entry)
@@ -251,7 +418,7 @@ class FileMixin:
         # then select the whole staged folder.
         first = self._lookup(target, cells[0]["id"])
         x, y = self._center(first, target)
-        await self._click(target, x, y, 1)
+        await self._click(target, Click(x, y))
         await asyncio.sleep(0.15)
         await self._press(target, "Control_L+a")
         await asyncio.sleep(0.2)
@@ -291,9 +458,9 @@ class FileMixin:
                 return True
         return False
 
-    def _dialog_text(self, target: BoundWindow) -> str:
+    async def _dialog_text(self, target: BoundWindow) -> str:
         with contextlib.suppress(Exception):
-            root = self._root_for(target)
+            root = await self._root_for(target)
             if root:
                 nodes, _ = self._walk(*root, 800)
                 texts = [
@@ -312,126 +479,29 @@ class FileMixin:
         payload = ("\r\n".join(uris) + "\r\n").encode()
         connection = display.Display()
         try:
-            root = connection.screen().root
-            atom = connection.intern_atom
-            names = (
-                "XdndAware", "XdndProxy", "XdndSelection", "XdndEnter", "XdndPosition",
-                "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndActionCopy",
-                "TARGETS", "text/uri-list", "UTF8_STRING", "text/plain",
-                "text/plain;charset=utf-8", "_OPENCURIA_TIME",
-            )  # fmt: skip
-            atoms = {name: atom(name) for name in names}
-            target = connection.create_resource_object("window", bound.window.id)
-            aware = target.get_full_property(atoms["XdndAware"], X.AnyPropertyType)
-            if not aware or not len(aware.value):
-                raise DriverError(
-                    "UNSUPPORTED_ACTION", "This window does not accept dropped files"
-                )
-            version = min(5, int(aware.value[0]))
-            proxy = target.get_full_property(atoms["XdndProxy"], Xatom.WINDOW)
-            receiver = (
-                connection.create_resource_object("window", int(proxy.value[0]))
-                if proxy and len(proxy.value) else target
-            )  # fmt: skip
-            source = root.create_window(
-                -10, -10, 1, 1, 0, 0, window_class=X.InputOnly,
-                event_mask=X.PropertyChangeMask,
-            )  # fmt: skip
-            source.change_property(atoms["_OPENCURIA_TIME"], Xatom.STRING, 8, b"t")
+            drag = _Xdnd(connection, bound.window.id, payload)
+            stamp = drag.stamp()
+            drag.source.set_selection_owner(drag.atoms["XdndSelection"], stamp)
             connection.flush()
-            stamp = X.CurrentTime
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
-                if connection.pending_events():
-                    event = connection.next_event()
-                    if event.type == X.PropertyNotify:
-                        stamp = event.time
-                        break
-                else:
-                    time.sleep(0.005)
-            source.set_selection_owner(atoms["XdndSelection"], stamp)
-            connection.flush()
-            state = {"accepted": None, "finished": None, "served": 0}
-
-            def message(kind: str, data: list[int]) -> None:
-                receiver.send_event(
-                    protocol.event.ClientMessage(
-                        window=target,
-                        client_type=atoms[kind],
-                        data=(32, data + [0] * (5 - len(data))),
-                    ),
-                    event_mask=0,
-                )
-                connection.flush()
-
-            def handle(event: Any) -> None:
-                if event.type == X.SelectionRequest:
-                    prop = event.property or event.target
-                    if event.target == atoms["TARGETS"]:
-                        event.requestor.change_property(
-                            prop, Xatom.ATOM, 32,
-                            [atoms["TARGETS"], atoms["text/uri-list"], atoms["UTF8_STRING"], atoms["text/plain"]],
-                        )  # fmt: skip
-                    elif event.target in {
-                        atoms["text/uri-list"], atoms["UTF8_STRING"], atoms["text/plain"],
-                        atoms["text/plain;charset=utf-8"],
-                    }:  # fmt: skip
-                        event.requestor.change_property(prop, event.target, 8, payload)
-                        state["served"] += 1
-                    else:
-                        prop = X.NONE
-                    event.requestor.send_event(
-                        protocol.event.SelectionNotify(
-                            time=event.time, requestor=event.requestor,
-                            selection=event.selection, target=event.target, property=prop,
-                        ),
-                        event_mask=0,
-                    )  # fmt: skip
-                    connection.flush()
-                elif event.type == X.ClientMessage and event.window.id == source.id:
-                    _, data = event.data
-                    if event.client_type == atoms["XdndStatus"]:
-                        state["accepted"] = bool(data[1] & 1)
-                    elif event.client_type == atoms["XdndFinished"]:
-                        state["finished"] = bool(data[1] & 1) if version >= 5 else True
-
-            def pump(until: Any, seconds: float) -> None:
-                end = time.monotonic() + seconds
-                while not until() and time.monotonic() < end:
-                    if connection.pending_events():
-                        handle(connection.next_event())
-                    else:
-                        time.sleep(0.005)
-
-            message("XdndEnter", [source.id, version << 24, atoms["text/uri-list"]])
-            for offset in (0, 1, 0):
-                state["accepted"] = None
-                message(
-                    "XdndPosition",
-                    [
-                        source.id,
-                        0,
-                        ((x + offset) << 16) | (y & 0xFFFF),
-                        stamp,
-                        atoms["XdndActionCopy"],
-                    ],
-                )
-                pump(lambda: state["accepted"] is not None, 2)
-            if not state["accepted"]:
-                message("XdndLeave", [source.id])
+            source = drag.source.id
+            drag.message(
+                "XdndEnter", [source, drag.version << 24, drag.atoms["text/uri-list"]]
+            )
+            if not drag.offer(x, y, stamp):
+                drag.message("XdndLeave", [source])
                 raise DriverError(
                     "ACTION_FAILED",
                     "The drop target refused the files at this position",
                 )
-            message("XdndDrop", [source.id, 0, stamp])
-            pump(lambda: state["finished"] is not None, 6)
-            source.destroy()
+            drag.message("XdndDrop", [source, 0, stamp])
+            drag.pump(lambda: drag.finished is not None, 6)
+            drag.source.destroy()
             connection.flush()
-            if state["finished"] is None:
+            if drag.finished is None:
                 raise DriverError(
                     "ACTION_FAILED", "The drop was not confirmed by the application"
                 )
-            if not state["finished"]:
+            if not drag.finished:
                 raise DriverError(
                     "ACTION_FAILED", "The application rejected the dropped files"
                 )

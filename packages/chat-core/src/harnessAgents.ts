@@ -4,7 +4,8 @@
  * a save has to send.
  */
 
-export type AgentMode = "primary" | "subagent";
+import type { components } from "./generated/openapi";
+
 export type EffortStrategy =
   | "fixed"
   | "inherit"
@@ -13,24 +14,9 @@ export type EffortStrategy =
   | "highest";
 
 /** Stored defaults of one agent, as returned by `GET /agent-configs/`. */
-export interface AgentConfig {
-  agent: string;
-  mode: AgentMode;
-  description: string;
-  model: string;
-  effort: string;
-  inherit_model: boolean;
-  effort_strategy: EffortStrategy;
-}
+export type AgentConfig = components["schemas"]["AgentConfigOut"];
 
-export interface AgentConfigInput {
-  agent: string;
-  description?: string;
-  model?: string;
-  effort?: string;
-  inherit_model?: boolean;
-  effort_strategy?: string;
-}
+export type AgentConfigInput = components["schemas"]["AgentConfigIn"];
 
 export type AgentConfigId =
   | "build"
@@ -56,10 +42,10 @@ export const SUBAGENT_IDS: AgentConfigId[] = [
 ];
 
 /** Effort choices of a subagent that inherits its parent's model. */
-export const INHERITED_EFFORT_OPTIONS: Array<{
+export const INHERITED_EFFORT_OPTIONS: {
   value: EffortStrategy;
   label: string;
-}> = [
+}[] = [
   { value: "inherit", label: "Inherit" },
   { value: "lowest", label: "Lowest" },
   { value: "medium", label: "Medium" },
@@ -141,18 +127,29 @@ export function changedAgentConfigs(
       effort_strategy: inherit ? current.strategy : "fixed",
     };
   }).filter((next) => {
-    const previous = byAgent.get(next.agent);
-    const inherited =
-      previous?.inherit_model ??
-      SUBAGENT_IDS.includes(next.agent as AgentConfigId);
+    const stored = storedAgentConfig(next.agent, byAgent.get(next.agent));
     return (
-      next.model !== (previous?.model ?? "") ||
-      next.effort !== (previous?.effort ?? "") ||
-      next.inherit_model !== inherited ||
-      next.effort_strategy !==
-        (previous?.effort_strategy ?? (inherited ? "inherit" : "fixed"))
+      next.model !== stored.model ||
+      next.effort !== stored.effort ||
+      next.inherit_model !== stored.inherit ||
+      next.effort_strategy !== stored.strategy
     );
   });
+}
+
+/** The stored configuration of an agent, or its default when none is stored. */
+function storedAgentConfig(
+  agent: string,
+  previous: AgentConfig | undefined,
+): { model: string; effort: string; inherit: boolean; strategy: string } {
+  const inherit =
+    previous?.inherit_model ?? SUBAGENT_IDS.includes(agent as AgentConfigId);
+  return {
+    model: previous?.model ?? "",
+    effort: previous?.effort ?? "",
+    inherit,
+    strategy: previous?.effort_strategy ?? (inherit ? "inherit" : "fixed"),
+  };
 }
 
 /** A save is valid when every changed primary agent names a model. */

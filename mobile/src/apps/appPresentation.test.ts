@@ -4,11 +4,12 @@ import type { InstalledApp } from "./appInstaller";
 import {
   appActionTitle,
   appRows,
-  appScope,
   appSections,
   appSubtitle,
   pendingAppCount,
 } from "./appPresentation";
+import { appScope } from "../state/session/accountScope";
+import { nth } from "../platform/expectations.fixtures";
 
 const SCOPE = appScope("https://curia", "org", 1);
 
@@ -47,7 +48,7 @@ function installed(appId: string, number: number, scope = SCOPE): InstalledApp {
     slug: appId,
     versionId: `${appId}-old`,
     versionNumber: number,
-    versionName: `1.${number - 1}.0`,
+    versionName: `1.${String(number - 1)}.0`,
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",
@@ -119,7 +120,7 @@ describe("appRows", () => {
       ["notes", "http://10.0.2.2:8000"],
     ]);
     expect(other.every((row) => row.state === "installed")).toBe(true);
-    expect(appSubtitle(other[0]!, "android")).toBe("other.example");
+    expect(appSubtitle(nth(other, 0), "android")).toBe("other.example");
     expect(appSections(rows).installed.map((row) => row.appId)).toEqual([
       "mine",
     ]);
@@ -149,7 +150,9 @@ describe("appSubtitle", () => {
       "Version 1.0.0",
     ]);
     const update = appRows([published("c", "C")], [installed("c", 1)], options);
-    expect(appSubtitle(update[0]!, "android")).toBe("Version 1.0.0 → 1.1.0");
+    expect(appSubtitle(nth(update, 0), "android")).toBe(
+      "Version 1.0.0 → 1.1.0",
+    );
   });
 });
 

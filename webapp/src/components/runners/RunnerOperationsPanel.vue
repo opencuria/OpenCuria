@@ -31,7 +31,7 @@ const actionLabels: Record<OperationDisposition, string> = {
 }
 const reviewMessage = computed(
   () =>
-    inspection.value?.review_message ||
+    (inspection.value?.review_message ?? '') ||
     'Status could not be verified. Check the runner connection and see Details.',
 )
 onUnmounted(() => {

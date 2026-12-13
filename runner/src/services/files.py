@@ -16,20 +16,24 @@ import re
 import shlex
 import tarfile
 import uuid
-from collections.abc import Callable
+from typing import TypedDict
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import (
+from src.generated import realtime_runner as protocol
+from src.runtime.base import (
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
     RuntimeBackend,
     base64_output_limit,
 )
-from .capture_fence import CaptureFence, live_interaction
+from src.runtime.fencing import live_interaction
+from src.runtime.json_values import JsonObject
+
+from .capture_fence import CaptureFence
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from .workspace_helpers import sanitize_path as _sanitize_path
+from .workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -46,11 +50,13 @@ FIND_FILES_PRUNE_NAMES = (
 _FIND_FILES_QUERY_RE = re.compile(r"^[A-Za-z0-9_/:.+-]*$")
 _FIND_FILES_SUCCESS_EXIT_CODES = {0, 1, 141}
 
-FILE_READ_DEFAULT_MAX_SIZE = 5 * 1024 * 1024  # 5 MB
+#: Read limits of harness file transfers (realtime contract).
+FILE_READ_DEFAULT_MAX_SIZE = protocol.FILE_READ_DEFAULT_BYTES
 #: Guest exit code of a read whose path is not a regular file.
 _MISSING_FILE_EXIT = 3
-FILE_READ_ABSOLUTE_MAX_SIZE = 100 * 1024 * 1024  # 100 MB
-FILE_UPLOAD_MAX_SIZE = 10 * 1024 * 1024  # 10 MB, chunked harness writes
+FILE_READ_ABSOLUTE_MAX_SIZE = protocol.FILE_READ_MAX_BYTES
+#: Largest chunked harness write in raw bytes (realtime contract).
+FILE_UPLOAD_MAX_SIZE = protocol.FILE_WRITE_MAX_BYTES
 
 #: Guest output accepted per operation; guest tools are untrusted. Editor
 #: documents arrive as JSON, whose escapes need at most six bytes per byte.
@@ -71,15 +77,17 @@ async def _bounded_exec(
     instance_id: str,
     *,
     command: list[str],
-    workdir: str,
     max_output: int,
     timeout: float = FILE_COMMAND_TIMEOUT,
 ) -> tuple[int, str]:
-    """Run one file-operation command with an output bound and a deadline."""
+    """Run one file command in ``/workspace`` with an output bound and deadline."""
     try:
         return await asyncio.wait_for(
             runtime.exec_command_wait(
-                instance_id, command=command, workdir=workdir, max_output=max_output
+                instance_id,
+                command=command,
+                workdir="/workspace",
+                max_output=max_output,
             ),
             timeout,
         )
@@ -143,24 +151,32 @@ def build_find_files_command(query: str, limit: int) -> list[str]:
     return ["bash", "-lc", pipeline]
 
 
+class FoundFiles(TypedDict):
+    """Mention search hits under ``/workspace`` and whether more matched."""
+
+    paths: list[protocol.FoundFile]
+    truncated: bool
+
+
+class FileRead(TypedDict):
+    """A bounded file read: base64 content of the prefix, full size, MIME type."""
+
+    content: str
+    size: int
+    truncated: bool
+    mime_type: str
+
+
 class FileManager:
     """Owns stateful workspace file operations.
 
-    Runtime backends and workspace lookup functions are injected by the
-    runner composition root. Upload limits use
-    :data:`FILE_UPLOAD_MAX_SIZE`.
+    The runner composition root injects the workspace lookups. Upload limits
+    use :data:`FILE_UPLOAD_MAX_SIZE`.
     """
 
-    def __init__(
-        self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-    ) -> None:
+    def __init__(self, targets: WorkspaceTargets) -> None:
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
-        self._get_cached = get_cached
-        self._get_runtime = get_runtime
+        self._targets = targets
         # Limit concurrent file-read SSH channels per workspace to avoid
         # exhausting the SSH server's MaxSessions limit (default: 10).
         # Each read_file call opens at most 1 SSH channel, so a limit of 4
@@ -169,14 +185,10 @@ class FileManager:
         self._editor_write_lock = asyncio.Lock()
 
     @live_interaction
-    async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> dict:
+    async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> JsonObject:
         """Read complete UTF-8 text and its revision for an editor document."""
-        safe_path = self._file_path(path, allow_external=False)
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        safe_path = self.normalize_file_path(path, allow_external=False)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path
         )
@@ -190,7 +202,6 @@ class FileManager:
                     "path": safe_path,
                 },
             ),
-            workdir="/workspace",
             max_output=EDITOR_READ_OUTPUT_LIMIT,
         )
         if code:
@@ -202,11 +213,14 @@ class FileManager:
         self,
         workspace_id: uuid.UUID,
         path: str,
-        content: str,
-        expected_revision: str,
-    ) -> dict:
-        """Atomically save complete text after checking the on-disk revision."""
-        safe_path = self._file_path(path, allow_external=False)
+        content: object,
+        expected_revision: object,
+    ) -> JsonObject:
+        """Atomically save complete text after checking the on-disk revision.
+
+        *content* and *expected_revision* arrive from the RPC payload unchecked.
+        """
+        safe_path = self.normalize_file_path(path, allow_external=False)
         if not isinstance(content, str) or "\x00" in content:
             raise ValueError("Expected UTF-8 text")
         decoded = content.encode("utf-8")
@@ -216,11 +230,7 @@ class FileManager:
             r"[0-9a-f]{64}|missing", expected_revision
         ):
             raise ValueError("Invalid expected_revision")
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._targets.running(workspace_id)
         async with self._editor_write_lock:
             safe_path = await self._realpath_under_workspace(
                 runtime, info.instance_id, safe_path
@@ -244,7 +254,6 @@ class FileManager:
                             "expected_revision": expected_revision,
                         },
                     ),
-                    workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
                 if code:
@@ -255,21 +264,15 @@ class FileManager:
                     runtime,
                     info.instance_id,
                     command=["rm", "-f", "--", temporary],
-                    workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
 
     @staticmethod
-    def _file_path(path: str, *, allow_external: bool) -> str:
+    def normalize_file_path(path: str, *, allow_external: bool) -> str:
         """Normalize a guest path; only harness RPCs may leave /workspace."""
         if not allow_external:
             return _sanitize_path(path)
-        if (
-            not isinstance(path, str)
-            or not path.strip()
-            or "\x00" in path
-            or "\n" in path
-        ):
+        if not path.strip() or "\x00" in path or "\n" in path:
             raise ValueError(f"Invalid path: {path}")
         candidate = path if os.path.isabs(path) else f"/workspace/{path}"
         return os.path.normpath(candidate)
@@ -297,7 +300,6 @@ class FileManager:
             runtime,
             instance_id,
             command=["realpath", "-m", path],
-            workdir="/workspace",
             max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:
@@ -322,17 +324,13 @@ class FileManager:
         path: str,
         *,
         allow_external: bool = False,
-    ) -> list[dict]:
+    ) -> list[protocol.FileEntry]:
         """List files and directories at *path* inside the workspace.
 
-        Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
+        Directories come first, then files, each alphabetically.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
@@ -350,13 +348,12 @@ class FileManager:
                 "-printf",
                 r"%y\t%s\t%p\n",
             ],
-            workdir="/workspace",
             max_output=FILE_LIST_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to list files: {output}")
 
-        entries: list[dict] = []
+        entries: list[protocol.FileEntry] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 2)
             if len(parts) != 3:
@@ -381,32 +378,26 @@ class FileManager:
         workspace_id: uuid.UUID,
         query: str = "",
         limit: int = FIND_FILES_DEFAULT_LIMIT,
-    ) -> dict:
+    ) -> FoundFiles:
         """Search workspace files for mention autocomplete.
 
-        Returns ``{"paths": [{"path", "name"}], "truncated": bool}``. Results
-        are capped at ``FIND_FILES_DEFAULT_LIMIT``.
+        Results are capped at ``FIND_FILES_DEFAULT_LIMIT``.
         """
         safe_query = sanitize_find_query(query)
         capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._targets.running(workspace_id)
 
         command = build_find_files_command(safe_query, capped)
         exit_code, output = await _bounded_exec(
             runtime,
             info.instance_id,
             command=command,
-            workdir="/workspace",
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code not in _FIND_FILES_SUCCESS_EXIT_CODES:
             raise RuntimeError(f"Failed to find files: {output}")
 
-        paths: list[dict] = []
+        paths: list[protocol.FoundFile] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 1)
             file_path = parts[-1].strip()
@@ -432,22 +423,15 @@ class FileManager:
         max_size: int | None = None,
         *,
         allow_external: bool = False,
-    ) -> dict:
-        """Read a file from the workspace VM.
-
-        Returns a dict with ``content`` (base64), ``size``, ``truncated``,
-        and ``mime_type``.
+    ) -> FileRead:
+        """Read a file from the workspace VM (content base64, size, MIME type).
 
         Concurrent reads are throttled via a per-workspace semaphore to
         avoid exceeding the SSH server's MaxSessions limit when many images
         are fetched simultaneously.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
+        info, runtime = self._targets.running(workspace_id)
 
         # One semaphore per workspace; created lazily.
         sem = self._file_read_semaphores.get(workspace_id)
@@ -503,7 +487,6 @@ class FileManager:
                 runtime,
                 info.instance_id,
                 command=["sh", "-c", shell_cmd],
-                workdir="/workspace",
                 max_output=file_read_output_limit(read_limit),
                 timeout=FILE_READ_TIMEOUT,
             )
@@ -549,12 +532,8 @@ class FileManager:
             content_b64: Base64-encoded file content.
             mode: File permission bits applied after the write.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
@@ -578,7 +557,6 @@ class FileManager:
                 runtime,
                 info.instance_id,
                 command=["mkdir", "-p", os.path.dirname(safe_path)],
-                workdir="/workspace",
                 max_output=COMMAND_OUTPUT_LIMIT,
             )
             if exit_code != 0:
@@ -592,7 +570,6 @@ class FileManager:
             runtime,
             info.instance_id,
             command=["chmod", format(mode, "o"), safe_path],
-            workdir="/workspace",
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:

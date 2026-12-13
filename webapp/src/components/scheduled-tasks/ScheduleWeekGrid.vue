@@ -5,7 +5,7 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { CircleAlert, CircleCheck, CircleMinus, CircleX, Loader2, Plus } from '@lucide/vue'
+import { Plus } from '@lucide/vue'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import {
   blockVisualEnd,
@@ -19,6 +19,8 @@ import {
   zoneOffsetLabel,
 } from '@/lib/scheduleCalendar'
 import type { CalendarBlock, CalendarDay } from '@/lib/scheduleCalendar'
+import ScheduleBlockLabel from './ScheduleBlockLabel.vue'
+import { runStatus, statusIcon } from './scheduleBlockStatus'
 
 const HOUR_PX = 48
 const SNAP_MINUTES = 15
@@ -66,14 +68,14 @@ const zoneLabel = computed(() =>
 )
 const nowInZone = computed(() => zonedTime(props.now, props.zone))
 const columnsStyle = computed(() => ({
-  gridTemplateColumns: `repeat(${props.days.length}, minmax(0, 1fr))`,
+  gridTemplateColumns: `repeat(${String(props.days.length)}, minmax(0, 1fr))`,
 }))
 const hourLines = {
   backgroundImage: 'linear-gradient(to bottom, var(--border) 1px, transparent 1px)',
-  backgroundSize: `100% ${HOUR_PX}px`,
+  backgroundSize: `100% ${String(HOUR_PX)}px`,
 }
 
-const px = (minutes: number): string => `${(minutes / 60) * HOUR_PX}px`
+const px = (minutes: number): string => `${String((minutes / 60) * HOUR_PX)}px`
 const isToday = (day: CalendarDay): boolean => isSameDay(day, nowInZone.value.day)
 const isWeekend = (day: CalendarDay): boolean => day.getUTCDay() === 0 || day.getUTCDay() === 6
 
@@ -83,7 +85,7 @@ function taskOf(block: CalendarBlock): ScheduledTask | undefined {
 
 function colorOf(block: CalendarBlock): string {
   const task = taskOf(block)
-  return (task && props.colors.get(task.workspace_id)) || 'var(--muted-foreground)'
+  return (task ? props.colors.get(task.workspace_id) : undefined) ?? 'var(--muted-foreground)'
 }
 
 function isPaused(block: CalendarBlock): boolean {
@@ -104,7 +106,7 @@ function surfaceStyle(block: CalendarBlock, color: string): Record<string, strin
   }
   const tint = isSeries(block) ? 7 : block.kind === 'run' ? 10 : 18
   return {
-    backgroundColor: `color-mix(in oklch, ${color} ${tint}%, var(--card))`,
+    backgroundColor: `color-mix(in oklch, ${color} ${String(tint)}%, var(--card))`,
     border: `1px solid color-mix(in oklch, ${color} 24%, transparent)`,
     borderLeft: `3px solid ${color}`,
   }
@@ -116,8 +118,8 @@ function blockStyle(block: CalendarBlock): Record<string, string> {
     ...surfaceStyle(block, colorOf(block)),
     top: `calc(${px(block.start)} + 1px)`,
     height: `calc(${px(blockVisualEnd(block) - block.start)} - 2px)`,
-    left: `calc(${inset}px + (100% - ${inset}px) * ${block.column / block.columns} + 2px)`,
-    width: `calc((100% - ${inset}px) / ${block.columns} - 4px)`,
+    left: `calc(${String(inset)}px + (100% - ${String(inset)}px) * ${String(block.column / block.columns)} + 2px)`,
+    width: `calc((100% - ${String(inset)}px) / ${String(block.columns)} - 4px)`,
   }
 }
 
@@ -130,45 +132,6 @@ const ghostStyle = computed(() => {
     height: `calc(${px(blockVisualEnd({ start: state.minute, end: state.minute, step: 0 }) - state.minute)} - 2px)`,
   }
 })
-
-/** Worst status first, so a failing series stands out. */
-const STATUS_RANK = ['error', 'interrupted', 'running', 'claimed', 'skipped', 'succeeded']
-
-function runStatus(block: CalendarBlock): string | null {
-  if (block.kind !== 'run') return null
-  const statuses = block.occurrences.map((item) => item.run?.status ?? '')
-  return STATUS_RANK.find((status) => statuses.includes(status)) ?? statuses[0] ?? null
-}
-
-function statusIcon(status: string | null) {
-  switch (status) {
-    case 'succeeded':
-      return { icon: CircleCheck, class: 'text-success', label: 'Succeeded' }
-    case 'error':
-      return { icon: CircleX, class: 'text-destructive', label: 'Failed' }
-    case 'running':
-    case 'claimed':
-      return { icon: Loader2, class: 'animate-spin text-primary', label: 'Running' }
-    case 'skipped':
-      return { icon: CircleMinus, class: 'text-muted-foreground', label: 'Skipped' }
-    case 'interrupted':
-      return { icon: CircleAlert, class: 'text-warning', label: 'Interrupted' }
-    default:
-      return null
-  }
-}
-
-function seriesLabel(block: CalendarBlock): string {
-  if (block.occurrences.length < 2) return ''
-  const failed = block.occurrences.filter((item) => item.run?.status === 'error').length
-  return [
-    `${formatMinutes(block.start)}–${formatMinutes(block.end)}`,
-    describeSeries(block).toLowerCase(),
-    failed ? `${failed} failed` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
 
 function seriesTicks(block: CalendarBlock): number[] {
   if (block.occurrences.length < 2 || block.occurrences.length > MAX_SERIES_TICKS) return []
@@ -204,8 +167,9 @@ function onColumnHover(event: PointerEvent, day: number): void {
 }
 
 function onColumnClick(event: MouseEvent, day: number): void {
-  if ((event.target as HTMLElement).closest('[data-block]')) return
-  emit('create', props.days[day]!, minuteAt(event, event.currentTarget as HTMLElement))
+  const date = props.days[day]
+  if (!date || (event.target as HTMLElement).closest('[data-block]')) return
+  emit('create', date, minuteAt(event, event.currentTarget as HTMLElement))
 }
 
 function onBlockPointerDown(event: PointerEvent, block: CalendarBlock): void {
@@ -244,8 +208,9 @@ function onBlockPointerUp(block: CalendarBlock): void {
   drag.value = null
   if (!state?.moved) return
   suppressClick = true
-  if (state.day !== block.day || state.minute !== block.start)
-    emit('move', block, props.days[state.day]!, state.minute)
+  const date = props.days[state.day]
+  if (date && (state.day !== block.day || state.minute !== block.start))
+    emit('move', block, date, state.minute)
 }
 
 function onBlockClick(event: MouseEvent, block: CalendarBlock): void {
@@ -265,11 +230,15 @@ function scrollToMinute(minute: number): void {
 // Follow the first run of the shown days (no later than 08:00) while tasks and
 // run history load, until the user scrolls the grid themselves.
 let userScrolled = false
-const firstStart = computed(() => Math.min(8 * 60, ...props.blocks.flat().map((block) => block.start)))
+const firstStart = computed(() =>
+  Math.min(8 * 60, ...props.blocks.flat().map((block) => block.start)),
+)
 function markUserScroll(): void {
   userScrolled = true
 }
-onMounted(() => scrollToMinute(firstStart.value - 30))
+onMounted(() => {
+  scrollToMinute(firstStart.value - 30)
+})
 watch(firstStart, async (minute) => {
   if (userScrolled) return
   await nextTick()
@@ -359,9 +328,7 @@ defineExpose({ scrollToMinute })
               data-block
               class="absolute flex overflow-hidden rounded-md text-left text-[11px] leading-tight transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
               :class="[
-                isSeries(block)
-                  ? 'z-[5]'
-                  : 'z-10 hover:z-20 hover:shadow-md focus-visible:z-20',
+                isSeries(block) ? 'z-[5]' : 'z-10 hover:z-20 hover:shadow-md focus-visible:z-20',
                 focusTaskId && focusTaskId !== block.taskId ? 'opacity-25' : '',
                 drag?.moved && drag.block.key === block.key ? 'opacity-40' : '',
                 isMovable(block) ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
@@ -377,36 +344,7 @@ defineExpose({ scrollToMinute })
               @pointercancel="drag = null"
               @click.stop="onBlockClick($event, block)"
             >
-              <span
-                v-if="isSeries(block)"
-                class="flex h-fit min-w-0 flex-1 items-center gap-1 py-[3px] pr-1.5 pl-2.5"
-                :title="seriesLabel(block)"
-              >
-                <span class="min-w-0 truncate"
-                  ><span class="font-medium">{{ taskOf(block)?.name }}</span
-                  ><span class="text-muted-foreground">
-                    · {{ describeSeries(block).toLowerCase() }}</span
-                  ></span
-                >
-                <component
-                  :is="statusIcon(runStatus(block))!.icon"
-                  v-if="statusIcon(runStatus(block))"
-                  class="ml-auto size-3 shrink-0"
-                  :class="statusIcon(runStatus(block))!.class"
-                />
-              </span>
-              <span v-else class="flex min-w-0 flex-1 items-center gap-1 px-1.5 py-[3px]">
-                <span class="shrink-0 font-medium text-muted-foreground tabular-nums">{{
-                  formatMinutes(block.start)
-                }}</span>
-                <span class="min-w-0 truncate font-medium">{{ taskOf(block)?.name }}</span>
-                <component
-                  :is="statusIcon(runStatus(block))!.icon"
-                  v-if="statusIcon(runStatus(block))"
-                  class="ml-auto size-3 shrink-0"
-                  :class="statusIcon(runStatus(block))!.class"
-                />
-              </span>
+              <ScheduleBlockLabel :block="block" :name="taskOf(block)?.name ?? ''" />
               <span
                 v-for="tick in seriesTicks(block)"
                 :key="tick"

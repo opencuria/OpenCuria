@@ -27,7 +27,7 @@ const BRANCH_COLORS = {
 
 export function branchColor(theme: OpenCuriaTheme, colour: number): string {
   const palette = BRANCH_COLORS[theme.scheme];
-  return palette[colour % palette.length]!;
+  return palette[colour % palette.length] ?? palette[0];
 }
 
 /** Text on a filled (current) branch badge. */

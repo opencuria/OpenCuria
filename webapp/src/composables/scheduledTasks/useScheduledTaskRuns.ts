@@ -24,13 +24,14 @@ export function useScheduledTaskRuns(options: {
 
   async function loadRuns(id: string): Promise<void> {
     const request = ++requestGeneration
+    const current = () => request === requestGeneration && selectedId.value === id && shown()
     loadingRuns.value = true
     runsError.value = ''
     try {
       const result = await listScheduledTaskRuns(id)
-      if (request === requestGeneration && selectedId.value === id && shown()) runs.value = result
+      if (current()) runs.value = result
     } catch (error) {
-      if (request === requestGeneration && selectedId.value === id && shown()) {
+      if (current()) {
         runsError.value = error instanceof Error ? error.message : 'Could not load run history.'
         runs.value = []
       }

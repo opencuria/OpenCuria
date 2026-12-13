@@ -3,7 +3,7 @@ import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runn
 import type { RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { usePolling } from './usePolling'
 
-export const RUNNER_METRICS_STALE_MS = 180_000
+const RUNNER_METRICS_STALE_MS = 180_000
 
 /** Unknown or invalid denominators must never look like healthy zero usage. */
 export function resourcePercent(used: number | null | undefined, total = 100): number | null {

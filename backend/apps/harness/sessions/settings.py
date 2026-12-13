@@ -8,29 +8,40 @@ from __future__ import annotations
 
 import uuid
 
-from apps.plugins.skills import PluginSkillService
-from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import NotFoundError
-
-from ..agents.definitions import normalize_mode
-from ..engines.catalog import (
+from apps.harness.agent_settings.service import (
+    AgentConfigService,
+    ProviderConfigService,
+)
+from apps.harness.agents.definitions import normalize_mode
+from apps.harness.engines.catalog import (
     DEFAULT_CLAUDE_MODEL,
     normalize_claude_effort,
     normalize_claude_model,
 )
-from ..engines.codex.catalog import codex_provider
-from ..engines.service import EngineCatalogService
-from ..models import HarnessSession
-from ..providers.models_catalog import normalize_reasoning_effort
-from ..services import AgentConfigService, ProviderConfigService
+from apps.harness.engines.codex.catalog import codex_provider
+from apps.harness.engines.service import EngineCatalogService
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.plugins.services.skills import PluginSkillService
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from common.exceptions import AuthenticationError, NotFoundError
+
 from .events import ConversationEvents
-from .session_repository import HarnessSessionRepository
 
 # Shown verbatim by web, mobile and MCP clients when a native run has no model.
 MODEL_REQUIRED_MESSAGE = (
     "No model selected. Choose a model, or connect a provider under "
     "Settings → Provider & Models."
 )
+
+
+def _account_user(session: HarnessSession, user_id: int | None) -> int:
+    """Return whose provider accounts a run uses: the caller, else the owner."""
+    account_user = user_id or session.created_by_id
+    if account_user is None:
+        raise AuthenticationError("Active organization membership required")
+    return account_user
 
 
 class SessionSettingsService:
@@ -80,7 +91,7 @@ class SessionSettingsService:
         provider = codex_provider(session.model, session.engine_state)
         return EngineCatalogService().validate_codex_config(
             session.organization_id,
-            user_id or getattr(session, "created_by_id", None),
+            _account_user(session, user_id),
             model,
             effort,
             provider=provider,
@@ -132,9 +143,11 @@ class SessionSettingsService:
         model = session_model or agent_model
         if not model:
             raise ValueError(MODEL_REQUIRED_MESSAGE)
-        account_user_id = user_id or getattr(session, "created_by_id", None)
         config_service.provider_connected_for_model(
-            organization_id, model, user_id=account_user_id, account_ids=account_ids
+            organization_id,
+            model,
+            user_id=_account_user(session, user_id),
+            account_ids=account_ids,
         )
         if not (session.reasoning_effort or "").strip():
             agent_effort = (

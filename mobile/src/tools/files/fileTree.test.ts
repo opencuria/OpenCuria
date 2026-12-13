@@ -6,8 +6,8 @@ import { buildFileTree, flattenFileTree } from "./fileTree";
 
 it("flattens a wide expanded directory without exceeding argument limits", () => {
   const children = Array.from({ length: 200_000 }, (_, index) => ({
-    path: `root/file-${index}`,
-    name: `file-${index}`,
+    path: `root/file-${String(index)}`,
+    name: `file-${String(index)}`,
     kind: "file" as const,
     children: [],
   }));
@@ -36,7 +36,7 @@ it("prunes unmatched subtrees without losing adjacent rows or their depths", () 
   const expanded = new Set(["root", "root/a", "root/b", "root/c"]);
   const rows = (searchResultPaths: ReadonlySet<string> | null) =>
     flattenFileTree({ nodes, expanded, searchResultPaths }).map(
-      ({ node, depth }) => `${depth}:${node.path}`,
+      ({ node, depth }) => `${String(depth)}:${node.path}`,
     );
 
   expect(rows(new Set(["root/b/match.txt", "tail.txt"]))).toEqual([

@@ -12,43 +12,31 @@ import { onEvent } from '@/services/socket'
 import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
-vi.mock('@/services/socket', () => ({
-  subscribeToWorkspace: vi.fn(() => () => {}),
-  unsubscribeFromWorkspace: vi.fn(),
-  onEvent: vi.fn(() => () => {}),
-  onReconnect: vi.fn(() => () => {}),
-}))
+type SocketHandlers = { [E in keyof ServerEvents]?: (data: ServerEvents[E]) => void }
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listHarnessSessions: vi.fn().mockResolvedValue([]),
-    listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
-    listHarnessTodos: vi.fn().mockResolvedValue([]),
-    getProviderConfig: vi.fn().mockResolvedValue({
-      small_model: 'model-small',
-      small_effort: '',
-    }),
-    listEngineModels: vi.fn().mockResolvedValue([]),
-    listRecentModels: vi.fn().mockResolvedValue([]),
-    saveRecentModel: vi.fn(),
-    markHarnessSessionRead: vi.fn().mockResolvedValue(undefined),
-    dismissHarnessNotice: vi.fn().mockResolvedValue(undefined),
-  }
-})
+/** Record the workspace socket handlers the panel registers, by event. */
+function socketHandlers(): SocketHandlers {
+  const handlers: SocketHandlers = {}
+  vi.mocked(onEvent).mockImplementation((event, handler) => {
+    handlers[event] = handler
+    return () => undefined
+  })
+  return handlers
+}
 
-vi.mock('@/stores/skills', () => ({
-  useSkillStore: () => ({
-    skills: [],
-    fetchSkills: vi.fn().mockResolvedValue(undefined),
-  }),
-}))
+vi.mock('@/services/socket', async () => (await import('./chatPanelModules.fixtures')).socketModule)
+
+vi.mock('@/services/harness.api', async () =>
+  (await import('./chatPanelModules.fixtures')).harnessApiModule(),
+)
+
+vi.mock('@/stores/skills', async () => (await import('./chatPanelModules.fixtures')).skillsModule)
 
 describe('HarnessChatPanel queues', () => {
   const router = createRouter({
@@ -82,21 +70,19 @@ describe('HarnessChatPanel queues', () => {
       return { id, content, created_at: '2026-10-16T10:00:00Z' }
     }
 
-    function socketHandlers(): Record<string, (data: unknown) => void> {
-      const handlers: Record<string, (data: unknown) => void> = {}
-      vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
-        handlers[event] = handler
-        return () => {}
-      }) as unknown as typeof onEvent)
-      return handlers
-    }
-
     it('sends a busy-session message as a steer, never as a new turn', async () => {
       const { store, input } = await mountBusyRoot()
       const steer = vi.spyOn(store, 'steerSession').mockResolvedValue(true)
       const send = vi.spyOn(store, 'sendMessage').mockResolvedValue(true)
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', ['skill-1'], 'high', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: ['skill-1'],
+        effort: 'high',
+        harnessId: 'native',
+      })
       await flushPromises()
 
       expect(steer).toHaveBeenCalledWith('session-root', 'Use pnpm', {
@@ -113,7 +99,14 @@ describe('HarnessChatPanel queues', () => {
       const { store, input } = await mountBusyRoot()
       vi.spyOn(store, 'steerSession').mockResolvedValue(false)
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', [], '', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: [],
+        effort: '',
+        harnessId: 'native',
+      })
       await flushPromises()
 
       expect(input.emitted('prefill')).toEqual([['Use pnpm', { append: true, skillIds: [] }]])
@@ -121,13 +114,20 @@ describe('HarnessChatPanel queues', () => {
 
     it('does not restore into another session after the user switched away', async () => {
       const { store, input } = await mountBusyRoot()
-      let resolveSteer: (accepted: boolean) => void = () => {}
+      let resolveSteer: (accepted: boolean) => void = () => undefined
       vi.spyOn(store, 'steerSession').mockReturnValue(
         new Promise((resolve) => (resolveSteer = resolve)),
       )
       store.sessions = [...store.sessions, makeSession({ id: 'other', status: 'idle' })]
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', [], '', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: [],
+        effort: '',
+        harnessId: 'native',
+      })
       await flushPromises()
       store.setActiveSession('other')
       await flushPromises()
@@ -162,21 +162,21 @@ describe('HarnessChatPanel queues', () => {
       const handlers = socketHandlers()
       const { store } = await mountBusyRoot()
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-other',
         session_id: 'session-root',
         steers: [makeSteer('nope')],
       })
       expect(store.activeQueuedSteers).toEqual([])
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         steers: [makeSteer('a'), makeSteer('b')],
       })
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a', 'b'])
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         steers: [],
@@ -227,7 +227,18 @@ describe('HarnessChatPanel queues', () => {
       const schedule = vi.spyOn(store, 'scheduleMessage').mockResolvedValue(true)
       const send = vi.spyOn(store, 'sendMessage')
 
-      input.vm.$emit('schedule', 'Check CI', 'plan', 'm', ['skill-1'], 'high', 'native', at)
+      input.vm.$emit(
+        'schedule',
+        {
+          prompt: 'Check CI',
+          mode: 'plan',
+          model: 'm',
+          skillIds: ['skill-1'],
+          effort: 'high',
+          harnessId: 'native',
+        },
+        at,
+      )
       await flushPromises()
 
       expect(schedule).toHaveBeenCalledWith('session-root', 'Check CI', at, {
@@ -244,7 +255,18 @@ describe('HarnessChatPanel queues', () => {
       const { store, input } = await mountPanel([makeSession()])
       vi.spyOn(store, 'scheduleMessage').mockResolvedValue(false)
 
-      input.vm.$emit('schedule', 'Check CI', 'build', 'm', ['skill-1'], '', 'native', at)
+      input.vm.$emit(
+        'schedule',
+        {
+          prompt: 'Check CI',
+          mode: 'build',
+          model: 'm',
+          skillIds: ['skill-1'],
+          effort: '',
+          harnessId: 'native',
+        },
+        at,
+      )
       await flushPromises()
 
       expect(input.emitted('prefill')).toEqual([
@@ -262,12 +284,14 @@ describe('HarnessChatPanel queues', () => {
 
       input.vm.$emit(
         'schedule',
-        'Nightly review\nCheck the open pull requests',
-        'plan',
-        'opus',
-        ['skill-1'],
-        'low',
-        'claude',
+        {
+          prompt: 'Nightly review\nCheck the open pull requests',
+          mode: 'plan',
+          model: 'opus',
+          skillIds: ['skill-1'],
+          effort: 'low',
+          harnessId: 'claude',
+        },
         at,
       )
       await flushPromises()
@@ -319,28 +343,24 @@ describe('HarnessChatPanel queues', () => {
     })
 
     it('applies scheduled-message snapshots from the workspace socket only', async () => {
-      const handlers: Record<string, (data: unknown) => void> = {}
-      vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
-        handlers[event] = handler
-        return () => {}
-      }) as unknown as typeof onEvent)
+      const handlers = socketHandlers()
       const { store } = await mountPanel([makeSession()])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-other',
         session_id: 'session-root',
         messages: [makeScheduled('nope')],
       })
       expect(store.activeScheduledMessages).toEqual([])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         messages: [makeScheduled('a', { status: 'sending' })],
       })
       expect(store.activeScheduledMessages).toEqual([makeScheduled('a', { status: 'sending' })])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         messages: [],

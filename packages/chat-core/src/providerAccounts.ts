@@ -5,60 +5,24 @@
  * stored values on update.
  */
 
+import type { components } from "./generated/openapi";
+
+type Schemas = components["schemas"];
+
 /** Providers with named accounts; `claude-agent` runs the Claude engine. */
-export type ProviderAccountProvider =
-  | "openrouter"
-  | "chatgpt"
-  | "amazon-bedrock"
-  | "openai-compatible"
-  | "claude-agent";
+export type ProviderAccountProvider = Schemas["ProviderAccountOut"]["provider"];
 
 /** Account metadata visible to the caller; secrets are never included. */
-export interface ProviderAccount {
-  id: string;
-  provider: ProviderAccountProvider;
-  label: string;
-  scope: "personal" | "organization";
-  connected: boolean;
-  is_active: boolean;
-  can_manage: boolean;
-  base_url?: string;
-  api_key_hint?: string;
-  account_id?: string;
-  region?: string;
-  auth_method?: string;
-  models?: string[];
-  auth_type?: "api_token" | "subscription_token" | string;
-}
+export type ProviderAccount = Schemas["ProviderAccountOut"];
 
 /** Create/update body; empty secrets keep the stored values on update. */
-export interface ProviderAccountInput {
-  label: string;
-  shared: boolean;
-  api_key?: string;
-  base_url?: string;
-  /** Manual model ids (OpenAI-compatible only); `[]` clears the list. */
-  models?: string[];
-  auth_method?: string;
-  region?: string;
-  access_key_id?: string;
-  secret_access_key?: string;
-  session_token?: string;
-  bearer_token?: string;
-  token?: string;
-  auth_type?: "api_token" | "subscription_token";
-}
+export type ProviderAccountInput = Schemas["ProviderAccountIn"];
 
-export interface ChatGptOAuthStatus {
-  status:
-    | "pending"
-    | "connected"
-    | "expired"
-    | "denied"
-    | "cancelled"
-    | "no_flow";
-  account_id?: string;
-}
+/** Device login state; `no_flow` when the server no longer knows the flow. */
+export type ChatGptOAuthStatus = Omit<
+  Schemas["ChatGPTOAuthStatusOut"],
+  "status"
+> & { status: Schemas["ChatGPTOAuthStatusOut"]["status"] | "no_flow" };
 
 export interface ProviderAccountInfo {
   id: ProviderAccountProvider;
@@ -127,7 +91,7 @@ export function sharedAccountNote(
 }
 
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-export const DEFAULT_BEDROCK_REGION = "us-east-1";
+const DEFAULT_BEDROCK_REGION = "us-east-1";
 
 /** Metadata of one provider, if it is known. */
 export function providerAccountInfo(
@@ -142,19 +106,19 @@ export function providerAccountInfo(
  */
 export function providerAccountsSummary(
   provider: ProviderAccountInfo,
-  accounts: Array<Pick<ProviderAccount, "label" | "scope" | "is_active">>,
+  accounts: Pick<ProviderAccount, "label" | "scope" | "is_active">[],
 ): string {
   if (!accounts.length) return provider.description;
   const active = accounts.find((account) => account.is_active);
   if (!active)
-    return `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} · None selected`;
+    return `${String(accounts.length)} ${accounts.length === 1 ? "account" : "accounts"} · None selected`;
   return `${active.label} · ${active.scope === "organization" ? "Shared" : "Personal"}`;
 }
 
 /** Distinct catalog models of a provider across the engine catalogs. */
 export function providerModelCount(
   provider: ProviderAccountInfo,
-  catalogs: Array<Array<{ id: string; provider?: string }>>,
+  catalogs: { id: string; provider?: string }[][],
 ): number {
   const ids = new Set<string>();
   for (const catalog of catalogs)
@@ -164,7 +128,7 @@ export function providerModelCount(
 }
 
 /** Model ids from one-per-line text: trimmed, without blanks or duplicates. */
-export function parseModelList(text: string): string[] {
+function parseModelList(text: string): string[] {
   return [
     ...new Set(
       text
@@ -194,40 +158,54 @@ export interface ProviderAccountForm {
   claudeToken: string;
 }
 
+/** The non-secret account fields a form starts from. */
+type ProviderAccountFormSource = Pick<
+  ProviderAccount,
+  | "label"
+  | "scope"
+  | "base_url"
+  | "models"
+  | "auth_method"
+  | "region"
+  | "auth_type"
+>;
+
 /** A blank form for a new account, or an existing account's non-secret fields. */
 export function providerAccountForm(
   provider: ProviderAccountProvider,
-  account: Pick<
-    ProviderAccount,
-    | "label"
-    | "scope"
-    | "base_url"
-    | "models"
-    | "auth_method"
-    | "region"
-    | "auth_type"
-  > | null = null,
+  account: ProviderAccountFormSource | null = null,
 ): ProviderAccountForm {
-  return {
-    label: account?.label ?? "",
-    shared: account?.scope === "organization",
+  const defaultBaseUrl =
+    provider === "openrouter" ? DEFAULT_OPENROUTER_BASE_URL : "";
+  const blank: ProviderAccountForm = {
+    label: "",
+    shared: false,
     apiKey: "",
-    baseUrl:
-      account?.base_url ||
-      (provider === "openrouter" ? DEFAULT_OPENROUTER_BASE_URL : ""),
-    modelsText: (account?.models ?? []).join("\n"),
-    bedrockAuthMethod:
-      account?.auth_method === "bearer" ? "bearer" : "access_keys",
-    region: account?.region || DEFAULT_BEDROCK_REGION,
+    baseUrl: defaultBaseUrl,
+    modelsText: "",
+    bedrockAuthMethod: "access_keys",
+    region: DEFAULT_BEDROCK_REGION,
     accessKeyId: "",
     secretAccessKey: "",
     sessionToken: "",
     bearerToken: "",
+    claudeAuthType: "api_token",
+    claudeToken: "",
+  };
+  if (!account) return blank;
+  return {
+    ...blank,
+    label: account.label,
+    shared: account.scope === "organization",
+    baseUrl: account.base_url || defaultBaseUrl,
+    modelsText: account.models.join("\n"),
+    bedrockAuthMethod:
+      account.auth_method === "bearer" ? "bearer" : "access_keys",
+    region: account.region || DEFAULT_BEDROCK_REGION,
     claudeAuthType:
-      account?.auth_type === "subscription_token"
+      account.auth_type === "subscription_token"
         ? "subscription_token"
         : "api_token",
-    claudeToken: "",
   };
 }
 
@@ -242,7 +220,10 @@ function normalizedBaseUrl(value: string | undefined): string {
 export function providerAccountKeyRequired(
   provider: ProviderAccountProvider,
   form: Pick<ProviderAccountForm, "apiKey" | "baseUrl">,
-  account: Pick<ProviderAccount, "base_url" | "api_key_hint"> | null | undefined,
+  account:
+    | Pick<ProviderAccount, "base_url" | "api_key_hint">
+    | null
+    | undefined,
 ): boolean {
   if (provider !== "openrouter" && provider !== "openai-compatible")
     return false;
@@ -276,64 +257,79 @@ export function providerAccountPayload(
   if (provider === "openai-compatible" && !form.baseUrl.trim())
     return { error: "Base URL is required." };
   if (providerAccountKeyRequired(provider, form, options.account))
-    return { error: "Enter the API key again to use it with the new base URL." };
-  switch (provider) {
-    case "openrouter":
-      return {
-        payload: {
-          ...base,
-          api_key: form.apiKey,
-          base_url: form.baseUrl.trim() || DEFAULT_OPENROUTER_BASE_URL,
-        },
+    return {
+      error: "Enter the API key again to use it with the new base URL.",
+    };
+  return PROVIDER_PAYLOADS[provider](base, form, options.account);
+}
+
+type PayloadResult = { payload: ProviderAccountInput } | { error: string };
+
+/** The edited account as far as the payload rules read it. */
+type EditedAccount =
+  | Pick<
+      ProviderAccount,
+      "connected" | "auth_type" | "base_url" | "api_key_hint"
+    >
+  | null
+  | undefined;
+
+type ProviderPayload = (
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+  account: EditedAccount,
+) => PayloadResult;
+
+const PROVIDER_PAYLOADS: Record<ProviderAccountProvider, ProviderPayload> = {
+  openrouter: (base, form) => ({
+    payload: {
+      ...base,
+      api_key: form.apiKey,
+      base_url: form.baseUrl.trim() || DEFAULT_OPENROUTER_BASE_URL,
+    },
+  }),
+  "openai-compatible": (base, form) => ({
+    payload: {
+      ...base,
+      api_key: form.apiKey,
+      base_url: form.baseUrl.trim(),
+      models: parseModelList(form.modelsText),
+    },
+  }),
+  "amazon-bedrock": (base, form) => ({ payload: bedrockPayload(base, form) }),
+  "claude-agent": claudePayload,
+  chatgpt: (base) => ({ payload: base }),
+};
+
+function bedrockPayload(
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+): ProviderAccountInput {
+  const region = form.region.trim() || DEFAULT_BEDROCK_REGION;
+  return form.bedrockAuthMethod === "bearer"
+    ? { ...base, auth_method: "bearer", region, bearer_token: form.bearerToken }
+    : {
+        ...base,
+        auth_method: "access_keys",
+        region,
+        access_key_id: form.accessKeyId,
+        secret_access_key: form.secretAccessKey,
+        session_token: form.sessionToken,
       };
-    case "openai-compatible":
-      return {
-        payload: {
-          ...base,
-          api_key: form.apiKey,
-          base_url: form.baseUrl.trim(),
-          models: parseModelList(form.modelsText),
-        },
-      };
-    case "amazon-bedrock": {
-      const region = form.region.trim() || DEFAULT_BEDROCK_REGION;
-      return {
-        payload:
-          form.bedrockAuthMethod === "bearer"
-            ? {
-                ...base,
-                auth_method: "bearer",
-                region,
-                bearer_token: form.bearerToken,
-              }
-            : {
-                ...base,
-                auth_method: "access_keys",
-                region,
-                access_key_id: form.accessKeyId,
-                secret_access_key: form.secretAccessKey,
-                session_token: form.sessionToken,
-              },
-      };
-    }
-    case "claude-agent": {
-      const token = form.claudeToken.trim();
-      const account = options.account;
-      if (!account?.connected && !token)
-        return { error: "Enter an Anthropic token to connect this account." };
-      if (
-        account?.connected &&
-        account.auth_type !== form.claudeAuthType &&
-        !token
-      )
-        return {
-          error: "Enter a token when changing the authentication type.",
-        };
-      return { payload: { ...base, auth_type: form.claudeAuthType, token } };
-    }
-    case "chatgpt":
-      return { payload: base };
-  }
+}
+
+/** A token connects the account; changing the authentication type needs one. */
+function claudePayload(
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+  account: EditedAccount,
+): PayloadResult {
+  const token = form.claudeToken.trim();
+  if (!account?.connected && !token)
+    return { error: "Enter an Anthropic token to connect this account." };
+  if (account?.connected && account.auth_type !== form.claudeAuthType && !token)
+    return { error: "Enter a token when changing the authentication type." };
+  return { payload: { ...base, auth_type: form.claudeAuthType, token } };
 }
 
 /**

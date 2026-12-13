@@ -1,5 +1,5 @@
 /** Theme-aware branch colours (`--git-branch-1` … `--git-branch-8`). */
-export const GIT_GRAPH_COLORS: string[] = [
+const GIT_GRAPH_COLORS: string[] = [
   'var(--git-branch-1)',
   'var(--git-branch-2)',
   'var(--git-branch-3)',

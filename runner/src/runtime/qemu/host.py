@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import stat
 import threading
 import xml.etree.ElementTree as ET
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
+from typing import BinaryIO
 
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
-from ...config import RunnerSettings
-from ..diagnostics import IMAGE_INVALID, OperationRejectedError
+from src.config import RunnerSettings
+from src.runtime.base import RuntimeBackend
+from src.runtime.diagnostics import IMAGE_INVALID, OperationRejectedError
+from src.runtime.json_values import JsonObject, is_json_object
+
 from .guest_os import (
     GUEST_OS_VALUES,
     LINUX,
@@ -23,12 +33,17 @@ from .guest_os import (
     guest_for,
     validate_guest_os,
 )
+from .host_commands import host_program, run_host_program, run_tool_status
 from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
 from .storage import ensure_directory, restrict_tree, sha256_digest
 from .windows_media import WindowsMedia
 
 logger = structlog.get_logger(__name__)
+
+
+#: Name prefix of the libvirt domains of workspaces; the instance ID follows.
+WORKSPACE_DOMAIN_PREFIX = "opencuria-workspace-"
 
 
 def workspace_status(state: int) -> str:
@@ -64,18 +79,76 @@ def start_with_fresh_nvram(conn: libvirt.virConnect, domain: libvirt.virDomain) 
         domain.create()
 
 
-def build_domain_xml(
-    name: str,
-    vcpus: int,
-    memory_mb: int,
-    disk_path: str,
-    cloud_init_iso: str,
-    network: GuestNetwork | None,
+async def wait_shut_off(
+    domain: libvirt.virDomain,
+    deadline: float,
+    overdue: Exception,
     *,
-    guest: GuestOS | None = None,
-    serial_log: str | None = None,
-    vdagent: bool = True,
-) -> str:
+    interval: float,
+    on_poll: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    """Poll until *domain* is shut off; past *deadline* destroy it, raise *overdue*.
+
+    *deadline* is a time of the running event loop's clock. *on_poll* runs
+    after every poll that found the guest still running.
+    """
+    loop = asyncio.get_running_loop()
+    while (await asyncio.to_thread(domain.state))[0] != libvirt.VIR_DOMAIN_SHUTOFF:
+        if loop.time() > deadline:
+            with contextlib.suppress(libvirt.libvirtError):
+                await asyncio.to_thread(domain.destroy)
+            raise overdue
+        if on_poll is not None:
+            await on_poll()
+        await asyncio.sleep(interval)
+
+
+def _file_signature(value: os.stat_result) -> tuple[int, ...]:
+    """Return the file identity a cached publication digest stays valid for."""
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+@dataclass(frozen=True)
+class _PublicationDigest:
+    """A publication's SHA-256 as hashed for one file identity."""
+
+    signature: tuple[int, ...]
+    sha256: str
+    #: Hashed after dropping the file's clean pages: the bytes storage holds.
+    stored: bool
+
+
+def _hash_publication(stream: BinaryIO, *, stored: bool) -> str:
+    """Hash an opened publication; ``stored`` reads past the page cache."""
+    if stored:
+        # Clean pages only: publications are flushed and read-only.
+        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    return sha256_digest(stream)
+
+
+@dataclass(frozen=True)
+class DomainSpec:
+    """What a workspace domain consists of (see ``build_domain_xml``)."""
+
+    name: str
+    vcpus: int
+    memory_mb: int
+    disk_path: str
+    cloud_init_iso: str
+    #: The guest's isolated network; ``None`` defines a guest without NIC.
+    network: GuestNetwork | None
+    guest: GuestOS | None = None
+    serial_log: str | None = None
+    vdagent: bool = True
+
+
+def build_domain_xml(spec: DomainSpec) -> str:
     """Build a libvirt domain XML definition.
 
     Each VM is connected to its own dedicated isolated network (created by
@@ -85,32 +158,33 @@ def build_domain_xml(
     guests lease the same address via DHCP. Guest-specific firmware and
     devices come from ``guest``; a Linux definition is unchanged.
     """
-    xml = _base_domain_xml(name, vcpus, memory_mb, disk_path, cloud_init_iso, network)
+    xml = _base_domain_xml(spec)
+    guest = spec.guest
     if guest is None or guest.name == LINUX:
         return xml
-    root = ET.fromstring(xml)
+    root = parse_xml(xml)
     guest.customize_domain(
-        root, vcpus=vcpus, serial_log=serial_log or "", vdagent=vdagent
+        root, vcpus=spec.vcpus, serial_log=spec.serial_log or "", vdagent=spec.vdagent
     )
     owner = root.find(f"./metadata/{{{METADATA_NS}}}workspace")
-    assert owner is not None
+    if owner is None:
+        raise RuntimeError("Domain definition lacks its workspace metadata")
     ET.SubElement(owner, f"{{{METADATA_NS}}}guest-os").text = guest.name
     ET.register_namespace("opencuria", METADATA_NS)
     return ET.tostring(root, encoding="unicode")
 
 
-def _base_domain_xml(
-    name: str,
-    vcpus: int,
-    memory_mb: int,
-    disk_path: str,
-    cloud_init_iso: str,
-    network: GuestNetwork | None,
-) -> str:
+def _base_domain_xml(spec: DomainSpec) -> str:
     """Return the guest-independent domain definition."""
-    memory_kb = memory_mb * 1024
-    interface = interface_xml(network) if network else ""
-    workspace_id = name.replace("opencuria-workspace-", "")
+    name, vcpus, disk_path, cloud_init_iso = (
+        spec.name,
+        spec.vcpus,
+        spec.disk_path,
+        spec.cloud_init_iso,
+    )
+    memory_kb = spec.memory_mb * 1024
+    interface = interface_xml(spec.network) if spec.network else ""
+    workspace_id = name.replace(WORKSPACE_DOMAIN_PREFIX, "")
     return f"""\
 <domain type='kvm'>
   <name>{name}</name>
@@ -162,8 +236,12 @@ def _drop_libvirt_error_report(_context: object, _error: object) -> None:
     """Replace libvirt's default error report on stderr; the error still raises."""
 
 
-class QemuHost:
-    """Own the libvirt connection, host storage layout and guest OS records."""
+class QemuHost(RuntimeBackend):
+    """Own the libvirt connection, host storage layout and guest OS records.
+
+    The root of the QEMU runtime's responsibilities (``QemuRuntime`` composes
+    them); each builds on the runtime contract of ``RuntimeBackend``.
+    """
 
     #: Published image builds; created on first publication, not at boot.
     #: Publication path sent by the control plane; distinct from the cloud
@@ -171,7 +249,7 @@ class QemuHost:
     _build_image_dir: Path = Path("/var/lib/opencuria/base-images")
 
     def __init__(self, settings: RunnerSettings) -> None:
-        self._publication_hash_cache: dict[str, tuple[tuple, str]] = {}
+        self._publication_hash_cache: dict[str, _PublicationDigest] = {}
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
         self._conn: libvirt.virConnect | None = None
@@ -206,12 +284,10 @@ class QemuHost:
     def _ensure_ssh_keypair(self) -> None:
         """Generate an Ed25519 SSH keypair if it doesn't exist."""
         if not self._ssh_key_path.exists():
-            import subprocess
-
             self._ssh_key_path.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
+            run_host_program(
                 [
-                    "ssh-keygen",
+                    host_program("ssh-keygen"),
                     "-t",
                     "ed25519",
                     "-f",
@@ -221,8 +297,7 @@ class QemuHost:
                     "-C",
                     "opencuria-qemu-runtime",
                 ],
-                check=True,
-                capture_output=True,
+                timeout=60,
             )
             logger.info("ssh_keypair_generated", path=str(self._ssh_key_path))
 
@@ -273,7 +348,7 @@ class QemuHost:
 
     def _domain_name(self, instance_id: str) -> str:
         """Canonical libvirt domain name for a workspace."""
-        return f"opencuria-workspace-{instance_id}"
+        return WORKSPACE_DOMAIN_PREFIX + instance_id
 
     def _disk_path(self, instance_id: str) -> Path:
         """Path to the QCOW2 overlay disk for a workspace."""
@@ -283,21 +358,15 @@ class QemuHost:
         """Path to the cloud-init ISO for a workspace."""
         return self._disk_dir / f"{instance_id}-cloud-init.iso"
 
-    @property
+    @cached_property
     def _guest_cache(self) -> dict[str, str]:
         """instance_id -> guest OS recorded in the domain metadata."""
-        cache = self.__dict__.get("_guest_names")
-        if cache is None:
-            cache = self.__dict__["_guest_names"] = {}
-        return cache
+        return {}
 
-    @property
+    @cached_property
     def _windows(self) -> WindowsMedia:
         """Windows installation media of this runner."""
-        media = self.__dict__.get("_windows_media")
-        if media is None:
-            media = self.__dict__["_windows_media"] = WindowsMedia(self._settings)
-        return media
+        return WindowsMedia(self._settings)
 
     def _serial_log_path(self, instance_id: str) -> Path:
         """Path of the guest's COM1 log (Windows bootstrap and generalize results)."""
@@ -322,14 +391,17 @@ class QemuHost:
         try:
             return self._guest_name_of(self._get_domain(instance_id))
         except Exception:
+            logger.warning(
+                "qemu_guest_os_unreadable", instance_id=instance_id, exc_info=True
+            )
             return None
 
     @staticmethod
     def _guest_name_of(domain: libvirt.virDomain) -> str | None:
         """Return a domain's recorded guest OS; domains without one are Linux."""
         try:
-            root = ET.fromstring(domain.XMLDesc(0))
-        except Exception:
+            root = parse_xml(domain.XMLDesc(0))
+        except (libvirt.libvirtError, ET.ParseError, TypeError, ValueError):
             return None
         name = root.findtext(
             f"./metadata/{{{METADATA_NS}}}workspace/{{{METADATA_NS}}}guest-os"
@@ -346,10 +418,7 @@ class QemuHost:
         """
         cached = self._guest_cache.get(instance_id)
         if cached is None:
-            try:
-                name = await asyncio.to_thread(self._read_guest_name, instance_id)
-            except Exception:
-                name = None
+            name = await asyncio.to_thread(self._read_guest_name, instance_id)
             if name not in GUEST_OS_VALUES:
                 return guest_for(LINUX)
             cached = self._guest_cache[instance_id] = name
@@ -377,64 +446,87 @@ class QemuHost:
             )
         return guest_for(recorded)
 
-    def _publication_digest(self, path: Path) -> str:
+    def _cached_publication_digest(
+        self, key: str, signature: tuple[int, ...], *, stored: bool
+    ) -> _PublicationDigest | None:
+        """Return the cached digest of an unchanged file that answers the request."""
+        cached = self._publication_hash_cache.get(key)
+        if cached is None or cached.signature != signature:
+            return None
+        return cached if cached.stored or not stored else None
+
+    def _publication_digest(self, path: Path, *, stored: bool = False) -> str:
         """Cache content verification only for unchanged regular publications.
 
         Open without following symlinks and compare descriptor/path stat before
         and after reading. ctime prevents same-size/mtime replacement reuse.
         No cache is used for active workspace disks or mutable image info.
+        ``stored`` asks for the bytes storage holds: the file's clean pages are
+        dropped before hashing, unless the cache holds such a digest already.
         """
         # Initialized lazily for runtimes constructed without __init__ in tests.
         if not hasattr(self, "_publication_hash_lock"):
             self._publication_hash_cache = {}
             self._publication_hash_lock = threading.Lock()
-
-        def identity(value: os.stat_result) -> tuple[int, ...]:
-            return (
-                value.st_dev,
-                value.st_ino,
-                value.st_size,
-                value.st_mtime_ns,
-                value.st_ctime_ns,
-            )
-
         with self._publication_hash_lock:
             before = path.stat(follow_symlinks=False)
             if not stat.S_ISREG(before.st_mode):
                 raise ValueError("Publication is not a regular file")
             key = str(path.absolute())
-            signature = identity(before)
-            cached = self._publication_hash_cache.get(key)
+            signature = _file_signature(before)
+            entry = self._cached_publication_digest(key, signature, stored=stored)
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as stream:
                 opened = os.fstat(stream.fileno())
-                if not stat.S_ISREG(opened.st_mode) or identity(opened) != signature:
-                    raise ValueError("Publication changed during inspection")
-                digest = (
-                    cached[1]
-                    if cached and cached[0] == signature
-                    else sha256_digest(stream)
-                )
                 if (
-                    identity(os.fstat(stream.fileno())) != signature
-                    or identity(path.stat(follow_symlinks=False)) != signature
+                    not stat.S_ISREG(opened.st_mode)
+                    or _file_signature(opened) != signature
+                ):
+                    raise ValueError("Publication changed during inspection")
+                if entry is None:
+                    digest = _hash_publication(stream, stored=stored)
+                    entry = _PublicationDigest(signature, digest, stored)
+                if (
+                    _file_signature(os.fstat(stream.fileno())) != signature
+                    or _file_signature(path.stat(follow_symlinks=False)) != signature
                 ):
                     self._publication_hash_cache.pop(key, None)
                     raise ValueError("Publication changed during verification")
             # Bound memory even if an operator creates many immutable images.
             if len(self._publication_hash_cache) >= 1024:
                 self._publication_hash_cache.clear()
-            self._publication_hash_cache[key] = (signature, digest)
-            return digest
+            self._publication_hash_cache[key] = entry
+            return entry.sha256
 
-    def _verify_publication(self, path: Path, info: dict) -> dict | None:
+    def _confirmed_publication_digest(self, path: Path, expected: object) -> str:
+        """Return *path*'s digest; one that differs from *expected* is read twice.
+
+        A single misread (a flipped bit on a host without ECC memory) must not
+        retire an intact image for good: a mismatch counts only if the bytes
+        storage holds differ too. A file that really changed fails both reads.
+        """
+        digest = self._publication_digest(path)
+        if digest == expected:
+            return digest
+        confirmed = self._publication_digest(path, stored=True)
+        if confirmed == expected:
+            logger.warning(
+                "image_publication_misread",
+                path=str(path),
+                misread_sha256=digest,
+                sha256=confirmed,
+            )
+        return confirmed
+
+    def _verify_publication(self, path: Path, info: JsonObject) -> JsonObject | None:
         """Return the manifest of a publication that matches its marker exactly.
 
         ``None`` means *path* has no marker (cloud images, workspace disks).
         A marker must name this path, its size and SHA-256, and the image
         (``qemu-img info`` in *info*) must be self-contained. Every mismatch
         raises ``ValueError`` naming it; nothing may build on such an image.
-        Blocking: hashes the file unless the digest cache is current.
+        Blocking: hashes the file unless the digest cache is current, and a
+        digest that differs from the marker once more from storage.
         """
         marker = path.with_suffix(".manifest.json")
         if marker.is_symlink():
@@ -442,7 +534,7 @@ class QemuHost:
         if not marker.exists():
             return None
         manifest = json.loads(marker.read_text())
-        if not isinstance(manifest, dict):
+        if not is_json_object(manifest):
             raise ValueError("Publication marker is malformed")
         if manifest.get("image_path") != str(path.absolute()):
             raise ValueError("Publication marker names another image")
@@ -450,7 +542,7 @@ class QemuHost:
             raise ValueError("Publication size differs from its marker")
         if info.get("backing-filename") or info.get("full-backing-filename"):
             raise ValueError("Published image must be self-contained")
-        digest = self._publication_digest(path)
+        digest = self._confirmed_publication_digest(path, manifest.get("sha256"))
         if manifest.get("sha256") != digest:
             raise ValueError(
                 f"Publication sha256 {digest} differs from its marker "
@@ -485,8 +577,6 @@ class QemuHost:
         roots = self._managed_image_roots()
         path = Path(reference)
         if not path.is_absolute():
-            import re
-
             if not re.fullmatch(r"[A-Za-z0-9_-]+", reference):
                 raise ValueError("Invalid image ID")
             path = self._snapshot_dir / f"{reference}.qcow2"
@@ -498,17 +588,13 @@ class QemuHost:
             raise ValueError("Symlink image path refused")
         return path.absolute()
 
-    async def _image_info(self, path: Path) -> dict:
-        proc = await asyncio.create_subprocess_exec(
-            "qemu-img",
-            "info",
-            "--force-share",
-            "--output=json",
-            str(path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+    async def _image_info(self, path: Path) -> JsonObject:
+        returncode, output = await run_tool_status(
+            ["qemu-img", "info", "--force-share", "--output=json", str(path)]
         )
-        output, _ = await proc.communicate()
-        if proc.returncode:
+        if returncode:
             raise RuntimeError("Image inspection failed")
-        return json.loads(output)
+        info = json.loads(output)
+        if not is_json_object(info):
+            raise ValueError("Image inspection returned no object")
+        return info

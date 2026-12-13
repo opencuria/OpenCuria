@@ -1,21 +1,17 @@
 import React from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { useResource } from "../../resources";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
-import { useSettings, useSettingsNavigation } from "../../SettingsContext";
+import { useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { useForegroundReload } from "../../useForegroundReload";
 import { credentialSubtitle, oauthStatus } from "./credentials";
-import { CREDENTIALS } from "./resources";
+import { useCredentials } from "./resources";
 
 /** Personal and organization credentials; OAuth ones show their connection. */
 export function CredentialsPage(): React.JSX.Element {
-  const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const credentials = useResource(resources, CREDENTIALS, () =>
-    client.credentials.list(),
-  );
+  const credentials = useCredentials();
   // OAuth connections finish in the browser.
   useForegroundReload(credentials.reload);
   const sections: NativeFormSection[] = credentials.data?.length
@@ -39,8 +35,9 @@ export function CredentialsPage(): React.JSX.Element {
                 .join(" · "),
               subtitleTone:
                 oauth && oauth.tone !== "success" ? oauth.tone : "muted",
-              onPress: () =>
-                navigation.push(route("credential", credential.id)),
+              onPress: () => {
+                navigation.push(route("credential", credential.id));
+              },
             };
           }),
         },
@@ -52,7 +49,9 @@ export function CredentialsPage(): React.JSX.Element {
   const add = {
     title: "Add credential",
     symbol: "plus" as const,
-    onPress: () => navigation.push("credential-new"),
+    onPress: () => {
+      navigation.push("credential-new");
+    },
   };
   return (
     <SettingsPage

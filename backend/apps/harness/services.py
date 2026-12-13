@@ -1,423 +1,648 @@
-"""
-Service layer for the harness provider configuration.
+"""Application facade for saved conversations and composed run services.
 
-Handles org-wide small-model defaults and resolves account-bound
-provider adapters via :class:`~apps.harness.providers.resolver.ProviderResolver`.
+Preparation, admission, execution, provider scopes, subagents and cancellation
+have independent collaborators. RunRegistry is the single local ownership model;
+repositories remain the authority for cross-process admission and recovery.
 """
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import uuid
-from typing import Any
+from collections.abc import Awaitable, Callable
+from functools import partial
+from typing import Any, Protocol, TypedDict, Unpack
 
 import structlog
+from asgiref.sync import sync_to_async
 
-from apps.organizations.services import OrganizationService
-from common.exceptions import NotFoundError
-
-from .agents.definitions import AGENT_DEFINITIONS
-from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .models import RecentModel
-from .provider_accounts.catalog import (
-    clear_models_cache,
-    list_merged_provider_models,
-    selected_catalog_connections,
+from apps.harness.access.base import AccessorFactory
+from apps.harness.contracts.engine import HarnessEngine
+from apps.harness.contracts.runs import (
+    DEFAULT_EDIT_OPTIONS,
+    DEFAULT_PROVIDER_CHECK,
+    DEFAULT_START_RUN_OPTIONS,
+    EditOptions,
+    NewSession,
+    ProviderCheck,
+    StartRunOptions,
 )
-from .provider_accounts.models import ProviderConfig
-from .provider_accounts.service import ProviderAccountService
-from .providers.model_ref import namespaced_model_id, parse_model_ref
-from .providers.models_catalog import (
-    ProviderModel,
-    normalize_reasoning_effort,
+from apps.harness.contracts.steering import SteerEntry
+from apps.harness.engines.connections import AuthConfiguration, EngineConnectionService
+from apps.harness.engines.runs import HarnessRunService
+from apps.harness.engines.service_runtime import default_engine_registry
+from apps.harness.interactions.service import InteractionService, InteractionStores
+from apps.harness.mcp_client.session_host import session_hosts
+from apps.harness.media.tool_media import ToolMediaStore
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.permissions.service import PermissionService
+from apps.harness.provider_turns.service import (
+    ProviderAccountRevokedError,
+    ProviderTurnService,
 )
-from .providers.resolver import ProviderResolver
-from .repositories import (
-    AgentConfigRepository,
-    ComputerUseConfigRepository,
-    ProviderConfigRepository,
-    RecentModelRepository,
-    SubagentConfigRepository,
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
+from apps.harness.runs.composition import HarnessCollaborators, ProviderFactory
+from apps.harness.runs.events import (
+    FRONTEND_EVENT_STATUS,
+    publish_session_activity,
+    session_status_payload,
 )
+from apps.harness.runs.external_execution import execute_external_run
+from apps.harness.runs.finalization import ProcessCleanup
+from apps.harness.runs.state import AdmittedTurn, RunRegistry
+from apps.harness.runs.subagent_coordinator import SubagentScope
+from apps.harness.runs.timeline import (
+    FRONTEND_EVENT_PART,
+    FRONTEND_EVENT_SUBTASK_STARTED,
+    RunTimeline,
+)
+from apps.harness.scheduled_messages.service import ScheduledMessageService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.history import ProviderHistoryService
+from apps.harness.sessions.metadata import SessionMetadataService
+from apps.harness.sessions.settings import SessionSettingsService
+from apps.harness.todos.repositories import TodoRepository
+from apps.harness.tools.base import ToolContext, ToolResult
+from apps.harness.tools.subagents import TaskArgs
+from apps.plugins.services.skills import PluginSkillService
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from apps.runners.services.workspace_plugin_runtime import (
+    WorkspacePluginRuntimeService,
+)
+from common import realtime
+from common.exceptions import ConflictError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-
-CONFIGURABLE_AGENTS = ("build", "plan", "general", "explore", "computeruse")
-PRIMARY_AGENTS = ("build", "plan")
-VALID_EFFORT_STRATEGIES = ("fixed", "inherit", "lowest", "medium", "highest")
+EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 
 
-class AgentConfigService:
-    """Business logic for per-agent model/effort configuration."""
+class EngineRegistry(Protocol):
+    """Creates the engine of one run by its harness id."""
 
-    def __init__(
-        self,
-        repository: type[AgentConfigRepository] | None = None,
-    ) -> None:
-        self.repository = repository or AgentConfigRepository
-        self.organizations = OrganizationService()
+    def create(self, harness_id: str, **kwargs: object) -> HarnessEngine:
+        """Create the engine, passing its factory-specific options."""
+        ...
 
-    def list_configs(self, org_id: uuid.UUID) -> list[dict[str, Any]]:
-        """Return one row per configurable agent with stored values or defaults."""
-        stored = {row.agent: row for row in self.repository.list_by_org(org_id)}
-        rows: list[dict[str, Any]] = []
-        for name in CONFIGURABLE_AGENTS:
-            definition = AGENT_DEFINITIONS[name]
-            row = stored.get(name)
-            if definition.mode == "primary":
-                rows.append(
-                    {
-                        "agent": name,
-                        "mode": definition.mode,
-                        "description": definition.description,
-                        "model": (row.model if row else "") or "",
-                        "effort": (row.effort if row else "") or "",
-                        "inherit_model": False,
-                        "effort_strategy": "fixed",
-                    }
-                )
-            else:
-                rows.append(
-                    {
-                        "agent": name,
-                        "mode": definition.mode,
-                        "description": definition.description,
-                        "model": (row.model if row else "") or "",
-                        "effort": (row.effort if row else "") or "",
-                        "inherit_model": row.inherit_model if row else True,
-                        "effort_strategy": (row.effort_strategy if row else "inherit"),
-                    }
-                )
-        return rows
 
-    def configs_by_agent(self, org_id: uuid.UUID) -> dict[str, dict[str, Any]]:
-        """Return the configured rows keyed by agent name (best-effort)."""
-        try:
-            return {str(row.get("agent", "")): row for row in self.list_configs(org_id)}
-        except Exception:
-            return {}
+class HarnessSeams(TypedDict, total=False):
+    """Collaborators a harness service may be given (tests fake them)."""
 
-    def defaults_for(self, org_id: uuid.UUID, agent_name: str) -> dict[str, Any]:
-        """Return model/effort defaults for *agent_name* (best-effort).
+    #: Session repository; absent: HarnessSessionRepository.
+    sessions: type[HarnessSessionRepository]
+    #: Message repository; absent: HarnessMessageRepository.
+    messages: type[HarnessMessageRepository]
+    #: Part repository; absent: HarnessPartRepository.
+    parts: type[HarnessPartRepository]
+    #: Todo repository; absent: TodoRepository.
+    todos: type[TodoRepository]
+    #: Permission service; absent: PermissionService().
+    permissions: PermissionService
+    #: Skill service; absent: PluginSkillService().
+    skills: PluginSkillService
+    #: Workspace fences; absent: WorkspaceAdmissionService().
+    workspace_admission: WorkspaceAdmissionService
+    #: Plugin runtime; absent: WorkspacePluginRuntimeService().
+    plugin_runtime: WorkspacePluginRuntimeService
+    #: Sends frontend events; absent: None (dropped).
+    emit: EmitFn | None
+    #: Builds native runners; absent: None (the default runner).
+    runner_factory: Callable[..., HarnessRunner] | None
+    #: Builds providers per organization; absent: None (accounts).
+    provider_factory: ProviderFactory | None
+    #: Opens a workspace accessor; absent: None (no workspace).
+    accessor_factory: AccessorFactory | None
+    #: Stops a session's processes; absent: None (nothing to stop).
+    process_cleanup: ProcessCleanup | None
+    #: Engine factories; absent: default_engine_registry() on use.
+    engine_registry: EngineRegistry | None
+    #: Engine accounts; absent: EngineConnectionService() on use.
+    engine_connections: EngineConnectionService | None
+    #: External run ownership; absent: HarnessRunService() on use.
+    run_service: HarnessRunService | None
 
-        Keys: ``model``, ``effort``, ``inherit_model``, ``effort_strategy``.
-        Missing rows fall back to ``""``/inherit for subagents.
+
+class HarnessService:
+    """Persistent session lifecycle + run orchestration for the harness."""
+
+    def __init__(self, **seams: Unpack[HarnessSeams]) -> None:
+        """Create the service with injectable seams (tests fake them).
+
+        ``process_cleanup`` stops session-scoped temp processes when a
+        run finishes (called with ``workspace_id``, ``session_id`` and
+        ``reason``); production wires the runners ``RunnerService``,
+        tests inject a fake.
         """
-        agent = (agent_name or "").strip().lower() or "build"
-        row = self.configs_by_agent(org_id).get(agent)
-        if row is None:
-            return {
-                "model": "",
-                "effort": "",
-                "inherit_model": True,
-                "effort_strategy": "inherit",
-            }
-        return {
-            "model": str(row.get("model") or "").strip(),
-            "effort": normalize_reasoning_effort(str(row.get("effort") or "")),
-            "inherit_model": bool(row.get("inherit_model", False)),
-            "effort_strategy": str(row.get("effort_strategy") or "fixed").strip()
-            or "fixed",
-        }
+        self.sessions = seams.get("sessions") or HarnessSessionRepository
+        self.messages = seams.get("messages") or HarnessMessageRepository
+        self.parts = seams.get("parts") or HarnessPartRepository
+        self.history = ProviderHistoryService(messages=self.messages, parts=self.parts)
+        self.todos = seams.get("todos") or TodoRepository
+        self.permissions = seams.get("permissions") or PermissionService()
+        self.skills = seams.get("skills") or PluginSkillService()
+        self.workspace_admission = (
+            seams.get("workspace_admission") or WorkspaceAdmissionService()
+        )
+        self.plugin_runtime = (
+            seams.get("plugin_runtime") or WorkspacePluginRuntimeService()
+        )
+        self._emit = seams.get("emit")
+        self.conversation_events = ConversationEvents(emit=self.emit_frontend)
+        self.conversations = ConversationService(
+            sessions=self.sessions,
+            messages=self.messages,
+            parts=self.parts,
+            todos=self.todos,
+            events=self.conversation_events,
+            workspace_admission=self.workspace_admission,
+        )
+        self.session_settings = SessionSettingsService(
+            sessions=self.sessions,
+            skills=self.skills,
+            events=self.conversation_events,
+            workspace_admission=self.workspace_admission,
+        )
+        self.interactions = InteractionService(
+            emit=self.emit_frontend,
+            is_running=self.is_running,
+            stores=InteractionStores(
+                sessions=self.sessions,
+                workspace_admission=self.workspace_admission,
+                permissions=self.permissions,
+            ),
+        )
+        self.scheduled_messages = ScheduledMessageService(
+            conversations=self.conversations,
+            session_settings=self.session_settings,
+        )
+        self.timeline = RunTimeline(
+            messages=self.messages,
+            parts=self.parts,
+            run_context=self._run_context,
+            emit=self.emit_frontend,
+            media=ToolMediaStore(seams.get("accessor_factory")),
+        )
+        self.runner_factory = seams.get("runner_factory")
+        self.provider_factory = seams.get("provider_factory")
+        self.accessor_factory = seams.get("accessor_factory")
+        self.run_registry = RunRegistry()
+        self.background = BackgroundTaskSupervisor()
+        self.process_cleanup = seams.get("process_cleanup")
+        engine_registry = seams.get("engine_registry")
+        engine_connections = seams.get("engine_connections")
+        self._engine_registry = engine_registry
+        self._engine_connections = engine_connections
+        self._run_service = seams.get("run_service")
+        self._provider_turns: ProviderTurnService | None = None
+        self.provider_turn_roots: dict[str, dict[str, Any]] = {}
+        self.metadata = SessionMetadataService(
+            sessions=self.sessions,
+            messages=self.messages,
+            provider_factory=self.provider_factory,
+            emit=self.emit_frontend,
+            conversations_changed=self.conversation_events.emit,
+        )
+        self.collaborators = HarnessCollaborators(self)
 
-    def save_configs(
-        self, org_id: uuid.UUID, items: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """Validate and upsert per-agent configs, then return the list view."""
-        org = self.organizations.require_organization(org_id)
-        for item in items:
-            agent = str(item.get("agent") or "").strip().lower()
-            if agent not in CONFIGURABLE_AGENTS:
-                raise ValueError(f"Unknown agent '{item.get('agent')}'")
-            model = str(item.get("model") or "").strip()
-            effort = str(item.get("effort") or "").strip()
-            inherit_model = bool(item.get("inherit_model", False))
-            effort_strategy = str(item.get("effort_strategy") or "fixed").strip()
-            if effort_strategy not in VALID_EFFORT_STRATEGIES:
-                raise ValueError(
-                    f"Invalid effort_strategy '{effort_strategy}' for '{agent}'"
-                )
-            if agent in PRIMARY_AGENTS:
-                inherit_model = False
-                effort_strategy = "fixed"
-                effort = normalize_reasoning_effort(effort)
-            else:
-                if inherit_model:
-                    model = ""
-                    effort = ""
-                    if effort_strategy == "fixed":
-                        effort_strategy = "inherit"
-                else:
-                    effort_strategy = "fixed"
-                    effort = normalize_reasoning_effort(effort)
-            self.repository.upsert(
-                org,
-                agent,
-                model=model,
-                effort=effort,
-                inherit_model=inherit_model,
-                effort_strategy=effort_strategy,
-            )
-            log.info("agent_config_saved", organization_id=str(org_id), agent=agent)
-        return self.list_configs(org_id)
+    def _run_context(self, session_id: str) -> dict[str, Any]:
+        return self.run_registry.get_context(session_id)
 
+    def engine_registry_for_run(self) -> EngineRegistry:
+        """Return the configured factory or the default native/Claude adapter."""
+        if self._engine_registry is None:
+            self._engine_registry = default_engine_registry()
+        return self._engine_registry
 
-class SubagentConfigService:
-    """Read and persist org-wide maximum subagent nesting depth."""
+    def _engine_connection_service(self) -> EngineConnectionService:
+        if self._engine_connections is None:
+            self._engine_connections = EngineConnectionService()
+        return self._engine_connections
 
-    def __init__(
-        self, repository: type[SubagentConfigRepository] | None = None
+    def run_service_for_engine(self) -> HarnessRunService:
+        """Return the configured or default external-run ownership service."""
+        if self._run_service is None:
+            self._run_service = HarnessRunService()
+        return self._run_service
+
+    def resolve_engine_auth(
+        self,
+        organization_id: uuid.UUID,
+        user_id: int,
+        connection_id: uuid.UUID | str | None,
+    ) -> AuthConfiguration:
+        """Resolve owned personal authorization without persisting credentials."""
+        return self._engine_connection_service().resolve(
+            organization_id, user_id, connection_id
+        )
+
+    @property
+    def provider_turn_service(self) -> ProviderTurnService:
+        """Lazily construct and cache the per-answer domain service."""
+        if self._provider_turns is None:
+            self._provider_turns = ProviderTurnService()
+        return self._provider_turns
+
+    def provider_turn_context(self, session: HarnessSession) -> dict[str, Any]:
+        """Return the run's provider-turn context (accounts, turn id)."""
+        return self.collaborators.provider_turns().context(session)
+
+    async def register_provider_use(
+        self, turn_id: uuid.UUID | str | None, account_id: uuid.UUID | str | None
     ) -> None:
-        self.repository = repository or SubagentConfigRepository
-        self.organizations = OrganizationService()
+        """Record that the turn used *account_id* (revocation monitoring)."""
+        await self.collaborators.provider_turns().register_use(turn_id, account_id)
 
-    def get_or_default(self, org_id: uuid.UUID) -> dict[str, int]:
-        """Return the configured depth or defaults without creating a row."""
-        row = self.repository.get_by_org(org_id)
-        return {"max_depth": row.max_depth if row else DEFAULT_MAX_DEPTH}
+    async def finish_provider_hold(self, turn_id: uuid.UUID | str, holder: str) -> None:
+        """Release a follower's hold on the provider turn."""
+        await self.collaborators.provider_turns().finish_hold(turn_id, holder)
 
-    def save_config(self, org_id: uuid.UUID, max_depth: int) -> dict[str, int]:
-        """Validate and upsert depth for an existing organization."""
-        if type(max_depth) is not int or not 1 <= max_depth <= MAX_SUBAGENT_DEPTH:
-            raise ValueError(f"max_depth must be an integer in 1..{MAX_SUBAGENT_DEPTH}")
-        self.organizations.require_organization(org_id)
-        row = self.repository.upsert(org_id, max_depth)
-        return {"max_depth": row.max_depth}
-
-
-class ComputerUseConfigService:
-    """Validate the existing organization-scoped computer-use settings."""
-
-    DEFAULTS = {
-        "max_steps": 15,
-        "enable_recording": False,
-        "screenshot_max_dimension": 2400,
-    }
-
-    def __init__(self, repository=None) -> None:
-        self.repository = repository or ComputerUseConfigRepository
-        self.organizations = OrganizationService()
-
-    def get_or_default(self, org_id: uuid.UUID) -> dict[str, Any]:
-        """Read the settings without creating a database row."""
-        row = self.repository.get_by_org(org_id)
-        return {
-            name: getattr(row, name) if row else default
-            for name, default in self.DEFAULTS.items()
-        }
-
-    def save_config(self, org_id: uuid.UUID, values: dict[str, Any]) -> dict[str, Any]:
-        """Merge a validated partial update over the current configuration."""
-        if set(values) - self.DEFAULTS.keys():
-            raise ValueError("Unknown computer-use setting")
-        merged = {**self.get_or_default(org_id), **values}
-        for name, minimum, maximum in (
-            ("max_steps", 1, 1000),
-            ("screenshot_max_dimension", 320, 7680),
-        ):
-            value = merged[name]
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or not minimum <= value <= maximum
-            ):
-                raise ValueError(f"{name} must be an integer in {minimum}..{maximum}")
-        if not isinstance(merged["enable_recording"], bool):
-            raise ValueError("enable_recording must be a boolean")
-        self.organizations.require_organization(org_id)
-        row = self.repository.get_by_org(org_id)
-        if row is None:
-            self.repository.create(organization_id=org_id, **merged)
-        else:
-            self.repository.update(row, **merged)
-        return merged
-
-
-class ProviderConfigService:
-    """Business logic for org-wide helper-model configuration."""
-
-    def __init__(
-        self,
-        repository: type[ProviderConfigRepository] | None = None,
+    def watch_provider_followup(
+        self, context: dict[str, Any], task: asyncio.Task[object], holder: str
     ) -> None:
-        self.repository = repository or ProviderConfigRepository
+        """Cancel the follower task when its provider turn is revoked."""
+        self.collaborators.provider_turns().watch_followup(context, task, holder)
 
-    def save_config(
+    # -- session lifecycle ------------------------------------------------
+
+    def create_session(self, request: NewSession) -> HarnessSession:
+        """Create a session row (prompt persisted on run start)."""
+        return self.collaborators.session_lifecycle().create(request)
+
+    async def delete_session(self, session_id: uuid.UUID) -> None:
+        """Delete a session only after external process ownership is settled."""
+        await self.collaborators.session_lifecycle().delete(session_id)
+
+    async def ensure_external_attempt_reconciled(
+        self, session: HarnessSession, *, force: bool = False
+    ) -> bool:
+        """Reject mutations that could erase a durable external process owner."""
+        if (getattr(session, "harness_id", "native") or "native") == "native":
+            return True
+        run_service = self.run_service_for_engine()
+        attempt = await sync_to_async(
+            run_service.repository.get_open_for_session, thread_sensitive=True
+        )(session.id)
+        if attempt is None:
+            return True
+        accessor = None
+        if attempt.lease_id is not None:
+            if self.accessor_factory is None:
+                raise ConflictError("Previous engine process cleanup is pending")
+            opened = self.accessor_factory(str(session.workspace_id))
+            accessor = await opened if inspect.isawaitable(opened) else opened
+        if force or attempt.status == HarnessRunStatus.CLOSING.value:
+            await run_service.prepare_session(session.id, accessor)
+            self.reconcile_recovered_run(session.id, attempt.assistant_message_id)
+            return True
+        raise ConflictError("Harness session already has an active run")
+
+    async def edit_user_message(
         self,
+        session_id: uuid.UUID,
         *,
-        organization_id: uuid.UUID,
-        small_model: str = "",
-        small_effort: str = "",
-        speech_model: str | None = None,
-        voice_cleanup_model: str | None = None,
-    ) -> ProviderConfig:
-        """Create or update helper-model defaults; preserve omitted voice choices."""
-        existing = self.repository.get_by_org(organization_id)
-
-        if existing is None:
-            config = self.repository.create(
-                organization_id=organization_id,
-                small_model=small_model.strip(),
-                small_effort=small_effort.strip(),
-                speech_model=(speech_model or "").strip(),
-                voice_cleanup_model=(voice_cleanup_model or "").strip(),
-            )
-            log.info("provider_config_created", organization_id=str(organization_id))
-        else:
-            config = self.repository.update(
-                existing,
-                small_model=small_model.strip(),
-                small_effort=small_effort.strip(),
-                speech_model=speech_model.strip() if speech_model is not None else None,
-                voice_cleanup_model=(
-                    voice_cleanup_model.strip()
-                    if voice_cleanup_model is not None
-                    else None
-                ),
-            )
-            log.info("provider_config_updated", organization_id=str(organization_id))
-
-        clear_models_cache(str(organization_id))
-        return config
-
-    def find_config(self, organization_id: uuid.UUID) -> ProviderConfig | None:
-        """Return the provider config for an organization, or None if unset."""
-        return self.repository.get_by_org(organization_id)
-
-    def get_config(self, organization_id: uuid.UUID) -> ProviderConfig:
-        """Return the provider config for an organization or raise."""
-        config = self.find_config(organization_id)
-        if config is None:
-            raise NotFoundError("ProviderConfig", str(organization_id))
-        return config
-
-    def build_resolver(
-        self,
-        organization_id: uuid.UUID,
-        *,
-        user_id: int,
-        account_ids: dict[str, str] | None = None,
-        on_account_used: Any | None = None,
-    ) -> ProviderResolver:
-        """Build a resolver for the user's active or answer-frozen accounts."""
-        return ProviderResolver(
-            organization_id,
-            user_id=user_id,
-            account_ids=account_ids,
-            on_account_used=on_account_used,
+        message_id: uuid.UUID,
+        prompt: str,
+        options: EditOptions = DEFAULT_EDIT_OPTIONS,
+    ) -> HarnessMessage:
+        """Edit a user message, drop the suffix, and rerun with *prompt*."""
+        return await self.collaborators.session_lifecycle().edit(
+            session_id, message_id=message_id, prompt=prompt, options=options
         )
 
-    def list_models(
+    def validate_provider_for_run(
         self,
         organization_id: uuid.UUID,
-        *,
-        user_id: int,
-        account_ids: dict[str, str] | None = None,
-    ) -> list[ProviderModel]:
-        """List models offered by precisely the selected accounts."""
-        if not selected_catalog_connections(organization_id, user_id, account_ids):
-            raise NotFoundError("ProviderConnection", str(organization_id))
-        return list_merged_provider_models(
-            organization_id=organization_id,
-            user_id=user_id,
-            account_ids=account_ids,
-        )
-
-    def find_model(
-        self,
-        organization_id: uuid.UUID,
-        model_id: str,
-        *,
-        user_id: int | None = None,
-        account_ids: dict[str, str] | None = None,
-    ) -> ProviderModel | None:
-        """Return the catalog entry for a plain or namespaced id (best-effort)."""
-        try:
-            models = self.list_models(
-                organization_id, user_id=user_id, account_ids=account_ids
-            )
-        except Exception:
-            return None
-        target = (model_id or "").strip()
-        candidates = {target, namespaced_model_id(target)}
-        return next((model for model in models if model.id in candidates), None)
-
-    def model_limits(
-        self,
-        organization_id: uuid.UUID,
-        model_id: str,
-        user_id: int | None = None,
-        account_ids: dict[str, str] | None = None,
-    ) -> tuple[int, int]:
-        """Return ``(context_length, max_output_tokens)``; zeros when unknown."""
-        model = self.find_model(
-            organization_id, model_id, user_id=user_id, account_ids=account_ids
-        )
-        if model is None:
-            return 0, 0
-        return model.context_length, model.max_output_tokens
-
-    def model_efforts(
-        self,
-        organization_id: uuid.UUID,
-        model_id: str,
-        user_id: int | None = None,
-        account_ids: dict[str, str] | None = None,
-    ) -> list[str]:
-        """Return the catalog reasoning efforts of *model_id*; empty when unknown."""
-        model = self.find_model(
-            organization_id, model_id, user_id=user_id, account_ids=account_ids
-        )
-        return list(getattr(model, "reasoning_efforts", None) or [])
-
-    def provider_connected_for_model(
-        self,
-        organization_id: uuid.UUID,
-        model: str,
-        *,
-        user_id: int,
-        account_ids: dict[str, str] | None = None,
+        session: HarnessSession,
+        check: ProviderCheck = DEFAULT_PROVIDER_CHECK,
     ) -> str:
-        """Validate a provider against the caller's selected/frozen account."""
-        provider_id, _ = parse_model_ref(model)
-        account_service = ProviderAccountService()
-        account_id = (account_ids or {}).get(provider_id)
-        if account_ids is not None:
-            connection = (
-                account_service.get_account(organization_id, user_id, account_id)
-                if account_id is not None
-                else None
-            )
-        else:
-            connection = account_service.selected_accounts(
-                organization_id, user_id
-            ).get(provider_id)
-        if connection is None or connection.provider != provider_id:
-            raise ValueError(f"Provider '{provider_id}' is not connected")
-        return provider_id
+        """Ensure provider config and model are present before starting a run.
 
+        Returns the resolved model id for this turn. An empty session model
+        (Auto) is filled from the agent config.
 
-class RecentModelService:
-    """Per-user recently used composer models (LRU, org-scoped)."""
+        Raises:
+            ValueError: When no model is selected or configured, or its
+                provider is not connected.
+        """
+        return self.session_settings.resolve_run_model(
+            organization_id,
+            session,
+            user_id=check.user_id,
+            account_ids=check.account_ids,
+            check_native_provider=self.provider_factory is None,
+        )
 
-    def __init__(self, repository: type[RecentModelRepository] | None = None) -> None:
-        self.repository = repository or RecentModelRepository
+    # -- run orchestration --------------------------------------------------
 
-    def list_for_user(self, org_id: uuid.UUID, user_id: object) -> list[RecentModel]:
-        """Return the user's recent models, newest first."""
-        return self.repository.list_by_user(org_id, user_id)
+    def is_running(self, session_id: uuid.UUID) -> bool:
+        """Return True when a run task is active for *session_id*."""
+        key = str(session_id)
+        record = self.run_registry.get(key)
+        return record is not None and record.is_running
 
-    def record_usage(
+    def reserve_run(self, session: HarnessSession, *, scheduled: bool = False) -> bool:
+        """Mark *session* busy under the workspace admission locks and fence (sync).
+
+        Manual roots and children stay concurrent; a scheduled launch requires
+        an idle running workspace without another busy root.
+        """
+        return self.workspace_admission.admit_run(
+            session.workspace_id,
+            scheduled=scheduled,
+            reserve=partial(self.sessions.reserve_run, session.id, scheduled=scheduled),
+        )
+
+    async def start_run(
         self,
-        org_id: uuid.UUID,
-        user,
+        session: HarnessSession,
+        prompt: str,
+        options: StartRunOptions = DEFAULT_START_RUN_OPTIONS,
+    ) -> HarnessMessage:
+        """Admit and start a run of *session* with *prompt*."""
+        if self.background.closing:
+            raise ConflictError("Agent execution worker is stopping")
+        return await self.collaborators.admission().start(session, prompt, options)
+
+    def reconcile_recovered_run(
+        self, session_id: uuid.UUID | str, assistant_message_id: uuid.UUID | str
+    ) -> None:
+        """Reconcile local stop/projection state after confirmed durable recovery."""
+        self.collaborators.cancellation().reconcile_recovered_run(
+            session_id, assistant_message_id
+        )
+
+    async def publish_recovered_run(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Reconcile a durably recovered attempt and release its clients.
+
+        Connected clients leave their old busy/waiting presentation unless a
+        fresh local admission already owns the session.
+        """
+        self.reconcile_recovered_run(session.id, assistant.id)
+        if session.status == "idle" and not self.is_running(session.id):
+            await self.emit_frontend(
+                FRONTEND_EVENT_STATUS,
+                self.session_status_payload(session, "idle", assistant=assistant),
+                str(session.workspace_id),
+            )
+        await self.conversation_events.emit(session.workspace_id)
+
+    async def shutdown_runs(self) -> None:
+        """Close worker admission and settle owned runs without user-stop intent."""
+        await self.background.shutdown(self._shutdown_owned_work)
+
+    async def _shutdown_owned_work(self) -> None:
+        """Stop provider producers, join executions, then release their holders."""
+        providers = self.collaborators.provider_turns()
+        contexts = providers.cancel_background_work()
+        try:
+            await self.collaborators.cancellation().shutdown()
+        finally:
+            try:
+                await providers.shutdown(contexts)
+            finally:
+                # Runs are settled: release the chats' kept Computer Use REPLs.
+                await session_hosts.close_all(reason="shutdown")
+
+    async def request_stop(self, session_id: uuid.UUID) -> None:
+        """Fence an older claimed admission before its worker waiter is cancelled.
+
+        The command supervisor calls this before joining startup waiters; normal
+        abort then joins execution and releases the stop intent. Validate the
+        workspace interaction fence before mutating or cancelling local work.
+        """
+        session = await sync_to_async(self.conversations.get_session)(session_id)
+        await sync_to_async(self.workspace_admission.ensure_interactions_available)(
+            session.workspace_id
+        )
+        self.run_registry.request_abort(str(session_id))
+
+    async def abort_run(self, session_id: uuid.UUID) -> HarnessSession:
+        """Cancel the active run tree, reject pending user gates, and mark aborted."""
+        session = await sync_to_async(self.conversations.get_session)(session_id)
+        await sync_to_async(self.workspace_admission.ensure_interactions_available)(
+            session.workspace_id
+        )
+        # Stop means stop: queued steers must not survive as a follow-up run.
+        await self.collaborators.steering().discard(session)
+        engine_id = getattr(session, "harness_id", "native") or "native"
+        if engine_id != "native" and not self.is_running(session.id):
+            await self.ensure_external_attempt_reconciled(session, force=True)
+            session = await sync_to_async(self.conversations.get_session)(session.id)
+        if session.parent_id is not None:
+            child_context = self.run_registry.get_context(str(session.id))
+            if child_context.get("external_projection"):
+                # The native runtime owns the child internally and has no
+                # separately addressable OpenCuria task handle. Stop the
+                # enclosing root run rather than leaving the subagent alive.
+                parent = await sync_to_async(self.sessions.get_by_id)(session.parent_id)
+                if parent is not None:
+                    return await self.collaborators.cancellation().abort_run_tree(
+                        parent
+                    )
+        return await self.collaborators.cancellation().abort_run_tree(session)
+
+    # -- live steering ------------------------------------------------------
+
+    def list_pending_steers(self, session_id: uuid.UUID) -> list[SteerEntry]:
+        """Return queued steers a running turn has not picked up yet."""
+        return self.collaborators.steering().pending(session_id)
+
+    async def steer_run(
+        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+    ) -> SteerEntry:
+        """Queue *prompt* so the active run receives it at its next boundary."""
+        return await self.collaborators.steering().submit(
+            session, prompt, user_id=user_id
+        )
+
+    async def withdraw_steer(
+        self, session: HarnessSession, steer_id: str
+    ) -> SteerEntry:
+        """Remove a queued steer the run has not consumed yet."""
+        return await self.collaborators.steering().withdraw(session, steer_id)
+
+    def drop_run_tracking(self, key: str) -> None:
+        """Release local tracking of a settled run."""
+        self.collaborators.cancellation().drop_run_tracking(key)
+
+    async def abort_busy_computeruse_for_workspace(
+        self, workspace_id: uuid.UUID
+    ) -> list[HarnessSession]:
+        """Abort busy computer-use sessions for *workspace_id*.
+
+        Parent build/plan sessions are left running. Each aborted child
+        still releases its desktop lease in the computer-use ``finally``.
+        """
+        sessions = await sync_to_async(
+            self.sessions.list_busy_computeruse_for_workspace
+        )(workspace_id)
+        return [await self.abort_run(session.id) for session in sessions]
+
+    # -- internals ----------------------------------------------------------
+
+    def spawn_background(self, coro: Awaitable[None]) -> asyncio.Task[None]:
+        """Start *coro* as supervised work detached from the request context."""
+        return self.background.spawn(coro)
+
+    def on_run_task_done(self, task: asyncio.Task[None], key: str) -> None:
+        """Settle tracking when a run task ends (done callback)."""
+        self.collaborators.cancellation().on_run_task_done(task, key)
+
+    async def execute_run(self, **turn: Unpack[AdmittedTurn]) -> None:
+        """Execute one admitted run (native loop or external engine)."""
+        await self.collaborators.execution().execute(**turn)
+
+    async def execute_external_run(
+        self, *, engine_id: str, **turn: Unpack[AdmittedTurn]
+    ) -> None:
+        """Delegate external engine lifecycle work to its execution module."""
+        await execute_external_run(
+            self.collaborators.external_execution(turn["session"]),
+            context=self.run_registry.get_context(str(turn["session"].id)),
+            engine_id=engine_id,
+            **turn,
+        )
+
+    def user_abort_requested(self, session: HarnessSession) -> bool:
+        """Return True when a user stop is pending for the session's run tree."""
+        return self.collaborators.cancellation().user_abort_requested(session)
+
+    async def record_run_interruption(
+        self, session: HarnessSession, assistant: HarnessMessage, *, phase: str
+    ) -> None:
+        """Delegate to :class:`RunFinalization`."""
+        await self.collaborators.finalization().record_interruption(
+            session, assistant, phase=phase
+        )
+
+    async def finalize_unstarted_run(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Delegate to :class:`RunFinalization`."""
+        await self.collaborators.finalization().finalize_unstarted(session, assistant)
+
+    async def finalize_run(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Delegate to :class:`RunFinalization`."""
+        await self.collaborators.finalization().finalize(session, assistant)
+
+    async def finalize_owned_claude_error(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Delegate to :class:`RunFinalization`."""
+        await self.collaborators.finalization().finalize_owned_engine_error(
+            session, assistant
+        )
+
+    async def on_runner_event(
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        event: dict[str, Any],
+    ) -> None:
+        """Persist a runner event; preflight and monitor own account revocation."""
+        advances_run = event.get("type") in {
+            "step_start",
+            "tool_queued",
+            "tool_started",
+            "part_updated",
+        }
+        if advances_run and self.user_abort_requested(session):
+            raise asyncio.CancelledError()
+        context = self.provider_turn_context(session)
+        if context.get("provider_revocation_message"):
+            raise ProviderAccountRevokedError()
+        async with self.run_registry.event_lock(str(session.id)):
+            await self.timeline.record(session, assistant, event)
+        # A dependency can consume Task.cancel() while persisting or emitting.
+        # Keep explicit stop intent authoritative before control returns to the loop.
+        if advances_run and self.user_abort_requested(session):
+            raise asyncio.CancelledError()
+
+    def session_status_payload(
+        self,
+        session: HarnessSession,
+        status: str,
         *,
-        model: str,
-        effort: str = "",
-        harness_id: str = "native",
-        mode: str = "build",
-    ) -> RecentModel | None:
-        """Record one used model; None when the model id is blank."""
-        return self.repository.record_usage(
-            org_id, user, model=model, effort=effort, harness_id=harness_id, mode=mode
+        model: str = "",
+        assistant: HarnessMessage | None = None,
+        user_message_id: str = "",
+    ) -> dict[str, Any]:
+        """Shape a ``harness.session_status`` frontend payload.
+
+        ``message_id`` is always the *current* assistant message id so the
+        frontend never attaches a fresh turn to an older answer. Callers
+        pass the run's assistant shell explicitly; the run context is the
+        fallback (busy path after refresh, idle path before cleanup).
+        """
+        return session_status_payload(
+            session,
+            status,
+            model=model,
+            assistant_id=str(assistant.id) if assistant is not None else "",
+            user_message_id=user_message_id,
+            context=self.run_registry.get_context(str(session.id)),
+        )
+
+    async def emit_frontend(
+        self,
+        event: frontend_events.ServerEvent[Any],
+        data: dict[str, Any],
+        workspace_id: str,
+    ) -> None:
+        """Forward an event to subscribed frontend clients (never breaks)."""
+        await publish_session_activity(event, data)
+        # Cache each part's immutable position: text/reasoning emit many
+        # token deltas, so querying the database on every socket emit would
+        # add an avoidable round trip to the streaming hot path.
+        part_id = data.get("part_id")
+        if part_id and event in (FRONTEND_EVENT_PART, FRONTEND_EVENT_SUBTASK_STARTED):
+            run_ctx = self.run_registry.get_context(str(data.get("session_id", "")))
+            positions = run_ctx.setdefault("part_positions", {})
+            position = positions.get(str(part_id))
+            if position is None:
+                try:
+                    position = await sync_to_async(self.parts.get_position)(part_id)
+                except (ValueError, TypeError):
+                    position = None
+                if position is not None:
+                    positions[str(part_id)] = position
+            if position is not None:
+                data["part_position"] = position
+        try:
+            if self._emit is not None:
+                await self._emit(event, data)
+                return
+            await realtime.emit_to_frontend(event, data, workspace_id)
+        except Exception:  # pragma: no cover -- forwarding is best-effort
+            log.warning(
+                "harness_frontend_emit_failed",
+                event_name=event,
+                exc_info=True,
+                secret_safe=True,
+            )
+
+    async def run_subagent_tool(
+        self,
+        *,
+        parent: HarnessSession,
+        args: TaskArgs,
+        ctx: ToolContext,
+        subtask_id: str,
+        **scope: Unpack[SubagentScope],
+    ) -> ToolResult:
+        """Run a ``task`` tool call as a child session (native runner port)."""
+        return await self.collaborators.subagents().run_tool(
+            parent=parent, args=args, ctx=ctx, subtask_id=subtask_id, **scope
         )

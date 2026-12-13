@@ -49,32 +49,32 @@ async function handleRevoke(): Promise<void> {
       </DialogHeader>
 
       <DialogBody>
-      <div class="flex flex-col gap-4">
-        <div class="flex items-start gap-3 rounded-[var(--radius-md)] border border-destructive/30 bg-destructive/10 px-3.5 py-3">
-          <TriangleAlert :size="16" class="mt-0.5 shrink-0 text-destructive" />
-          <div class="text-sm text-destructive">
-            <p class="font-medium">This action is irreversible.</p>
-            <p class="text-destructive/80 mt-0.5">
-              Any integration using <span class="font-mono font-medium">{{ apiKey?.key_prefix }}…</span>
-              will immediately lose access.
-            </p>
+        <div class="flex flex-col gap-4">
+          <div
+            class="flex items-start gap-3 rounded-[var(--radius-md)] border border-destructive/30 bg-destructive/10 px-3.5 py-3"
+          >
+            <TriangleAlert :size="16" class="mt-0.5 shrink-0 text-destructive" />
+            <div class="text-sm text-destructive">
+              <p class="font-medium">This action is irreversible.</p>
+              <p class="text-destructive/80 mt-0.5">
+                Any integration using
+                <span class="font-mono font-medium">{{ apiKey?.key_prefix }}…</span>
+                will immediately lose access.
+              </p>
+            </div>
           </div>
+
+          <p class="text-sm text-muted-foreground">
+            Are you sure you want to revoke
+            <span class="font-medium text-foreground">{{ apiKey?.name }}</span
+            >?
+          </p>
         </div>
-
-        <p class="text-sm text-muted-foreground">
-          Are you sure you want to revoke <span class="font-medium text-foreground">{{ apiKey?.name }}</span>?
-        </p>
-
-      </div>
       </DialogBody>
 
       <DialogFooter>
         <Button variant="outline" :disabled="submitting" @click="emit('close')">Cancel</Button>
-        <Button
-          variant="destructive"
-          :disabled="submitting"
-          @click="handleRevoke"
-        >
+        <Button variant="destructive" :disabled="submitting" @click="handleRevoke">
           {{ submitting ? 'Revoking…' : 'Revoke Key' }}
         </Button>
       </DialogFooter>

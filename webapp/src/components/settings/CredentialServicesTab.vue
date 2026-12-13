@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CredentialTypeSelect from './CredentialTypeSelect.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Plus, Key, X } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
@@ -13,13 +14,6 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SettingsSection from './SettingsSection.vue'
 import SettingsRow from './SettingsRow.vue'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import {
   Dialog,
   DialogBody,
@@ -60,23 +54,20 @@ const valid = computed(() => {
   if (!serviceName.value.trim() || !slugify(serviceName.value)) return false
   if (type.value === 'env') return /^[A-Z_][A-Z0-9_]*$/.test(envVarName.value.trim().toUpperCase())
   if (type.value === 'file') return !!targetPath.value.trim()
-  if (type.value === 'mcp_oauth') {
-    try {
-      const url = new URL(oauthServerUrl.value)
-      return (
-        url.protocol === 'https:' &&
-        !!url.hostname &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash
-      )
-    } catch {
-      return false
-    }
-  }
+  if (type.value === 'mcp_oauth') return isPlainHttpsUrl(oauthServerUrl.value)
   return true
 })
+/** An https URL without credentials, query or fragment (an OAuth server base). */
+function isPlainHttpsUrl(value: string): boolean {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  const extras = [url.username, url.password, url.search, url.hash]
+  return url.protocol === 'https:' && !!url.hostname && extras.every((part) => !part)
+}
 function typeLabel(value: string): string {
   return typeOptions.find((item) => item.value === value)?.label ?? value
 }
@@ -259,20 +250,7 @@ async function create(): Promise<void> {
               <Label for="service-name">Name</Label
               ><Input id="service-name" v-model="serviceName" placeholder="GitHub Enterprise" />
             </div>
-            <div class="space-y-2">
-              <Label>Credential Type</Label
-              ><Select v-model="type"
-                ><SelectTrigger><SelectValue /></SelectTrigger
-                ><SelectContent
-                  ><SelectItem
-                    v-for="option in typeOptions"
-                    :key="option.value"
-                    :value="option.value"
-                    >{{ option.label }}</SelectItem
-                  ></SelectContent
-                ></Select
-              >
-            </div>
+            <CredentialTypeSelect v-model="type" :options="typeOptions" />
             <div v-if="type === 'env'" class="space-y-2">
               <Label for="service-env">Environment variable name</Label
               ><Input id="service-env" v-model="envVarName" placeholder="GITHUB_TOKEN" />

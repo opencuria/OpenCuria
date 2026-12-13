@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /** One workspace's chat history with independent four-row pagination. */
 import { computed, watch } from 'vue'
 import { ChevronRight, Loader2 } from '@lucide/vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import { WorkspaceStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -11,7 +11,6 @@ import {
   WORKSPACE_CONVERSATION_PAGE_SIZE,
   type WorkspaceConversationGroup,
 } from '@opencuria/chat-core/conversationGroups'
-import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import ConversationRow from './ConversationRow.vue'
 
 const props = defineProps<{
@@ -20,14 +19,11 @@ const props = defineProps<{
   activeWorkspaceId: string | null
 }>()
 
-const emit = defineEmits<{
-  open: [workspaceId: string]
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-}>()
+const emit = defineEmits<
+  ConversationEvents & {
+    open: [workspaceId: string]
+  }
+>()
 
 const collapsed = defineModel<boolean>('collapsed', { default: false })
 
@@ -46,17 +42,17 @@ const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.group.workspaceId),
 )
 const runnerOffline = computed(() => props.group.workspace?.runner_online === false)
-const operating = computed(() =>
-  Boolean(
-    transitionLabel.value || (props.group.workspace && isOperatingWorkspace(props.group.workspace)),
-  ),
-)
+const operating = computed(() => {
+  if (transitionLabel.value) return true
+  const workspace = props.group.workspace
+  return workspace ? isOperatingWorkspace(workspace) : false
+})
 const busy = computed(
   () =>
-    props.group.workspace?.has_active_session ||
+    (props.group.workspace?.has_active_session ?? false) ||
     props.group.conversations.some((conversation) => conversation.status === 'busy'),
 )
-const stopped = computed(() => props.group.workspace?.status === WorkspaceStatus.STOPPED)
+const stopped = computed(() => props.group.workspace?.status === 'stopped')
 const statusLabel = computed(() =>
   runnerOffline.value
     ? 'Runner offline'
@@ -85,11 +81,11 @@ watch(
 <template>
   <Collapsible
     :open="!collapsed"
-    @update:open="collapsed = !$event"
     data-testid="workspace-conversation-group"
     :data-workspace-id="props.group.workspaceId"
     :data-online="props.group.online"
     class="flex min-w-0 flex-col gap-0.5"
+    @update:open="collapsed = !$event"
   >
     <div
       class="flex h-7 min-w-0 items-center rounded-xl"

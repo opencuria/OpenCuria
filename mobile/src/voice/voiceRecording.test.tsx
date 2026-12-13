@@ -1,6 +1,9 @@
 import { act, renderHook } from "@testing-library/react-native";
-import type { VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ChatInputScope } from "@opencuria/chat-core/chatInputCache";
+import type {
+  VisualSurface,
+  VisualSurfaceSpec,
+} from "@opencuria/chat-core/visualRecorder";
 import { useRecordingSurface } from "./useRecordingSurface";
 import {
   activeRecording,
@@ -11,63 +14,48 @@ import {
   useActiveRecording,
   usePointMode,
 } from "./voiceRecording";
+import { recordingTarget, voiceSetupClient } from "./voiceRecording.fixtures";
+import { nth, present } from "../platform/expectations.fixtures";
+import { actAsync } from "../ui/testing.fixtures";
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
-const SCOPE = { workspaceId: "ws-1", sessionId: "chat-1", harnessId: "native" };
+const SCOPE: ChatInputScope = {
+  workspaceId: "ws-1",
+  sessionId: "chat-1",
+  harnessId: "native",
+};
 
 const mockCapture = {
   sample: jest.fn(() => ({ durationMs: 1200, decibels: -30, recording: true })),
-  stop: jest.fn(async () => ({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 4200,
-  })),
-  cancel: jest.fn(async () => undefined),
+  stop: jest.fn(() =>
+    Promise.resolve({
+      uri: "file:///cache/rec.m4a",
+      durationMs: 4200,
+    }),
+  ),
+  cancel: jest.fn(() => Promise.resolve()),
   onInterrupted: jest.fn(() => () => undefined),
 };
 jest.mock("./voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
-  requestMicrophone: jest.fn(async () => "granted"),
-  startVoiceCapture: jest.fn(async () => mockCapture),
+  requestMicrophone: jest.fn(() => Promise.resolve("granted")),
+  startVoiceCapture: jest.fn(() => Promise.resolve(mockCapture)),
 }));
-jest.mock("../ui/haptics", () => ({ lightTapHaptic: jest.fn() }));
+jest.mock("../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 const mockIds: string[] = [];
 jest.mock("expo-crypto", () => ({
   randomUUID: () => mockIds.shift() ?? "00000000-0000-4000-8000-000000000000",
 }));
 jest.mock("expo-file-system", () => ({
   File: class {
-    delete() {}
+    delete = () => undefined;
   },
 }));
 
-function shared() {
-  return {
-    files: {
-      adopt: jest.fn(async () => 3000),
-      adoptVisual: jest.fn(async () => undefined),
-      remove: jest.fn(async () => undefined),
-    },
-    queue: { add: jest.fn(async () => undefined) },
-  };
-}
-
-function client(available = true) {
-  return {
-    voice: {
-      config: jest.fn(async () => ({
-        available,
-        reason: available ? "" : "Connect a speech provider",
-        models: [],
-        default_model: "",
-        cleanup_model: "",
-        max_duration_ms: 600_000,
-        max_audio_bytes: 8_000_000,
-      })),
-    },
-  } as unknown as OpenCuriaClient;
-}
-
-async function record(files = shared(), connection = client()) {
+async function record(
+  files = recordingTarget(),
+  connection = voiceSetupClient(),
+) {
   const notify = jest.fn();
   let started = false;
   await act(async () => {
@@ -75,13 +63,18 @@ async function record(files = shared(), connection = client()) {
       await startRecording({
         owner: Symbol("test"),
         scope: SCOPE,
-        shared: files as never,
+        shared: files,
         client: connection,
         notify,
       }),
     );
   });
   return { started, files, notify };
+}
+
+/** The surface a viewer hook returns; the test fails while there is none. */
+function surface(view: { result: { current: VisualSurface | null } }) {
+  return present(view.result.current, "a recording surface");
 }
 
 const LINES = ["const total = 1;", "export default total;"];
@@ -123,13 +116,13 @@ describe("voice recordings", () => {
       surface: { kind: "file", pointable: true },
     });
     act(() => {
-      viewer.result.current!.view([0, 1, 100, 1]);
-      viewer.result.current!.pointer({
+      surface(viewer).view([0, 1, 100, 1]);
+      surface(viewer).pointer({
         event: "down",
         point: { x: 2, y: 1 },
         mode: "use",
       });
-      viewer.result.current!.pointer({
+      surface(viewer).pointer({
         event: "up",
         point: { x: 2, y: 1 },
         mode: "use",
@@ -139,16 +132,20 @@ describe("voice recordings", () => {
     const picture = renderHook(() => useRecordingSurface(IMAGE));
     expect(state.result.current.recording?.surface?.kind).toBe("image");
     // Like the viewer: the whole picture shows.
-    act(() => picture.result.current!.view());
-    act(() => setRecordingMode("point"));
+    act(() => {
+      surface(picture).view();
+    });
+    act(() => {
+      setRecordingMode("point");
+    });
     expect(state.result.current.pointing).toBe(true);
     act(() => {
-      picture.result.current!.pointer({
+      surface(picture).pointer({
         event: "down",
         point: { x: 400, y: 300 },
         mode: "point",
       });
-      picture.result.current!.pointer({
+      surface(picture).pointer({
         event: "up",
         point: { x: 420, y: 310 },
         mode: "point",
@@ -156,40 +153,40 @@ describe("voice recordings", () => {
     });
     picture.unmount();
     expect(state.result.current.recording?.surface?.kind).toBe("file");
-    await act(async () => finishRecording());
+    await actAsync(() => {
+      finishRecording();
+    });
 
-    const [id, json, frames] = files.files.adoptVisual.mock.calls[0]!;
+    const [id, json, frames] = nth(files.files.adoptVisual.mock.calls, 0);
     expect(id).toBe("clip-1");
     expect(frames).toEqual([]);
-    const timeline = JSON.parse(json as string);
-    expect(timeline.frames).toEqual([]);
-    expect(
-      timeline.views.map(
-        (view: { target: { kind: string } | null }) =>
-          view.target?.kind ?? null,
-      ),
-    ).toEqual(["file", "image", "file"]);
-    expect(timeline.views[0].region).toEqual([0, 1, 21, 1]);
-    expect(timeline.pointers[0]).toMatchObject({
-      event: "down",
-      x: 2,
-      y: 1,
-      target: {
-        kind: "file",
-        path: "/workspace/src/total.ts",
-        width: 21,
-        height: 2,
-      },
-      element: { role: "line", text: "export default total;" },
+    const timeline: unknown = JSON.parse(json);
+    expect(timeline).toMatchObject({
+      frames: [],
+      views: [
+        { target: { kind: "file" }, region: [0, 1, 21, 1] },
+        { target: { kind: "image" } },
+        { target: { kind: "file" } },
+      ],
+      pointers: [
+        {
+          event: "down",
+          x: 2,
+          y: 1,
+          target: {
+            kind: "file",
+            path: "/workspace/src/total.ts",
+            width: 21,
+            height: 2,
+          },
+          element: { role: "line", text: "export default total;" },
+        },
+        expect.anything(),
+        { event: "down", x: 400, y: 300, mode: "point", target: IMAGE },
+        expect.anything(),
+      ],
     });
-    expect(timeline.pointers[2]).toMatchObject({
-      event: "down",
-      x: 400,
-      y: 300,
-      mode: "point",
-      target: IMAGE,
-    });
-    expect(timeline.app).toBeUndefined();
+    expect(timeline).not.toHaveProperty("app");
     expect(files.queue.add).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "clip-1",
@@ -206,15 +203,17 @@ describe("voice recordings", () => {
     const second = await record();
     expect(first.started).toBe(true);
     expect(second.started).toBe(false);
-    act(() => cancelRecording());
+    act(() => {
+      cancelRecording();
+    });
     expect(mockCapture.cancel).toHaveBeenCalled();
     expect(activeRecording()).toBeNull();
     expect(first.files.queue.add).not.toHaveBeenCalled();
   });
 
   it("stops at once and says why when voice input is not set up", async () => {
-    const { notify } = await record(shared(), client(false));
-    await act(async () => undefined);
+    const { notify } = await record(recordingTarget(), voiceSetupClient(false));
+    await actAsync(() => undefined);
     expect(activeRecording()).toBeNull();
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -231,7 +230,9 @@ describe("voice recordings", () => {
       durationMs: 600_087.4,
     });
     const { files } = await record();
-    await act(async () => finishRecording());
+    await actAsync(() => {
+      finishRecording();
+    });
     expect(files.queue.add).toHaveBeenCalledWith(
       expect.objectContaining({ durationMs: 600_000 }),
     );
@@ -243,7 +244,9 @@ describe("voice recordings", () => {
       durationMs: 150,
     });
     const { files, notify } = await record();
-    await act(async () => finishRecording());
+    await actAsync(() => {
+      finishRecording();
+    });
     expect(files.files.remove).toHaveBeenCalledWith({ id: "clip-1" });
     expect(files.queue.add).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(

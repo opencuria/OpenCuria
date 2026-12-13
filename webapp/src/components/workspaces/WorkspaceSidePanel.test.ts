@@ -39,7 +39,6 @@ function mountPanel() {
 
 describe('WorkspaceSidePanel', () => {
   beforeEach(() => {
-    localStorage.clear()
     setActivePinia(createPinia())
     stubWideLayout()
   })

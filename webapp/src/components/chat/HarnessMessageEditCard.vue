@@ -14,8 +14,8 @@ import {
 } from '@/components/ui/dialog'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import { harnessSessionModels, type ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { loadEngineModelsCached } from '@/lib/providerCatalog'
-import { loadRecentModels, recentCatalogModels, useRecentModels } from '@/lib/recentModels'
+import { loadEngineModelsCached } from '@/services/providerCatalog'
+import { loadRecentModels, recentCatalogModels, useRecentModels } from '@/services/recentModels'
 import { useHarnessStore } from '@/stores/harness'
 
 const props = defineProps<{
@@ -119,8 +119,7 @@ function submit(): void {
           :model="model"
           :effort="effort"
           :models="models"
-          :recent-models="recentModels"
-          :recent-efforts="harnessId !== 'claude' ? recentEntries : []"
+          :recent="{ models: recentModels, efforts: harnessId !== 'claude' ? recentEntries : [] }"
           :loading="modelLoading"
           @update:model="model = $event"
           @update:effort="effort = $event"

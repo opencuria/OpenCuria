@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { Directory, File, __files } from "expo-file-system";
-import type { AppInstaller, InstalledApp } from "../apps/appInstaller";
+import { Directory, File } from "expo-file-system";
+import type { InstalledApp } from "../apps/appInstaller";
+import { __files } from "../platform/test-mocks/expo-file-system";
 import { prepareWidgetIcons } from "./widgetIcons";
 
 const ROOT = "file:///group/opencuria-apps";
@@ -12,10 +13,12 @@ function installed(appId: string, versionId: string, hasIcon = true) {
 const installer = {
   iconUri: (app: InstalledApp) =>
     app.hasIcon ? `file:///docs/opencuria-apps/${app.appId}/icon.png` : null,
-} as AppInstaller;
+};
 
 describe("prepareWidgetIcons", () => {
-  beforeEach(() => __files.clear());
+  beforeEach(() => {
+    __files.clear();
+  });
 
   it("makes one small copy per app version and removes stale ones", async () => {
     const directory = new Directory(ROOT);

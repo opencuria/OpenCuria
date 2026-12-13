@@ -12,18 +12,20 @@ export class AppVoiceConnectivity implements VoiceConnectivity {
   private network = true;
   private server = true;
   private readonly listeners = new Set<(online: boolean) => void>();
-  private readonly stops: Array<() => void> = [];
+  private readonly stops: (() => void)[] = [];
 
   constructor() {
     this.stops.push(
-      watchNetwork((connected) =>
-        this.change(() => (this.network = connected)),
-      ),
+      watchNetwork((connected) => {
+        this.change(() => (this.network = connected));
+      }),
     );
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active" && this.online()) this.emit(true);
     });
-    this.stops.push(() => subscription.remove());
+    this.stops.push(() => {
+      subscription.remove();
+    });
   }
 
   online(): boolean {

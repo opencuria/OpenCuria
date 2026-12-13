@@ -42,7 +42,7 @@ export function RecordingOverlay({
   const recording = useActiveRecording();
   const [atTop, setAtTop] = useState(initiallyAtTop);
   const current = activeRecording();
-  if (!recording || !current || current.id !== recording.id) return null;
+  if (!recording || current?.id !== recording.id) return null;
   return (
     <RecordingBar
       phase={recording.phase}
@@ -51,7 +51,9 @@ export function RecordingOverlay({
       modes={Boolean(recording.surface?.pointable)}
       onModeChange={setRecordingMode}
       onCancel={cancelRecording}
-      onFinish={() => finishRecording(false)}
+      onFinish={() => {
+        finishRecording(false);
+      }}
       atTop={atTop}
       onAtTopChange={setAtTop}
       hint={recordingHint(recording.surface)}

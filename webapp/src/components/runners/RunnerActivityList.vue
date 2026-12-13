@@ -7,7 +7,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { runnerActivityGroups, runnerActivityLabel } from '@/lib/runnerActivity'
 import { formatRelativeTime } from '@/lib/utils'
 import RunnerOperationsPanel from './RunnerOperationsPanel.vue'
-import type { RunnerStorage, DeletionRequest, DeletionTarget } from '@opencuria/client/types/runners'
+import RunnerDiagnosticDetails from './RunnerDiagnosticDetails.vue'
+import type {
+  RunnerStorage,
+  DeletionRequest,
+  DeletionTarget,
+} from '@opencuria/client/types/runners'
 
 const props = defineProps<{ data: RunnerStorage; deletions: DeletionRequest[]; busy?: boolean }>()
 const emit = defineEmits<{
@@ -39,7 +44,10 @@ function review(id: string, name: string) {
   <div id="runner-operations" class="min-w-0 space-y-4">
     <p v-if="!hasActivity" class="text-sm text-muted-foreground">No recorded activity</p>
     <template v-for="group in groups" :key="group.key">
-      <Collapsible v-if="group.entries.length" :open="group.key === 'history' ? undefined : true">
+      <Collapsible
+        v-if="group.entries.length"
+        v-bind="group.key === 'history' ? {} : { open: true }"
+      >
         <CollapsibleTrigger v-if="group.key === 'history'" as-child>
           <Button size="sm" variant="ghost"
             ><ChevronDown :size="14" /> History ({{ group.entries.length }})</Button
@@ -98,18 +106,10 @@ function review(id: string, name: string) {
                   Review deletion
                 </Button>
               </div>
-              <Collapsible v-if="!activity.operation_ids.length && activity.diagnostic">
-                <CollapsibleTrigger as-child
-                  ><Button size="sm" variant="ghost"
-                    ><ChevronDown :size="14" /> Details</Button
-                  ></CollapsibleTrigger
-                >
-                <CollapsibleContent
-                  ><p class="break-words text-xs text-muted-foreground">
-                    {{ activity.diagnostic }}
-                  </p></CollapsibleContent
-                >
-              </Collapsible>
+              <RunnerDiagnosticDetails
+                v-if="!activity.operation_ids.length && activity.diagnostic"
+                :text="activity.diagnostic"
+              />
             </article>
           </section>
         </CollapsibleContent>

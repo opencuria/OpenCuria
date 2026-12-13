@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/services/credentials.api'
-import { useCredentialStore, validateAuthorizationUrl } from './credentials'
+import { useCredentialStore } from './credentials'
 import { toast } from 'vue-sonner'
 
 vi.mock('vue-sonner', () => ({
@@ -64,8 +64,30 @@ describe('credential store', () => {
       organization_credential: false,
     })
     expect(assign).toHaveBeenCalledWith('https://provider.test/authorize')
-    expect(() => validateAuthorizationUrl('http://provider.test/authorize')).toThrow()
-    expect(() => validateAuthorizationUrl('https://user:pass@provider.test/authorize')).toThrow()
+  })
+
+  it.each([
+    ['plain HTTP', 'http://provider.test/authorize'],
+    ['embedded credentials', 'https://user:pass@provider.test/authorize'],
+    ['an embedded user name', 'https://user@provider.test/authorize'],
+  ])('refuses to navigate to a provider URL with %s', async (_label, url) => {
+    vi.mocked(api.reconnectOAuthCredential).mockResolvedValue({
+      authorization_url: url,
+      status: 'pending',
+    })
+    const assign = vi.fn()
+    Object.defineProperty(window, 'location', { configurable: true, value: { assign } })
+    const store = useCredentialStore()
+
+    await expect(store.reconnectOAuthCredential('cred-1')).resolves.toBe(false)
+
+    expect(assign).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      'OAuth reconnection failed',
+      expect.objectContaining({
+        description: 'The OAuth provider returned an unsafe authorization URL.',
+      }),
+    )
   })
 
   it('routes reconnect/disconnect through credential endpoints and surfaces safe errors', async () => {

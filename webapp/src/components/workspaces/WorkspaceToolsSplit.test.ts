@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, onMounted, onUnmounted, provide, ref } from 'vue'
+import { onMounted, onUnmounted, provide, ref } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import WorkspaceToolsSplit from './WorkspaceToolsSplit.vue'
 import { useEditorStore } from '@/stores/editor'
@@ -9,7 +9,9 @@ import { readEditorFile, saveEditorFile } from '@/services/editor.api'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { sidebarChatTargetKey } from '@/stores/workspaceLayout'
-import { CHAT_SIDE_STORAGE_KEY } from '@/lib/workspaceLayout'
+
+import { readStored, STORED } from '@/lib/browserStorage'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -60,7 +62,7 @@ vi.mock('@/components/editor/MonacoEditor.vue', () => ({
 vi.mock('./DesktopSurface.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./WorkspaceDesktop.vue', () => ({ default: { template: '<div />' } }))
 
-const Chat = defineComponent({
+const Chat = {
   setup() {
     const draft = ref('')
     onMounted(() => {
@@ -72,7 +74,7 @@ const Chat = defineComponent({
     return { draft }
   },
   template: '<textarea aria-label="Chat draft" v-model="draft" />',
-})
+}
 
 async function settle(): Promise<void> {
   await vi.dynamicImportSettled()
@@ -81,7 +83,7 @@ async function settle(): Promise<void> {
 
 function mountLayout() {
   return mount(
-    defineComponent({
+    {
       components: { AppSidebar, SidebarProvider, WorkspaceToolsSplit, Chat },
       setup() {
         provide(sidebarChatTargetKey, ref<HTMLElement | null>(null))
@@ -93,7 +95,7 @@ function mountLayout() {
         <Chat />
       </WorkspaceToolsSplit>
     </SidebarProvider>`,
-    }),
+    },
     {
       attachTo: document.body,
       global: {
@@ -107,7 +109,6 @@ function mountLayout() {
 }
 
 beforeEach(() => {
-  localStorage.clear()
   document.cookie = 'sidebar_state=true'
   Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
   setActivePinia(createPinia())
@@ -119,16 +120,20 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }))
-  vi.mocked(readEditorFile).mockImplementation(async (_ws, path) => ({
-    path,
-    content: 'file\n',
-    revision: 'version-1',
-  }))
-  vi.mocked(saveEditorFile).mockImplementation(async (_ws, path, content) => ({
-    path,
-    content,
-    revision: 'version-2',
-  }))
+  vi.mocked(readEditorFile).mockImplementation((_ws, path) =>
+    Promise.resolve({
+      path,
+      content: 'file\n',
+      revision: 'version-1',
+    }),
+  )
+  vi.mocked(saveEditorFile).mockImplementation((_ws, path, content) =>
+    Promise.resolve({
+      path,
+      content,
+      revision: 'version-2',
+    }),
+  )
 })
 
 afterEach(() => {
@@ -136,7 +141,6 @@ afterEach(() => {
 })
 
 describe('editor and sidebar chat layout', () => {
-
   it('docks the same chat over navigation and back, retaining drafts, edits and tools', async () => {
     const sidePanel = useSidePanelStore()
     sidePanel.open('files')
@@ -147,7 +151,7 @@ describe('editor and sidebar chat layout', () => {
     await chat.setValue('Keep my draft')
     const tool = wrapper.get('[data-testid="files-tool"]').element
     await editor.openFile('ws-1', '/workspace/a.ts')
-    editor.updateContent(editor.activeTab!.id, 'Unsaved file')
+    editor.updateContent(present(editor.activeTab).id, 'Unsaved file')
     await settle()
     await wrapper.get('[aria-label="Open chat"]').trigger('click')
     await settle()
@@ -158,7 +162,7 @@ describe('editor and sidebar chat layout', () => {
     )
     expect(wrapper.get('[data-testid="navigation"]').isVisible()).toBe(false)
     expect(wrapper.get('[data-testid="files-tool"]').isVisible()).toBe(true)
-    expect(localStorage.getItem(CHAT_SIDE_STORAGE_KEY)).toBe('left')
+    expect(readStored(STORED.chatSide)).toBe('left')
     expect(editor.activeTab).toMatchObject({ content: 'Unsaved file', dirty: true })
     expect((chat.element as HTMLTextAreaElement).value).toBe('Keep my draft')
 

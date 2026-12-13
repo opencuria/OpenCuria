@@ -1,4 +1,14 @@
+import { isRecord } from "@opencuria/chat-core/records";
 import type { TokenPair } from "./types/account";
+import {
+  apiUrl,
+  type ApiPath,
+  type CallArgs,
+  type HttpMethod,
+  type Operation,
+  type SuccessBody,
+  type UntypedCallOptions,
+} from "./restContract";
 
 export type FetchLike = typeof fetch;
 
@@ -23,11 +33,11 @@ export interface ApiClientOptions {
   setTokens: (tokens: TokenPair) => Promise<void> | void;
   getOrganizationId: () => string | null;
   onAuthenticationExpired: () => void;
-  fetch?: FetchLike;
+  fetch?: FetchLike | undefined;
   /** Ambient cookie policy: browser clients use same-origin; native clients omit cookies. */
-  credentials?: RequestCredentials;
+  credentials?: RequestCredentials | undefined;
   /** Deadline for a full request (including body/auth retry); defaults to 30s. */
-  requestTimeoutMs?: number;
+  requestTimeoutMs?: number | undefined;
 }
 
 export interface ApiContext {
@@ -63,15 +73,17 @@ type RefreshOutcome = RefreshSuccess | RefreshRejected | RefreshUnavailable;
 const AUTH_ENDPOINT_PREFIX = "/auth/";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
-function abortReason(signal: AbortSignal): unknown {
-  if (signal.reason !== undefined) return signal.reason;
+/** The reason the caller aborted with; an AbortError when it gave none. */
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
   const error = new Error("Request aborted");
   error.name = "AbortError";
   return error;
 }
 
-function assertNotAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw abortReason(signal);
+function assertNotAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw abortReason(signal);
 }
 
 function normalizeBaseUrl(value: string): string {
@@ -80,12 +92,9 @@ function normalizeBaseUrl(value: string): string {
 
 function safeApiPath(path: string): string {
   // API methods intentionally accept paths relative to the configured API root.
-  // Never allow caller-provided absolute/protocol-relative URLs to receive auth.
-  if (
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    /^[a-z][a-z\d+.-]*:/i.test(path)
-  ) {
+  // Never allow caller-provided absolute/protocol-relative URLs to receive auth:
+  // a path starts with exactly one slash, so it names no scheme and no host.
+  if (!path.startsWith("/") || path.startsWith("//")) {
     throw new ApiRequestError(
       0,
       "API path must be a same-origin absolute path",
@@ -98,8 +107,9 @@ function safeApiPath(path: string): string {
 /** The first schema error of a 422, which Django Ninja lists as Pydantic errors. */
 function validationDetail(detail: unknown): string | null {
   const first: unknown = Array.isArray(detail) ? detail[0] : null;
-  if (!first || typeof first !== "object") return null;
-  const { loc, msg } = first as { loc?: unknown; msg?: unknown };
+  if (!isRecord(first)) return null;
+  const loc = first["loc"];
+  const msg = first["msg"];
   if (typeof msg !== "string" || !msg) return null;
   // `["body", "payload", "pointers", 0, "t_ms"]` names `pointers.0.t_ms`.
   const field = Array.isArray(loc) ? loc.slice(loc[0] === "body" ? 2 : 1) : [];
@@ -107,17 +117,71 @@ function validationDetail(detail: unknown): string | null {
 }
 
 function errorPayload(data: unknown): { detail: string; code: string } {
-  const payload =
-    data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  const detail =
-    typeof payload.detail === "string"
-      ? payload.detail
-      : typeof payload.message === "string"
-        ? payload.message
-        : (validationDetail(payload.detail) ?? "Unknown error");
-  const code =
-    typeof payload.code === "string" && payload.code ? payload.code : "error";
-  return { detail, code };
+  const payload = isRecord(data) ? data : {};
+  const { detail, message, code } = payload;
+  return {
+    detail:
+      typeof detail === "string"
+        ? detail
+        : typeof message === "string"
+          ? message
+          : (validationDetail(detail) ?? "Unknown error"),
+    code: typeof code === "string" && code ? code : "error",
+  };
+}
+
+/** The token pair of a refresh response, or null when it lacks one. */
+async function readTokenPair(response: Response): Promise<TokenPair | null> {
+  const data: unknown = await response.json();
+  if (!isRecord(data)) return null;
+  const { access_token, refresh_token } = data;
+  return typeof access_token === "string" &&
+    access_token &&
+    typeof refresh_token === "string" &&
+    refresh_token
+    ? { access_token, refresh_token }
+    : null;
+}
+
+/** One HTTP request as the client sends it (path relative to the API root). */
+interface RequestSpec {
+  method: string;
+  path: string;
+  body: unknown;
+  credentials: RequestCredentials;
+}
+
+/** A first attempt that the server answered with 401. */
+interface UnauthorizedAttempt {
+  context: ApiContext;
+  response: Response;
+  signal: AbortSignal;
+  /** Keep the 401 instead of expiring the session when refresh fails. */
+  preserveHttpErrors: boolean;
+}
+
+const UNAVAILABLE: RefreshUnavailable = { kind: "unavailable" };
+
+/** Bearer and organization headers of an API context. */
+export function authHeaders(
+  context: Pick<ApiContext, "organizationId">,
+  accessToken: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  if (context.organizationId)
+    headers["X-Organization-Id"] = context.organizationId;
+  return headers;
+}
+
+/** Single-flight identity of a refresh: context generation, scope and token. */
+function refreshKey(context: ApiContext): string {
+  return [
+    String(context.generation),
+    context.baseUrl,
+    context.organizationId ?? "",
+    context.refreshToken ?? "",
+  ].join(":");
 }
 
 /** Framework-neutral REST client with context-safe single-flight token refresh. */
@@ -132,7 +196,10 @@ export class ApiClient {
   private expiredGenerations = new Set<number>();
 
   constructor(private readonly options: ApiClientOptions) {
-    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    // Resolved per request, so polyfills and test doubles installed after the
+    // client exists are used.
+    this.fetchImpl =
+      options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.requestTimeoutMs = Math.max(
       1,
       options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
@@ -144,6 +211,12 @@ export class ApiClient {
     this.put = this.put.bind(this);
     this.patch = this.patch.bind(this);
     this.delete = this.delete.bind(this);
+    this.getWithStatus = this.getWithStatus.bind(this);
+  }
+
+  /** The API base URL of the current context. */
+  get baseUrl(): string {
+    return this.getContext().baseUrl;
   }
 
   /** Current auth/org/base context; also advances generation on external context changes. */
@@ -152,7 +225,7 @@ export class ApiClient {
     const organizationId = this.options.getOrganizationId();
     const accessToken = this.options.getAccessToken();
     const refreshToken = this.options.getRefreshToken();
-    const hasAuth = Boolean(accessToken || refreshToken);
+    const hasAuth = Boolean(accessToken) || Boolean(refreshToken);
     const key = JSON.stringify([baseUrl, organizationId, hasAuth]);
     const changed =
       Boolean(this.observedContext) && this.observedContext !== key;
@@ -170,21 +243,28 @@ export class ApiClient {
     };
   }
 
-  /**
-   * Request with the client's cookie policy, overridable for OAuth actions.
-   * `timeoutMs` extends the deadline for actions the server holds open.
-   */
-  request<T>(
+  /** Request with the client's cookie policy, overridable for OAuth actions. */
+  private spec(
     method: string,
     path: string,
-    body?: unknown,
+    options: Pick<UntypedCallOptions, "body" | "credentials">,
+  ): RequestSpec {
+    return {
+      method,
+      path,
+      body: options.body,
+      credentials: options.credentials ?? this.options.credentials ?? "omit",
+    };
+  }
+
+  /** `timeoutMs` extends the deadline for actions the server holds open. */
+  private request<T>(
+    spec: RequestSpec,
     signal?: AbortSignal,
-    credentials: RequestCredentials = this.options.credentials ?? "omit",
     timeoutMs: number = this.requestTimeoutMs,
   ): Promise<T> {
     return this.withRequestTimeout(
-      (requestSignal) =>
-        this.performRequest<T>(method, path, body, credentials, requestSignal),
+      (requestSignal) => this.performRequest<T>(spec, requestSignal),
       signal,
       timeoutMs,
     ).then((result) => {
@@ -202,23 +282,12 @@ export class ApiClient {
   }
 
   /** Execute with the same auth/retry behavior but preserve non-2xx payloads. */
-  requestWithStatus<T>(
-    method: string,
-    path: string,
-    body?: unknown,
+  private requestWithStatus<T>(
+    spec: RequestSpec,
     signal?: AbortSignal,
-    credentials: RequestCredentials = this.options.credentials ?? "omit",
   ): Promise<ApiResponse<T>> {
     return this.withRequestTimeout(
-      (requestSignal) =>
-        this.performRequest<T>(
-          method,
-          path,
-          body,
-          credentials,
-          requestSignal,
-          true,
-        ),
+      (requestSignal) => this.performRequest<T>(spec, requestSignal, true),
       signal,
     );
   }
@@ -234,29 +303,29 @@ export class ApiClient {
     let onAbort: (() => void) | undefined;
     try {
       return await new Promise<T>((resolve, reject) => {
-        const abort = (reason: unknown) => {
+        const abort = (reason: Error) => {
           reject(reason);
           controller.abort(reason);
         };
         if (signal) {
-          onAbort = () => abort(abortReason(signal));
+          onAbort = () => {
+            abort(abortReason(signal));
+          };
           if (signal.aborted) {
             onAbort();
             return;
           }
           signal.addEventListener("abort", onAbort, { once: true });
         }
-        timer = setTimeout(
-          () =>
-            abort(
-              new ApiRequestError(
-                0,
-                "The server request timed out. Check your connection and retry.",
-                "timeout",
-              ),
+        timer = setTimeout(() => {
+          abort(
+            new ApiRequestError(
+              0,
+              "The server request timed out. Check your connection and retry.",
+              "timeout",
             ),
-          timeoutMs,
-        );
+          );
+        }, timeoutMs);
         operation(controller.signal).then(resolve, reject);
       });
     } finally {
@@ -265,29 +334,78 @@ export class ApiClient {
     }
   }
 
-  get<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("GET", path, undefined, signal);
+  /** GET a contract path; parameters and response follow `contracts/openapi.json`. */
+  get<P extends ApiPath<"get">>(
+    path: P,
+    ...options: CallArgs<Operation<"get", P>>
+  ): Promise<SuccessBody<Operation<"get", P>>>;
+  get(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("get", path, options);
   }
 
-  post<T>(
+  /** POST to a contract path. */
+  post<P extends ApiPath<"post">>(
+    path: P,
+    ...options: CallArgs<Operation<"post", P>>
+  ): Promise<SuccessBody<Operation<"post", P>>>;
+  post(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("post", path, options);
+  }
+
+  /** PUT to a contract path. */
+  put<P extends ApiPath<"put">>(
+    path: P,
+    ...options: CallArgs<Operation<"put", P>>
+  ): Promise<SuccessBody<Operation<"put", P>>>;
+  put(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("put", path, options);
+  }
+
+  /** PATCH a contract path. */
+  patch<P extends ApiPath<"patch">>(
+    path: P,
+    ...options: CallArgs<Operation<"patch", P>>
+  ): Promise<SuccessBody<Operation<"patch", P>>>;
+  patch(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("patch", path, options);
+  }
+
+  /** DELETE a contract path. */
+  delete<P extends ApiPath<"delete">>(
+    path: P,
+    ...options: CallArgs<Operation<"delete", P>>
+  ): Promise<SuccessBody<Operation<"delete", P>>>;
+  delete(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("delete", path, options);
+  }
+
+  /** {@link get} that keeps non-2xx payloads instead of throwing. */
+  getWithStatus<P extends ApiPath<"get">>(
+    path: P,
+    ...options: CallArgs<Operation<"get", P>>
+  ): Promise<ApiResponse<SuccessBody<Operation<"get", P>> | undefined>>;
+  getWithStatus(
     path: string,
-    body?: unknown,
-    signal?: AbortSignal,
-    timeoutMs?: number,
-  ): Promise<T> {
-    return this.request<T>("POST", path, body, signal, undefined, timeoutMs);
+    options: UntypedCallOptions = {},
+  ): Promise<ApiResponse<unknown>> {
+    return this.requestWithStatus(
+      this.spec("GET", apiUrl(path, options), {
+        credentials: options.credentials,
+      }),
+      options.signal,
+    );
   }
 
-  put<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("PUT", path, body, signal);
-  }
-
-  patch<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("PATCH", path, body, signal);
-  }
-
-  delete<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("DELETE", path, undefined, signal);
+  private call(
+    method: HttpMethod,
+    path: string,
+    options: UntypedCallOptions = {},
+  ): Promise<unknown> {
+    return this.request(
+      this.spec(method, apiUrl(path, options), options),
+      options.signal,
+      options.timeoutMs,
+    );
   }
 
   /** Call after a caller changes tokens outside this client's refresh/login flows. */
@@ -311,77 +429,73 @@ export class ApiClient {
   }
 
   private async performRequest<T>(
-    method: string,
-    path: string,
-    body: unknown,
-    credentials: RequestCredentials,
-    signal?: AbortSignal,
+    spec: RequestSpec,
+    signal: AbortSignal,
     preserveHttpErrors = false,
   ): Promise<ApiResponse<T>> {
-    const apiPath = safeApiPath(path);
-    const normalizedMethod = method.toUpperCase();
-    const authEndpoint = apiPath.startsWith(AUTH_ENDPOINT_PREFIX);
-    const initialContext = this.getContext();
-    const initialResponse = await this.send(
-      normalizedMethod,
-      apiPath,
-      body,
-      signal,
-      initialContext,
-      credentials,
-    );
+    const request: RequestSpec = {
+      ...spec,
+      method: spec.method.toUpperCase(),
+      path: safeApiPath(spec.path),
+    };
+    const context = this.getContext();
+    const response = await this.send(request, context, signal);
     assertNotAborted(signal);
-    if (initialResponse.status !== 401 || authEndpoint) {
-      return this.toApiResponse<T>(initialResponse);
-    }
+    if (
+      response.status !== 401 ||
+      request.path.startsWith(AUTH_ENDPOINT_PREFIX)
+    )
+      return this.toApiResponse<T>(response);
+    return this.toApiResponse<T>(
+      await this.afterUnauthorized(request, {
+        context,
+        response,
+        signal,
+        preserveHttpErrors,
+      }),
+    );
+  }
 
+  /** The response a 401 stands for after one refresh (or reuse) of the token. */
+  private async afterUnauthorized(
+    request: RequestSpec,
+    attempt: UnauthorizedAttempt,
+  ): Promise<Response> {
+    const { context: initial, signal } = attempt;
     const current = this.getContext();
+    if (!this.sameGenerationScope(initial, current)) return attempt.response;
     // Another concurrent request may already have refreshed the token. Retry this
     // original request once rather than starting a second refresh flight.
-    if (
-      this.sameGenerationScope(initialContext, current) &&
-      initialContext.accessToken !== current.accessToken
-    ) {
-      const retry = await this.send(
-        normalizedMethod,
-        apiPath,
-        body,
-        signal,
-        current,
-        credentials,
-      );
-      return this.toApiResponse<T>(retry);
-    }
-    if (!this.sameGenerationScope(initialContext, current)) {
-      return this.toApiResponse<T>(initialResponse);
-    }
-
-    const outcome = await this.refresh(initialContext);
+    if (initial.accessToken !== current.accessToken)
+      return this.send(request, current, signal);
+    const outcome = await this.refresh(initial);
     assertNotAborted(signal);
-    if (preserveHttpErrors && outcome.kind !== "refreshed") {
-      return this.toApiResponse<T>(initialResponse);
-    }
-    if (outcome.kind === "refreshed") {
-      const afterRefresh = this.getContext();
-      if (!this.sameGenerationScope(initialContext, afterRefresh)) {
-        return this.toApiResponse<T>(initialResponse);
-      }
-      const retry = await this.send(
-        normalizedMethod,
-        apiPath,
-        body,
-        signal,
-        afterRefresh,
-        credentials,
-        outcome.tokens.access_token,
-      );
-      // A protected endpoint's second 401 is an error, but is not authority
-      // to clear a freshly rotated session. Only refresh 401/403 expires auth.
-      return this.toApiResponse<T>(retry);
-    }
+    if (outcome.kind === "refreshed")
+      return this.retryRefreshed(request, attempt, outcome.tokens);
+    if (outcome.kind === "rejected" && !attempt.preserveHttpErrors)
+      this.expireIfCurrent(initial);
+    return attempt.response;
+  }
 
-    if (outcome.kind === "rejected") this.expireIfCurrent(initialContext);
-    return this.toApiResponse<T>(initialResponse);
+  /**
+   * Retry with the rotated token. A protected endpoint's second 401 is an
+   * error, but is not authority to clear a freshly rotated session. Only
+   * refresh 401/403 expires auth.
+   */
+  private retryRefreshed(
+    request: RequestSpec,
+    attempt: UnauthorizedAttempt,
+    tokens: TokenPair,
+  ): Promise<Response> {
+    const afterRefresh = this.getContext();
+    if (!this.sameGenerationScope(attempt.context, afterRefresh))
+      return Promise.resolve(attempt.response);
+    return this.send(
+      request,
+      afterRefresh,
+      attempt.signal,
+      tokens.access_token,
+    );
   }
 
   private sameGenerationScope(left: ApiContext, right: ApiContext): boolean {
@@ -401,8 +515,8 @@ export class ApiClient {
   }
 
   private async refresh(context: ApiContext): Promise<RefreshOutcome> {
-    if (!context.refreshToken) return { kind: "unavailable" };
-    const key = `${context.generation}:${context.baseUrl}:${context.organizationId ?? ""}:${context.refreshToken}`;
+    if (!context.refreshToken) return UNAVAILABLE;
+    const key = refreshKey(context);
     const existing = this.refreshFlights.get(key);
     if (existing) return existing;
     if (this.rejectedRefreshes.has(key))
@@ -410,66 +524,71 @@ export class ApiClient {
 
     // Refresh is shared by REST and realtime. Give it its own deadline so a
     // stalled refresh cannot pin the single-flight entry for every future load.
-    const flight = this.withRequestTimeout(
-      async (signal): Promise<RefreshOutcome> => {
-        try {
-          const beforeRefresh = this.getContext();
-          if (!this.sameScope(context, beforeRefresh))
-            return { kind: "unavailable" };
-          const response = await this.fetchImpl(
-            `${context.baseUrl}/auth/refresh/`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ refresh_token: context.refreshToken }),
-              credentials: this.options.credentials ?? "omit",
-              signal,
-            },
-          );
-          assertNotAborted(signal);
-          if (response.status === 401 || response.status === 403) {
-            this.rejectedRefreshes.add(key);
-            return { kind: "rejected", status: response.status };
-          }
-          if (!response.ok) return { kind: "unavailable" };
-          const tokens = (await response.json()) as TokenPair;
-          assertNotAborted(signal);
-          if (!tokens?.access_token || !tokens?.refresh_token)
-            return { kind: "unavailable" };
-          const current = this.getContext();
-          if (!this.sameScope(context, current)) return { kind: "unavailable" };
-
-          const beforeSet = this.getContext();
-          if (!this.sameScope(context, beforeSet))
-            return { kind: "unavailable" };
-          await this.options.setTokens(tokens);
-          const afterSet = this.getContext();
-          if (
-            afterSet.baseUrl !== context.baseUrl ||
-            afterSet.organizationId !== context.organizationId ||
-            afterSet.refreshToken !== tokens.refresh_token
-          ) {
-            return { kind: "unavailable" };
-          }
-          return { kind: "refreshed", tokens };
-        } catch {
-          return { kind: "unavailable" };
-        }
-      },
-    ).catch((): RefreshUnavailable => ({ kind: "unavailable" }));
+    const flight = this.withRequestTimeout((signal) =>
+      this.exchangeRefreshToken(context, key, signal),
+    ).catch((): RefreshUnavailable => UNAVAILABLE);
     this.refreshFlights.set(key, flight);
     try {
       return await flight;
     } finally {
       if (this.refreshFlights.get(key) === flight)
         this.refreshFlights.delete(key);
-      const current = this.getContext();
-      const currentKey = `${current.generation}:${current.baseUrl}:${current.organizationId ?? ""}:${current.refreshToken ?? ""}`;
+      const currentKey = refreshKey(this.getContext());
       for (const rejectedKey of this.rejectedRefreshes) {
         if (rejectedKey !== currentKey)
           this.rejectedRefreshes.delete(rejectedKey);
       }
     }
+  }
+
+  /** POST the refresh token; a 401/403 rejects it for this context. */
+  private async exchangeRefreshToken(
+    context: ApiContext,
+    key: string,
+    signal: AbortSignal,
+  ): Promise<RefreshOutcome> {
+    try {
+      if (!this.sameScope(context, this.getContext())) return UNAVAILABLE;
+      const response = await this.fetchImpl(
+        `${context.baseUrl}/auth/refresh/`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: context.refreshToken }),
+          credentials: this.options.credentials ?? "omit",
+          signal,
+        },
+      );
+      assertNotAborted(signal);
+      if (response.status === 401 || response.status === 403) {
+        this.rejectedRefreshes.add(key);
+        return { kind: "rejected", status: response.status };
+      }
+      if (!response.ok) return UNAVAILABLE;
+      const tokens = await readTokenPair(response);
+      assertNotAborted(signal);
+      return tokens ? await this.adoptTokens(context, tokens) : UNAVAILABLE;
+    } catch {
+      return UNAVAILABLE;
+    }
+  }
+
+  /** Store rotated tokens unless the context changed while refreshing. */
+  private async adoptTokens(
+    context: ApiContext,
+    tokens: TokenPair,
+  ): Promise<RefreshOutcome> {
+    if (!this.sameScope(context, this.getContext())) return UNAVAILABLE;
+    await this.options.setTokens(tokens);
+    const afterSet = this.getContext();
+    if (
+      afterSet.baseUrl !== context.baseUrl ||
+      afterSet.organizationId !== context.organizationId ||
+      afterSet.refreshToken !== tokens.refresh_token
+    ) {
+      return UNAVAILABLE;
+    }
+    return { kind: "refreshed", tokens };
   }
 
   private expireIfCurrent(context: ApiContext): void {
@@ -484,26 +603,22 @@ export class ApiClient {
   }
 
   private async send(
-    method: string,
-    path: string,
-    body: unknown,
-    signal: AbortSignal | undefined,
+    request: RequestSpec,
     context: ApiContext,
-    credentials: RequestCredentials,
+    signal: AbortSignal | undefined,
     accessToken = context.accessToken,
   ): Promise<Response> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    if (context.organizationId)
-      headers["X-Organization-Id"] = context.organizationId;
-    return this.fetchImpl(`${context.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials,
-      signal,
+    return this.fetchImpl(`${context.baseUrl}${request.path}`, {
+      method: request.method,
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(context, accessToken),
+      },
+      ...(request.body === undefined
+        ? {}
+        : { body: JSON.stringify(request.body) }),
+      credentials: request.credentials,
+      ...(signal ? { signal } : {}),
     });
   }
 

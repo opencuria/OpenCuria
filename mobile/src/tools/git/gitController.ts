@@ -1,18 +1,24 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { GitController } from "@opencuria/chat-core/gitController";
-import type { GitNotice } from "@opencuria/chat-core/gitSnapshot";
+import type { GitNotice, GitTransport } from "@opencuria/chat-core/gitSnapshot";
 import { NativeGitSelectionStorage } from "../../platform/gitSelection";
 import { showToast } from "../../ui/toast";
 
 /** Serialize preference reads/writes across controller lifetimes. */
 const selectedRepos = new NativeGitSelectionStorage();
 
+/** The parts of the client a Git controller uses. */
+export interface GitClient {
+  api: Pick<OpenCuriaClient["api"], "getContext">;
+  git: GitTransport;
+}
+
 /**
  * Shared Git controller of one workspace for the native Git panel. The
  * selected repository is remembered per server, organization and workspace.
  */
-export function createGitController(
-  client: OpenCuriaClient,
+function createGitController(
+  client: GitClient,
   workspaceId: string,
   notify: (notice: GitNotice) => void = showToast,
 ): GitController {
@@ -27,13 +33,13 @@ export function createGitController(
   });
 }
 
-const controllers = new WeakMap<OpenCuriaClient, Map<string, GitController>>();
+const controllers = new WeakMap<GitClient, Map<string, GitController>>();
 /** Commit messages being written, kept while the panel is closed. */
 export const commitDrafts = new WeakMap<GitController, string>();
 
 /** One controller per workspace, so reopening the sheet shows data at once. */
 export function gitControllerFor(
-  client: OpenCuriaClient,
+  client: GitClient,
   workspaceId: string,
 ): GitController {
   let byWorkspace = controllers.get(client);
@@ -50,8 +56,10 @@ export function gitControllerFor(
 }
 
 /** Stop polling and drop cached Git state of a client (sign-out, org change). */
-export function releaseGitControllers(client: OpenCuriaClient): void {
+export function releaseGitControllers(client: GitClient): void {
   const byWorkspace = controllers.get(client);
   controllers.delete(client);
-  byWorkspace?.forEach((controller) => controller.dispose());
+  byWorkspace?.forEach((controller) => {
+    controller.dispose();
+  });
 }

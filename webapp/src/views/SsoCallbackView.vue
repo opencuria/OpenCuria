@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as authApi from '@/services/auth.api'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, readStored, removeStored } from '@/lib/browserStorage'
 import { connect as connectSocket } from '@/services/socket'
 
 const route = useRoute()
@@ -14,9 +14,10 @@ const authStore = useAuthStore()
 const error = ref('')
 
 onMounted(async () => {
-  const code = typeof route.query.code === 'string' ? route.query.code : ''
-  const state = typeof route.query.state === 'string' ? route.query.state : ''
-  const expectedState = sessionStorage.getItem(AUTH_KEYS.ssoState)
+  const { code: rawCode, state: rawState } = route.query
+  const code = typeof rawCode === 'string' ? rawCode : ''
+  const state = typeof rawState === 'string' ? rawState : ''
+  const expectedState = readStored(STORED.ssoState)
 
   if (!code || !state || !expectedState || state !== expectedState) {
     error.value = 'Invalid SSO callback parameters.'
@@ -24,7 +25,7 @@ onMounted(async () => {
     return
   }
 
-  sessionStorage.removeItem(AUTH_KEYS.ssoState)
+  removeStored(STORED.ssoState)
 
   let success = false
   try {
@@ -43,10 +44,10 @@ onMounted(async () => {
 
   connectSocket()
   if (!authStore.hasOrganizations) {
-    router.replace('/create-organization')
+    void router.replace('/create-organization')
     return
   }
-  router.replace('/')
+  void router.replace('/')
 })
 </script>
 

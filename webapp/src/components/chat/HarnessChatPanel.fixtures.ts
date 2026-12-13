@@ -1,41 +1,28 @@
+import { defineComponent } from 'vue'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 /** Stand-in for the composer: records props and turns setPrompt into a `prefill` event. */
-export const HarnessChatInputStub = {
+export const HarnessChatInputStub = defineComponent({
   name: 'HarnessChatInput',
-  template: '<div data-testid="harness-chat-input"><div data-testid="composer-card" /></div>',
-  props: [
-    'disabled',
-    'workspaceId',
-    'sessionId',
-    'uploadDrag',
-    'stoppable',
-    'stopping',
-    'stopOnly',
-    'harnessId',
-    'engineLocked',
-    'sessionModel',
-    'mode',
-    'model',
-    'effort',
-    'busyMessage',
-    'contextUsed',
-    'contextLimit',
-  ],
+  props: {
+    session: { type: Object, default: undefined },
+    selection: { type: Object, default: undefined },
+    run: { type: Object, default: undefined },
+    uploadDrag: { type: Object, default: undefined },
+    context: { type: Object, default: undefined },
+  },
   emits: ['prefill', 'send', 'schedule', 'stop', 'update:harnessId', 'update:mode'],
   methods: {
-    setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }) {
-      ;(this as unknown as { $emit: (event: string, ...args: unknown[]) => void }).$emit(
-        'prefill',
-        prompt,
-        ...(options ? [options] : []),
-      )
+    setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }): void {
+      this.$emit('prefill', prompt, ...(options ? [options] : []))
     },
-    uploadChatFiles(_files: File[] | FileList) {
+    uploadChatFiles(): Promise<void> {
       return Promise.resolve()
     },
   },
-}
+  template: '<div data-testid="harness-chat-input"><div data-testid="composer-card" /></div>',
+})
 
 export const stubs = {
   HarnessChatContainer: true,
@@ -44,18 +31,11 @@ export const stubs = {
 }
 
 export function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
+  return buildHarnessSession({
     id: 'session-root',
     workspace_id: 'ws-1',
-    harness_id: 'native',
-    parent_id: null,
     title: 'root',
-    mode: 'build',
-    agent_name: 'build',
     model: 'm',
-    status: 'idle',
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }

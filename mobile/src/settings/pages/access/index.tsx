@@ -1,4 +1,5 @@
 import React from "react";
+import { renderFrom, withArgument, withPair } from "../../routes";
 import { ApiKeyCreatedPage } from "./ApiKeyCreatedPage";
 import { ApiKeyPage } from "./ApiKeyPage";
 import { ApiKeysPage } from "./ApiKeysPage";
@@ -20,13 +21,43 @@ import { PluginSkillViewPage } from "./PluginSkillViewPage";
 import { PluginsPage } from "./PluginsPage";
 import { PublicKeyPage } from "./PublicKeyPage";
 
-/** "<first>:<rest>" of a route argument. */
-function pair(argument: string): [string, string] {
-  const index = argument.indexOf(":");
-  return index < 0
-    ? [argument, ""]
-    : [argument.slice(0, index), argument.slice(index + 1)];
-}
+const ACCESS_PAGES = {
+  credentials: () => <CredentialsPage />,
+  credential: withArgument((id) => <CredentialPage credentialId={id} />),
+  "credential-new": (argument: string) => (
+    <NewCredentialPage serviceId={argument || undefined} />
+  ),
+  "credential-public-key": withArgument((id) => (
+    <PublicKeyPage credentialId={id} />
+  )),
+  "credential-services": () => <CredentialServicesPage />,
+  "credential-service-new": () => <NewCredentialServicePage />,
+  plugins: () => <PluginsPage />,
+  plugin: withArgument((id) => <PluginPage pluginId={id} />),
+  "plugin-skill-view": withPair((pluginId, skillId) => (
+    <PluginSkillViewPage pluginId={pluginId} skillId={skillId} />
+  )),
+  "plugin-editor": withArgument((key) => <PluginEditorPage draftKey={key} />),
+  "plugin-skill": withPair((key, uid) => (
+    <PluginSkillPage draftKey={key} uid={uid} />
+  )),
+  "plugin-mcp": withPair((key, uid) => (
+    <PluginMcpPage draftKey={key} uid={uid} />
+  )),
+  "plugin-mcp-import": withArgument((key) => (
+    <PluginMcpImportPage draftKey={key} />
+  )),
+  "plugin-requirements": withArgument((key) => (
+    <PluginRequirementsPage draftKey={key} />
+  )),
+  "plugin-requirement": withPair((key, uid) => (
+    <PluginRequirementPage draftKey={key} uid={uid} />
+  )),
+  "api-keys": () => <ApiKeysPage />,
+  "api-key": withArgument((id) => <ApiKeyPage keyId={id} />),
+  "api-key-new": () => <NewApiKeyPage />,
+  "api-key-created": withArgument((id) => <ApiKeyCreatedPage keyId={id} />),
+};
 
 /**
  * Pages for Credentials, Credential services, Plugins and API keys.
@@ -35,58 +66,6 @@ function pair(argument: string): [string, string] {
 export function renderAccessRoute(
   page: string,
   argument: string,
-): React.ReactNode | undefined {
-  const [first, rest] = pair(argument);
-  switch (page) {
-    case "credentials":
-      return <CredentialsPage />;
-    case "credential":
-      return argument ? <CredentialPage credentialId={argument} /> : undefined;
-    case "credential-new":
-      return <NewCredentialPage serviceId={argument || undefined} />;
-    case "credential-public-key":
-      return argument ? <PublicKeyPage credentialId={argument} /> : undefined;
-    case "credential-services":
-      return <CredentialServicesPage />;
-    case "credential-service-new":
-      return <NewCredentialServicePage />;
-    case "plugins":
-      return <PluginsPage />;
-    case "plugin":
-      return argument ? <PluginPage pluginId={argument} /> : undefined;
-    case "plugin-skill-view":
-      return first && rest ? (
-        <PluginSkillViewPage pluginId={first} skillId={rest} />
-      ) : undefined;
-    case "plugin-editor":
-      return argument ? <PluginEditorPage draftKey={argument} /> : undefined;
-    case "plugin-skill":
-      return first && rest ? (
-        <PluginSkillPage draftKey={first} uid={rest} />
-      ) : undefined;
-    case "plugin-mcp":
-      return first && rest ? (
-        <PluginMcpPage draftKey={first} uid={rest} />
-      ) : undefined;
-    case "plugin-mcp-import":
-      return argument ? <PluginMcpImportPage draftKey={argument} /> : undefined;
-    case "plugin-requirements":
-      return argument ? (
-        <PluginRequirementsPage draftKey={argument} />
-      ) : undefined;
-    case "plugin-requirement":
-      return first && rest ? (
-        <PluginRequirementPage draftKey={first} uid={rest} />
-      ) : undefined;
-    case "api-keys":
-      return <ApiKeysPage />;
-    case "api-key":
-      return argument ? <ApiKeyPage keyId={argument} /> : undefined;
-    case "api-key-new":
-      return <NewApiKeyPage />;
-    case "api-key-created":
-      return argument ? <ApiKeyCreatedPage keyId={argument} /> : undefined;
-    default:
-      return undefined;
-  }
+): React.ReactNode {
+  return renderFrom(ACCESS_PAGES, page, argument);
 }

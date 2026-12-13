@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /** Shared workspace navigation and chat history, online first. */
 import { computed } from 'vue'
-import { CheckCheck, Container, PowerOff, Plus } from '@lucide/vue'
+import { AlertCircle, CheckCheck, Container, PowerOff, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   groupConversationsByWorkspace,
   WORKSPACE_CONVERSATION_PAGE_SIZE,
 } from '@opencuria/chat-core/conversationGroups'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import ConversationWorkspaceGroup from './ConversationWorkspaceGroup.vue'
 import SidebarPlaceholderRow from './SidebarPlaceholderRow.vue'
@@ -22,21 +23,20 @@ const props = defineProps<{
   collapsedWorkspaceIds?: string[]
   /** First workspace load still pending; later polls keep the current list. */
   loading?: boolean
+  /** Why the workspaces or chats could not be loaded; polling retries. */
+  error?: string | null
 }>()
 
-const emit = defineEmits<{
-  open: [workspaceId: string]
-  'open-all': []
-  create: []
-  'new-workspace': []
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-  'mark-all-read': []
-  'set-collapsed': [workspaceId: string, collapsed: boolean]
-}>()
+const emit = defineEmits<
+  ConversationEvents & {
+    open: [workspaceId: string]
+    'open-all': []
+    create: []
+    'new-workspace': []
+    'mark-all-read': []
+    'set-collapsed': [workspaceId: string, collapsed: boolean]
+  }
+>()
 
 // Controlled by ChatSidebar so closing the mobile drawer does not reset pagination.
 const visibleCounts = defineModel<Record<string, number>>('visibleCounts', { default: () => ({}) })
@@ -86,7 +86,17 @@ const hasUnread = computed(() =>
       </Button>
     </div>
 
-    <template v-if="groups.length === 0">
+    <p
+      v-if="props.error"
+      role="alert"
+      data-testid="workspaces-load-error"
+      class="flex items-center gap-2 px-2 py-1 text-xs text-destructive"
+    >
+      <AlertCircle class="size-3.5 shrink-0" aria-hidden="true" />
+      <span class="min-w-0 flex-1 truncate" :title="props.error">{{ props.error }}</span>
+    </p>
+
+    <template v-if="groups.length === 0 && !props.error">
       <div
         v-if="props.loading"
         class="space-y-1 py-1"
@@ -117,11 +127,11 @@ const hasUnread = computed(() =>
         :key="group.workspaceId"
         :group="group"
         :collapsed="props.collapsedWorkspaceIds?.includes(group.workspaceId) ?? false"
-        @update:collapsed="emit('set-collapsed', group.workspaceId, $event)"
         :visible-count="visibleCounts[group.workspaceId] ?? WORKSPACE_CONVERSATION_PAGE_SIZE"
-        @update:visible-count="setVisibleCount(group.workspaceId, $event)"
         :active-session-id="props.activeSessionId"
         :active-workspace-id="props.activeWorkspaceId"
+        @update:collapsed="emit('set-collapsed', group.workspaceId, $event)"
+        @update:visible-count="setVisibleCount(group.workspaceId, $event)"
         @open="emit('open', $event)"
         @select="emit('select', $event)"
         @rename="(row, title) => emit('rename', row, title)"

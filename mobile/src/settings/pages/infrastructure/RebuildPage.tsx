@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../ui/formStates";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { invalidateBuilds } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 const MESSAGE_LIMIT = 500;
 
@@ -26,16 +26,11 @@ export function RebuildPage({
         action: "rebuild",
         ...(note ? { message: note } : {}),
       });
-      resources.invalidate(`runner-builds:${definitionId}`);
-      resources.invalidate("image-definitions");
-      showToast({ title: "Rebuild started", tone: "success" });
+      invalidateBuilds(resources, definitionId);
+      showSuccess("Rebuild started");
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Rebuild failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Rebuild failed", cause);
     } finally {
       setBusy(false);
     }
@@ -58,7 +53,9 @@ export function RebuildPage({
               prose: true,
               lines: [2, 5],
               value: message,
-              onChange: (value) => setMessage(value.slice(0, MESSAGE_LIMIT)),
+              onChange: (value) => {
+                setMessage(value.slice(0, MESSAGE_LIMIT));
+              },
             },
           ],
         },

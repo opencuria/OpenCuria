@@ -12,7 +12,8 @@
  * merge banner in the Changes section. Generic failures keep the dialog
  * open.
  */
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
+import { useGitConfirm } from '@/composables/useGitConfirm'
 import { useGitStore } from '@/stores/git'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,56 +38,37 @@ const emit = defineEmits<{
 }>()
 
 const store = useGitStore()
-const submitting = ref(false)
-
-watch(
-  () => props.open,
-  (open) => {
-    if (open) submitting.value = false
-  },
-)
 
 const source = computed(() =>
-  props.direction === 'into-current'
-    ? props.branch
-    : (store.currentRepo?.currentBranch ?? ''),
+  props.direction === 'into-current' ? props.branch : (store.currentRepo?.currentBranch ?? ''),
 )
 const target = computed(() =>
-  props.direction === 'into-current'
-    ? (store.currentRepo?.currentBranch ?? '')
-    : props.branch,
+  props.direction === 'into-current' ? (store.currentRepo?.currentBranch ?? '') : props.branch,
 )
 
-const isBusy = computed(() => store.busyOperation !== null)
-const canConfirm = computed(
-  () =>
-    !submitting.value &&
-    !isBusy.value &&
-    source.value.length > 0 &&
-    target.value.length > 0 &&
-    source.value !== target.value,
-)
-
-function requestClose(): void {
-  if (submitting.value) return
-  emit('update:open', false)
+async function merge(): Promise<boolean> {
+  const ok =
+    props.direction === 'into-current'
+      ? await store.mergeIntoCurrent(props.branch)
+      : await store.mergeCurrentInto(props.branch)
+  // Conflict: the snapshot (merge banner) is already applied — close so
+  // the user continues in the Changes section.
+  return ok || store.lastConflict
 }
 
-async function handleConfirm(): Promise<void> {
-  if (!canConfirm.value) return
-  submitting.value = true
-  try {
-    const ok =
-      props.direction === 'into-current'
-        ? await store.mergeIntoCurrent(props.branch)
-        : await store.mergeCurrentInto(props.branch)
-    // Conflict: the snapshot (merge banner) is already applied — close so
-    // the user continues in the Changes section.
-    if (ok || store.lastConflict) emit('update:open', false)
-  } finally {
-    submitting.value = false
-  }
-}
+const {
+  submitting,
+  canConfirm,
+  requestClose,
+  confirm: handleConfirm,
+} = useGitConfirm({
+  open: () => props.open,
+  ready: () => source.value.length > 0 && target.value.length > 0 && source.value !== target.value,
+  run: merge,
+  close: () => {
+    emit('update:open', false)
+  },
+})
 </script>
 
 <template>
@@ -99,8 +81,7 @@ async function handleConfirm(): Promise<void> {
           <span class="font-medium text-foreground">{{ source }}</span>
           into
           <span class="font-medium text-foreground">{{ target }}</span
-          >. Uses fast-forward when possible, otherwise creates a merge
-          commit on
+          >. Uses fast-forward when possible, otherwise creates a merge commit on
           <span class="font-medium text-foreground">{{ target }}</span
           >.
         </DialogDescription>

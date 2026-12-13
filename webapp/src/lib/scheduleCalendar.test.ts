@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildCalendarBlocks,
-  calendarDay,
   calendarOccurrences,
   canReschedule,
   rescheduleTask,
@@ -9,48 +8,42 @@ import {
   workspaceColors,
 } from './scheduleCalendar'
 import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from '@opencuria/chat-core/scheduledTasks.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 // Instants use the local zone; calendar dates always use midnight UTC.
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const local = (day: number, hour: number, minute = 0): Date => new Date(2026, 5, day, hour, minute)
-const MONDAY = calendarDay(2026, 6, 15)
+/** Calendar days are 00:00 UTC of their date. */
+const MONDAY = new Date(Date.UTC(2026, 5, 15))
 const RANGE_START = local(15, 0)
 const RANGE_END = local(22, 0)
 
-const task = (overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
-  id: 'task-1',
-  name: 'Review',
-  workspace_id: 'ws-1',
-  prompt: 'Check',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'weekly',
-  weekdays: [0, 2],
-  cron_expression: '',
-  local_time: '09:00',
-  timezone_name: LOCAL_ZONE,
-  enabled: true,
-  next_run_at: '2026-06-15T07:00:00Z',
-  created_at: '',
-  updated_at: '',
-  ...overrides,
-})
+const task = (overrides: Partial<ScheduledTask> = {}): ScheduledTask =>
+  buildScheduledTask({
+    name: 'Review',
+    workspace_id: 'ws-1',
+    prompt: 'Check',
+    recurrence: 'weekly',
+    weekdays: [0, 2],
+    timezone_name: LOCAL_ZONE,
+    next_run_at: '2026-06-15T07:00:00Z',
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  })
 
-const run = (at: Date, status = 'succeeded'): ScheduledTaskRun => ({
-  id: `run-${at.getTime()}`,
-  scheduled_for: at.toISOString(),
-  status,
-  session_id: 'session-1',
-  started_at: at.toISOString(),
-  finished_at: null,
-  error: '',
-  reason: '',
-  assistant_finish: '',
-  assistant_error: '',
-})
+const run = (at: Date, status: ScheduledTaskRun['status'] = 'succeeded'): ScheduledTaskRun =>
+  buildScheduledTaskRun({
+    id: `run-${String(at.getTime())}`,
+    scheduled_for: at.toISOString(),
+    status,
+    session_id: 'session-1',
+    started_at: at.toISOString(),
+  })
 
 describe('schedule calendar', () => {
   beforeEach(() => {
@@ -106,15 +99,15 @@ describe('schedule calendar', () => {
       RANGE_END,
     )
     expect(items).toHaveLength(7 * 24 * 60)
-    expect(items[0]!.at).toEqual(RANGE_START)
-    expect(items[items.length - 1]!.at).toEqual(local(21, 23, 59))
+    expect(present(items[0]).at).toEqual(RANGE_START)
+    expect(present(items[items.length - 1]).at).toEqual(local(21, 23, 59))
     const days = buildCalendarBlocks(items, MONDAY, 7, LOCAL_ZONE)
     expect(days.map((blocks) => blocks.length)).toEqual([1, 1, 1, 1, 1, 1, 1])
-    expect(days.map((blocks) => blocks[0]!.occurrences.length)).toEqual(Array(7).fill(1440))
+    expect(days.map((blocks) => present(blocks[0]).occurrences.length)).toEqual(Array(7).fill(1440))
   })
 
   it('preserves off-schedule runs and ignores invalid or out-of-range timestamps', () => {
-    const manual = { ...run(local(16, 12)), trigger: 'manual' }
+    const manual: ScheduledTaskRun = { ...run(local(16, 12)), trigger: 'manual' }
     const items = calendarOccurrences(
       [task({ recurrence: 'cron', cron_expression: 'invalid' })],
       { 'task-1': [manual, run(RANGE_END), run(local(8, 9)), { ...manual, scheduled_for: 'bad' }] },

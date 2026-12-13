@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { runInThisContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "../../platform/expectations.fixtures";
 import {
   DESKTOP_VIEWER_BRIDGE,
   isDesktopViewerNavigation,
@@ -10,7 +12,7 @@ import {
 } from "./viewerBridge";
 import { DESKTOP_KEYS } from "./desktopKeys";
 
-type Recorded = {
+interface Recorded {
   type: string;
   key?: string;
   code?: string;
@@ -20,7 +22,7 @@ type Recorded = {
   buttons?: number;
   ctrlKey?: boolean;
   deltaY?: number;
-};
+}
 
 const posted: unknown[] = [];
 let events: Recorded[] = [];
@@ -31,16 +33,8 @@ function kasmPage(): HTMLCanvasElement {
   document.body.innerHTML =
     '<div id="noVNC_control_bar_anchor"></div>' +
     '<div id="noVNC_container"><div><canvas width="1920" height="1080"></canvas></div></div>';
-  const canvas = document.querySelector("canvas")!;
-  canvas.getBoundingClientRect = () =>
-    ({
-      left: 0,
-      top: 0,
-      width: 384,
-      height: 216,
-      right: 384,
-      bottom: 216,
-    }) as DOMRect;
+  const canvas = present(document.querySelector("canvas"), "the canvas");
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 384, 216);
   for (const type of [
     "mousemove",
     "mousedown",
@@ -50,25 +44,29 @@ function kasmPage(): HTMLCanvasElement {
     "keyup",
   ])
     canvas.addEventListener(type, (event) => {
-      const value = event as MouseEvent & KeyboardEvent & WheelEvent;
-      events.push({
-        type,
-        key: value.key,
-        code: value.code,
-        clientX: value.clientX,
-        clientY: value.clientY,
-        button: value.button,
-        buttons: value.buttons,
-        ctrlKey: value.ctrlKey,
-        deltaY: value.deltaY,
-      });
+      events.push({ type, ...recorded(event) });
     });
   return canvas;
 }
 
+/** What the test checks of a replayed keyboard, mouse or wheel event. */
+function recorded(event: Event): Omit<Recorded, "type"> {
+  if (event instanceof KeyboardEvent)
+    return { key: event.key, code: event.code, ctrlKey: event.ctrlKey };
+  if (!(event instanceof MouseEvent)) return {};
+  return {
+    clientX: event.clientX,
+    clientY: event.clientY,
+    button: event.button,
+    buttons: event.buttons,
+    ctrlKey: event.ctrlKey,
+    ...(event instanceof WheelEvent ? { deltaY: event.deltaY } : {}),
+  };
+}
+
+/** Runs page script in the test document, as the WebView injects it. */
 function run(script: string): void {
-  // eslint-disable-next-line no-new-func
-  new Function(script)();
+  runInThisContext(script);
 }
 
 beforeEach(() => {
@@ -76,10 +74,12 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   posted.length = 0;
   events = [];
-  delete (window as { __opencuriaDesktop?: unknown }).__opencuriaDesktop;
-  (window as unknown as { ReactNativeWebView: unknown }).ReactNativeWebView = {
-    postMessage: (data: string) => posted.push(JSON.parse(data)),
-  };
+  Reflect.deleteProperty(window, "__opencuriaDesktop");
+  Object.assign(window, {
+    ReactNativeWebView: {
+      postMessage: (data: string) => posted.push(JSON.parse(data)),
+    },
+  });
   kasmPage();
   run(DESKTOP_VIEWER_BRIDGE);
 });
@@ -102,11 +102,13 @@ describe("KasmVNC page bridge", () => {
       "body>*:not(#noVNC_container){display:none!important}",
     );
     expect(css).toContain("canvas{max-width:100%!important");
-    expect(navigator.platform).toBe("Linux x86_64");
+    // KasmVNC reads the platform to map keys; the bridge reports Linux.
+    const browser: { readonly platform: string } = navigator;
+    expect(browser.platform).toBe("Linux x86_64");
     document.documentElement.className = "noVNC_connected";
-    await vi.waitFor(() =>
-      expect(posted).toContainEqual({ type: "state", state: "connected" }),
-    );
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({ type: "state", state: "connected" });
+    });
     expect(posted).toContainEqual({
       type: "framebuffer",
       width: 1920,
@@ -142,12 +144,9 @@ describe("KasmVNC page bridge", () => {
         meta: false,
       }),
     );
-    expect(events.map((event) => `${event.type}:${event.key}`)).toEqual([
-      "keydown:Control",
-      "keydown:v",
-      "keyup:v",
-      "keyup:Control",
-    ]);
+    expect(events.map((event) => `${event.type}:${String(event.key)}`)).toEqual(
+      ["keydown:Control", "keydown:v", "keyup:v", "keyup:Control"],
+    );
     expect(events[1]?.ctrlKey).toBe(true);
     expect(events[3]?.ctrlKey).toBe(false);
   });
@@ -200,6 +199,22 @@ describe("page messages", () => {
       hotX: 0,
       hotY: 4,
     });
+  });
+
+  it("ignores page-chosen types that name object members", () => {
+    for (const type of [
+      "constructor",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "isPrototypeOf",
+      "toLocaleString",
+      "__proto__",
+      "__defineGetter__",
+      "nope",
+    ]) {
+      expect(parseDesktopViewerMessage(JSON.stringify({ type }))).toBeNull();
+    }
   });
 });
 

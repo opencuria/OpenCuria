@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { File, __directories, __files } from "expo-file-system";
+import { File } from "expo-file-system";
+import {
+  __directories,
+  __files,
+} from "../platform/test-mocks/expo-file-system";
 import { createLocalFiles } from "../platform/localFiles";
 import {
   VoiceClipFiles,

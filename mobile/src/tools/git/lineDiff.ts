@@ -1,6 +1,6 @@
 import { structuredPatch } from "diff";
 
-export type DiffRowKind = "context" | "add" | "del" | "gap";
+type DiffRowKind = "context" | "add" | "del" | "gap";
 
 /** One rendered row of a unified diff. */
 export interface DiffRow {
@@ -26,7 +26,7 @@ export interface LineDiff {
 /** Unchanged lines kept around each change. */
 const CONTEXT = 3;
 /** Above this many lines per side the diff is not computed on the device. */
-export const MAX_DIFF_LINES = 20_000;
+const MAX_DIFF_LINES = 20_000;
 
 function lineCount(text: string): number {
   if (!text) return 0;
@@ -64,7 +64,7 @@ export function buildLineDiff(original: string, modified: string): LineDiff {
     const hiddenBefore = firstOld - (previousOldLast + 1);
     if (hiddenBefore > 0)
       rows.push({
-        key: `gap-${index}`,
+        key: `gap-${String(index)}`,
         kind: "gap",
         oldNo: null,
         newNo: null,
@@ -76,7 +76,7 @@ export function buildLineDiff(original: string, modified: string): LineDiff {
     for (const [lineIndex, line] of hunk.lines.entries()) {
       const marker = line[0];
       const text = line.slice(1);
-      const key = `${index}-${lineIndex}`;
+      const key = `${String(index)}-${String(lineIndex)}`;
       if (marker === "\\") continue; // "\ No newline at end of file"
       if (marker === "+") {
         additions += 1;

@@ -29,19 +29,19 @@ export interface ModalFrameProps {
   /** Second header line, e.g. the folder of an opened file. */
   subtitle?: string;
   /** Close (×) always sits at the leading edge, the main action trailing. */
-  onClose?: () => void;
+  onClose?: (() => void) | undefined;
   /**
    * A large, bold title that collapses while scrolling, for top-level
    * collection sheets (Workspaces, Apps, Scheduled tasks). Editors and
    * viewers keep the inline title.
    */
-  largeTitle?: boolean;
+  largeTitle?: boolean | undefined;
   /** Overflow ("…") menu at the trailing edge. */
-  actions?: NativeMenuAction[];
-  onAction?: (id: string) => void;
+  actions?: NativeMenuAction[] | undefined;
+  onAction?: ((id: string) => void) | undefined;
   /** Rendered in the iOS toolbar; Android shows it below the content. */
-  primaryAction?: ModalPrimaryAction;
-  search?: ModalSearch;
+  primaryAction?: ModalPrimaryAction | undefined;
+  search?: ModalSearch | undefined;
   /**
    * iOS: a form rendered natively inside the frame's navigation stack in
    * place of `children`, so the large title collapses and the bar's scroll

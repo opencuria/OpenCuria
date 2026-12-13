@@ -47,16 +47,9 @@ describe('parseFileDiff', () => {
   it('caps the collapsed preview at 4 lines with one leading context', () => {
     const parsed = parseFileDiff(MULTI_HUNK)
     expect(parsed.collapsed).toHaveLength(4)
-    expect(parsed.collapsed.map((line) => line.type)).toEqual([
-      'context',
-      'del',
-      'add',
-      'add',
-    ])
+    expect(parsed.collapsed.map((line) => line.type)).toEqual(['context', 'del', 'add', 'add'])
     expect(parsed.collapsed[0]?.content).toContain('<Dialog :open')
-    expect(parsed.collapsed.some((line) => line.content.includes('extra'))).toBe(
-      false,
-    )
+    expect(parsed.collapsed.some((line) => line.content.includes('extra'))).toBe(false)
   })
 
   it('keeps the line above and below a one-line replacement', () => {
@@ -67,12 +60,7 @@ describe('parseFileDiff', () => {
       '  const b = 3',
       '  const c = 4',
     ])
-    expect(parsed.collapsed.map((line) => line.type)).toEqual([
-      'context',
-      'del',
-      'add',
-      'context',
-    ])
+    expect(parsed.collapsed.map((line) => line.type)).toEqual(['context', 'del', 'add', 'context'])
   })
 
   it('trims expanded hunks to two context lines on each edge', () => {

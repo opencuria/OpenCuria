@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Platform } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { type SheetDetent } from "./CompanionSheet";
+import type { SheetDetent } from "./sheetMotion";
 import {
   DEFAULT_MENU_TRIGGERS,
   closeOpenAppFromCompanion,
@@ -21,11 +21,11 @@ import type { SheetPageMenu } from "../../ui/SheetStack.types";
 
 /** The navigation bar before its first measurement. */
 const DEFAULT_BAR_HEIGHT = Platform.OS === "ios" ? 44 : 60;
-const TRIGGERS: Array<{
+const TRIGGERS: {
   id: CompanionMenuTrigger;
   title: string;
   symbol: string;
-}> = [
+}[] = [
   {
     id: "shake",
     title: "Open by shaking",
@@ -52,7 +52,9 @@ export function useCompanionSheet(initiallyOpen: boolean) {
       setShown(true);
       setOpen(true);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, []);
   const show = useCallback(() => {
     setShown(true);
@@ -62,7 +64,9 @@ export function useCompanionSheet(initiallyOpen: boolean) {
     void KeyboardController.dismiss().catch(() => undefined);
     setOpen(false);
   }, []);
-  const hidden = useCallback(() => setShown(false), []);
+  const hidden = useCallback(() => {
+    setShown(false);
+  }, []);
   /** The user dragged the sheet; the keyboard needs its full height. */
   const dragged = useCallback((next: SheetDetent) => {
     if (next === "half")
@@ -93,12 +97,34 @@ export function useMenuTriggers(): {
   const [value, set] = useState(DEFAULT_MENU_TRIGGERS);
   useEffect(() => {
     let alive = true;
-    void menuTriggers().then((loaded) => alive && set(loaded));
+    void menuTriggers().then((loaded) => {
+      if (alive) set(loaded);
+    });
     return () => {
       alive = false;
     };
   }, []);
   return { value, set };
+}
+
+/** Gives the native layer the touches the companion takes. */
+function applyTouchMode(
+  sheetShown: boolean,
+  mode: "use" | "point" | null,
+  region: CompanionRegion | null,
+): void {
+  if (sheetShown) setCompanionTouchMode("all");
+  else if (mode === "point" && region) setCompanionTouchMode("all", [region]);
+  else if (mode === "use" && region) setCompanionTouchMode("regions", [region]);
+  else setCompanionTouchMode("none");
+}
+
+/** A region from its edges, when all of them are known. */
+function regionOf(edges: (number | undefined)[]): CompanionRegion | null {
+  const [x, y, width, height] = edges;
+  if (x === undefined || y === undefined) return null;
+  if (width === undefined || height === undefined) return null;
+  return [x, y, width, height];
 }
 
 /** Which touches the native layer gives the companion. */
@@ -107,17 +133,11 @@ export function useCompanionLayer(
   recording: { mode: "use" | "point"; region: CompanionRegion } | null,
 ): void {
   const mode = recording?.mode ?? null;
-  const region = recording?.region ?? null;
-  const regionKey = region?.join(",") ?? "";
+  // The region's numbers, so a new array with the same edges changes nothing.
+  const [x, y, width, height] = recording?.region ?? [];
   useEffect(() => {
-    if (sheetShown) setCompanionTouchMode("all");
-    else if (mode === "point" && region) setCompanionTouchMode("all", [region]);
-    else if (mode === "use" && region)
-      setCompanionTouchMode("regions", [region]);
-    else setCompanionTouchMode("none");
-    // `regionKey` identifies `region`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheetShown, mode, regionKey]);
+    applyTouchMode(sheetShown, mode, regionOf([x, y, width, height]));
+  }, [sheetShown, mode, x, y, width, height]);
 }
 
 /** Android Back while the companion takes touches: `handler` returns true. */
@@ -128,7 +148,9 @@ export function useBackClose(handler: (() => boolean) | null): void {
       "hardwareBackPress",
       handler,
     );
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, [handler]);
 }
 

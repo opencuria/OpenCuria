@@ -51,7 +51,6 @@ import {
   onReconnect,
   subscribeToWorkspace,
 } from '@/services/socket'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
@@ -76,14 +75,14 @@ const visibleConversationCounts = ref<Record<string, number>>({})
 const deleteTarget = ref<HarnessConversation | null>(null)
 const { collapsedWorkspaceIds, setCollapsed } = useSidebarWorkspaceCollapse(() =>
   authStore.user?.id && authStore.activeOrganizationId
-    ? `${authStore.user.id}:${authStore.activeOrganizationId}`
+    ? `${String(authStore.user.id)}:${authStore.activeOrganizationId}`
     : '',
 )
 const runningWorkspaceIds = computed(
   () =>
     new Set(
       workspaceStore.workspaces
-        .filter((workspace) => workspace.status === WorkspaceStatus.RUNNING)
+        .filter((workspace) => workspace.status === 'running')
         .map((workspace) => workspace.id),
     ),
 )
@@ -95,14 +94,14 @@ const inboxConversations = computed(() =>
 const workspaceTotal = computed(() => countableWorkspaces(workspaceStore.workspaces).length)
 
 const activeSessionId = computed(() => {
-  const query = route.query.session
+  const query = route.query['session']
   const value = Array.isArray(query) ? query[0] : query
   return typeof value === 'string' ? value : null
 })
 
 const activeWorkspaceId = computed(() => {
   if (route.name !== 'workspace-detail') return null
-  const id = route.params.id
+  const id = route.params['id']
   return typeof id === 'string' ? id : null
 })
 
@@ -144,7 +143,11 @@ async function handleNewWorkspace(): Promise<void> {
   if (isMobile.value) {
     setOpenMobile(false)
     await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          resolve()
+        }),
+      ),
     )
   }
   createWorkspaceMounted.value = true
@@ -187,7 +190,11 @@ function requestDelete(conversation: HarnessConversation): void {
 }
 
 async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value || workspaceStore.isWorkspaceTransitioning(deleteTarget.value.workspace_id)) return
+  if (
+    !deleteTarget.value ||
+    workspaceStore.isWorkspaceTransitioning(deleteTarget.value.workspace_id)
+  )
+    return
   const sessionId = deleteTarget.value.session_id
   deleteTarget.value = null
   await harnessStore.removeSession(sessionId)
@@ -234,24 +241,18 @@ function subscribeVisibleWorkspaces(): void {
   }
 }
 
-function setupSocketListeners(): void {
-  subscribeVisibleWorkspaces()
-
-  // Mutations and completed runs emit an invalidation once, rather than
-  // requiring a continuous conversations poll while the socket is healthy.
-  cleanupFns.push(
+/** Conversation list and attention badges follow the harness events. */
+function conversationListeners(): (() => void)[] {
+  return [
+    // Mutations and completed runs emit an invalidation once, rather than
+    // requiring a continuous conversations poll while the socket is healthy.
     onEvent('harness.conversations_changed', () => {
       conversationStore.scheduleAttentionRefresh()
     }),
-  )
-  cleanupFns.push(
     onReconnect(() => {
       void workspaceStore.fetchWorkspaces()
       void conversationStore.fetchConversations()
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.session_status', (data) => {
       conversationStore.updateSessionStatus(
         data.session_id,
@@ -263,85 +264,65 @@ function setupSocketListeners(): void {
         reasoning_effort: data.reasoning_effort,
       })
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.permission_required', (data) => {
       const sessionId = data.root_session_id || data.session_id
-      if (data.decision) {
+      if ('decision' in data) {
         conversationStore.clearAttention(sessionId)
         return
       }
       conversationStore.setAttention(sessionId, 'permission')
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.question_required', (data) => {
       const sessionId = data.root_session_id || data.session_id
-      if (data.status && data.status !== 'pending') {
+      if (data.status !== 'pending') {
         conversationStore.clearAttention(sessionId)
         return
       }
       conversationStore.setAttention(sessionId, 'question')
     }),
-  )
+  ]
+}
 
-  cleanupFns.push(
+/** Workspace rows follow status, operation, disk and runner events. */
+function workspaceListeners(): (() => void)[] {
+  return [
     onEvent('workspace:status_changed', (data) => {
       // Owners also hear about workspaces created on another device or tab.
       if (!workspaceStore.workspaces.some((workspace) => workspace.id === data.workspace_id)) {
         void workspaceStore.fetchWorkspaces()
         return
       }
-      workspaceStore.updateWorkspaceStatus(
-        data.workspace_id,
-        data.status as WorkspaceStatus,
-        data.credentials_present,
-      )
+      workspaceStore.handleStatusChanged(data)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:operation_changed', (data) => {
-      workspaceStore.updateWorkspaceOperation(
-        data.workspace_id,
-        data.active_operation as WorkspaceOperation | null,
-        data.intervention_required,
-        data.lifecycle_diagnostic,
-      )
+      workspaceStore.handleOperationChanged(data)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:error', (data) => {
       workspaceStore.handleWorkspaceError(data.workspace_id, data.error)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:disk_usage_changed', (data) => {
       workspaceStore.updateWorkspaceDiskUsage(data.workspace_id, data.disk_usage)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('runner:offline', (data) => {
       workspaceStore.updateWorkspaceRunnerOnline(data.workspace_id, false)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('runner:online', (data) => {
       workspaceStore.updateWorkspaceRunnerOnline(data.workspace_id, true)
     }),
-  )
+  ]
+}
+
+function setupSocketListeners(): void {
+  subscribeVisibleWorkspaces()
+  cleanupFns.push(...conversationListeners(), ...workspaceListeners())
 }
 
 function cleanupSocket(): void {
   for (const release of workspaceSubscriptions.values()) release()
   workspaceSubscriptions.clear()
-  cleanupFns.forEach((fn) => fn())
+  cleanupFns.forEach((fn) => {
+    fn()
+  })
   cleanupFns.length = 0
 }
 
@@ -370,7 +351,9 @@ watch(
     () => workspaceStore.workspaces.map((workspace) => workspace.id),
     () => conversationStore.uniqueWorkspaceIds,
   ],
-  () => subscribeVisibleWorkspaces(),
+  () => {
+    subscribeVisibleWorkspaces()
+  },
 )
 </script>
 
@@ -430,13 +413,14 @@ watch(
         <ConversationWorkspaceList
           v-model:visible-counts="visibleConversationCounts"
           :collapsed-workspace-ids="collapsedWorkspaceIds"
-          @set-collapsed="setCollapsed"
           :workspaces="workspaceStore.workspaces"
           :conversations="conversationStore.conversations"
           :total-count="workspaceTotal"
           :loading="!workspaceStore.loaded"
+          :error="workspaceStore.error ?? conversationStore.error"
           :active-session-id="activeSessionId"
           :active-workspace-id="activeWorkspaceId"
+          @set-collapsed="setCollapsed"
           @select="handleSelectConversation"
           @rename="handleRename"
           @delete="requestDelete"
@@ -457,7 +441,7 @@ watch(
       <SidebarUserFooter @settings="handleOpenSettings" @logout="handleLogout" />
     </SidebarFooter>
 
-    <slot v-if="$slots.rail" name="rail" />
+    <slot v-if="$slots['rail']" name="rail" />
     <SidebarRail v-else />
   </Sidebar>
 
@@ -491,9 +475,14 @@ watch(
         <Button variant="outline" @click="deleteTarget = null">Cancel</Button>
         <Button
           variant="destructive"
-          :disabled="Boolean(deleteTarget && workspaceStore.isWorkspaceTransitioning(deleteTarget.workspace_id))"
+          :disabled="
+            Boolean(
+              deleteTarget && workspaceStore.isWorkspaceTransitioning(deleteTarget.workspace_id),
+            )
+          "
           @click="confirmDelete"
-        >Delete</Button>
+          >Delete</Button
+        >
       </DialogFooter>
     </DialogContent>
   </Dialog>

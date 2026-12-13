@@ -8,9 +8,6 @@ be downgraded either. The ``pre_migrate`` receiver aborts before both.
 
 from __future__ import annotations
 
-from typing import Any
-
-from django.apps import AppConfig
 from django.apps import apps as installed_apps
 from django.core.management.base import CommandError
 from django.db import connections
@@ -22,7 +19,7 @@ PROJECT_APPS_PACKAGE = "apps."
 
 
 def unknown_migrations(connection: BaseDatabaseWrapper) -> list[str]:
-    """Applied migrations of OpenCuria apps that the migration graph lacks."""
+    """Return applied migrations of OpenCuria apps the migration graph lacks."""
     loader = MigrationLoader(connection)
     labels = {
         config.label
@@ -36,7 +33,7 @@ def unknown_migrations(connection: BaseDatabaseWrapper) -> list[str]:
     )
 
 
-def refuse_unknown_migrations(sender: AppConfig, *, using: str, **kwargs: Any) -> None:
+def refuse_unknown_migrations(*, using: str, **_signal: object) -> None:
     """``pre_migrate`` receiver: abort before any migration touches the database."""
     unknown = unknown_migrations(connections[using])
     if unknown:

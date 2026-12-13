@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -8,10 +8,12 @@ import Animated, {
   useSharedValue,
   withDelay,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
 import { runOnJS } from "react-native-worklets";
 import { statusColor } from "../ui/statusColors";
 import { useTheme } from "../ui/theme";
+import { useLatest } from "../ui/useLatest";
 
 const DOT = 18;
 const HALO = 64;
@@ -24,6 +26,71 @@ export type PointerOverlayEvent = (
   x: number,
   y: number,
 ) => void;
+
+/** Where the laser dot is and how visible. */
+interface Laser {
+  x: SharedValue<number>;
+  y: SharedValue<number>;
+  opacity: SharedValue<number>;
+  scale: SharedValue<number>;
+}
+
+/** Follows the finger with the dot and reports where it is. */
+function laserGesture({
+  laser,
+  testID,
+  report,
+}: {
+  laser: Laser;
+  testID: string;
+  report: PointerOverlayEvent | undefined;
+}) {
+  const { x, y, opacity, scale } = laser;
+  return Gesture.Pan()
+    .withTestId(testID)
+    .minDistance(0)
+    .maxPointers(1)
+    .shouldCancelWhenOutside(false)
+    .onBegin((event) => {
+      "worklet";
+      x.set(event.x);
+      y.set(event.y);
+      opacity.set(withTiming(1, { duration: 80 }));
+      scale.set(withTiming(1, { duration: 140 }));
+      if (report) runOnJS(report)("down", event.x, event.y);
+    })
+    .onUpdate((event) => {
+      "worklet";
+      x.set(event.x);
+      y.set(event.y);
+      if (report) runOnJS(report)("move", event.x, event.y);
+    })
+    .onFinalize((event) => {
+      "worklet";
+      if (report) runOnJS(report)("up", event.x, event.y);
+      opacity.set(withDelay(LINGER_MS, withTiming(0, { duration: 260 })));
+      scale.set(withDelay(LINGER_MS, withTiming(0.6, { duration: 260 })));
+    });
+}
+
+function useLaserStyles({ x, y, opacity, scale }: Laser) {
+  const halo = useAnimatedStyle(() => ({
+    opacity: opacity.get() * 0.28,
+    transform: [
+      { translateX: x.get() - HALO / 2 },
+      { translateY: y.get() - HALO / 2 },
+      { scale: scale.get() },
+    ],
+  }));
+  const dot = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+    transform: [
+      { translateX: x.get() - DOT / 2 },
+      { translateY: y.get() - DOT / 2 },
+    ],
+  }));
+  return { halo, dot };
+}
 
 /**
  * Pointer mode over what is shown: touches never reach it; a laser dot
@@ -45,53 +112,24 @@ export function PointerOverlay({
   const y = useSharedValue(-HALO);
   const opacity = useSharedValue(0);
   const scale = useSharedValue(0.6);
-  const reportRef = useRef(onPointer);
-  reportRef.current = onPointer;
+  const laser = useMemo(
+    () => ({ x, y, opacity, scale }),
+    [x, y, opacity, scale],
+  );
+  const latestPointer = useLatest(onPointer);
   const reports = Boolean(onPointer);
-  const gesture = useMemo(() => {
-    const report = (event: "down" | "move" | "up", px: number, py: number) =>
-      reportRef.current?.(event, px, py);
-    return Gesture.Pan()
-      .withTestId(testID)
-      .minDistance(0)
-      .maxPointers(1)
-      .shouldCancelWhenOutside(false)
-      .onBegin((event) => {
-        "worklet";
-        x.value = event.x;
-        y.value = event.y;
-        opacity.value = withTiming(1, { duration: 80 });
-        scale.value = withTiming(1, { duration: 140 });
-        if (reports) runOnJS(report)("down", event.x, event.y);
-      })
-      .onUpdate((event) => {
-        "worklet";
-        x.value = event.x;
-        y.value = event.y;
-        if (reports) runOnJS(report)("move", event.x, event.y);
-      })
-      .onFinalize((event) => {
-        "worklet";
-        if (reports) runOnJS(report)("up", event.x, event.y);
-        opacity.value = withDelay(LINGER_MS, withTiming(0, { duration: 260 }));
-        scale.value = withDelay(LINGER_MS, withTiming(0.6, { duration: 260 }));
-      });
-  }, [opacity, reports, scale, testID, x, y]);
-  const halo = useAnimatedStyle(() => ({
-    opacity: opacity.value * 0.28,
-    transform: [
-      { translateX: x.value - HALO / 2 },
-      { translateY: y.value - HALO / 2 },
-      { scale: scale.value },
-    ],
-  }));
-  const dot = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [
-      { translateX: x.value - DOT / 2 },
-      { translateY: y.value - DOT / 2 },
-    ],
-  }));
+  const gesture = useMemo(
+    () =>
+      laserGesture({
+        laser,
+        testID,
+        report: reports
+          ? (event, px, py) => latestPointer()?.(event, px, py)
+          : undefined,
+      }),
+    [laser, latestPointer, reports, testID],
+  );
+  const { halo, dot } = useLaserStyles(laser);
   return (
     <Animated.View
       entering={FadeIn.duration(160)}

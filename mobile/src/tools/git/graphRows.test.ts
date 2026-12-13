@@ -21,13 +21,13 @@ describe("buildGraphRows", () => {
     );
     const rows = buildGraphRows(layout, geometry);
     expect(rows).toHaveLength(3);
-    expect(rows[0]!.node).toEqual({ cx: 14, colour: 0, current: true });
-    expect(rows[0]!.paths.map((p) => p.d)).toEqual(["M14,20L14,40"]);
-    expect(rows[1]!.paths.map((p) => p.d).sort()).toEqual([
+    expect(rows[0]?.node).toEqual({ cx: 14, colour: 0, current: true });
+    expect(rows[0]?.paths.map((p) => p.d)).toEqual(["M14,20L14,40"]);
+    expect(rows[1]?.paths.map((p) => p.d).sort()).toEqual([
       "M14,0L14,20",
       "M14,20L14,40",
     ]);
-    expect(rows[2]!.paths.map((p) => p.d)).toEqual(["M14,0L14,20"]);
+    expect(rows[2]?.paths.map((p) => p.d)).toEqual(["M14,0L14,20"]);
   });
 
   it("splits a lane transition at the row boundary", () => {
@@ -46,7 +46,7 @@ describe("buildGraphRows", () => {
       .filter((p) => p.d.includes("C"));
     expect(curves.length).toBeGreaterThan(0);
     for (const path of curves) {
-      const numbers = path.d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      const numbers = (path.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
       const ys = numbers.filter((_, index) => index % 2 === 1);
       expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
       expect(Math.max(...ys)).toBeLessThanOrEqual(40);

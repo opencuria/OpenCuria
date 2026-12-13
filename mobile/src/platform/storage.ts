@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { SerialQueue } from "./serialQueue";
 
 const AUTH_SESSION_KEY = "opencuria.auth-session.v1";
 
@@ -23,14 +24,14 @@ export interface SecureStoreAdapter {
  * saves and reads; all native SecureStore errors intentionally propagate.
  */
 export class NativeSessionStorage {
-  private queue: Promise<void> = Promise.resolve();
+  private readonly queue = new SerialQueue();
   private generation = 0;
 
   constructor(private readonly store: SecureStoreAdapter = SecureStore) {}
 
   async load(): Promise<NativeAuthSession | null> {
     const generation = this.generation;
-    return this.enqueue(async () => {
+    return this.queue.run(async () => {
       const raw = await this.store.getItemAsync(AUTH_SESSION_KEY);
       if (generation !== this.generation || raw === null) return null;
       let parsed: unknown;
@@ -39,14 +40,7 @@ export class NativeSessionStorage {
       } catch {
         return null;
       }
-      if (!isSession(parsed)) return null;
-      return {
-        accessToken: parsed.accessToken,
-        refreshToken: parsed.refreshToken,
-        serverUrl: parsed.serverUrl,
-        organizationId: parsed.organizationId,
-        ...(Number.isInteger(parsed.userId) ? { userId: parsed.userId } : {}),
-      };
+      return isStoredSession(parsed) ? sessionRecord(parsed) : null;
     });
   }
 
@@ -54,7 +48,7 @@ export class NativeSessionStorage {
     const generation = this.generation;
     // Snapshot the caller's record before it enters the serialized queue.
     const serialized = JSON.stringify(validateSession(session));
-    await this.enqueue(async () => {
+    await this.queue.run(async () => {
       if (generation !== this.generation) return;
       await this.store.setItemAsync(AUTH_SESSION_KEY, serialized);
     });
@@ -64,52 +58,47 @@ export class NativeSessionStorage {
     // Increment synchronously so a queued write is skipped. A native write
     // already in flight is followed by deletion in this serialized queue.
     this.generation += 1;
-    await this.enqueue(() => this.store.deleteItemAsync(AUTH_SESSION_KEY));
-  }
-
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(operation, operation);
-    this.queue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
+    await this.queue.run(() => this.store.deleteItemAsync(AUTH_SESSION_KEY));
   }
 }
 
 function validateSession(value: NativeAuthSession): NativeAuthSession {
-  if (
-    !value ||
-    typeof value.accessToken !== "string" ||
-    !value.accessToken ||
-    typeof value.refreshToken !== "string" ||
-    !value.refreshToken ||
-    typeof value.serverUrl !== "string" ||
-    !value.serverUrl ||
-    !(
-      typeof value.organizationId === "string" || value.organizationId === null
-    ) ||
-    !(value.userId === undefined || Number.isInteger(value.userId))
-  ) {
-    throw new TypeError("Invalid native auth session.");
-  }
+  const valid =
+    isStoredSession(value) &&
+    value.accessToken !== "" &&
+    value.refreshToken !== "" &&
+    value.serverUrl !== "" &&
+    (value.userId === undefined || Number.isInteger(value.userId));
+  if (!valid) throw new TypeError("Invalid native auth session.");
+  return sessionRecord(value);
+}
+
+/** A stored record with the session's fields; `userId` is checked on copy. */
+type StoredSession = Omit<NativeAuthSession, "userId"> & { userId?: unknown };
+
+function isStoredSession(value: unknown): value is StoredSession {
+  if (typeof value !== "object" || value === null) return false;
+  const field = (key: keyof NativeAuthSession): unknown =>
+    Reflect.get(value, key);
+  const organizationId = field("organizationId");
+  return (
+    typeof field("accessToken") === "string" &&
+    typeof field("refreshToken") === "string" &&
+    typeof field("serverUrl") === "string" &&
+    (typeof organizationId === "string" || organizationId === null)
+  );
+}
+
+/** Only the session's own fields; a `userId` that is no integer is left out. */
+function sessionRecord(value: StoredSession): NativeAuthSession {
+  const { userId } = value;
   return {
     accessToken: value.accessToken,
     refreshToken: value.refreshToken,
     serverUrl: value.serverUrl,
     organizationId: value.organizationId,
-    ...(value.userId === undefined ? {} : { userId: value.userId }),
+    ...(typeof userId === "number" && Number.isInteger(userId)
+      ? { userId }
+      : {}),
   };
-}
-
-function isSession(value: unknown): value is NativeAuthSession {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<NativeAuthSession>;
-  return (
-    typeof record.accessToken === "string" &&
-    typeof record.refreshToken === "string" &&
-    typeof record.serverUrl === "string" &&
-    (typeof record.organizationId === "string" ||
-      record.organizationId === null)
-  );
 }

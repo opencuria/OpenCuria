@@ -1,21 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Directory, File, __files } from "expo-file-system";
+import { Directory, File } from "expo-file-system";
+import { __files } from "../platform/test-mocks/expo-file-system";
 import type { PublishedApp } from "@opencuria/client/types/apps";
 import type { InstalledApp } from "./appInstaller";
 import { AppIconCache, appIconSource } from "./appIcons";
 import type { AppRow } from "./appPresentation";
+import { present } from "../platform/expectations.fixtures";
 
 const ROOT = "file:///cache/opencuria-app-icons";
 
 function cache() {
-  const shrink = vi.fn(async (source: string, target: File) => {
+  const shrink = vi.fn((source: string, target: File) => {
     target.create();
     target.write(`small:${source}`);
-    return true;
+    return Promise.resolve(true);
   });
-  const download = vi.fn(async (request: { url: string }, target: File) => {
+  const download = vi.fn((request: { url: string }, target: File) => {
     target.create();
     target.write(`png:${request.url}`);
+    return Promise.resolve();
   });
   return {
     shrink,
@@ -25,7 +28,9 @@ function cache() {
 }
 
 describe("AppIconCache", () => {
-  beforeEach(() => __files.clear());
+  beforeEach(() => {
+    __files.clear();
+  });
 
   it("shrinks an installed icon once and keeps one copy per app", async () => {
     const { icons, shrink } = cache();
@@ -130,7 +135,10 @@ describe("appIconSource", () => {
         row({
           published: {
             ...published,
-            latest_version: { ...published.latest_version!, icon_sha256: null },
+            latest_version: {
+              ...present(published.latest_version),
+              icon_sha256: null,
+            },
           },
         }),
         installer,

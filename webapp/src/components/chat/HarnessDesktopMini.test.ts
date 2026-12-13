@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 
@@ -21,7 +21,7 @@ function mountMini() {
 describe('HarnessDesktopMini', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    localStorage.setItem(AUTH_KEYS.accessToken, 'tok')
+    writeStored(STORED.accessToken, 'tok')
   })
 
   it('never mounts a second KasmVNC iframe', () => {

@@ -12,13 +12,13 @@ export const MEBIBYTE = 1024 * 1024;
  * Images and videos embedded in a chat load by themselves up to this size.
  * Larger ones show a blurred preview and load when the user taps it.
  */
-export const MEDIA_AUTOLOAD_MAX_BYTES = 5 * MEBIBYTE;
+const MEDIA_AUTOLOAD_MAX_BYTES = 5 * MEBIBYTE;
 
 /** Largest file a client opens, downloads or uploads. */
 export const FILE_TRANSFER_MAX_BYTES = 500 * MEBIBYTE;
 
 /** Text previews read at most this many bytes (a `Range` request). */
-export const TEXT_PREVIEW_MAX_BYTES = MEBIBYTE;
+export const TEXT_PREVIEW_MAX_BYTES = 1 * MEBIBYTE;
 
 /** What the server knows about a file: type and size, plus signed URLs. */
 export type WorkspaceFileKind =
@@ -80,5 +80,5 @@ export function canTransferFile(size: number): boolean {
 
 /** "Files up to 500 MB can be transferred." */
 export function fileTransferLimitMessage(): string {
-  return `Files up to ${FILE_TRANSFER_MAX_BYTES / MEBIBYTE} MB can be transferred.`;
+  return `Files up to ${String(FILE_TRANSFER_MAX_BYTES / MEBIBYTE)} MB can be transferred.`;
 }

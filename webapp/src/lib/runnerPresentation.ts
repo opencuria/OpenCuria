@@ -1,3 +1,4 @@
+import { nonEmpty } from '@opencuria/chat-core/text'
 import type { RunnerStorageGeneration } from '@opencuria/client/types/runners'
 
 export function currentRunnerDefault(image: RunnerStorageGeneration): boolean {
@@ -20,8 +21,8 @@ export function generationLabel(image: RunnerStorageGeneration): string {
 
 /** "line · v3" for any image version shown in storage views. */
 export function storageVersionTitle(image: RunnerStorageGeneration): string {
-  const name = image.line_name || image.name
-  return image.generation == null ? name : `${name} · v${image.generation}`
+  const name = nonEmpty(image.line_name) ?? image.name
+  return image.generation == null ? name : `${name} · v${String(image.generation)}`
 }
 
 export function runnerStateClass(state: string | null | undefined): string {

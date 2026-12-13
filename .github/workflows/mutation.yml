@@ -1,0 +1,178 @@
+# Nightly mutation testing of the security-critical modules: one job per
+# project, each failing below its committed score floor (raise a floor when
+# tests improve the score, never lower it). Reports are kept as artifacts.
+
+name: Mutation tests
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-typescript:
+    name: Mutation tests (TypeScript, Stryker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      # stryker.{client,webapp,mobile}.config.mjs, floors in each config.
+      - run: npm run test:mutation
+      - name: Upload the mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-typescript
+          path: reports/mutation/
+
+  # Python: mutmut ([tool.mutmut] in each pyproject.toml) mutates the
+  # security-critical modules and runs their own tests; surviving mutants must
+  # be listed in <project>/mutation-equivalents.json, and the score floors are
+  # scripts/repo_rules/mutation/<project>.json. scripts/repo_rules/
+  # mutmut_launcher.py runs mutmut so that it also mutates decorated functions
+  # (@override, @contextmanager, ...) and the runner's package `src`; the floor
+  # check fails on code with logic that mutmut left out.
+  mutation-backend:
+    name: Mutation tests (backend, mutmut)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+      - name: Run mutmut
+        env:
+          PYTHONPATH: ../scripts
+        run: .venv/bin/python -m repo_rules.mutmut_launcher run
+      - name: Check the mutation score floors
+        working-directory: scripts
+        # bash with pipefail, so the check's exit status survives tee.
+        shell: bash
+        run: >-
+          python3 -m repo_rules.mutation_floors backend ../backend
+          --mutants-dir mutants/backend | tee ../backend/mutation-floors.txt
+      - name: List the mutants that were not killed
+        if: always()
+        env:
+          PYTHONPATH: ../scripts
+        run: .venv/bin/python -m repo_rules.mutmut_launcher results > mutation-results.txt
+      - name: Upload the mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-backend
+          path: |
+            backend/mutation-floors.txt
+            backend/mutation-results.txt
+            backend/mutants/backend/**/*.meta
+
+  mutation-runner:
+    name: Mutation tests (runner, mutmut)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvirt-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: runner/requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run mutmut
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher run
+      - name: Check the mutation score floors
+        working-directory: scripts
+        # bash with pipefail, so the check's exit status survives tee.
+        shell: bash
+        run: >-
+          python3 -m repo_rules.mutation_floors runner ../runner
+          | tee ../runner/mutation-floors.txt
+      - name: List the mutants that were not killed
+        if: always()
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher results > mutation-results.txt
+      - name: Upload the mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-runner
+          path: |
+            runner/mutation-floors.txt
+            runner/mutation-results.txt
+            runner/mutants/**/*.meta
+
+  mutation-push-proxy:
+    name: Mutation tests (push proxy, mutmut)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: push-proxy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: push-proxy/requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run mutmut
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher run
+      - name: Check the mutation score floors
+        working-directory: scripts
+        # bash with pipefail, so the check's exit status survives tee.
+        shell: bash
+        run: >-
+          python3 -m repo_rules.mutation_floors push-proxy ../push-proxy
+          --mutants-dir mutants/push-proxy | tee ../push-proxy/mutation-floors.txt
+      - name: List the mutants that were not killed
+        if: always()
+        env:
+          PYTHONPATH: ../scripts
+        run: python -m repo_rules.mutmut_launcher results > mutation-results.txt
+      - name: Upload the mutation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-push-proxy
+          path: |
+            push-proxy/mutation-floors.txt
+            push-proxy/mutation-results.txt
+            push-proxy/mutants/push-proxy/**/*.meta

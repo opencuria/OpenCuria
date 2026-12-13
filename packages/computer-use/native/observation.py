@@ -7,18 +7,25 @@ import base64
 import io
 import math
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 from Xlib import X
 
-from common import BoundWindow, DriverError
+from common import BoundWindow, DriverError, is_list
+from desktop import Desktop
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as Picture
+
+#: The largest screenshot the agent gets, encoded.
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 
-class ObservationMixin:
+class ObservationMixin(Desktop):
     """Wait for the UI to settle and capture what the agent sees."""
 
-    def _mark(self, focus: bool = False) -> None:
+    def _mark(self, *, focus: bool = False) -> None:
         self.action_at = time.monotonic()
         self.dirty = True
         self.touch_focus = self.touch_focus or focus
@@ -63,33 +70,12 @@ class ObservationMixin:
                 "WINDOW_OFF_SCREEN",
                 "Move the entire window onto the desktop before capturing it",
             )
-        left, top, right, bottom = 0, 0, width, height
         region = args.get("region")
-        if region is not None:
-            if isinstance(region, dict):
-                rx, ry, rw, rh = (
-                    region["x"],
-                    region["y"],
-                    region["width"],
-                    region["height"],
-                )
-                left, top = max(0, int(rx) - 8), max(0, int(ry) - 8)
-                right, bottom = (
-                    min(width, int(rx + rw) + 8),
-                    min(height, int(ry + rh) + 8),
-                )
-            else:
-                ox, oy, sx, sy = bound.transform
-                rx, ry, rw, rh = (float(v) for v in region)
-                left, top = max(0, int(ox + rx * sx)), max(0, int(oy + ry * sy))
-                right, bottom = (
-                    min(width, int(ox + (rx + rw) * sx)),
-                    min(height, int(oy + (ry + rh) * sy)),
-                )
-            if right - left < 4 or bottom - top < 4:
-                raise DriverError(
-                    "INVALID_ARGUMENT", "The screenshot region is outside the window"
-                )
+        left, top, right, bottom = (
+            (0, 0, width, height)
+            if region is None
+            else self._capture_box(bound, (width, height), region)
+        )
         raw = bound.window.get_image(
             left, top, right - left, bottom - top, X.ZPixmap, 0xFFFFFFFF
         )
@@ -101,21 +87,13 @@ class ObservationMixin:
         if args.get("maxDimension"):
             limit = min(limit, max(200, int(args["maxDimension"])))
         image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
-        output = io.BytesIO()
-        image.save(output, format="JPEG", quality=85)
-        if output.tell() > 2 * 1024 * 1024:
-            output = io.BytesIO()
-            image.save(output, format="JPEG", quality=55)
-        if output.tell() > 2 * 1024 * 1024:
-            raise DriverError(
-                "OUTPUT_LIMIT", "Screenshot exceeds 2 MiB; pass a smaller maxDimension"
-            )
+        encoded = self._jpeg(image)
         bound.transform = (
             float(left), float(top),
             (right - left) / image.width, (bottom - top) / image.height,
         )  # fmt: skip
         return {
-            "image": base64.b64encode(output.getvalue()).decode("ascii"),
+            "image": base64.b64encode(encoded).decode("ascii"),
             "width": image.width,
             "height": image.height,
             "region": [left, top, right - left, bottom - top]
@@ -125,22 +103,70 @@ class ObservationMixin:
             "generation": self.generation,
         }
 
+    @staticmethod
+    def _capture_box(
+        bound: BoundWindow, size: tuple[int, int], region: dict[str, Any] | list[Any]
+    ) -> tuple[int, int, int, int]:
+        """Return the window part a region names as left, top, right, bottom.
+
+        A region is a window rectangle (taken with a margin) or a screenshot
+        rectangle.
+        """
+        width, height = size
+        if isinstance(region, dict):
+            rx, ry, rw, rh = (
+                region["x"],
+                region["y"],
+                region["width"],
+                region["height"],
+            )
+            left, top = max(0, int(rx) - 8), max(0, int(ry) - 8)
+            right, bottom = (
+                min(width, int(rx + rw) + 8),
+                min(height, int(ry + rh) + 8),
+            )
+        else:
+            ox, oy, sx, sy = bound.transform
+            rx, ry, rw, rh = (float(v) for v in region)
+            left, top = max(0, int(ox + rx * sx)), max(0, int(oy + ry * sy))
+            right, bottom = (
+                min(width, int(ox + (rx + rw) * sx)),
+                min(height, int(oy + (ry + rh) * sy)),
+            )
+        if right - left < 4 or bottom - top < 4:
+            raise DriverError(
+                "INVALID_ARGUMENT", "The screenshot region is outside the window"
+            )
+        return left, top, right, bottom
+
+    @staticmethod
+    def _jpeg(image: Picture) -> bytes:
+        """Return the screenshot as JPEG, at a lower quality if it is too large."""
+        for quality in (85, 55):
+            output = io.BytesIO()
+            image.save(output, format="JPEG", quality=quality)
+            if output.tell() <= MAX_IMAGE_BYTES:
+                return output.getvalue()
+        raise DriverError(
+            "OUTPUT_LIMIT", "Screenshot exceeds 2 MiB; pass a smaller maxDimension"
+        )
+
     def _point(
         self, bound: BoundWindow, args: dict[str, Any], key: str = "coordinates"
     ) -> tuple[int, int]:
         geometry = self._geometry(bound.window)
-        point = args.get(key)
-        if not isinstance(point, list) or len(point) != 2:
+        coordinates = args.get(key)
+        if not is_list(coordinates) or len(coordinates) != 2:
             raise DriverError("INVALID_ARGUMENT", "Coordinates require [x,y]")
         if any(
             isinstance(v, bool)
             or not isinstance(v, (int, float))
             or not math.isfinite(v)
-            for v in point
+            for v in coordinates
         ):
             raise DriverError("INVALID_ARGUMENT", "Coordinates must be finite numbers")
         ox, oy, sx, sy = bound.transform
-        x, y = ox + point[0] * sx, oy + point[1] * sy
+        x, y = ox + coordinates[0] * sx, oy + coordinates[1] * sy
         width, height = geometry[2:]
         if not 0 <= x < width or not 0 <= y < height:
             raise DriverError(

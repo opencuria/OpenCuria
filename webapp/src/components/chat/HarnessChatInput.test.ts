@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import VoiceInputControl from './VoiceInputControl.vue'
 import type { VueWrapper } from '@vue/test-utils'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { useHarnessStore } from '@/stores/harness'
 import {
+  composerTask,
   editorCursor,
   editorText,
   enableCodex,
@@ -13,31 +14,21 @@ import {
   nativeModelsMock,
   setEditorText,
   setupComposer,
+  sentDrafts,
 } from './HarnessChatInput.fixtures'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
+import { nth } from '@/components/queries.fixtures'
+
+/** Composer draft of `scope` (`<workspace>-<chat>-<engine>`) in browser storage. */
+const chatDraft = (scope: string) => storedFamilyKey(STORED_FAMILIES.chatInput, scope)
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
-vi.mock('vue-sonner', () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-  },
-}))
+vi.mock('vue-sonner', async () => (await import('./composerModules.fixtures')).sonnerModule)
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listEngineModels: vi.fn(),
-    listHarnessEngines: vi.fn(),
-    listAgentConfigs: vi.fn(),
-    listRecentModels: vi.fn().mockResolvedValue([]),
-    saveRecentModel: vi.fn(),
-  }
-})
+vi.mock('@/services/harness.api', async () =>
+  (await import('./composerModules.fixtures')).harnessApiModule(),
+)
 
 describe('HarnessChatInput', () => {
   beforeEach(setupComposer)
@@ -45,7 +36,9 @@ describe('HarnessChatInput', () => {
   afterEach(() => {
     document.body
       .querySelectorAll('[data-testid="composer-suggestions-portal"]')
-      .forEach((node) => node.remove())
+      .forEach((node) => {
+        node.remove()
+      })
   })
 
   it('appends cleaned dictation to an existing draft for review before sending', async () => {
@@ -57,7 +50,7 @@ describe('HarnessChatInput', () => {
     expect(editorText(wrapper)).toBe('Existing instruction.\nPlease adjust this button.')
     expect(wrapper.emitted('send')).toBeUndefined()
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Existing instruction.\nPlease adjust this button.')
+    expect(sentDrafts(wrapper)[0]?.prompt).toBe('Existing instruction.\nPlease adjust this button.')
     wrapper.unmount()
   })
 
@@ -80,7 +73,7 @@ describe('HarnessChatInput', () => {
     expect(wrapper.get('[data-testid="composer-toolbar-leading"]').isVisible()).toBe(true)
     expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Wait for dictation.')
+    expect(sentDrafts(wrapper)[0]?.prompt).toBe('Wait for dictation.')
     wrapper.unmount()
   })
 
@@ -95,7 +88,7 @@ describe('HarnessChatInput', () => {
     control.vm.$emit('result', 'Do it now.', undefined, true)
     control.vm.$emit('busy', false)
     await flushPromises()
-    expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Context.\nDo it now.')
+    expect(sentDrafts(wrapper)[0]?.prompt).toBe('Context.\nDo it now.')
     expect(editorText(wrapper)).toBe('')
     wrapper.unmount()
   })
@@ -103,8 +96,7 @@ describe('HarnessChatInput', () => {
   it('renders inline badges and removes only the selected mention via its icon X', async () => {
     const wrapper = mountInput()
     await flushPromises()
-    const vm = wrapper.vm as unknown as { setPrompt(text: string): void }
-    vm.setPrompt('Review @file:/workspace/src/shell.py with @agent:plan please')
+    wrapper.vm.setPrompt('Review @file:/workspace/src/shell.py with @agent:plan please')
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="composer-file-badge"]').text()).toContain('shell.py')
     expect(wrapper.get('[data-testid="composer-file-badge"]').attributes('title')).toBe(
@@ -118,7 +110,7 @@ describe('HarnessChatInput', () => {
     expect(editorText(wrapper)).toBe('Review with @agent:plan please')
     expect(wrapper.find('[data-testid="composer-file-badge"]').exists()).toBe(false)
     await wrapper.get('[data-testid="composer-textarea"]').trigger('keydown', { key: 'Enter' })
-    expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Review with @agent:plan please')
+    expect(sentDrafts(wrapper)[0]?.prompt).toBe('Review with @agent:plan please')
   })
 
   it('leaves unsafe or incomplete tokens as editable plain text', async () => {
@@ -131,11 +123,14 @@ describe('HarnessChatInput', () => {
   it('shows settings CTA when the model catalog has no available models', async () => {
     nativeModelsMock.mockResolvedValue([])
     const wrapper = mountInput()
-    await vi.waitFor(() =>
-      expect(wrapper.find('[data-testid="composer-provider-cta"]').exists()).toBe(true),
-    )
-    const events: Array<{ tab?: string }> = []
-    const listener = (e: Event) => events.push((e as CustomEvent<{ tab?: string }>).detail ?? {})
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="composer-provider-cta"]').exists()).toBe(true)
+    })
+    const events: unknown[] = []
+    const listener = (e: Event) => {
+      const detail: unknown = e instanceof CustomEvent ? e.detail : undefined
+      events.push(detail ?? {})
+    }
     window.addEventListener(OPEN_SETTINGS_EVENT, listener)
     try {
       await wrapper.get('[data-testid="composer-provider-cta"]').trigger('click')
@@ -167,7 +162,7 @@ describe('HarnessChatInput', () => {
     expect(models[models.length - 1]).toEqual(['openrouter/model-big'])
     await setEditorText(wrapper, 'hello')
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]?.[2]).toBe('openrouter/model-big')
+    expect(sentDrafts(wrapper)[0]?.model).toBe('openrouter/model-big')
   })
 
   it('keeps the session model of an existing chat instead of the first listed one', async () => {
@@ -191,18 +186,16 @@ describe('HarnessChatInput', () => {
     const textarea = wrapper.get('[data-testid="composer-textarea"]')
     await setEditorText(wrapper, 'hello world')
     await textarea.trigger('keydown', { key: 'Enter' })
-    const sends = wrapper.emitted('send') ?? []
+    const sends = sentDrafts(wrapper)
     expect(sends.length).toBeGreaterThan(0)
-    expect(sends[0]![0]).toBe('hello world')
-    expect(sends[0]![1]).toBe('plan')
-    expect(typeof sends[0]![2]).toBe('string')
-    expect(sends[0]![3]).toEqual([])
-    expect(typeof sends[0]![4]).toBe('string')
+    expect(nth(sends, 0).prompt).toBe('hello world')
+    expect(nth(sends, 0).mode).toBe('plan')
+    expect(typeof nth(sends, 0).model).toBe('string')
+    expect(nth(sends, 0).skillIds).toEqual([])
+    expect(typeof nth(sends, 0).effort).toBe('string')
   })
 
   describe('draft persistence', () => {
-    beforeEach(() => sessionStorage.clear())
-
     it.each([
       { sessionId: null, stoppable: false },
       { sessionId: 'session-1', stoppable: false },
@@ -216,8 +209,8 @@ describe('HarnessChatInput', () => {
       await flushPromises()
       expect(editorText(restored)).toBe('Send this once')
       await restored.get('[data-testid="composer-send"]').trigger('click')
-      expect(restored.emitted('send')?.[0]?.[0]).toBe('Send this once')
-      expect(sessionStorage.getItem(`chat-input-ws-1-${props.sessionId ?? 'default'}-native`)).toBeNull()
+      expect(sentDrafts(restored)[0]?.prompt).toBe('Send this once')
+      expect(readStored(chatDraft(`ws-1-${props.sessionId ?? 'default'}-native`))).toBeNull()
       restored.unmount()
 
       const remounted = mountInput(props)
@@ -232,7 +225,7 @@ describe('HarnessChatInput', () => {
       ['claude', 'native'],
     ] as const)('does not resurrect sent text after switching from %s to %s', async (from, to) => {
       enableCodex()
-      sessionStorage.setItem('chat-input-ws-2-default-native', 'Unrelated draft')
+      writeStored(chatDraft('ws-2-default-native'), 'Unrelated draft')
       const wrapper = mountInput({ harnessId: from })
       await flushPromises()
       await setEditorText(wrapper, 'Initial draft')
@@ -245,7 +238,7 @@ describe('HarnessChatInput', () => {
       expect(editorText(restored)).toBe('Initial draft')
       await setEditorText(restored, 'Initial draft, edited')
       await restored.get('[data-testid="composer-send"]').trigger('click')
-      expect(restored.emitted('send')?.[0]?.[0]).toBe('Initial draft, edited')
+      expect(sentDrafts(restored)[0]?.prompt).toBe('Initial draft, edited')
       restored.unmount()
 
       for (const harnessId of [from, to]) {
@@ -254,7 +247,7 @@ describe('HarnessChatInput', () => {
         expect(editorText(remounted)).toBe('')
         remounted.unmount()
       }
-      expect(sessionStorage.getItem('chat-input-ws-2-default-native')).toBe('Unrelated draft')
+      expect(readStored(chatDraft('ws-2-default-native'))).toBe('Unrelated draft')
     })
   })
 
@@ -272,16 +265,13 @@ describe('HarnessChatInput', () => {
       },
     ]
     harness.composerDirty = false
-    sessionStorage.setItem('chat-input-ws-1-default-native', 'old chat draft')
+    writeStored(chatDraft('ws-1-default-native'), 'old chat draft')
     const wrapper = mountInput({
-      variant: 'scheduled-task',
-      prompt: 'task prompt',
+      task: composerTask({ prompt: 'task prompt' }),
       mode: 'build',
       model: '',
       effort: '',
-      skillIds: [],
       skillOptions: [],
-      filesAvailable: false,
     })
     await vi.waitFor(() => {
       expect(nativeModelsMock).toHaveBeenCalled()
@@ -300,9 +290,9 @@ describe('HarnessChatInput', () => {
 
     await setEditorText(wrapper, 'edited task prompt')
     expect(wrapper.emitted('update:prompt')?.slice(-1)[0]).toEqual(['edited task prompt'])
-    expect(sessionStorage.getItem('chat-input-ws-1-default-native')).toBe('old chat draft')
+    expect(readStored(chatDraft('ws-1-default-native'))).toBe('old chat draft')
     wrapper.unmount()
-    expect(sessionStorage.getItem('chat-input-ws-1-default-native')).toBe('old chat draft')
+    expect(readStored(chatDraft('ws-1-default-native'))).toBe('old chat draft')
   })
 
   it('attaches a skill from the slash picker and includes it on send', async () => {
@@ -333,21 +323,21 @@ describe('HarnessChatInput', () => {
 
     await setEditorText(wrapper, 'use skills')
     await textarea.trigger('keydown', { key: 'Enter' })
-    const sends = wrapper.emitted('send') ?? []
+    const sends = sentDrafts(wrapper)
     expect(sends.length).toBeGreaterThan(0)
-    expect(sends[0]![3]).toEqual(['skill-1'])
+    expect(nth(sends, 0).skillIds).toEqual(['skill-1'])
   })
 
   it('blocks steering while stopping and preserves the draft', async () => {
     const wrapper = mountInput({ stoppable: true })
     await setEditorText(wrapper, 'keep this draft')
-    await wrapper.setProps({ stopping: true })
+    await wrapper.setProps({ run: { stoppable: true, stopping: true } })
 
     expect(wrapper.get('[data-testid="composer-stop"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeDefined()
     expect(editorText(wrapper)).toBe('keep this draft')
 
-    await wrapper.setProps({ stopping: false })
+    await wrapper.setProps({ run: { stoppable: true, stopping: false } })
     expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeUndefined()
   })
 
@@ -358,15 +348,13 @@ describe('HarnessChatInput', () => {
     expect((input.element as HTMLInputElement).multiple).toBe(true)
     const clickSpy = vi
       .spyOn(input.element as HTMLInputElement, 'click')
-      .mockImplementation(() => {})
+      .mockImplementation(() => undefined)
     await wrapper.find('[data-testid="composer-attach"]').trigger('click')
     expect(clickSpy).toHaveBeenCalledTimes(1)
     clickSpy.mockRestore()
   })
 
   describe('while a run is active (steering)', () => {
-    beforeEach(() => sessionStorage.clear())
-
     function editor(wrapper: VueWrapper) {
       return wrapper.get('[data-testid="composer-textarea"]')
     }
@@ -393,14 +381,14 @@ describe('HarnessChatInput', () => {
       expect(send.attributes('title')).toBe('Steer the agent')
       const stops = wrapper.findAll('[data-testid="composer-stop"]')
       expect(stops).toHaveLength(1)
-      expect(stops[0]!.classes()).not.toContain('bg-primary')
+      expect(nth(stops, 0).classes()).not.toContain('bg-primary')
 
-      await stops[0]!.trigger('click')
+      await nth(stops, 0).trigger('click')
       expect(wrapper.emitted('stop')).toHaveLength(1)
       expect(editorText(wrapper)).toBe('Use pnpm instead')
 
       await send.trigger('click')
-      expect(wrapper.emitted('send')?.[0]?.slice(0, 2)).toEqual(['Use pnpm instead', 'build'])
+      expect(sentDrafts(wrapper)[0]).toMatchObject({ prompt: 'Use pnpm instead', mode: 'build' })
       expect(editorText(wrapper)).toBe('')
       // Back to the empty state: the primary action is Stop again.
       expect(wrapper.find('[data-testid="composer-send"]').exists()).toBe(false)
@@ -416,7 +404,7 @@ describe('HarnessChatInput', () => {
 
       await editor(wrapper).trigger('keydown', { key: 'Enter' })
       expect(wrapper.emitted('send')).toHaveLength(1)
-      expect(wrapper.emitted('send')?.[0]?.[0]).toBe('steer me')
+      expect(sentDrafts(wrapper)[0]?.prompt).toBe('steer me')
     })
 
     it('blocks a second send and stop while a request is in flight', async () => {
@@ -443,9 +431,7 @@ describe('HarnessChatInput', () => {
 
     it('restores text without losing a draft: replace by default, append after a blank line', async () => {
       const wrapper = mountInput({ stoppable: true, sessionId: 'session-1' })
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { append?: boolean; focus?: boolean }): void
-      }
+      const vm = wrapper.vm
 
       vm.setPrompt('first')
       await wrapper.vm.$nextTick()
@@ -454,7 +440,7 @@ describe('HarnessChatInput', () => {
       vm.setPrompt('second', { append: true })
       await wrapper.vm.$nextTick()
       expect(editorText(wrapper)).toBe('first\n\nsecond')
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBe('first\n\nsecond')
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('first\n\nsecond')
 
       vm.setPrompt('replaced')
       await wrapper.vm.$nextTick()
@@ -475,13 +461,11 @@ describe('HarnessChatInput', () => {
           },
         ],
       })
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { append?: boolean; skillIds?: string[] }): void
-      }
+      const vm = wrapper.vm
       vm.setPrompt('Refactor auth', { skillIds: ['skill-1'] })
       await wrapper.vm.$nextTick()
       await editor(wrapper).trigger('keydown', { key: 'Enter' })
-      expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Refactor auth')
+      expect(sentDrafts(wrapper)[0]?.prompt).toBe('Refactor auth')
       expect(editorText(wrapper)).toBe('')
       expect(wrapper.find('[data-testid="composer-skill-chip-skill-1"]').exists()).toBe(false)
 
@@ -489,14 +473,13 @@ describe('HarnessChatInput', () => {
       await wrapper.vm.$nextTick()
 
       expect(editorText(wrapper)).toBe('Refactor auth')
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBe('Refactor auth')
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('Refactor auth')
       expect(wrapper.findAll('[data-testid="composer-skill-chip-skill-1"]')).toHaveLength(1)
     })
   })
 
   describe('send later (split send button)', () => {
     beforeEach(() => {
-      sessionStorage.clear()
       vi.useFakeTimers({ toFake: ['Date'] })
       // Wednesday, 18 Nov 2026, 14:20 local time.
       vi.setSystemTime(new Date(2026, 10, 18, 14, 20))
@@ -518,29 +501,28 @@ describe('HarnessChatInput', () => {
     it('schedules the draft with its run options and clears the composer', async () => {
       const wrapper = mountInput({ sessionId: 'session-1', skillOptions: [linear] })
       await flushPromises()
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { skillIds?: string[] }): void
-      }
-      vm.setPrompt('Ship it', { skillIds: ['skill-1'] })
+      wrapper.vm.setPrompt('Ship it', { skillIds: ['skill-1'] })
       await flushPromises()
 
       await wrapper.get('[data-testid="send-later-tomorrow"]').trigger('click')
 
       expect(wrapper.emitted('schedule')).toEqual([
         [
-          'Ship it',
-          'build',
-          'openrouter/model-big',
-          ['skill-1'],
-          'high',
-          'native',
+          {
+            prompt: 'Ship it',
+            mode: 'build',
+            model: 'openrouter/model-big',
+            skillIds: ['skill-1'],
+            effort: 'high',
+            harnessId: 'native',
+          },
           new Date(2026, 10, 19, 9, 0),
         ],
       ])
       expect(wrapper.emitted('send')).toBeUndefined()
       expect(editorText(wrapper)).toBe('')
       expect(wrapper.find('[data-testid="composer-skill-chip-skill-1"]').exists()).toBe(false)
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBeNull()
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBeNull()
       wrapper.unmount()
     })
 

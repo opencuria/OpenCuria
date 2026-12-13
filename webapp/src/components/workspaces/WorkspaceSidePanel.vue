@@ -16,6 +16,7 @@
  */
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
+import { usePointerDrag } from '@/composables/usePointerDrag'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useWorkspaceLayoutStore } from '@/stores/workspaceLayout'
 import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
@@ -79,42 +80,31 @@ function handleTabChange(value: string | number): void {
 
 // --- Horizontal resize (left edge) ---
 
-const isResizing = ref(false)
-
 const panelStyle = computed<CSSProperties>(() => {
   if (!layout.isWideLayout) return {}
-  return { width: `${layout.rightWidth}px` }
+  return { width: `${String(layout.rightWidth)}px` }
 })
 
-function onResizePointerDown(event: PointerEvent): void {
-  if (!layout.isWideLayout || event.button !== 0) return
-  event.preventDefault()
-  isResizing.value = true
-  const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture?.(event.pointerId)
-  resizeFromPointer(event)
-}
-
 function resizeFromPointer(event: PointerEvent): void {
-  const panel = (event.currentTarget as HTMLElement).parentElement
-  const right = panel?.getBoundingClientRect().right || window.innerWidth
-  layout.setRightWidth(right - event.clientX)
+  const handle = event.currentTarget
+  const panel = handle instanceof Element ? handle.parentElement : null
+  const right = panel?.getBoundingClientRect().right ?? 0
+  layout.setRightWidth((right === 0 ? window.innerWidth : right) - event.clientX)
 }
 
-function onResizePointerMove(event: PointerEvent): void {
-  if (!isResizing.value) return
-  resizeFromPointer(event)
-}
-
-function onResizePointerUp(event: PointerEvent): void {
-  if (!isResizing.value) return
-  isResizing.value = false
-  const handle = event.currentTarget as HTMLElement
-  if (handle.hasPointerCapture?.(event.pointerId)) {
-    handle.releasePointerCapture(event.pointerId)
-  }
-  sidePanel.persistWidth()
-}
+const {
+  dragging: isResizing,
+  onPointerDown: onResizePointerDown,
+  onPointerMove: onResizePointerMove,
+  onPointerUp: onResizePointerUp,
+} = usePointerDrag({
+  accepts: (event) => layout.isWideLayout && event.button === 0,
+  start: resizeFromPointer,
+  move: resizeFromPointer,
+  end: () => {
+    sidePanel.persistWidth()
+  },
+})
 
 function onResizeDoubleClick(): void {
   layout.setRightWidth(DEFAULT_PANEL_WIDTH)

@@ -1,37 +1,35 @@
-"""
-URL configuration for opencuria backend.
-"""
+"""URL configuration for opencuria backend."""
 
 from __future__ import annotations
 
 from django.contrib import admin
+from django.http import HttpRequest, HttpResponse
 from django.urls import path
-from ninja import NinjaAPI
 
 from apps.accounts.api import auth_router
 from apps.accounts.api_auth import APIKeyBearer, APIKeyInHeader, JWTAuth
-from apps.credentials.api import (
+from apps.credentials.api.credentials import (
     credential_router,
     credential_service_router,
     org_credential_service_router,
 )
-from apps.credentials.oauth.api import (
+from apps.credentials.api.oauth import (
     callback as mcp_oauth_callback,
 )
-from apps.credentials.oauth.api import credential_oauth_router, service_oauth_router
+from apps.credentials.api.oauth import credential_oauth_router, service_oauth_router
+from apps.harness.api.commit_messages import commit_message_router
 from apps.harness.api.conversations import conversation_router
+from apps.harness.api.engines import engines_router
+from apps.harness.api.provider_accounts import provider_accounts_router
 from apps.harness.api.scheduled_messages import scheduled_message_router
 from apps.harness.api.sessions import session_router
 from apps.harness.api.settings import settings_router
-from apps.harness.commit_messages.api import commit_message_router
-from apps.harness.engines.api import engines_router
-from apps.harness.provider_accounts.api import provider_accounts_router
-from apps.harness.voice.api import voice_router, voice_settings_router
+from apps.harness.api.voice import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
-from apps.organizations.api import org_router
-from apps.organizations.member_profile_api import member_profile_router
+from apps.organizations.api.member_profile import member_profile_router
+from apps.organizations.api.organizations import org_router
 from apps.plugins.api import plugin_router, skill_router
 from apps.runners.api.git import git_router
 from apps.runners.api.image_definitions import image_definition_router
@@ -47,8 +45,10 @@ from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
+from common.schemas import HealthOut
+from config.openapi import ContractNinjaAPI
 
-api = NinjaAPI(
+api = ContractNinjaAPI(
     title="opencuria API",
     version="1.0.0",
     urls_namespace="api",
@@ -57,7 +57,9 @@ api = NinjaAPI(
 
 
 @api.exception_handler(ServiceUnavailableError)
-def service_unavailable(request, exc: ServiceUnavailableError):
+def service_unavailable(
+    request: HttpRequest, exc: ServiceUnavailableError
+) -> HttpResponse:
     """Report an unreachable backend process as retryable on every endpoint."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=503
@@ -65,7 +67,7 @@ def service_unavailable(request, exc: ServiceUnavailableError):
 
 
 @api.exception_handler(InvalidRequestError)
-def invalid_request(request, exc: InvalidRequestError):
+def invalid_request(request: HttpRequest, exc: InvalidRequestError) -> HttpResponse:
     """Report missing or malformed request context as a client error."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=400
@@ -77,10 +79,10 @@ def invalid_request(request, exc: InvalidRequestError):
 # ---------------------------------------------------------------------------
 
 
-@api.get("/health/", auth=None, tags=["health"])
-def health_check(request):
-    """Simple health check endpoint for load balancers and monitoring."""
-    return {"status": "ok"}
+@api.get("/health/", auth=None, tags=["health"], response=HealthOut)
+def health_check(request: HttpRequest) -> HealthOut:  # noqa: ARG001 -- Ninja view
+    """Answer load balancers and monitoring that the API is up."""
+    return HealthOut(status="ok")
 
 
 api.add_router("/auth/", auth_router)

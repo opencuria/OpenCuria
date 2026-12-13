@@ -3,11 +3,11 @@ import { computed, inject, ref } from 'vue'
 import { Play, RefreshCw, RotateCcw, Square, Trash2, X } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { useProcessesStore } from '@/stores/processes'
-import { ProcessKind, ProcessStatus } from '@/types'
-import type { WorkspaceProcess } from '@/types'
+import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 
 const emit = defineEmits<{
   close: []
@@ -17,9 +17,7 @@ const workspaceIdRef = inject(harnessWorkspaceIdKey, ref(''))
 const processesStore = useProcessesStore()
 
 const workspaceId = computed(() => workspaceIdRef.value)
-const processes = computed((): WorkspaceProcess[] =>
-  processesStore.processesFor(workspaceId.value),
-)
+const processes = computed((): WorkspaceProcess[] => processesStore.processesFor(workspaceId.value))
 const loading = computed(() => processesStore.isLoading(workspaceId.value))
 const error = computed(() => processesStore.errorFor(workspaceId.value))
 
@@ -27,12 +25,12 @@ function statusVariant(
   status: WorkspaceProcess['status'],
 ): 'secondary' | 'outline' | 'destructive' | 'default' {
   switch (status) {
-    case ProcessStatus.RUNNING:
+    case 'running':
       return 'secondary'
-    case ProcessStatus.EXITED:
+    case 'exited':
       return 'outline'
-    case ProcessStatus.KILLED:
-    case ProcessStatus.FAILED:
+    case 'killed':
+    case 'failed':
       return 'destructive'
     default:
       return 'outline'
@@ -40,7 +38,7 @@ function statusVariant(
 }
 
 function isRunning(process: WorkspaceProcess): boolean {
-  return process.status === ProcessStatus.RUNNING
+  return process.status === 'running'
 }
 
 function displayStatus(process: WorkspaceProcess): string {
@@ -52,7 +50,7 @@ function hasStarted(process: WorkspaceProcess): boolean {
 }
 
 function isTemp(process: WorkspaceProcess): boolean {
-  return process.kind === ProcessKind.TEMP
+  return process.kind === 'temp'
 }
 
 function displayName(process: WorkspaceProcess): string {
@@ -88,11 +86,22 @@ async function handleStart(process: WorkspaceProcess): Promise<void> {
   await processesStore.restartProcess(workspaceId.value, process.id)
 }
 
-async function handleDelete(process: WorkspaceProcess): Promise<void> {
-  if (!confirm(`Delete process '${process.name || process.id}' from the list?`)) return
-  await processesStore.deleteProcess(workspaceId.value, process.id)
+/** Process waiting for the delete confirmation. */
+const pendingDelete = ref<WorkspaceProcess | null>(null)
+
+function handleDelete(process: WorkspaceProcess): void {
+  pendingDelete.value = process
 }
 
+function closeDeleteDialog(open: boolean): void {
+  if (!open) pendingDelete.value = null
+}
+
+async function confirmDelete(): Promise<void> {
+  const process = pendingDelete.value
+  pendingDelete.value = null
+  if (process) await processesStore.deleteProcess(workspaceId.value, process.id)
+}
 </script>
 
 <template>
@@ -255,5 +264,15 @@ async function handleDelete(process: WorkspaceProcess): Promise<void> {
         </div>
       </li>
     </ul>
+
+    <ConfirmDialog
+      :open="pendingDelete !== null"
+      title="Delete process?"
+      :description="`Delete process '${pendingDelete?.name || pendingDelete?.id}' from the list?`"
+      confirm-label="Delete"
+      test-id="composer-process-delete"
+      @update:open="closeDeleteDialog"
+      @confirm="confirmDelete"
+    />
   </div>
 </template>

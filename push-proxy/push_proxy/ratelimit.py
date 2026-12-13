@@ -17,7 +17,7 @@ from .config import IPNetwork
 def client_address(
     peer: str, forwarded_for: Sequence[str], trusted: Sequence[IPNetwork]
 ) -> str:
-    """The client's IP: the last X-Forwarded-For entry when a trusted proxy sent it.
+    """Return the client's IP: the last X-Forwarded-For entry from a trusted proxy.
 
     The reverse proxy in front sets or appends the address it saw, so only the
     last entry is trustworthy; earlier entries come from the client.

@@ -3,12 +3,13 @@ import { Text, View } from "react-native";
 import {
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { makeMutable } from "react-native-reanimated";
-import { ChatLayout, useChatLayout, type ChatLayoutValue } from "./ChatLayout";
+import { ChatLayout, useChatLayout } from "./ChatLayout";
 import { HiddenBottomContext } from "../ui/chromeInset";
 import { ThemeProvider } from "../ui/theme";
 
@@ -24,7 +25,7 @@ function Composer(): React.JSX.Element {
 function Transcript({
   scrollToEnd,
 }: {
-  scrollToEnd?: () => Promise<void>;
+  scrollToEnd?: (() => Promise<void>) | undefined;
 }): React.JSX.Element {
   const { dockOffset, keyboardOffset, registerScrollToEnd, dismissKeyboard } =
     useChatLayout();
@@ -38,11 +39,18 @@ function Transcript({
       <Text testID="keyboard-offset">{keyboardOffset}</Text>
       <Text
         testID="send"
-        onPress={() => dismissKeyboard({ revealLatest: true })}
+        onPress={() => {
+          dismissKeyboard({ revealLatest: true });
+        }}
       >
         Send
       </Text>
-      <Text testID="close" onPress={() => dismissKeyboard()}>
+      <Text
+        testID="close"
+        onPress={() => {
+          dismissKeyboard();
+        }}
+      >
         Close
       </Text>
     </View>
@@ -77,27 +85,24 @@ describe("ChatLayout", () => {
 
   it("keeps the composer on the visible edge and the transcript's end above it while a sheet rests lower", async () => {
     const hidden = makeMutable(0);
-    let layout: ChatLayoutValue | undefined;
-    function Probe(): null {
-      layout = useChatLayout();
-      return null;
-    }
-    render(
-      <ThemeProvider>
-        <HiddenBottomContext.Provider value={hidden}>
-          <ChatLayout composer={<Composer />}>
-            <Probe />
-          </ChatLayout>
-        </HiddenBottomContext.Provider>
-      </ThemeProvider>,
-    );
+    const { result } = renderHook(() => useChatLayout(), {
+      wrapper: ({ children }: React.PropsWithChildren) => (
+        <ThemeProvider>
+          <HiddenBottomContext.Provider value={hidden}>
+            <ChatLayout composer={<Composer />}>{children}</ChatLayout>
+          </HiddenBottomContext.Provider>
+        </ThemeProvider>
+      ),
+    });
     // Estimated composer (104) and the home indicator (34).
-    expect(layout!.dockHeight.value).toBe(138);
+    expect(result.current.dockHeight.value).toBe(138);
     hidden.value = 240;
     // The transcript ends above the visible edge, and the dock rises to it
     // without the layout changing.
-    await waitFor(() => expect(layout!.dockHeight.value).toBe(378));
-    expect(layout!.dockOffset).toBe(138);
+    await waitFor(() => {
+      expect(result.current.dockHeight.value).toBe(378);
+    });
+    expect(result.current.dockOffset).toBe(138);
     expect(screen.getByTestId("chat-dock")).toHaveAnimatedStyle({
       transform: [{ translateY: -240 }],
     });
@@ -113,7 +118,8 @@ describe("ChatLayout", () => {
       bottom: 0,
       justifyContent: "flex-end",
     });
-    expect(screen.getByTestId("chat-dock").props.pointerEvents).toBe(
+    expect(screen.getByTestId("chat-dock")).toHaveProp(
+      "pointerEvents",
       "box-none",
     );
   });
@@ -124,14 +130,17 @@ describe("ChatLayout", () => {
       order.push("dismiss");
       return Promise.resolve();
     });
-    const scrollToEnd = jest.fn(async () => {
+    const scrollToEnd = jest.fn(() => {
       order.push("scroll");
+      return Promise.resolve();
     });
     renderLayout(scrollToEnd);
 
     fireEvent.press(screen.getByTestId("send"));
 
-    await waitFor(() => expect(scrollToEnd).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
     expect(order).toEqual(["dismiss", "scroll"]);
   });
 });

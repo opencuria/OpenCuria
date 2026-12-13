@@ -36,34 +36,15 @@ function attachmentFileName(value: unknown): string {
 }
 
 const metaPath = computed(() => {
-  try {
-    const fromMeta = props.part?.meta?.['path']
-    if (typeof fromMeta === 'string' && fromMeta) return fromMeta
-    return ''
-  } catch {
-    return ''
-  }
+  const fromMeta = props.part.meta?.['path']
+  return typeof fromMeta === 'string' ? fromMeta : ''
 })
 
-const argsPath = computed(() => {
-  try {
-    if (!props.part) return ''
-    return stringArg(parseToolArguments(props.part), 'path')
-  } catch {
-    return ''
-  }
-})
+const argsPath = computed(() => stringArg(parseToolArguments(props.part), 'path'))
 
 const path = computed(() => metaPath.value || argsPath.value)
 
-const preview = computed(() => {
-  try {
-    const output = props.part?.output
-    return truncatePreview(typeof output === 'string' ? output : String(output ?? ''))
-  } catch {
-    return ''
-  }
-})
+const preview = computed(() => truncatePreview(props.part.output))
 
 const attachments = computed(() => toolAttachments(props.part))
 const workspaceImages = computed(() =>

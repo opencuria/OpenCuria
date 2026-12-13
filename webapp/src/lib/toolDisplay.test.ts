@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
-
+import { FileText, Lightbulb, Monitor, Search, Terminal, Wrench } from '@lucide/vue'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
-import {
-  computerUseSummary,
-  hydrateHarnessPart,
-  parseToolArguments,
-  toolDisplayLabel,
-  truncatePreview,
-} from '@opencuria/chat-core/toolDisplay'
 
-function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
+import { toolDisplayIcon } from './toolDisplay'
+
+function part(overrides: Partial<HarnessPart>): HarnessPart {
   return {
-    id: 'part-1',
-    session_id: 'session-1',
+    id: 'p',
+    session_id: 's',
     type: 'tool',
     state: 'completed',
     title: '',
@@ -21,84 +16,19 @@ function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   }
 }
 
-describe('parseToolArguments', () => {
-
-  it('returns {} for missing or invalid arguments', () => {
-    expect(parseToolArguments(makePart())).toEqual({})
-    expect(parseToolArguments(makePart({ input: { arguments: 'not-json' } }))).toEqual({})
+describe('toolDisplayIcon', () => {
+  it('picks the icon of the tool, case-insensitively', () => {
+    expect(toolDisplayIcon(part({ tool: 'bash' }))).toBe(Terminal)
+    expect(toolDisplayIcon(part({ tool: 'Read' }))).toBe(FileText)
+    expect(toolDisplayIcon(part({ tool: 'grep' }))).toBe(Search)
+    // Reloaded parts name their tool in the input only.
+    expect(toolDisplayIcon(part({ input: { tool: 'websearch' } }))).toBe(Search)
   })
-})
 
-describe('resolveToolName / hydrateHarnessPart', () => {
-
-  it('hydrates tool from input after a parts reload', () => {
-    const hydrated = hydrateHarnessPart(
-      makePart({ input: { tool: 'grep', arguments: '{"pattern":"foo"}' } }),
-    )
-    expect(hydrated.tool).toBe('grep')
-  })
-})
-
-describe('toolDisplayLabel', () => {
-
-  it('falls back to argument-derived labels', () => {
-    expect(
-      toolDisplayLabel(
-        makePart({
-          tool: 'bash',
-          input: { arguments: '{"command":"ls -la"}' },
-        }),
-      ),
-    ).toBe('$ ls -la')
-    expect(
-      toolDisplayLabel(
-        makePart({
-          tool: 'read',
-          input: { arguments: '{"path":"/workspace/src/a.ts"}' },
-        }),
-      ),
-    ).toBe('Read a.ts')
-    expect(
-      toolDisplayLabel(
-        makePart({
-          tool: 'websearch',
-          input: { arguments: '{"query":"climate","action":"news"}' },
-        }),
-      ),
-    ).toBe('Search climate · news')
-    expect(
-      toolDisplayLabel(
-        makePart({ tool: 'memory', input: { arguments: '{"operation":"recall"}' } }),
-      ),
-    ).toBe('Memory · recall')
-    expect(
-      toolDisplayLabel(
-        makePart({ tool: 'image_generation', input: { arguments: '{"prompt":"blue bird"}' } }),
-      ),
-    ).toBe('Generate image: blue bird')
-    expect(
-      toolDisplayLabel(
-        makePart({ tool: 'tool_call', input: { arguments: '{"name":"calculator"}' } }),
-      ),
-    ).toBe('Call calculator')
-  })
-})
-
-describe('computerUseSummary', () => {
-  it.each([
-    ['mcp_computer-use_cua_repl_js', {}, 'Computer Use'],
-    ['mcp_computer-use_cua_repl_js_reset', {}, 'Reset Computer Use'],
-    ['mcp_computer-use_cua_repl_js', { title: 'Click Save' }, 'Click Save'],
-    ['mcp_computer-use_cua_repl_js', { title: 'x'.repeat(100) }, 'x'.repeat(80)],
-  ])('summarizes %s from its bounded title', (tool, args, expected) => {
-    expect(computerUseSummary(makePart({ tool, input: { arguments: args } }))).toBe(expected)
-  })
-})
-
-describe('truncatePreview', () => {
-  it('keeps short output and truncates long output', () => {
-    expect(truncatePreview('ok')).toBe('ok')
-    const long = 'x'.repeat(2001)
-    expect(truncatePreview(long, 2000)).toContain('truncated 2001 chars')
+  it('shows Computer Use, reasoning and unknown tools distinctly', () => {
+    expect(toolDisplayIcon(part({ tool: 'mcp_computer-use_cua_repl_js' }))).toBe(Monitor)
+    expect(toolDisplayIcon(part({ type: 'reasoning' }))).toBe(Lightbulb)
+    expect(toolDisplayIcon(part({ tool: 'mcp_github_create_issue' }))).toBe(Wrench)
+    expect(toolDisplayIcon(part({}))).toBe(Wrench)
   })
 })

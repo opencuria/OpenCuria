@@ -36,7 +36,17 @@ describe('WorkspacePolicyTab', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     getOrganizationMock.mockResolvedValue({ ...organization })
-    updatePolicyMock.mockImplementation(async (_id, payload) => ({ ...organization, ...payload }))
+    updatePolicyMock.mockImplementation((_id, payload) =>
+      Promise.resolve({
+        ...organization,
+        workspace_auto_stop_timeout_minutes:
+          payload.workspace_auto_stop_timeout_minutes === undefined
+            ? organization.workspace_auto_stop_timeout_minutes
+            : payload.workspace_auto_stop_timeout_minutes,
+        image_versions_to_keep:
+          payload.image_versions_to_keep ?? organization.image_versions_to_keep,
+      }),
+    )
   })
 
   it('loads without a write or Save button and autosaves the policy switch', async () => {

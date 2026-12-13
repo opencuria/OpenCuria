@@ -18,7 +18,9 @@ const readyBuilds = {
   ],
 };
 
-function input(overrides: Partial<WorkspaceSetupInput> = {}): WorkspaceSetupInput {
+function input(
+  overrides: Partial<WorkspaceSetupInput> = {},
+): WorkspaceSetupInput {
   return {
     isAdmin: true,
     runners: [],
@@ -31,7 +33,9 @@ function input(overrides: Partial<WorkspaceSetupInput> = {}): WorkspaceSetupInpu
 }
 
 function byId(steps: ReturnType<typeof workspaceSetupSteps>, id: string) {
-  return steps.find((step) => step.id === id)!;
+  const step = steps.find((candidate) => candidate.id === id);
+  if (!step) throw new Error(`No setup step ${id}`);
+  return step;
 }
 
 describe("workspaceSetupSteps", () => {
@@ -44,7 +48,9 @@ describe("workspaceSetupSteps", () => {
       "workspace",
     ]);
     expect(currentWorkspaceSetupStep(fresh)?.id).toBe("runner");
-    expect(byId(fresh, "runner").detail).toBe("Register a runner on a KVM host.");
+    expect(byId(fresh, "runner").detail).toBe(
+      "Register a runner on a KVM host.",
+    );
     // A provider can be connected at any time, e.g. while the image builds.
     expect(byId(fresh, "provider").available).toBe(true);
     expect(byId(fresh, "image").available).toBe(false);
@@ -57,7 +63,9 @@ describe("workspaceSetupSteps", () => {
       detail: "host-1 is online.",
     });
     expect(currentWorkspaceSetupStep(building)?.id).toBe("image");
-    expect(byId(building, "image").detail).toBe("Build Ubuntu 24.04 on your runner.");
+    expect(byId(building, "image").detail).toBe(
+      "Build Ubuntu 24.04 on your runner.",
+    );
 
     const ready = workspaceSetupSteps(
       input({ runners: online, buildsByDefinition: readyBuilds }),

@@ -13,6 +13,7 @@ from ._lowering import (
 )
 from .base import ChatOptions, LLMMessage, ToolSchema
 
+BEDROCK_PROVIDER = "amazon-bedrock"
 DEFAULT_REGION = "us-east-1"
 DEFAULT_MAX_TOKENS = 8192
 
@@ -64,6 +65,16 @@ _AU_CLAUDE_MODELS = (
 )
 
 
+#: Asia-Pacific regions with their own inference profile prefix.
+_AP_PROFILES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "ap-southeast-2": ("au", _AU_CLAUDE_MODELS),
+    "ap-southeast-4": ("au", _AU_CLAUDE_MODELS),
+    "ap-northeast-1": ("jp", _APAC_PREFIX_MODELS),
+    "ap-northeast-2": ("jp", _APAC_PREFIX_MODELS),
+    "ap-northeast-3": ("jp", _APAC_PREFIX_MODELS),
+}
+
+
 def resolve_bedrock_model_id(model_id: str, region: str) -> str:
     """Apply Bedrock cross-region inference profile prefixes when required.
 
@@ -71,46 +82,34 @@ def resolve_bedrock_model_id(model_id: str, region: str) -> str:
     and ids that already carry a cross-region prefix; otherwise prefix by
     region group and model family.
     """
-    if model_id.startswith("arn:"):
+    lowered = model_id.lower()
+    if (
+        model_id.startswith(("arn:", *CROSS_REGION_PREFIXES))
+        or "deepseek.v3.2" in lowered
+        or "deepseek-v3.2" in lowered
+    ):
         return model_id
-    if any(model_id.startswith(prefix) for prefix in CROSS_REGION_PREFIXES):
+    profile = _region_profile(region or DEFAULT_REGION)
+    if profile is None:
         return model_id
-    if "deepseek.v3.2" in model_id.lower() or "deepseek-v3.2" in model_id.lower():
-        return model_id
-
-    resolved_region = region or DEFAULT_REGION
-    region_prefix = resolved_region.split("-")[0]
-
-    if region_prefix == "us":
-        if resolved_region.startswith("us-gov"):
-            return model_id
-        if any(fragment in model_id for fragment in _US_PREFIX_MODELS):
-            return f"us.{model_id}"
-        return model_id
-
-    if region_prefix == "eu":
-        region_ok = any(item in resolved_region for item in _EU_REGIONS)
-        model_ok = any(fragment in model_id for fragment in _EU_PREFIX_MODELS)
-        if region_ok and model_ok:
-            return f"eu.{model_id}"
-        return model_id
-
-    if region_prefix != "ap":
-        return model_id
-
-    if resolved_region in ("ap-southeast-2", "ap-southeast-4"):
-        if any(fragment in model_id for fragment in _AU_CLAUDE_MODELS):
-            return f"au.{model_id}"
-        return model_id
-
-    if resolved_region in ("ap-northeast-1", "ap-northeast-2", "ap-northeast-3"):
-        if any(fragment in model_id for fragment in _APAC_PREFIX_MODELS):
-            return f"jp.{model_id}"
-        return model_id
-
-    if any(fragment in model_id for fragment in _APAC_PREFIX_MODELS):
-        return f"apac.{model_id}"
+    prefix, fragments = profile
+    if any(fragment in model_id for fragment in fragments):
+        return f"{prefix}.{model_id}"
     return model_id
+
+
+def _region_profile(region: str) -> tuple[str, tuple[str, ...]] | None:
+    """Return a region's profile prefix and eligible model fragments."""
+    group = region.split("-")[0]
+    if group == "us":
+        return None if region.startswith("us-gov") else ("us", _US_PREFIX_MODELS)
+    if group == "eu":
+        if any(item in region for item in _EU_REGIONS):
+            return ("eu", _EU_PREFIX_MODELS)
+        return None
+    if group == "ap":
+        return _AP_PROFILES.get(region, ("apac", _APAC_PREFIX_MODELS))
+    return None
 
 
 def _is_anthropic_claude_model(model_id: str) -> bool:
@@ -140,8 +139,6 @@ def _tool_choice_block(tool_choice: str | None) -> dict[str, Any] | None:
 
 def _user_content_blocks(
     content: str | list[dict[str, Any]] | None,
-    *,
-    provider: str,
 ) -> list[dict[str, Any]]:
     """Lower user content to Converse blocks, keeping media and text.
 
@@ -153,23 +150,26 @@ def _user_content_blocks(
         return [{"text": content}] if content else []
     blocks: list[dict[str, Any]] = []
     for part in content:
-        if not isinstance(part, dict):
-            continue
-        media = bedrock_media_block(part, provider=provider)
+        media = bedrock_media_block(part, provider=BEDROCK_PROVIDER)
         if media is not None:
             blocks.append(media)
             continue
-        if part.get("type") in ("text", "input_text", "output_text"):
-            text = part.get("text")
-            if isinstance(text, str) and text:
-                blocks.append({"text": text})
+        text = _part_text(part)
+        if text:
+            blocks.append({"text": text})
     return blocks
+
+
+def _part_text(part: dict[str, Any]) -> str:
+    """Return the text of a text part ("" for other parts)."""
+    if part.get("type") not in ("text", "input_text", "output_text"):
+        return ""
+    text = part.get("text")
+    return text if isinstance(text, str) else ""
 
 
 def _tool_result_content(
     content: str | list[dict[str, Any]] | None,
-    *,
-    provider: str,
 ) -> list[dict[str, Any]]:
     """Lower tool output to Converse ``toolResult.content`` blocks.
 
@@ -183,24 +183,20 @@ def _tool_result_content(
         return [{"text": content}] if content else [{"text": ""}]
     blocks: list[dict[str, Any]] = []
     for part in content or []:
-        if not isinstance(part, dict):
-            continue
         if part.get("type") == "file":
             # Documents are not allowed inside toolResult — skip the
             # part, keep the surrounding text (see docstring).
             continue
-        media = bedrock_media_block(part, provider=provider)
+        media = bedrock_media_block(part, provider=BEDROCK_PROVIDER)
         if media is not None:
             # Only image media is meaningful inside tool results;
             # a document block would be rejected there, so skip it.
-            if "image" not in media:
-                continue
-            blocks.append(media)
+            if "image" in media:
+                blocks.append(media)
             continue
-        if part.get("type") in ("text", "input_text", "output_text"):
-            text = part.get("text")
-            if isinstance(text, str) and text:
-                blocks.append({"text": text})
+        text = _part_text(part)
+        if text:
+            blocks.append({"text": text})
     if not blocks:
         text = content_text(content)
         blocks.append({"text": text})
@@ -222,15 +218,13 @@ def _reasoning_texts(content: str | list[dict[str, Any]] | None) -> list[str]:
     """Extract reasoning content parts (no signature metadata available)."""
     if not isinstance(content, list):
         return []
-    texts: list[str] = []
-    for part in content:
-        if not isinstance(part, dict):
-            continue
-        if part.get("type") in ("reasoning", "reasoning_content", "reasoning_text"):
-            text = part.get("text")
-            if isinstance(text, str) and text:
-                texts.append(text)
-    return texts
+    return [
+        text
+        for part in content
+        if part.get("type") in ("reasoning", "reasoning_content", "reasoning_text")
+        and isinstance(text := part.get("text"), str)
+        and text
+    ]
 
 
 def _merge_message(
@@ -252,7 +246,6 @@ def build_converse_body(
     opts: ChatOptions,
     *,
     region: str,
-    provider: str,
 ) -> dict[str, Any]:
     """Build the Converse Stream request body.
 
@@ -264,7 +257,7 @@ def build_converse_body(
     thinking config.
     """
     model_id = resolve_bedrock_model_id(model, region)
-    system_blocks, converse_messages = convert_messages(messages, provider=provider)
+    system_blocks, converse_messages = convert_messages(messages)
     body: dict[str, Any] = {"modelId": model_id, "messages": converse_messages}
 
     if system_blocks:
@@ -316,98 +309,75 @@ def build_converse_body(
 
 
 def convert_messages(
-    messages: list[LLMMessage], *, provider: str
+    messages: list[LLMMessage],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split system prompts and convert harness messages to Converse form."""
     system_parts: list[str] = []
     converse_messages: list[dict[str, Any]] = []
-
     for message in messages:
         if message.role == "system":
             text = content_text(message.content)
             if text:
                 system_parts.append(text)
             continue
-
-        if message.role == "user":
-            blocks = _user_content_blocks(message.content, provider=provider)
-            if blocks:
-                _merge_message(converse_messages, "user", blocks)
-            continue
-
-        if message.role == "assistant":
-            # Provider order: reasoning first (Converse thinking
-            # order), then assistant text, then the toolUse block(s).
-            text_blocks: list[dict[str, Any]] = []
-            tool_blocks: list[dict[str, Any]] = []
-            reasoning_blocks: list[dict[str, Any]] = []
-            text_value = content_text(message.content)
-            if text_value:
-                text_blocks.append({"text": text_value})
-            for reasoning_text in _reasoning_texts(message.content):
-                if reasoning_text:
-                    reasoning_blocks.append(
-                        {
-                            "reasoningContent": {
-                                "reasoningText": {"text": reasoning_text},
-                            }
-                        }
-                    )
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    function = call.get("function", call)
-                    if not isinstance(function, dict):
-                        function = {}
-                    tool_use_id = str(call.get("id", "") or "")
-                    name = str(function.get("name", call.get("name", "")) or "")
-                    arguments = function.get("arguments", call.get("arguments", ""))
-                    tool_blocks.append(
-                        {
-                            "toolUse": {
-                                "toolUseId": tool_use_id,
-                                "name": name,
-                                "input": _parse_tool_arguments(
-                                    arguments
-                                    if isinstance(arguments, str)
-                                    else json.dumps(arguments)
-                                ),
-                            }
-                        }
-                    )
-            blocks = [
-                *reasoning_blocks,
-                *text_blocks,
-                *tool_blocks,
-            ]
-            if blocks:
-                _merge_message(converse_messages, "assistant", blocks)
-            continue
-
-        if message.role == "tool":
-            content_blocks = _tool_result_content(message.content, provider=provider)
-            output_text = content_text(message.content)
-            tool_use_id = str(message.tool_call_id or "")
-            _merge_message(
-                converse_messages,
-                "user",
-                [
-                    {
-                        "toolResult": {
-                            "toolUseId": tool_use_id,
-                            "content": content_blocks,
-                            # LLMMessage carries no error marker; the
-                            # runner writes failures as "Permission …:",
-                            # "Unknown tool …" or "Tool '…' failed:"
-                            # (see _lowering.is_tool_error_text).
-                            "status": (
-                                "error"
-                                if is_tool_error_text(output_text)
-                                else "success"
-                            ),
-                        }
-                    }
-                ],
-            )
-
+        role, blocks = _converse_turn(message)
+        if blocks:
+            _merge_message(converse_messages, role, blocks)
     system_blocks = [{"text": "\n".join(system_parts)}] if system_parts else []
     return system_blocks, converse_messages
+
+
+def _converse_turn(message: LLMMessage) -> tuple[str, list[dict[str, Any]]]:
+    """Return the Converse role and blocks of a non-system message."""
+    if message.role == "user":
+        return "user", _user_content_blocks(message.content)
+    if message.role == "assistant":
+        return "assistant", _assistant_blocks(message)
+    if message.role == "tool":
+        return "user", [_tool_result_block(message)]
+    return message.role, []
+
+
+def _assistant_blocks(message: LLMMessage) -> list[dict[str, Any]]:
+    """Return reasoning, then text, then toolUse blocks (Converse order)."""
+    blocks: list[dict[str, Any]] = [
+        {"reasoningContent": {"reasoningText": {"text": text}}}
+        for text in _reasoning_texts(message.content)
+    ]
+    text_value = content_text(message.content)
+    if text_value:
+        blocks.append({"text": text_value})
+    blocks.extend(_tool_use_block(call) for call in message.tool_calls)
+    return blocks
+
+
+def _tool_use_block(call: dict[str, Any]) -> dict[str, Any]:
+    function = call.get("function", call)
+    if not isinstance(function, dict):
+        function = {}
+    arguments = function.get("arguments", call.get("arguments", ""))
+    return {
+        "toolUse": {
+            "toolUseId": str(call.get("id", "") or ""),
+            "name": str(function.get("name", call.get("name", "")) or ""),
+            "input": _parse_tool_arguments(
+                arguments if isinstance(arguments, str) else json.dumps(arguments)
+            ),
+        }
+    }
+
+
+def _tool_result_block(message: LLMMessage) -> dict[str, Any]:
+    """Return the ``toolResult`` block of a tool message.
+
+    LLMMessage carries no error marker; the runner words failures so that
+    :func:`~._lowering.is_tool_error_text` recognizes them.
+    """
+    status = "error" if is_tool_error_text(content_text(message.content)) else "success"
+    return {
+        "toolResult": {
+            "toolUseId": str(message.tool_call_id or ""),
+            "content": _tool_result_content(message.content),
+            "status": status,
+        }
+    }

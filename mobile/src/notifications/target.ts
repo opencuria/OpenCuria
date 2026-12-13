@@ -1,3 +1,5 @@
+import { isRecord } from "@opencuria/chat-core/records";
+
 /** Notification targets are data, never arbitrary URLs or navigation commands. */
 export interface NotificationTarget {
   deviceId: string;
@@ -8,27 +10,32 @@ export interface NotificationTarget {
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function notificationTarget(value: unknown): NotificationTarget | null {
-  if (!value || typeof value !== "object") return null;
-  const row = value as Record<string, unknown>;
-  if (
-    ![row.deviceId, row.organizationId, row.workspaceId, row.sessionId].every(
-      (id) => typeof id === "string" && uuid.test(id),
-    )
-  )
-    return null;
-  return {
-    deviceId: row.deviceId as string,
-    organizationId: row.organizationId as string,
-    workspaceId: row.workspaceId as string,
-    sessionId: row.sessionId as string,
-  };
+function uuidField(row: Record<string, unknown>, key: string): string | null {
+  const value = row[key];
+  return typeof value === "string" && uuid.test(value) ? value : null;
 }
 
+export function notificationTarget(value: unknown): NotificationTarget | null {
+  if (!isRecord(value)) return null;
+  const deviceId = uuidField(value, "deviceId");
+  const organizationId = uuidField(value, "organizationId");
+  const workspaceId = uuidField(value, "workspaceId");
+  const sessionId = uuidField(value, "sessionId");
+  if (!deviceId || !organizationId || !workspaceId || !sessionId) return null;
+  return { deviceId, organizationId, workspaceId, sessionId };
+}
+
+const TARGET_KEYS = [
+  "deviceId",
+  "organizationId",
+  "workspaceId",
+  "sessionId",
+] as const;
+
 export function notificationLink(target: NotificationTarget): string {
-  const params = Object.entries(target)
-    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-    .join("&");
+  const params = TARGET_KEYS.map(
+    (key) => `${key}=${encodeURIComponent(target[key])}`,
+  ).join("&");
   return `opencuria:///?${params}`;
 }
 

@@ -20,6 +20,7 @@ import type { NativeFormProps } from "./NativeForm.types";
 import type { NativeMenuAction } from "./NativeMenu";
 import { ToastHost } from "./ToastHost";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 export interface NativeModalProps {
   visible: boolean;
@@ -53,28 +54,26 @@ export interface NativeModalProps {
   form?: NativeFormProps;
 }
 
-/** UIKit page-sheet / Android system dialog; the OS owns the presentation. */
-export function NativeModal({
-  visible,
-  onClose,
-  title = "OpenCuria",
-  children = null,
-  footer,
-  testID,
-  dismissible = true,
-  primaryAction,
-  search,
-  actions,
-  onAction,
-  largeTitle,
+/** Accessibility of the sheet's root view. */
+interface ModalRootProps {
+  testID: string | undefined;
+  accessibilityViewIsModal: true;
+  onAccessibilityEscape: (() => void) | undefined;
+}
+
+/** The scrolled or form content with its footer or bottom action. */
+function ModalContent({
   form,
-  swipeToDismiss = dismissible,
-}: NativeModalProps): React.JSX.Element | null {
-  const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  if (!visible) return null;
-  const primary = visiblePrimaryAction(primaryAction, form);
-  const content = (
+  footer,
+  primary,
+  children,
+}: {
+  form: NativeFormProps | undefined;
+  footer: React.ReactNode;
+  primary: PrimaryAction | undefined;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
     <>
       {form ? (
         <View style={{ flex: 1 }}>
@@ -97,10 +96,106 @@ export function NativeModal({
       ) : null}
     </>
   );
-  const frame = {
+}
+
+/** Keeps the content, and its bottom action, above the keyboard. */
+function KeyboardSafeArea({
+  root,
+  children,
+}: {
+  root: ModalRootProps;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const style = {
+    flex: 1,
+    backgroundColor: theme.background,
+    paddingBottom: insets.bottom,
+  };
+  if (Platform.OS !== "android")
+    return (
+      <KeyboardAvoidingView
+        {...definedProps(root)}
+        behavior="padding"
+        style={style}
+      >
+        {children}
+      </KeyboardAvoidingView>
+    );
+  // Edge-to-edge dialogs do not resize for the keyboard; pad by the
+  // keyboard's overlap so the bottom action stays reachable.
+  return (
+    <View {...definedProps(root)} style={style}>
+      <ImeAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+        {/* Floating buttons are placed against this box, which ends at the keyboard. */}
+        <View style={{ flex: 1 }}>{children}</View>
+      </ImeAvoidingView>
+    </View>
+  );
+}
+
+/** On iOS SwiftUI draws the form, its background and keyboard avoidance. */
+function SwiftFormSheet({
+  root,
+  header,
+  form,
+  children,
+}: {
+  root: ModalRootProps;
+  header: Omit<React.ComponentProps<typeof ModalFrame>, "children" | "form">;
+  form: NativeFormProps;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      {...definedProps(root)}
+      style={{ flex: 1, backgroundColor: theme.background }}
+    >
+      <ModalFrame {...header} form={form}>
+        {null}
+      </ModalFrame>
+      {children}
+      {/* Inside the modal root, so VoiceOver can reach its toasts. */}
+      <ToastHost />
+    </View>
+  );
+}
+
+/** UIKit page-sheet / Android system dialog; the OS owns the presentation. */
+export function NativeModal({
+  visible,
+  onClose,
+  title = "OpenCuria",
+  children = null,
+  footer,
+  testID,
+  dismissible = true,
+  primaryAction,
+  search,
+  actions,
+  onAction,
+  largeTitle,
+  form,
+  swipeToDismiss = dismissible,
+}: NativeModalProps): React.JSX.Element | null {
+  if (!visible) return null;
+  const primary = visiblePrimaryAction(primaryAction, form);
+  const close = dismissible ? onClose : undefined;
+  const root: ModalRootProps = {
     testID,
     accessibilityViewIsModal: true,
-    onAccessibilityEscape: dismissible ? onClose : undefined,
+    onAccessibilityEscape: close,
+  };
+  const header = {
+    title,
+    largeTitle,
+    onClose: close,
+    primaryAction: primary,
+    search,
+    actions,
+    onAction,
   };
   return (
     <Modal
@@ -110,77 +205,25 @@ export function NativeModal({
       animationType="slide"
       presentationStyle="pageSheet"
       allowSwipeDismissal={swipeToDismiss}
-      onRequestClose={dismissible ? onClose : () => undefined}
+      onRequestClose={close ?? (() => undefined)}
     >
       <View style={{ flex: 1 }}>
         {form && Platform.OS === "ios" ? (
-          // SwiftUI draws the form, its background and keyboard avoidance.
-          <View
-            {...frame}
-            style={{ flex: 1, backgroundColor: theme.background }}
-          >
-            <ModalFrame
-              title={title}
-              largeTitle={largeTitle}
-              onClose={dismissible ? onClose : undefined}
-              primaryAction={primary}
-              search={search}
-              actions={actions}
-              onAction={onAction}
-              form={form}
-            >
-              {null}
-            </ModalFrame>
+          <SwiftFormSheet root={root} header={header} form={form}>
             {children}
-            {/* Inside the modal root, so VoiceOver can reach its toasts. */}
-            <ToastHost />
-          </View>
+          </SwiftFormSheet>
         ) : (
-          <ModalFrame
-            title={title}
-            largeTitle={largeTitle}
-            onClose={dismissible ? onClose : undefined}
-            primaryAction={primary}
-            search={search}
-            actions={actions}
-            onAction={onAction}
-          >
-            {Platform.OS === "android" ? (
-              // Edge-to-edge dialogs do not resize for the keyboard; pad by the
-              // keyboard's overlap so the bottom action stays reachable.
-              <View
-                {...frame}
-                style={{
-                  flex: 1,
-                  backgroundColor: theme.background,
-                  paddingBottom: insets.bottom,
-                }}
-              >
-                <ImeAvoidingView
-                  behavior="padding"
-                  automaticOffset
-                  style={{ flex: 1 }}
-                >
-                  {/* Floating buttons are placed against this box, which ends at the keyboard. */}
-                  <View style={{ flex: 1 }}>{content}</View>
-                </ImeAvoidingView>
-              </View>
-            ) : (
-              <KeyboardAvoidingView
-                {...frame}
-                behavior="padding"
-                style={{
-                  flex: 1,
-                  backgroundColor: theme.background,
-                  paddingBottom: insets.bottom,
-                }}
-              >
-                {content}
-              </KeyboardAvoidingView>
-            )}
-          </ModalFrame>
+          <>
+            <ModalFrame {...header}>
+              <KeyboardSafeArea root={root}>
+                <ModalContent form={form} footer={footer} primary={primary}>
+                  {children}
+                </ModalContent>
+              </KeyboardSafeArea>
+            </ModalFrame>
+            <ToastHost />
+          </>
         )}
-        {form && Platform.OS === "ios" ? null : <ToastHost />}
       </View>
     </Modal>
   );

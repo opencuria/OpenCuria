@@ -66,7 +66,10 @@ interface TerminalRequest {
 }
 
 /** Start a shell and follow only the events of this start request. */
-function requestTerminal(workspaceId: string, cols: number, rows: number): TerminalRequest {
+function requestTerminal(
+  workspaceId: string,
+  { cols, rows }: { cols: number; rows: number },
+): TerminalRequest {
   // Events can arrive before the start request resolves; keep them by task.
   const early = new Map<string, { terminalId?: string; error?: string }>()
   let taskId: string | null = null
@@ -91,7 +94,7 @@ function requestTerminal(workspaceId: string, cols: number, rows: number): Termi
     } else if (result.terminalId) {
       resolveStarted(result.terminalId)
     } else {
-      rejectStarted(new Error(result.error || 'Failed to start terminal'))
+      rejectStarted(new Error((result.error ?? '') || 'Failed to start terminal'))
     }
   }
 
@@ -117,14 +120,18 @@ function requestTerminal(workspaceId: string, cols: number, rows: number): Termi
       early.clear()
       if (result) settle(result)
     })
-    .catch((err: unknown) => settle({ error: err instanceof Error ? err.message : undefined }))
+    .catch((err: unknown) => {
+      settle(err instanceof Error ? { error: err.message } : {})
+    })
 
   return {
     started,
     abandon: () => {
       if (settled || abandoned) return
       abandoned = true
-      abandonTimer = setTimeout(() => settle({}), ABANDONED_START_TIMEOUT_MS)
+      abandonTimer = setTimeout(() => {
+        settle({})
+      }, ABANDONED_START_TIMEOUT_MS)
     },
   }
 }
@@ -175,9 +182,13 @@ function flushPendingResize(): void {
   pendingResize = null
 }
 
-async function fitTerminal(syncResize: boolean = true): Promise<void> {
+async function fitTerminal(syncResize = true): Promise<void> {
   await nextTick()
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => {
+      resolve()
+    }),
+  )
 
   fitAddon?.fit()
 
@@ -255,6 +266,11 @@ function initTerminal(): void {
   resizeObserver.observe(terminalRef.value)
 }
 
+/** The terminal's grid, or the classic 80×24 before it is measured. */
+function terminalSize(): { cols: number; rows: number } {
+  return { cols: terminal?.cols ?? 80, rows: terminal?.rows ?? 24 }
+}
+
 async function connectTerminal(): Promise<void> {
   const current = ++attempt
   request?.abandon()
@@ -267,7 +283,7 @@ async function connectTerminal(): Promise<void> {
     await whenSocketConnected()
     await fitTerminal(true)
     if (current !== attempt) return
-    const own = requestTerminal(props.workspaceId, terminal?.cols ?? 80, terminal?.rows ?? 24)
+    const own = requestTerminal(props.workspaceId, terminalSize())
     request = own
     const id = await own.started
     if (current !== attempt) return
@@ -326,6 +342,16 @@ function setupSocketListeners(): void {
     }),
   )
 
+  // The server refused a command for this shell (for example while the
+  // workspace is busy); the shell keeps running, so only say why.
+  cleanupFns.push(
+    onEvent('terminal:error', (data) => {
+      if (data.workspace_id === props.workspaceId && data.terminal_id === terminalId) {
+        terminal?.writeln(`\r\n\x1b[31m[${data.error}]\x1b[0m`)
+      }
+    }),
+  )
+
   // The server closes this connection's shell when the WebSocket drops, so
   // start a fresh one once it is back.
   cleanupFns.push(
@@ -342,7 +368,9 @@ function cleanup(): void {
   releaseTerminal()
 
   // Remove Socket.IO listeners and release the workspace room
-  cleanupFns.forEach((fn) => fn())
+  cleanupFns.forEach((fn) => {
+    fn()
+  })
   cleanupFns.length = 0
 
   // Dispose resize observer
@@ -359,7 +387,7 @@ function cleanup(): void {
 onMounted(() => {
   initTerminal()
   setupSocketListeners()
-  connectTerminal()
+  void connectTerminal()
 })
 
 onBeforeUnmount(() => {
@@ -397,15 +425,10 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Error overlay -->
-    <div
-      v-else-if="error"
-      class="absolute inset-0 flex items-center justify-center bg-card/80"
-    >
+    <div v-else-if="error" class="absolute inset-0 flex items-center justify-center bg-card/80">
       <div class="text-center">
         <p class="mb-2 text-sm text-destructive">{{ error }}</p>
-        <Button size="sm" variant="outline" @click="connectTerminal">
-          Retry
-        </Button>
+        <Button size="sm" variant="outline" @click="connectTerminal"> Retry </Button>
       </div>
     </div>
   </div>

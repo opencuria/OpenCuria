@@ -12,12 +12,17 @@ import type {
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
 
-export const EMPTY_MESSAGES = Object.freeze([]) as unknown as HarnessMessage[];
-export const EMPTY_TODOS = Object.freeze([]) as unknown as HarnessTodo[];
-export const EMPTY_STEERS = Object.freeze([]) as unknown as HarnessSteer[];
-export const EMPTY_SCHEDULED = Object.freeze(
-  [],
-) as unknown as HarnessScheduledMessage[];
+/** An empty list shared by every snapshot; it is frozen, so it stays empty. */
+function frozenEmpty<T>(): T[] {
+  const empty: T[] = [];
+  Object.freeze(empty);
+  return empty;
+}
+
+export const EMPTY_MESSAGES = frozenEmpty<HarnessMessage>();
+export const EMPTY_TODOS = frozenEmpty<HarnessTodo>();
+export const EMPTY_STEERS = frozenEmpty<HarnessSteer>();
+export const EMPTY_SCHEDULED = frozenEmpty<HarnessScheduledMessage>();
 
 /** Options used when creating a conversation or sending/editing a turn. */
 export interface ChatRunOptions {
@@ -55,15 +60,30 @@ export interface ChatControllerSnapshot {
   busy: boolean;
 }
 
-export function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
+/** No chat open: what a screen shows before (or without) a controller. */
+export const EMPTY_CHAT: ChatControllerSnapshot = {
+  sessions: [],
+  messages: [],
+  todos: [],
+  permissions: [],
+  questions: [],
+  steers: [],
+  scheduled: [],
+  activeSessionId: null,
+  activeSession: null,
+  activeSessionLineage: [],
+  workspaceId: null,
+  loading: false,
+  error: null,
+  connected: false,
+  busy: false,
+};
 
 export function freezeTree<T>(value: T): T {
   if (!value || typeof value !== "object" || Object.isFrozen(value))
     return value;
-  for (const child of Object.values(value as Record<string, unknown>))
-    freezeTree(child);
+  const children: unknown[] = Object.values(value);
+  for (const child of children) freezeTree(child);
   return Object.freeze(value);
 }
 
@@ -76,7 +96,7 @@ export function cloneSession(session: HarnessSession): HarnessSession {
   return {
     ...session,
     tokens: { ...session.tokens },
-    ...(session.skill_ids ? { skill_ids: [...session.skill_ids] } : {}),
+    skill_ids: [...session.skill_ids],
   };
 }
 
@@ -87,10 +107,7 @@ export function cloneTodo(todo: HarnessTodo): HarnessTodo {
 export function cloneScheduledMessage(
   message: HarnessScheduledMessage,
 ): HarnessScheduledMessage {
-  return {
-    ...message,
-    ...(message.skill_ids ? { skill_ids: [...message.skill_ids] } : {}),
-  };
+  return { ...message, skill_ids: [...message.skill_ids] };
 }
 
 export function cloneQuestionRequest(

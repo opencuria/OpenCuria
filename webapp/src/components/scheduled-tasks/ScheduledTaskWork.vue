@@ -12,7 +12,7 @@ import {
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
 import type { ScheduledTaskForm } from '@/composables/scheduledTasks/useScheduledTaskForm'
 import type { SelectableSkill } from '@opencuria/chat-core/plugins'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 type WorkField =
   | 'name'
@@ -44,7 +44,7 @@ const chosenWorkspace = computed(
 )
 const workspaceCanManageFiles = computed(
   () =>
-    chosenWorkspace.value?.status === WorkspaceStatus.RUNNING &&
+    chosenWorkspace.value?.status === 'running' &&
     chosenWorkspace.value.runner_online &&
     !chosenWorkspace.value.active_operation,
 )
@@ -61,12 +61,14 @@ const workspaceCanManageFiles = computed(
         class="rounded-lg"
         data-testid="task-name"
         @update:model-value="emit('update', 'name', String($event))"
-      /><span v-if="errors.name" class="text-xs text-destructive">{{ errors.name }}</span></label
+      /><span v-if="errors['name']" class="text-xs text-destructive">{{
+        errors['name']
+      }}</span></label
     >
     <label class="block space-y-1.5"
       ><span class="block text-xs font-medium">Workspace</span>
       <Select
-        :model-value="form.workspace_id || undefined"
+        :model-value="form.workspace_id || null"
         :disabled="busy"
         @update:model-value="emit('update', 'workspace_id', String($event))"
       >
@@ -88,12 +90,10 @@ const workspaceCanManageFiles = computed(
           ></SelectContent
         >
       </Select>
-      <span v-if="errors.workspace_id" class="text-xs text-destructive">{{
-        errors.workspace_id
+      <span v-if="errors['workspace_id']" class="text-xs text-destructive">{{
+        errors['workspace_id']
       }}</span>
-      <span
-        v-else-if="chosenWorkspace?.status === WorkspaceStatus.STOPPED"
-        class="text-xs text-muted-foreground"
+      <span v-else-if="chosenWorkspace?.status === 'stopped'" class="text-xs text-muted-foreground"
         >Stopped workspace resumes automatically at run time.</span
       >
     </label>
@@ -102,25 +102,28 @@ const workspaceCanManageFiles = computed(
   <section class="space-y-2" aria-labelledby="instructions-heading">
     <h3 id="instructions-heading" class="text-xs font-semibold">Instructions</h3>
     <HarnessChatInput
-      :prompt="form.prompt"
-      :mode="form.mode"
-      :harness-id="form.harness_id"
-      :model="form.model"
-      :effort="form.reasoning_effort"
-      :skill-ids="form.skill_ids"
+      :task="{
+        prompt: form.prompt,
+        skillIds: form.skill_ids,
+        filesAvailable: workspaceCanManageFiles,
+        promptError: errors['prompt'],
+        resetKey,
+      }"
+      :selection="{
+        mode: form.mode,
+        harnessId: form.harness_id,
+        model: form.model,
+        effort: form.reasoning_effort,
+      }"
+      :session="{ workspaceId: form.workspace_id }"
+      :skill-options="skills"
+      :run="{ disabled: busy }"
       @update:prompt="emit('update', 'prompt', $event)"
       @update:mode="emit('update', 'mode', $event)"
       @update:harness-id="emit('update', 'harness_id', $event)"
       @update:model="emit('update', 'model', $event)"
       @update:effort="emit('update', 'reasoning_effort', $event)"
       @update:skill-ids="emit('update', 'skill_ids', $event)"
-      variant="scheduled-task"
-      :reset-key="resetKey"
-      :workspace-id="form.workspace_id"
-      :skill-options="skills"
-      :files-available="workspaceCanManageFiles"
-      :disabled="busy"
-      :prompt-error="errors.prompt"
       @uploading="emit('uploading', $event)"
     />
     <p

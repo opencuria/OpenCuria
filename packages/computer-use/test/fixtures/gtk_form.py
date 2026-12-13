@@ -7,7 +7,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402 - select the GI namespace first
+from gi.repository import GLib, Gtk  # noqa: E402 -- select the GI namespace first
 
 result = Path(os.environ["CUA_TEST_RESULT"])
 window = Gtk.Window(title=os.environ.get("CUA_TEST_TITLE", "OpenCuria GTK form"))

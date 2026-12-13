@@ -3,6 +3,7 @@ import { Modal, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { RecordingOverlay } from "../components/RecordingOverlay";
 import type { NativeMenuAction } from "../ui/NativeMenu";
+import { definedProps } from "../ui/definedProps";
 import { ModalFrame } from "../ui/ModalFrame";
 import { ToastHost } from "../ui/ToastHost";
 import { useTheme } from "../ui/theme";
@@ -12,10 +13,10 @@ export interface ToolDetailSheetProps {
   onClose: () => void;
   title: string;
   /** Second header line, such as the containing folder or the diff side. */
-  subtitle?: string;
+  subtitle?: string | undefined;
   /** Overflow ("…") menu at the trailing edge of the native header. */
-  actions?: NativeMenuAction[];
-  onAction?: (id: string) => void;
+  actions?: NativeMenuAction[] | undefined;
+  onAction?: ((id: string) => void) | undefined;
   /** Content owns its scrolling (source views, diffs, lists). */
   children: React.ReactNode;
   testID?: string;
@@ -52,10 +53,8 @@ export function ToolDetailSheet({
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ModalFrame
           title={title}
-          subtitle={subtitle}
           onClose={onClose}
-          actions={actions}
-          onAction={onAction}
+          {...definedProps({ subtitle, actions, onAction })}
         >
           <View
             testID={testID}

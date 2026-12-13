@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from django.apps import AppConfig
 
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["McpAppConfig"]
+
 
 class McpAppConfig(AppConfig):
     """App config for the management MCP server (no models)."""

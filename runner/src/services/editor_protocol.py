@@ -8,6 +8,7 @@ at the RPC boundary, so symlinks cannot turn editor operations into host reads.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 EDITOR_MAX_BYTES = 5 * 1024 * 1024
 
@@ -55,7 +56,7 @@ def read_worktree(path):
 EDITOR_FILE_SCRIPT = (
     _COMMON
     + r"""
-args = json.loads(sys.argv[1])
+args = json.loads("".join(sys.argv[1:]))
 path = checked_path(args["path"])
 if args["operation"] == "read":
     result = text_result(read_worktree(path))
@@ -216,12 +217,15 @@ else:
         os.unlink(full_path)
     result = {"ok": True}
 print(json.dumps(result))
-"""  # noqa: E501 - guest script, kept byte-identical
+"""
 )
 
 
-def editor_command(script: str, args: dict) -> list[str]:
-    """Build argv while keeping every argument below the OS string limit."""
+def editor_command(script: str, args: Mapping[str, object]) -> list[str]:
+    """Build argv while keeping every argument below the OS string limit.
+
+    Both programs join the arguments after the script back into one payload.
+    """
     payload = json.dumps(args, ensure_ascii=True)
     return [
         "python3",

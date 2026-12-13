@@ -11,7 +11,9 @@ import os
 from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
-from .base import *  # noqa: F401, F403
+from .base import *  # noqa: F403 -- extends the base settings
+from .base import LOG_LEVEL, REDIS_URL
+from .logging_setup import logging_settings
 
 DEBUG = False
 
@@ -43,9 +45,13 @@ if not MCP_OAUTH_CALLBACK_URL or not MCP_OAUTH_FRONTEND_RETURN_URL:
         "in production"
     )
 
+# Mobile push goes only through this end-to-end encrypted push proxy; it must
+# match the proxy built into the mobile app. Empty turns mobile push off.
+PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "https://push.opencuria.dev").strip()
+
 ALLOWED_HOSTS = [
     h.strip()
-    for h in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",") + ["localhost"]
+    for h in [*os.getenv("DJANGO_ALLOWED_HOSTS", "").split(","), "localhost"]
     if h.strip()
 ]
 
@@ -53,7 +59,7 @@ ALLOWED_HOSTS = [
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        "LOCATION": REDIS_URL,
     }
 }
 
@@ -110,3 +116,6 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# One JSON object per line for the log collector.
+LOGGING = logging_settings(LOG_LEVEL, "json")

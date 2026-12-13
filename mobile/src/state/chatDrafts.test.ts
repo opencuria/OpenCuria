@@ -2,21 +2,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedDraft } from "../offline/offlineStore";
 import {
   ChatDraftStore,
-  DRAFT_SAVE_DELAY_MS,
-  MAX_SAVED_DRAFTS,
-  SAVED_DRAFT_MAX_AGE_MS,
   chatDraftStore,
   retainChatDraftStore,
 } from "./chatDrafts";
+
+/** Drafts kept per account at most (chatDrafts.ts). */
+const MAX_SAVED_DRAFTS = 100;
+
+/** Age after which an unedited draft is deleted (chatDrafts.ts). */
+const SAVED_DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How often edits are written while typing (chatDrafts.ts). */
+const DRAFT_SAVE_DELAY_MS = 500;
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 
 function account(saved: SavedDraft[] = []) {
   let drafts = saved;
   return {
-    loadDrafts: vi.fn(async () => drafts),
-    saveDrafts: vi.fn(async (next: SavedDraft[]) => {
+    loadDrafts: vi.fn(() => Promise.resolve(drafts)),
+    saveDrafts: vi.fn((next: SavedDraft[]) => {
       drafts = next;
+      return Promise.resolve();
     }),
     get saved() {
       return drafts;
@@ -76,7 +83,7 @@ describe("ChatDraftStore", () => {
 
   it("deletes drafts not edited for a month and beyond the limit", async () => {
     const saved = Array.from({ length: MAX_SAVED_DRAFTS + 1 }, (_, index) =>
-      draft(`k${index}`, "text", index * 1000),
+      draft(`k${String(index)}`, "text", index * 1000),
     );
     saved.push(draft("old", "text", SAVED_DRAFT_MAX_AGE_MS));
     const device = account(saved);
@@ -85,7 +92,7 @@ describe("ChatDraftStore", () => {
     await vi.runAllTimersAsync();
 
     expect(store.getItem("k0")).toBe("text");
-    expect(store.getItem(`k${MAX_SAVED_DRAFTS}`)).toBeNull();
+    expect(store.getItem(`k${String(MAX_SAVED_DRAFTS)}`)).toBeNull();
     expect(store.getItem("old")).toBeNull();
     expect(device.saved).toHaveLength(MAX_SAVED_DRAFTS);
   });

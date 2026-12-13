@@ -1,22 +1,20 @@
-import { Platform } from "react-native";
-import { Directory, Paths } from "expo-file-system";
-import { isAppsWidgetAvailable, updateAppsWidget } from "../apps/appRuntime";
-import type { AppsWidgetSnapshot } from "./appsWidgetSnapshot";
+import { requireOptionalNativeModule } from "expo";
+import { Directory } from "expo-file-system";
+import type { AppsWidgetTarget } from "./appsWidget.types";
 
-/** The home screen widget of the platform. */
-export interface AppsWidgetTarget {
-  /** Whether this build has the widget. */
-  available: boolean;
-  /** Where widget icons go: a directory the widget can read. */
-  iconDirectory(): Promise<Directory | null>;
-  publish(snapshot: AppsWidgetSnapshot): Promise<void>;
-}
-
-/** Android draws the widget natively (`modules/opencuria-app-runtime`). */
+/** iOS draws the widget with expo-widgets (`AppsWidgetLayout.tsx`). */
 export const appsWidget: AppsWidgetTarget = {
-  available: Platform.OS === "android" && isAppsWidgetAvailable(),
-  // The widget runs in OpenCuria's process and reads its files directly.
-  iconDirectory: async () =>
-    new Directory(Paths.document, "opencuria-widget-icons"),
-  publish: (snapshot) => updateAppsWidget(JSON.stringify(snapshot)),
+  available: requireOptionalNativeModule("ExpoWidgets") !== null,
+  async iconDirectory() {
+    // The App Group container: the widget extension cannot read app files.
+    const { widgetsDirectory } = await import("expo-widgets");
+    return widgetsDirectory
+      ? new Directory(widgetsDirectory, "opencuria-apps")
+      : null;
+  },
+  async publish(snapshot) {
+    // Loading the layout stores it for the widget extension.
+    const { AppsWidget } = await import("./AppsWidgetLayout");
+    AppsWidget.updateSnapshot(snapshot);
+  },
 };

@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { nonEmpty } from "@opencuria/chat-core/text";
 
-export type ToastTone = "success" | "info" | "warning" | "error";
+type ToastTone = "success" | "info" | "warning" | "error";
 
 export interface ToastOptions {
   title: string;
-  message?: string;
+  /** Callers forward optional details; absent and undefined show none. */
+  message?: string | undefined;
   tone?: ToastTone;
   /** Milliseconds until it hides on its own; defaults by tone. */
   duration?: number;
@@ -13,7 +15,7 @@ export interface ToastOptions {
 export interface Toast {
   id: number;
   title: string;
-  message?: string;
+  message?: string | undefined;
   tone: ToastTone;
   /** Milliseconds it stays once a host shows it. */
   duration: number;
@@ -66,7 +68,7 @@ export function showToast({
   current = {
     id,
     title,
-    message: message || undefined,
+    message: nonEmpty(message),
     tone,
     duration: duration ?? DURATION[tone],
   };
@@ -79,9 +81,11 @@ export function showToast({
  * action and the first frame never shortens it.
  */
 export function armToast(id: number): void {
-  if (!current || current.id !== id || armedId === id) return;
+  if (current?.id !== id || armedId === id) return;
   armedId = id;
-  timer = setTimeout(() => dismissToast(id), current.duration);
+  timer = setTimeout(() => {
+    dismissToast(id);
+  }, current.duration);
 }
 
 /** Hides the toast (only the given one, when an id is passed). */
@@ -100,19 +104,17 @@ export function dismissToast(id?: number): void {
  */
 export function useToastHost(): Toast | null {
   const key = useId();
-  const order = useRef(0);
-  if (!order.current) order.current = ++hostOrder;
+  const [order] = useState(() => ++hostOrder);
   useEffect(() => {
-    hosts = [
-      ...hosts.filter((host) => host.key !== key),
-      { key, order: order.current },
-    ].sort((a, b) => a.order - b.order);
+    hosts = [...hosts.filter((host) => host.key !== key), { key, order }].sort(
+      (a, b) => a.order - b.order,
+    );
     emit();
     return () => {
       hosts = hosts.filter((host) => host.key !== key);
       emit();
     };
-  }, [key]);
+  }, [key, order]);
   return useSyncExternalStore(
     subscribe,
     () => (hosts[hosts.length - 1]?.key === key ? current : null),

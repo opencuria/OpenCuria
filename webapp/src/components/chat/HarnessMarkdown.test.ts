@@ -16,9 +16,10 @@ import {
   workspaceFiles,
 } from '@/services/workspaceFiles.fixtures'
 import type { WorkspaceFileLink } from '@opencuria/chat-core/workspaceFiles'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/socket', () => ({
-  listWorkspaceFiles: vi.fn(async () => ({ entries: [] })),
+  listWorkspaceFiles: vi.fn(() => Promise.resolve({ entries: [] })),
   findWorkspaceFiles: vi.fn(),
 }))
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
@@ -27,7 +28,7 @@ const files = workspaceFiles()
 const content = (path: string) => `https://files.test/content${path}`
 
 vi.mock('@/services/editor.api', () => ({
-  readEditorFile: vi.fn(() => new Promise(() => {})),
+  readEditorFile: vi.fn(() => new Promise(() => undefined)),
   saveEditorFile: vi.fn(),
 }))
 
@@ -38,7 +39,12 @@ vi.mock('@/components/editor/MonacoEditor.vue', () => ({
 function mountMarkdown(
   text: string,
   workspaceId = 'ws-1',
-  extra: { compact?: boolean; onPrimary?: boolean; streaming?: boolean; baseDirectory?: string } = {},
+  extra: {
+    compact?: boolean
+    onPrimary?: boolean
+    streaming?: boolean
+    baseDirectory?: string
+  } = {},
 ) {
   return mount(HarnessMarkdown, {
     props: { text, ...extra },
@@ -89,8 +95,8 @@ describe('HarnessMarkdown', () => {
   it('resolves document images, HTML images and reference images from their directory', async () => {
     const wrapper = mountMarkdown(
       '![Relative](./images/photo.png)\n\n![Reference][photo]\n\n' +
-      '[photo]: ../assets/Photo%20%C3%A4.png?v=1#preview\n\n' +
-      '<img src="/workspace/shared.svg" alt="Absolute">',
+        '[photo]: ../assets/Photo%20%C3%A4.png?v=1#preview\n\n' +
+        '<img src="/workspace/shared.svg" alt="Absolute">',
       'ws-1',
       { baseDirectory: '/workspace/repo/docs' },
     )
@@ -106,7 +112,7 @@ describe('HarnessMarkdown', () => {
   it('keeps document media sanitized and never fetches paths outside the workspace', async () => {
     const wrapper = mountMarkdown(
       '![Escape](../../../private.png)\n\n![Remote](https://example.com/photo.png)\n\n' +
-      '<img src="javascript:alert(1)" onerror="alert(1)" alt="Unsafe">',
+        '<img src="javascript:alert(1)" onerror="alert(1)" alt="Unsafe">',
       'ws-1',
       { baseDirectory: '/workspace/repo/docs' },
     )
@@ -162,9 +168,9 @@ describe('HarnessMarkdown', () => {
 
     resolveLink(makeFileLink(path))
     await flushPromises()
-    expect(useEditorStore().activeTab!.name).toBe('sb-laden-konzept.pdf')
+    expect(present(useEditorStore().activeTab).name).toBe('sb-laden-konzept.pdf')
     expect(viewer.get('iframe[title="PDF preview"]').attributes('src')).toBe(content(path))
-    expect(useEditorStore().closeTab(useEditorStore().activeTab!.id)).toBe(true)
+    expect(useEditorStore().closeTab(present(useEditorStore().activeTab).id)).toBe(true)
     await nextTick()
     expect(viewer.find('[data-testid="workspace-editor"]').exists()).toBe(false)
     wrapper.unmount()
@@ -182,7 +188,7 @@ describe('HarnessMarkdown', () => {
     '/workspace/%2e%2e/etc/passwd',
     'bad%ZZ.pdf',
     'javascript:alert(1)',
-  ])('does not intercept non-workspace or invalid links: %s', async (href) => {
+  ])('does not intercept non-workspace or invalid links: %s', (href) => {
     const openPath = vi.spyOn(useFileExplorerStore(), 'openPath')
     const wrapper = mountMarkdown(`[Link](${href})`)
     expect(click(wrapper.get('a').element)).toBe(true)

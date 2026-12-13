@@ -1,9 +1,9 @@
 <!-- Provider accounts plus organization-wide small-model defaults (admins only). -->
 <script setup lang="ts">
+import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import SettingsRow from './SettingsRow.vue'
@@ -20,23 +20,19 @@ import {
   invalidateProviderCatalog,
   loadProviderModelsCached,
   loadEngineModelsCached,
-} from '@/lib/providerCatalog'
+} from '@/services/providerCatalog'
 import { ApiRequestError } from '@opencuria/client/api'
 import { getVoiceSettings, type VoiceConfig } from '@/services/voice.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
 import { useAuthStore } from '@/stores/auth'
-import {
-  getProviderConfig,
-  listProviderAccounts,
-  saveProviderConfig,
-} from '@/services/harness.api'
+import { getProviderConfig, listProviderAccounts, saveProviderConfig } from '@/services/harness.api'
 import { type ProviderConfig } from '@opencuria/client/types/harness'
 
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.isAdmin)
 const organizationId = computed(
-  () => `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}`,
+  () => `${String(authStore.user?.id ?? '')}:${authStore.activeOrganizationId ?? ''}`,
 )
 
 let loadRevision = 0
@@ -56,7 +52,7 @@ const voiceCatalogError = ref('')
 const speechCatalog = computed<ProviderModel[]>(() =>
   (voiceSettings.value?.models ?? []).map((model) => ({
     ...model,
-    provider: model.id.split('/')[0] || '',
+    provider: model.id.split('/')[0] ?? '',
     reasoning_efforts: [],
     default_effort: '',
     supports_tools: false,
@@ -87,26 +83,35 @@ const anyConnected = computed(() =>
 )
 
 function currentContextKey(): string {
-  return `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}`
+  return `${String(authStore.user?.id ?? '')}:${authStore.activeOrganizationId ?? ''}`
 }
 
 function modelCount(meta: ProviderMeta): number {
   return providerModelCount(meta, [catalog.value, externalCatalog.value])
 }
-const defaultsDirty = computed(
-  () =>
-    smallModel.value.trim() !== (config.value?.small_model ?? '') ||
-    smallEffort.value.trim() !== (config.value?.small_effort ?? '') ||
-    speechModel.value.trim() !== (config.value?.speech_model ?? '') ||
-    voiceCleanupModel.value.trim() !== (config.value?.voice_cleanup_model ?? ''),
+/** The organization defaults as edited, keyed like the saved config. */
+const draftDefaults = computed(() => ({
+  small_model: smallModel.value.trim(),
+  small_effort: smallEffort.value.trim(),
+  speech_model: speechModel.value.trim(),
+  voice_cleanup_model: voiceCleanupModel.value.trim(),
+}))
+const DEFAULT_FIELDS = [
+  'small_model',
+  'small_effort',
+  'speech_model',
+  'voice_cleanup_model',
+] as const
+const defaultsDirty = computed(() =>
+  DEFAULT_FIELDS.some((key) => draftDefaults.value[key] !== (config.value?.[key] ?? '')),
 )
 
 function applyConfig(next: ProviderConfig | null): void {
   config.value = next
-  smallModel.value = next?.small_model || ''
-  smallEffort.value = next?.small_effort || ''
-  speechModel.value = next?.speech_model || ''
-  voiceCleanupModel.value = next?.voice_cleanup_model || ''
+  smallModel.value = next?.small_model ?? ''
+  smallEffort.value = next?.small_effort ?? ''
+  speechModel.value = next?.speech_model ?? ''
+  voiceCleanupModel.value = next?.voice_cleanup_model ?? ''
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -227,18 +232,7 @@ watch(organizationId, () => {
 
 <template>
   <div class="space-y-6">
-    <div v-if="loading" class="flex justify-center py-12">
-      <LoadingSpinner :size="24" />
-    </div>
-
-    <div
-      v-else-if="error"
-      class="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-    >
-      {{ error }}
-    </div>
-
-    <template v-else>
+    <SettingsLoadState :loading="loading" :error="error">
       <SettingsSection
         title="Providers"
         :description="
@@ -330,18 +324,14 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-small-model"
                 v-model:model="smallModel"
                 v-model:effort="smallEffort"
+                input-id="provider-small-model"
                 :models="catalog"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="None"
-                default-option-label="None"
-                allow-effort-default
-                default-effort-label="Provider default"
-                effort-fallback="model-default"
+                default-option="None"
+                :effort-defaults="{ label: 'Provider default', fillFromModel: true }"
               />
             </div>
           </div>
@@ -369,16 +359,14 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-speech-model"
                 v-model:model="speechModel"
+                input-id="provider-speech-model"
                 effort=""
                 :models="speechCatalog"
                 :show-effort="false"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="Automatic"
-                default-option-label="Automatic"
+                default-option="Automatic"
               />
             </div>
           </div>
@@ -393,16 +381,14 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-voice-cleanup-model"
                 v-model:model="voiceCleanupModel"
+                input-id="provider-voice-cleanup-model"
                 effort=""
                 :models="catalog"
                 :show-effort="false"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="Small Model / Build default"
-                default-option-label="Small Model / Build default"
+                default-option="Small Model / Build default"
               />
             </div>
           </div>
@@ -416,7 +402,7 @@ watch(organizationId, () => {
         </p>
         <AutosaveStatus :state="autosave" data-testid="voice-defaults-status" />
       </SettingsSection>
-    </template>
+    </SettingsLoadState>
 
     <ProviderConnectionDialog
       :open="activeProvider !== null"

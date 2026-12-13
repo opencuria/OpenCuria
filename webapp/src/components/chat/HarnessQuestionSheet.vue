@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, MessageCircleQuestion, PenLine } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { optionLetter } from '@opencuria/chat-core/composerSheets'
-import { gateSourceLabel } from '@opencuria/chat-core/harnessSubtaskActivity'
+import { useRequestPages } from '@/composables/useRequestPages'
 import type { HarnessQuestionRequest } from '@opencuria/chat-core/harness'
 import {
   collectQuestionAnswers,
@@ -33,38 +33,29 @@ const emit = defineEmits<{
 }>()
 
 const auth = useAuthStore()
-const page = ref(0)
-const cacheKeys: Record<string, string> = {}
+const cacheKeys = new Map<string, string>()
 /** Unsent answers per request id (shared chat-core draft rules). */
 const drafts = ref<Record<string, QuestionDraft>>({})
 
-const total = computed(() => props.requests.length)
-const request = computed<HarnessQuestionRequest | null>(
-  () => props.requests[Math.min(page.value, Math.max(total.value - 1, 0))] ?? null,
-)
-
-const sourceLabel = computed(() => gateSourceLabel(request.value?.agent_name))
+const { page, total, request, sourceLabel } = useRequestPages(() => props.requests)
 
 watch(
   [() => props.requests, () => auth.user?.id, () => auth.activeOrganizationId],
   ([requests, userId, organizationId]) => {
-    if (page.value > requests.length - 1) {
-      page.value = Math.max(0, requests.length - 1)
-    }
     for (const item of requests) {
       const id = item.request_id
       const key = questionInputCacheKey({ userId, organizationId }, item)
-      if (cacheKeys[id] === key && drafts.value[id]) continue
+      if (cacheKeys.get(id) === key && drafts.value[id]) continue
       drafts.value[id] =
         loadQuestionInputCache(key, item.questions.length) ?? emptyQuestionDraft(item)
-      cacheKeys[id] = key
+      cacheKeys.set(id, key)
     }
     // Leaving a chat is not a resolution: prune only local state, not the cache.
-    for (const id of Object.keys(cacheKeys)) {
-      if (requests.some((item) => item.request_id === id)) continue
-      delete cacheKeys[id]
-      delete drafts.value[id]
+    const open = new Set(requests.map((item) => item.request_id))
+    for (const id of cacheKeys.keys()) {
+      if (!open.has(id)) cacheKeys.delete(id)
     }
+    drafts.value = Object.fromEntries(Object.entries(drafts.value).filter(([id]) => open.has(id)))
   },
   { immediate: true, flush: 'sync' },
 )
@@ -75,7 +66,7 @@ function draftFor(item: HarnessQuestionRequest): QuestionDraft {
 
 function updateDraft(item: HarnessQuestionRequest, draft: QuestionDraft): void {
   drafts.value[item.request_id] = draft
-  saveQuestionInputCache(cacheKeys[item.request_id] ?? '', draft)
+  saveQuestionInputCache(cacheKeys.get(item.request_id) ?? '', draft)
 }
 
 function setCustom(item: HarnessQuestionRequest, questionIndex: number, value: string): void {
@@ -112,6 +103,25 @@ function handleSkip(): void {
   emit('skip', request.value.request_id)
 }
 
+const TEXT_FIELDS = new Set(['INPUT', 'TEXTAREA'])
+
+/** The option a letter key picks in the first question that offers options. */
+function shortcutOption(
+  item: HarnessQuestionRequest,
+  key: string,
+): { questionIndex: number; label: string } | null {
+  const questionIndex = item.questions.findIndex((question) => question.options?.length)
+  const option = item.questions[questionIndex]?.options?.[key.toUpperCase().charCodeAt(0) - 65]
+  return option ? { questionIndex, label: option.label } : null
+}
+
+function selectByLetter(event: KeyboardEvent, item: HarnessQuestionRequest): void {
+  const shortcut = shortcutOption(item, event.key)
+  if (!shortcut) return
+  event.preventDefault()
+  toggleOption(item, shortcut.questionIndex, shortcut.label)
+}
+
 /**
  * Letter shortcuts select within the first question that offers options;
  * `Escape` skips the request. `Enter` continues unless focus is inside a
@@ -125,20 +135,14 @@ function onKeydown(event: KeyboardEvent): void {
     handleSkip()
     return
   }
-  const target = event.target as HTMLElement | null
-  const tag = target?.tagName ?? ''
-  if (/^[a-zA-Z]$/.test(event.key) && tag !== 'INPUT' && tag !== 'TEXTAREA') {
-    const questionIndex = item.questions.findIndex((question) => question.options?.length)
-    if (questionIndex === -1) return
-    const question = item.questions[questionIndex]!
-    const optionIndex = event.key.toUpperCase().charCodeAt(0) - 65
-    const option = question.options?.[optionIndex]
-    if (!option) return
-    event.preventDefault()
-    toggleOption(item, questionIndex, option.label)
+  const tag = event.target instanceof HTMLElement ? event.target.tagName : ''
+  // Typing in a free-text field never triggers a shortcut.
+  if (TEXT_FIELDS.has(tag)) return
+  if (/^[a-zA-Z]$/.test(event.key)) {
+    selectByLetter(event, item)
     return
   }
-  if (event.key === 'Enter' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
+  if (event.key === 'Enter' && tag !== 'BUTTON') {
     event.preventDefault()
     handleSubmit()
   }

@@ -1,13 +1,16 @@
 import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
-import { appScope } from "../apps/appPresentation";
-import { AppsWidgetProvider, useAppsWidgetRequests } from "./AppsWidgetProvider";
+import { appScope } from "../state/session/accountScope";
+import { actAsync } from "../ui/testing.fixtures";
+import {
+  AppsWidgetProvider,
+  useAppsWidgetRequests,
+} from "./AppsWidgetProvider";
 
-const mockOpenApp = jest.fn();
-const mockCloseOpenApp = jest.fn();
-const mockToast = jest.fn();
-const mockSession = jest.fn();
+const mockOpenApp = jest.fn<Promise<boolean>, unknown[]>();
+const mockCloseOpenApp = jest.fn<Promise<void>, []>();
+const mockToast = jest.fn<undefined, unknown[]>();
+const mockSession = jest.fn<unknown, []>();
 jest.mock("../apps/useApps", () => ({
   appInstaller: () => ({ subscribe: () => () => undefined }),
   openApp: (...args: unknown[]) => mockOpenApp(...args),
@@ -15,17 +18,19 @@ jest.mock("../apps/useApps", () => ({
 jest.mock("../apps/appRuntime", () => ({
   closeOpenApp: () => mockCloseOpenApp(),
 }));
-jest.mock("../screens/SessionContext", () => ({
+jest.mock("../state/session/SessionContext", () => ({
   useSession: () => mockSession(),
 }));
 jest.mock("../ui/toast", () => ({
-  showToast: (...args: unknown[]) => mockToast(...args),
+  showToast: (...args: unknown[]) => {
+    mockToast(...args);
+  },
 }));
 jest.mock("./appsWidget", () => ({
   appsWidget: {
     available: false,
-    iconDirectory: async () => null,
-    publish: async () => undefined,
+    iconDirectory: () => Promise.resolve(null),
+    publish: () => Promise.resolve(),
   },
 }));
 // expo-linking keeps the latest link of the process until it is cleared.
@@ -48,7 +53,7 @@ jest.mock("expo-linking", () => ({
   },
 }));
 
-const client = { api: { baseUrl: "https://curia.test" } } as OpenCuriaClient;
+const client = { api: { baseUrl: "https://curia.test" } };
 const session = {
   accessToken: "a",
   refreshToken: "r",
@@ -57,7 +62,9 @@ const session = {
   userId: 7,
 };
 const SCOPE = appScope("https://curia.test", "org", 7);
-const sendUrl = (url: string) => mockSendUrl(url);
+const sendUrl = (url: string) => {
+  mockSendUrl(url);
+};
 
 function Requests() {
   const { appsRequested, consumeAppsRequest } = useAppsWidgetRequests();
@@ -87,11 +94,13 @@ beforeEach(() => {
 describe("AppsWidgetProvider", () => {
   it("opens the app a widget tile links to", async () => {
     renderProvider();
-    act(() => sendUrl("opencuria:///?app=notes"));
+    act(() => {
+      sendUrl("opencuria:///?app=notes");
+    });
 
-    await waitFor(() =>
-      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes"),
-    );
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes");
+    });
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -99,7 +108,7 @@ describe("AppsWidgetProvider", () => {
     mockLinkingUrl = "opencuria:///?app=notes";
     mockSession.mockReturnValue({ booting: true, session: null, client: null });
     const view = renderProvider();
-    await act(async () => undefined);
+    await actAsync(() => undefined);
     expect(mockOpenApp).not.toHaveBeenCalled();
 
     mockSession.mockReturnValue({ booting: true, session, client });
@@ -109,17 +118,19 @@ describe("AppsWidgetProvider", () => {
       </AppsWidgetProvider>,
     );
 
-    await waitFor(() =>
-      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes"),
-    );
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes");
+    });
     expect(mockOpenApp).toHaveBeenCalledTimes(1);
   });
 
-  it("asks for the Apps list and closes an app that would cover it", async () => {
+  it("asks for the Apps list and closes an app that would cover it", () => {
     renderProvider();
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("no");
 
-    act(() => sendUrl("opencuria:///?apps"));
+    act(() => {
+      sendUrl("opencuria:///?apps");
+    });
 
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("yes");
     expect(mockCloseOpenApp).toHaveBeenCalledTimes(1);
@@ -129,11 +140,13 @@ describe("AppsWidgetProvider", () => {
   it("opens a link once, even when OpenCuria mounts again", async () => {
     mockLinkingUrl = "opencuria:///?app=notes";
     const first = renderProvider();
-    await waitFor(() => expect(mockOpenApp).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledTimes(1);
+    });
     first.unmount();
 
     renderProvider();
-    await act(async () => undefined);
+    await actAsync(() => undefined);
 
     expect(mockOpenApp).toHaveBeenCalledTimes(1);
     expect(mockLinkingUrl).toBeNull();

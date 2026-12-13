@@ -1,10 +1,13 @@
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspaceResourcesSection from './WorkspaceResourcesSection.vue'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
@@ -58,7 +61,7 @@ vi.mock('@/stores/plugins', () => ({
     error: null,
     loadedOrgId: 'org-1',
     clear: vi.fn(),
-    reload: vi.fn(async () => undefined),
+    reload: vi.fn(() => Promise.resolve(undefined)),
   }),
 }))
 vi.mock('vue-sonner', () => ({
@@ -70,44 +73,16 @@ const selectionStub = {
   props: ['pluginIds', 'credentialIds'],
 }
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'workspace-1',
-    runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
-    active_operation: null,
-    name: 'Workspace',
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
+  return buildWorkspace({
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-01-01',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
-    has_active_session: false,
-    runner_online: true,
     credential_ids: ['cred-1'],
     plugin_ids: ['plugin-1'],
     credentials_present: true,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 function mountDialog(
   workspace = makeWorkspace(),
@@ -116,8 +91,8 @@ function mountDialog(
 ) {
   setActivePinia(createPinia())
   const wrapper = mount(EditWorkspaceDialog, {
-    props: { workspace, resumeDraftId, ...options },
-    attachTo: options.focusDisk ? document.body : undefined,
+    props: { workspace, ...(resumeDraftId === undefined ? {} : { resumeDraftId }), ...options },
+    ...(options.focusDisk ? { attachTo: document.body } : {}),
     global: {
       stubs: {
         WorkspacePluginCredentialSelection: selectionStub,
@@ -125,25 +100,59 @@ function mountDialog(
       },
     },
   })
-  const vm = wrapper.vm as unknown as {
-    handleOpen: () => Promise<void>
-    handleSubmit: () => Promise<void>
-    handleOpenAutoFocus: (event: Event) => void
-    handleEscapeKeyDown: (event: KeyboardEvent) => void
-    page: 'main' | 'access'
-    name: string
-    selectedPluginIds: string[]
-    selectedCredentialIds: string[]
-    qemuMemoryMb: number
-    qemuVcpus: number
-    qemuDiskSizeGb: number
-    desktopWidth: number
-    desktopHeight: number
-    open: boolean
-    pluginSelectionValid: boolean
-  }
-  return { wrapper, vm }
+  return wrapper
 }
+
+type ResourceModel = 'vcpus' | 'memoryMb' | 'diskSizeGb' | 'desktopWidth' | 'desktopHeight'
+
+/** Report a resource value from the resources section, as its inputs do. */
+async function setResource(
+  wrapper: VueWrapper,
+  model: ResourceModel,
+  value: number,
+): Promise<void> {
+  const section = wrapper.findComponent(WorkspaceResourcesSection)
+  switch (model) {
+    case 'vcpus':
+      section.vm.$emit('update:vcpus', value)
+      break
+    case 'memoryMb':
+      section.vm.$emit('update:memoryMb', value)
+      break
+    case 'diskSizeGb':
+      section.vm.$emit('update:diskSizeGb', value)
+      break
+    case 'desktopWidth':
+      section.vm.$emit('update:desktopWidth', value)
+      break
+    case 'desktopHeight':
+      section.vm.$emit('update:desktopHeight', value)
+      break
+  }
+  await nextTick()
+}
+
+function selection(wrapper: VueWrapper) {
+  return wrapper.findComponent(WorkspacePluginCredentialSelection)
+}
+
+/** The plugin and credential selection reports whether its choice is complete. */
+async function reportSelectionValid(wrapper: VueWrapper, valid: boolean): Promise<void> {
+  selection(wrapper).vm.$emit('validityChange', valid)
+  await nextTick()
+}
+
+async function save(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get('#edit-workspace-form').trigger('submit')
+  await flushPromises()
+}
+
+/** The last open state the dialog reported through `v-model:open`. */
+function lastOpen(wrapper: VueWrapper): boolean | undefined {
+  const reported = wrapper.emitted<[boolean]>('update:open') ?? []
+  return reported[reported.length - 1]?.[0]
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.fetchCredentials.mockResolvedValue(undefined)
@@ -165,43 +174,41 @@ beforeEach(() => {
 
 describe('EditWorkspaceDialog single-patch workspace configuration', () => {
   it.each([
-    ['F061', 'qemuVcpus', 0],
-    ['F062', 'qemuVcpus', 9],
-    ['F063', 'qemuVcpus', 1.5],
-    ['F064', 'qemuVcpus', Number.NaN],
-    ['F065', 'qemuMemoryMb', 512],
-    ['F066', 'qemuMemoryMb', 16385],
-    ['F067', 'qemuMemoryMb', 4096.5],
-    ['F068', 'qemuDiskSizeGb', 19],
-    ['F069', 'qemuDiskSizeGb', 201],
-    ['F070', 'qemuDiskSizeGb', 50.5],
+    ['F061', 'vcpus', 0],
+    ['F062', 'vcpus', 9],
+    ['F063', 'vcpus', 1.5],
+    ['F064', 'vcpus', Number.NaN],
+    ['F065', 'memoryMb', 512],
+    ['F066', 'memoryMb', 16385],
+    ['F067', 'memoryMb', 4096.5],
+    ['F068', 'diskSizeGb', 19],
+    ['F069', 'diskSizeGb', 201],
+    ['F070', 'diskSizeGb', 50.5],
     ['F071', 'desktopWidth', 1921],
     ['F072', 'desktopHeight', 1081],
   ] as const)('%s rejects invalid %s=%s before any PATCH', async (_id, field, value) => {
-    const { wrapper, vm } = mountDialog()
-    await vm.handleOpen()
-    vm.pluginSelectionValid = true
-    vm[field] = value
-    await nextTick()
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    await reportSelectionValid(wrapper, true)
+    await setResource(wrapper, field, value)
     expect(wrapper.get('[data-testid="edit-workspace-save"]').attributes('disabled')).toBeDefined()
-    await vm.handleSubmit()
+    await save(wrapper)
     expect(mocks.updateWorkspace).not.toHaveBeenCalled()
-    expect(vm.open).toBe(true)
+    expect(lastOpen(wrapper)).toBe(true)
     wrapper.unmount()
   })
   it('restores persisted plugin IDs and sends one final PATCH containing credentials, plugins and resource fields', async () => {
-    const { vm } = mountDialog()
-    await vm.handleOpen()
-    expect(vm.selectedPluginIds).toEqual(['plugin-1'])
-    vm.pluginSelectionValid = true
-    vm.name = 'Renamed'
-    vm.selectedPluginIds = ['plugin-1', 'plugin-2']
-    vm.selectedCredentialIds = ['cred-2']
-    vm.qemuMemoryMb = 8192
-    vm.desktopWidth = 1280
-    vm.desktopHeight = 720
-    await nextTick()
-    await vm.handleSubmit()
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    expect(selection(wrapper).props('pluginIds')).toEqual(['plugin-1'])
+    await reportSelectionValid(wrapper, true)
+    await wrapper.get('#edit-workspace-name').setValue('Renamed')
+    selection(wrapper).vm.$emit('update:pluginIds', ['plugin-1', 'plugin-2'])
+    selection(wrapper).vm.$emit('update:credentialIds', ['cred-2'])
+    await setResource(wrapper, 'memoryMb', 8192)
+    await setResource(wrapper, 'desktopWidth', 1280)
+    await setResource(wrapper, 'desktopHeight', 720)
+    await save(wrapper)
     expect(mocks.updateWorkspace).toHaveBeenCalledTimes(1)
     expect(mocks.updateWorkspace).toHaveBeenCalledWith('workspace-1', {
       name: 'Renamed',
@@ -211,47 +218,45 @@ describe('EditWorkspaceDialog single-patch workspace configuration', () => {
       desktop_width: 1280,
       desktop_height: 720,
     })
-    expect(vm.open).toBe(false)
+    expect(lastOpen(wrapper)).toBe(false)
   })
 
   it('submits no patch while shared selector has unsatisfied required dependencies', async () => {
-    const { wrapper, vm } = mountDialog()
-    await vm.handleOpen()
-    vm.pluginSelectionValid = false
-    await vm.handleSubmit()
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    await reportSelectionValid(wrapper, false)
+    await save(wrapper)
     expect(mocks.updateWorkspace).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="edit-workspace-save"]').attributes('disabled')).toBeDefined()
   })
 
   it('keeps the edit dialog open when the single backend update fails', async () => {
     mocks.updateWorkspace.mockResolvedValue(false)
-    const { vm } = mountDialog()
-    await vm.handleOpen()
-    vm.pluginSelectionValid = true
-    vm.name = 'Failed update'
-    await vm.handleSubmit()
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    await reportSelectionValid(wrapper, true)
+    await wrapper.get('#edit-workspace-name').setValue('Failed update')
+    await save(wrapper)
     expect(mocks.updateWorkspace).toHaveBeenCalledTimes(1)
-    expect(vm.open).toBe(true)
+    expect(lastOpen(wrapper)).toBe(true)
   })
 })
 
 describe('EditWorkspaceDialog Plugins & Credentials page', () => {
-  function saveButton(wrapper: ReturnType<typeof mountDialog>['wrapper']) {
+  function saveButton(wrapper: VueWrapper) {
     return wrapper.get('[data-testid="edit-workspace-save"]')
   }
 
   it('enables Save only for changes and warns that resources restart a running workspace', async () => {
-    const { wrapper, vm } = mountDialog()
-    await vm.handleOpen()
-    vm.pluginSelectionValid = true
-    await nextTick()
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    await reportSelectionValid(wrapper, true)
     expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="edit-workspace-restart-hint"]').exists()).toBe(false)
-    await vm.handleSubmit()
+    await save(wrapper)
     expect(mocks.updateWorkspace).not.toHaveBeenCalled()
 
-    vm.qemuVcpus = 4
-    await nextTick()
+    await setResource(wrapper, 'vcpus', 4)
     expect(saveButton(wrapper).attributes('disabled')).toBeUndefined()
     expect(wrapper.get('[data-testid="edit-workspace-restart-hint"]').text()).toContain(
       'Saving restarts the workspace.',

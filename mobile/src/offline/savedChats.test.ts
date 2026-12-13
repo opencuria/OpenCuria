@@ -4,35 +4,35 @@ import type {
   HarnessSession,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import type { Workspace } from "@opencuria/client/types/workspaces";
+import type { ConversationWorkspace } from "@opencuria/chat-core/conversationGroups";
 import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
-import type { OfflineAccount, SavedTranscript } from "./offlineStore";
+import type { SavedTranscript } from "./offlineStore";
 import {
-  SAVE_DELAY_MS,
-  STREAMING_SAVE_DELAY_MS,
   SavedChatView,
   SavedChatWriter,
   groupSavedConversations,
   savedConversations,
 } from "./savedChats";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import { nth } from "../platform/expectations.fixtures";
+
+/** Delay before an opened chat is saved (savedChats.ts). */
+const SAVE_DELAY_MS = 1_000;
+
+/** How often a streaming reply is saved (savedChats.ts). */
+const STREAMING_SAVE_DELAY_MS = 10_000;
 
 function session(
   id: string,
   extra: Partial<HarnessSession> = {},
 ): HarnessSession {
-  return {
+  return buildHarnessSession({
     id,
     workspace_id: "ws-1",
-    parent_id: null,
     title: `Chat ${id}`,
-    mode: "build",
-    agent_name: "build",
     model: "m",
-    status: "idle",
-    cost: 0,
-    tokens: {},
     ...extra,
-  };
+  });
 }
 
 function message(id: string, content = id): HarnessMessage {
@@ -42,7 +42,7 @@ function message(id: string, content = id): HarnessMessage {
     role: "assistant",
     content,
     parts: [],
-  } as HarnessMessage;
+  };
 }
 
 function conversation(
@@ -50,6 +50,11 @@ function conversation(
   extra: Partial<HarnessConversation> = {},
 ): HarnessConversation {
   return {
+    harness_id: "native",
+    reasoning_effort: "",
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
     session_id: id,
     workspace_id: "ws-1",
     workspace_name: "dev",
@@ -67,10 +72,24 @@ function conversation(
 
 function account(transcripts: Record<string, SavedTranscript> = {}) {
   return {
-    loadChat: vi.fn(async (id: string) => transcripts[id] ?? null),
-    markOpened: vi.fn(async () => undefined),
-    saveChat: vi.fn(async () => undefined),
+    loadChat: vi.fn((id: string) => Promise.resolve(transcripts[id] ?? null)),
+    markOpened: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
+    saveChat: vi.fn<
+      (
+        transcript: SavedTranscript,
+        row: HarnessConversation | null,
+      ) => Promise<void>
+    >(() => Promise.resolve()),
   };
+}
+
+/** Each group's name, state and chats. */
+function summary(groups: ReturnType<typeof groupSavedConversations>) {
+  return groups.map((group) => [
+    group.name,
+    group.online,
+    group.conversations.map((row) => row.session_id),
+  ]);
 }
 
 describe("saved chat list", () => {
@@ -104,9 +123,14 @@ describe("saved chat list", () => {
       }),
     ]);
 
-    const stopped = { id: "ws-2", name: "Stopped", status: "stopped" };
+    const stopped: ConversationWorkspace = {
+      id: "ws-2",
+      name: "Stopped",
+      status: "stopped",
+      runner_online: false,
+    };
     const groups = groupSavedConversations(
-      [stopped as Workspace],
+      [stopped],
       [
         conversation("a", { workspace_id: "ws-2" }),
         conversation("b", {
@@ -121,13 +145,7 @@ describe("saved chat list", () => {
         }),
       ],
     );
-    expect(
-      groups.map((group) => [
-        group.name,
-        group.online,
-        group.conversations.map((row) => row.session_id),
-      ]),
-    ).toEqual([
+    expect(summary(groups)).toEqual([
       ["Archive", false, ["c", "b"]],
       ["Stopped", false, ["a"]],
     ]);
@@ -147,7 +165,7 @@ describe("SavedChatView", () => {
         todos: [],
       },
     });
-    const view = new SavedChatView(saved as unknown as OfflineAccount);
+    const view = new SavedChatView(saved);
     const listener = vi.fn();
     view.subscribe(listener);
 
@@ -182,7 +200,7 @@ describe("SavedChatView", () => {
   });
 
   it("says when a chat is not saved and shows an empty workspace", async () => {
-    const view = new SavedChatView(account() as unknown as OfflineAccount);
+    const view = new SavedChatView(account());
     await view.open("ws-1", "missing");
     expect(view.getSnapshot()).toMatchObject({
       activeSessionId: "missing",
@@ -205,12 +223,14 @@ describe("SavedChatWriter", () => {
 
   function source(initial: Partial<ChatControllerSnapshot>) {
     const listeners = new Set<() => void>();
-    let snapshot = {
+    let snapshot: ChatControllerSnapshot = {
       sessions: [],
       messages: [],
       todos: [],
       permissions: [],
       questions: [],
+      steers: [],
+      scheduled: [],
       activeSessionId: null,
       activeSession: null,
       activeSessionLineage: [],
@@ -220,7 +240,7 @@ describe("SavedChatWriter", () => {
       connected: true,
       busy: false,
       ...initial,
-    } as ChatControllerSnapshot;
+    };
     return {
       subscribe: (listener: () => void) => {
         listeners.add(listener);
@@ -229,7 +249,7 @@ describe("SavedChatWriter", () => {
       getSnapshot: () => snapshot,
       update(next: Partial<ChatControllerSnapshot>) {
         snapshot = { ...snapshot, ...next };
-        listeners.forEach((listener) => listener());
+        for (const listener of listeners) listener();
       },
     };
   }
@@ -244,11 +264,7 @@ describe("SavedChatWriter", () => {
     });
     const saved = account();
     const row = conversation("s1");
-    const stop = new SavedChatWriter(
-      chat,
-      saved as unknown as OfflineAccount,
-      () => row,
-    ).start();
+    const stop = new SavedChatWriter(chat, saved, () => row).start();
 
     expect(saved.saveChat).not.toHaveBeenCalled();
     vi.advanceTimersByTime(SAVE_DELAY_MS);
@@ -281,21 +297,17 @@ describe("SavedChatWriter", () => {
       busy: true,
     });
     const saved = account();
-    const stop = new SavedChatWriter(
-      chat,
-      saved as unknown as OfflineAccount,
-      () => null,
-    ).start();
+    const stop = new SavedChatWriter(chat, saved, () => null).start();
     vi.advanceTimersByTime(SAVE_DELAY_MS);
     expect(saved.saveChat).toHaveBeenCalledTimes(1);
 
-    chat.update({ messages: [first[0]!, message("m2")] });
+    chat.update({ messages: [...first, message("m2")] });
     vi.advanceTimersByTime(SAVE_DELAY_MS);
     expect(saved.saveChat).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(STREAMING_SAVE_DELAY_MS);
     expect(saved.saveChat).toHaveBeenCalledTimes(2);
 
-    chat.update({ messages: [first[0]!, message("m2", "more")] });
+    chat.update({ messages: [...first, message("m2", "more")] });
     const s2 = session("s2");
     chat.update({
       activeSessionId: "s2",
@@ -306,14 +318,14 @@ describe("SavedChatWriter", () => {
     });
     // The pending save of the previous chat ran right away.
     expect(saved.saveChat).toHaveBeenCalledTimes(3);
-    expect(saved.saveChat.mock.calls[2]![0]).toMatchObject({
+    expect(nth(saved.saveChat.mock.calls, 2)[0]).toMatchObject({
       session: { id: "s1" },
     });
 
     // Stopping saves what is pending.
     stop();
     expect(saved.saveChat).toHaveBeenCalledTimes(4);
-    expect(saved.saveChat.mock.calls[3]![0]).toMatchObject({
+    expect(nth(saved.saveChat.mock.calls, 3)[0]).toMatchObject({
       session: { id: "s2" },
     });
   });
@@ -327,12 +339,8 @@ describe("SavedChatWriter", () => {
       messages: [],
     });
     const saved = account();
-    const describe = vi.fn(() => conversation("child"));
-    const stop = new SavedChatWriter(
-      chat,
-      saved as unknown as OfflineAccount,
-      describe,
-    ).start();
+    const describeChat = vi.fn(() => conversation("child"));
+    const stop = new SavedChatWriter(chat, saved, describeChat).start();
     chat.update({ loading: true, messages: [message("m1")] });
     vi.advanceTimersByTime(SAVE_DELAY_MS);
     expect(saved.saveChat).not.toHaveBeenCalled();
@@ -343,7 +351,7 @@ describe("SavedChatWriter", () => {
       expect.objectContaining({ session: child }),
       null,
     );
-    expect(describe).not.toHaveBeenCalled();
+    expect(describeChat).not.toHaveBeenCalled();
     stop();
   });
 });

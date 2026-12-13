@@ -7,6 +7,9 @@ import os
 import re
 import shlex
 from collections.abc import Hashable
+from typing import Generic, TypeVar
+
+KeyT = TypeVar("KeyT", bound=Hashable)
 
 
 def sanitize_path(path: str) -> str:
@@ -76,16 +79,18 @@ def credential_path_helpers(
         "    return",
         "  fi",
         "  tmp_env=$(mktemp)",
-        f"  awk '/{credential_environment_start}/{{skip=1}} "
-        f"/{credential_environment_end}/{{skip=0; next}} !skip' "
-        '"$env_file" > "$tmp_env" || true',
+        (
+            f"  awk '/{credential_environment_start}/{{skip=1}} "
+            f"/{credential_environment_end}/{{skip=0; next}} !skip' "
+            '"$env_file" > "$tmp_env" || true'
+        ),
         '  cat "$tmp_env" > "$env_file"',
         '  rm -f "$tmp_env"',
         "}",
     ]
 
 
-class KeyedLockMap:
+class KeyedLockMap(Generic[KeyT]):
     """Get-or-create never-evict keyed lock map.
 
     Encapsulates the guard+dict pattern used by the background / git /
@@ -97,15 +102,10 @@ class KeyedLockMap:
     """
 
     def __init__(self) -> None:
-        self._locks: dict[Hashable, asyncio.Lock] = {}
+        self._locks: dict[KeyT, asyncio.Lock] = {}
         self._guard = asyncio.Lock()
 
-    @property
-    def locks(self) -> dict[Hashable, asyncio.Lock]:
-        """Return the underlying key -> lock dict (live alias)."""
-        return self._locks
-
-    async def get(self, key: Hashable) -> asyncio.Lock:
+    async def get(self, key: KeyT) -> asyncio.Lock:
         """Return the lock for *key*, creating it on first use."""
         async with self._guard:
             lock = self._locks.get(key)

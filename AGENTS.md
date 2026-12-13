@@ -25,7 +25,7 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
   Never return, log or embed plaintext secrets.
 - Integrations: `backend/apps/plugins/` (skills, MCP servers, credential requirements).
 - Agent capabilities: `backend/apps/harness/` (`providers/`, `tools/` registry,
-  `permissions/`, `agents/`, `prompts/`, `runner.py`), not one-off endpoints.
+  `permissions/`, `agents/`, `prompts/`, `native/`), not one-off endpoints.
 - Runtimes: ABCs in `runner/src/runtime/` and `runner/src/interfaces/`.
 - MCP server: `backend/apps/mcp_app/`, an adapter over the same services as REST.
   Keep about 30 task-oriented `<resource>_<verb>` tools with precise descriptions;
@@ -71,15 +71,59 @@ to the repository.
 ## Verify
 
 Add or update tests with every behavior change (happy path, auth/permission, one
-failure path). Run the checks relevant to your change:
+failure path). Tests mirror the source layout (`scripts/repo_rules`): TypeScript
+tests lie next to their module as `<Name>[.<aspect>].test.ts(x)` (packages:
+`test/` mirrors `src/`), tests of a whole workspace go to `<workspace>/test/project/`.
+Python tests mirror the sources under `<project>/tests/` as
+`tests/<path>/test_<module>[_<aspect>].py` (backend: `tests/apps/<app>/...`),
+tests of a whole project go to `<project>/tests/project/`.
+Every TypeScript test is registered and runs: a skipped, todo or expected-to-fail test fails
+the run (`vitest.notRun.ts`, `mobile/test/setup.notRun.cjs`); tests are registered by
+statements of the module or a suite body, never on a condition, and rows of cases go to
+`.each`/`.for` (an empty table fails); code that runs while a test file is collected,
+helpers of other modules included, reads no environment (`eslint.collection.ts`); a test
+that needs what CI lacks skips itself with `context.skip(condition, note)` and its
+workspace lists it in `runtimeSkips`. Tests run in random order, with no opt-out, and
+commands start the runners as their configs say (no reporter, order or filter flags:
+`runner_flags`).
+CI (`.github/workflows/ci.yml`) runs every gate with these commands; run the ones
+relevant to your change:
 
 ```bash
-cd backend && .venv/bin/pytest -q
-cd runner && .venv/bin/pytest -q
-cd push-proxy && .venv/bin/pytest -q
-npm run type-check
-npm run test
+# in backend/, runner/ and push-proxy/ (<p>: the directory)
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/pyright --pythonpath .venv/bin/python
+.venv/bin/lint-imports
+.venv/bin/vulture
+.venv/bin/deptry .
+.venv/bin/python manage.py makemigrations --check --dry-run   # backend
+.venv/bin/python -m pytest -n 2 --junitxml=test-results.xml --cov --cov-report=json
+(cd ../scripts && python3 -m repo_rules.coverage_floors <p> ../<p>/coverage.json)
+(cd ../scripts && python3 -m repo_rules.test_skips <p> ../<p>/test-results.xml)  # CI's expected skips
+# floors need every test to run: backend needs the Codex test runtime
+# (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
+# runner needs genisoimage and a writable /workspace
+# in packages/computer-use/ (the Linux driver): Ruff, Ruff format, Pyright, vulture as above
+# at the repository root
+push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
+(cd scripts && ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python)
+push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+(cd scripts && python3 -m repo_rules.ratchets)  # vs the merge base with main; a deliberate loosening needs "RATCHET-RELAX: <reason>" in the PR body
+npm run lint                   # ESLint and Prettier
+npm run type-check             # tsc/vue-tsc: every workspace and tsconfig.node.json
+npm run lint:deps
+npm run lint:dead
+npm run lint:dupes
+npm run test:coverage          # every TypeScript suite and its coverage floors
+(cd backend && .venv/bin/python manage.py export_openapi --check) && npm run check:openapi
+backend/.venv/bin/python scripts/contracts/realtime.py --check
+(cd push-proxy && .venv/bin/python -m push_proxy.contract --check)
+node mobile/scripts/sync-app-runtime.mjs --check
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace
+npm audit --package-lock-only --audit-level=critical
+python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1
+npm run test:mutation          # nightly, like each Python project's README command
+# PostgreSQL-only backend tests: backend/README.md; Android native modules: mobile/README.md
 ```
 
 Install npm dependencies with `npm ci` at the repository root only. Fresh clone:

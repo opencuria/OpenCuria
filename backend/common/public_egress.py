@@ -13,14 +13,17 @@ Leaf module: no settings, ORM or application imports.
 
 from __future__ import annotations
 
+import abc
 import ipaddress
 import socket
 import ssl
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import httpcore
 import httpx
+from typing_extensions import override
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -176,6 +179,7 @@ class PinnedBackend(httpcore.NetworkBackend):
         self.deadline = deadline
         self._inner = httpcore.SyncBackend()
 
+    @override
     def connect_tcp(
         self,
         host: str,
@@ -205,6 +209,7 @@ class PinnedBackend(httpcore.NetworkBackend):
             return _DeadlineStream(stream, self.deadline)
         raise httpcore.ConnectError("Pinned connection failed") from last_error
 
+    @override
     def connect_unix_socket(
         self,
         path: str,
@@ -214,18 +219,31 @@ class PinnedBackend(httpcore.NetworkBackend):
         """Reject local sockets."""
         raise httpcore.ConnectError("Local sockets are not allowed")
 
+    @override
     def sleep(self, seconds: float) -> None:
         """Delegate retry back-off to the default backend."""
         self._inner.sleep(seconds)
 
 
-class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
-    """Async httpcore backend that connects only to pre-checked addresses."""
+@dataclass(frozen=True)
+class TcpTarget:
+    """One TCP connection httpcore asks a network backend to open."""
 
-    def __init__(self, host: str, addresses: Iterable[str]) -> None:
-        self.host, self.addresses = _pinned(host, addresses)
-        self._inner = httpcore.AnyIOBackend()
+    host: str
+    port: int
+    timeout: float | None
+    local_address: str | None
+    socket_options: Iterable[httpcore.SOCKET_OPTION] | None
 
+
+class TcpOnlyBackend(httpcore.AsyncNetworkBackend, abc.ABC):
+    """Async httpcore backend that opens TCP connections only.
+
+    Subclasses decide where a connection goes (:meth:`open_tcp`); local
+    sockets are refused.
+    """
+
+    @override
     async def connect_tcp(
         self,
         host: str,
@@ -234,23 +252,16 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        """Connect to a checked address without resolving *host* again."""
-        if host.lower() != self.host:
-            raise httpcore.ConnectError("Connection escaped its pinned host")
-        last_error: Exception | None = None
-        for address in self.addresses:
-            try:
-                return await self._inner.connect_tcp(
-                    address,
-                    port,
-                    timeout=timeout,
-                    local_address=local_address,
-                    socket_options=socket_options,
-                )
-            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
-                last_error = exc
-        raise httpcore.ConnectError("Pinned connection failed") from last_error
+        """Open the connection :meth:`open_tcp` decides on."""
+        return await self.open_tcp(
+            TcpTarget(host, port, timeout, local_address, socket_options)
+        )
 
+    @abc.abstractmethod
+    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
+        """Open a TCP connection to *target*."""
+
+    @override
     async def connect_unix_socket(
         self,
         path: str,
@@ -260,9 +271,60 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         """Reject local sockets."""
         raise httpcore.ConnectError("Local sockets are not allowed")
 
+
+class AsyncPinnedBackend(TcpOnlyBackend):
+    """Async httpcore backend that connects only to pre-checked addresses."""
+
+    def __init__(self, host: str, addresses: Iterable[str]) -> None:
+        self.host, self.addresses = _pinned(host, addresses)
+        self._inner = _anyio_backend()
+
+    @override
+    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
+        """Connect to a checked address without resolving the host again."""
+        if target.host.lower() != self.host:
+            raise httpcore.ConnectError("Connection escaped its pinned host")
+        last_error: Exception | None = None
+        for address in self.addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    address,
+                    target.port,
+                    timeout=target.timeout,
+                    local_address=target.local_address,
+                    socket_options=target.socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        raise httpcore.ConnectError("Pinned connection failed") from last_error
+
+    @override
     async def sleep(self, seconds: float) -> None:
         """Delegate retry back-off to the default backend."""
         await self._inner.sleep(seconds)
+
+
+# httpx has no public hook for a custom network backend: these transports
+# replace their core pool, so the hostname is never resolved again after the
+# address check. Proxies from the environment are ignored (trust_env=False).
+class _PinnedHTTPTransport(httpx.HTTPTransport):
+    def __init__(self, pool: httpcore.ConnectionPool) -> None:
+        super().__init__(trust_env=False)
+        self._pool = pool
+
+
+class _AsyncPinnedHTTPTransport(httpx.AsyncHTTPTransport):
+    def __init__(self, pool: httpcore.AsyncConnectionPool) -> None:
+        super().__init__(trust_env=False)
+        self._pool = pool
+
+
+def _anyio_backend() -> httpcore.AsyncNetworkBackend:
+    """Return httpcore's default async backend (anyio is a dependency of httpx)."""
+    backend = httpcore.AnyIOBackend()
+    if not isinstance(backend, httpcore.AsyncNetworkBackend):
+        raise TypeError("httpcore.AnyIOBackend is not a network backend")
+    return backend
 
 
 def pinned_transport(
@@ -277,16 +339,14 @@ def pinned_transport(
     Same guarantees as :func:`async_pinned_transport`; a monotonic *deadline*
     bounds the whole request (see :class:`PinnedBackend`).
     """
-    transport = httpx.HTTPTransport(trust_env=False)
-    # httpx has no public hook for a custom network backend; replace its core
-    # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.ConnectionPool(  # type: ignore[attr-defined]
-        network_backend=PinnedBackend(host, addresses, deadline=deadline),
-        ssl_context=ssl_context or httpx.create_ssl_context(),
-        max_connections=1,
-        max_keepalive_connections=0,
+    return _PinnedHTTPTransport(
+        httpcore.ConnectionPool(
+            network_backend=PinnedBackend(host, addresses, deadline=deadline),
+            ssl_context=ssl_context or httpx.create_ssl_context(),
+            max_connections=1,
+            max_keepalive_connections=0,
+        )
     )
-    return transport
 
 
 def async_pinned_transport(
@@ -303,13 +363,11 @@ def async_pinned_transport(
     Connections are never reused; *max_connections* bounds concurrent requests
     (streaming protocols keep one response open while sending others).
     """
-    transport = httpx.AsyncHTTPTransport(trust_env=False)
-    # httpx has no public hook for a custom network backend; replace its core
-    # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.AsyncConnectionPool(  # type: ignore[attr-defined]
-        network_backend=AsyncPinnedBackend(host, addresses),
-        ssl_context=ssl_context or httpx.create_ssl_context(),
-        max_connections=max_connections,
-        max_keepalive_connections=0,
+    return _AsyncPinnedHTTPTransport(
+        httpcore.AsyncConnectionPool(
+            network_backend=AsyncPinnedBackend(host, addresses),
+            ssl_context=ssl_context or httpx.create_ssl_context(),
+            max_connections=max_connections,
+            max_keepalive_connections=0,
+        )
     )
-    return transport

@@ -1,5 +1,5 @@
 /** SwiftUI text, link, profile, card, weekday and date rows of `NativeForm`. */
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import {
   Button,
   DatePicker,
@@ -40,8 +40,7 @@ import {
   tint,
   type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
-import { ProminentLabel } from "../controls.ios";
-import type { NativeSymbol } from "../controls.types";
+import { ProminentLabel } from "../ProminentLabel.ios";
 import type {
   NativeFormCardRow,
   NativeFormDateRow,
@@ -60,6 +59,9 @@ import {
   wallClockValue,
 } from "../wallClock";
 import { CLEAR, LeadingSymbol, RowSurface } from "./parts.ios";
+import { MenuActionButton } from "../MenuActionButton.ios";
+import { definedProps } from "../definedProps";
+import { useNativeTextSync } from "../useNativeTextSync";
 
 const KEYBOARDS = {
   default: "default",
@@ -67,6 +69,28 @@ const KEYBOARDS = {
   email: "email-address",
   number: "numeric",
 } as const;
+
+/** Return starts a new line in multiline prose instead of submitting. */
+function submitModifiers(row: NativeFormTextRow) {
+  if (row.multiline && row.prose) return [];
+  return [submitLabel("done"), onSubmit(() => row.onSubmit?.())];
+}
+
+function textFieldModifiers(row: NativeFormTextRow, surface: RowSurface) {
+  return [
+    accessibilityLabel(row.label),
+    disabled(Boolean(row.disabled)),
+    keyboardType(KEYBOARDS[row.keyboard ?? "default"]),
+    autocorrectionDisabled(!row.prose),
+    textInputAutocapitalization(row.prose ? "sentences" : "never"),
+    ...(row.monospace ? [font({ design: "monospaced" })] : []),
+    ...submitModifiers(row),
+    ...(row.multiline
+      ? [lineLimit({ min: row.lines?.[0] ?? 2, max: row.lines?.[1] ?? 6 })]
+      : []),
+    ...surface,
+  ];
+}
 
 export function TextRow({
   row,
@@ -76,22 +100,13 @@ export function TextRow({
   surface: RowSurface;
 }): React.JSX.Element {
   const text = useNativeState(row.value);
-  const latest = useRef(row.value);
-  useEffect(() => {
-    if (row.value !== latest.current) {
-      latest.current = row.value;
-      text.set(row.value);
-    }
-  }, [row.value, text]);
+  const onTextChange = useNativeTextSync(text, row.value, row.onChange);
   const common = {
     text,
     testID: row.testID ?? row.id,
     placeholder: row.placeholder ?? row.label,
-    autoFocus: row.autoFocus,
-    onTextChange: (value: string) => {
-      latest.current = value;
-      row.onChange(value);
-    },
+    ...definedProps({ autoFocus: row.autoFocus }),
+    onTextChange,
   };
   if (row.secure)
     return (
@@ -110,22 +125,7 @@ export function TextRow({
     <TextField
       {...common}
       axis={row.multiline ? "vertical" : "horizontal"}
-      modifiers={[
-        accessibilityLabel(row.label),
-        disabled(Boolean(row.disabled)),
-        keyboardType(KEYBOARDS[row.keyboard ?? "default"]),
-        autocorrectionDisabled(!row.prose),
-        textInputAutocapitalization(row.prose ? "sentences" : "never"),
-        ...(row.monospace ? [font({ design: "monospaced" })] : []),
-        // Return starts a new line in multiline prose instead of submitting.
-        ...(row.multiline && row.prose
-          ? []
-          : [submitLabel("done"), onSubmit(() => row.onSubmit?.())]),
-        ...(row.multiline
-          ? [lineLimit({ min: row.lines?.[0] ?? 2, max: row.lines?.[1] ?? 6 })]
-          : []),
-        ...surface,
-      ]}
+      modifiers={textFieldModifiers(row, surface)}
     />
   );
 }
@@ -237,6 +237,34 @@ export function ProfileRow({
   );
 }
 
+function CardText({ row }: { row: NativeFormCardRow }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <VStack alignment="leading" spacing={3}>
+      <Text
+        modifiers={[
+          font({ textStyle: "headline" }),
+          foregroundStyle(theme.text),
+          lineLimit(2),
+        ]}
+      >
+        {row.title}
+      </Text>
+      {row.subtitle ? (
+        <Text
+          modifiers={[
+            font({ textStyle: "subheadline" }),
+            foregroundStyle(theme.mutedText),
+            lineLimit(3),
+          ]}
+        >
+          {row.subtitle}
+        </Text>
+      ) : null}
+    </VStack>
+  );
+}
+
 /** A promoted card with an ink capsule (or menu), like ChatGPT's plan card. */
 export function CardRow({
   row,
@@ -265,32 +293,11 @@ export function CardRow({
         ...surface,
       ]}
     >
-      <VStack alignment="leading" spacing={3}>
-        <Text
-          modifiers={[
-            font({ textStyle: "headline" }),
-            foregroundStyle(theme.text),
-            lineLimit(2),
-          ]}
-        >
-          {row.title}
-        </Text>
-        {row.subtitle ? (
-          <Text
-            modifiers={[
-              font({ textStyle: "subheadline" }),
-              foregroundStyle(theme.mutedText),
-              lineLimit(3),
-            ]}
-          >
-            {row.subtitle}
-          </Text>
-        ) : null}
-      </VStack>
+      <CardText row={row} />
       <Spacer />
       {row.onAction || !row.actions?.length ? (
         <Button
-          onPress={row.onAction}
+          {...definedProps({ onPress: row.onAction })}
           testID={row.testID ?? row.id}
           modifiers={[...capsule, accessibilityLabel(row.actionTitle)]}
         >
@@ -307,17 +314,11 @@ export function CardRow({
           ]}
         >
           {row.actions.map((action) => (
-            <Button
+            <MenuActionButton
               key={action.id}
-              label={action.title}
-              systemImage={
-                action.selected
-                  ? "checkmark"
-                  : (action.symbol as NativeSymbol | undefined)
-              }
-              role={action.destructive ? "destructive" : undefined}
-              modifiers={[disabled(Boolean(action.disabled))]}
-              onPress={() => row.onSelect?.(action.id)}
+              action={action}
+              marksSelection
+              onSelect={(id) => row.onSelect?.(id)}
             />
           ))}
         </Menu>
@@ -352,8 +353,10 @@ export function WeekdaysRow({
           return (
             <Button
               key={day.value}
-              testID={`${row.testID ?? row.id}-${day.value}`}
-              onPress={() => row.onChange(toggleWeekday(row.value, day.value))}
+              testID={`${row.testID ?? row.id}-${String(day.value)}`}
+              onPress={() => {
+                row.onChange(toggleWeekday(row.value, day.value));
+              }}
               // Plain buttons keep each toggle its own tap target in a row.
               modifiers={[
                 buttonStyle("plain"),
@@ -401,11 +404,11 @@ export function DateRow({
       title={row.label}
       selection={wallClockDate(row.mode, row.value)}
       displayedComponents={[row.mode === "date" ? "date" : "hourAndMinute"]}
-      range={
-        row.minimumDate
+      {...definedProps({
+        range: row.minimumDate
           ? { start: wallClockDate("date", row.minimumDate) }
-          : undefined
-      }
+          : undefined,
+      })}
       onDateChange={(date) => {
         const value = wallClockValue(row.mode, date);
         if (value !== row.value) row.onChange(value);

@@ -24,7 +24,7 @@ async function handleCreate() {
 
   const org = await authStore.createOrganization(name.value.trim())
   if (org) {
-    router.push('/')
+    void router.push('/')
   } else {
     error.value = 'Failed to create organization. Please try a different name.'
   }
@@ -46,16 +46,10 @@ async function handleCreate() {
           </CardDescription>
         </CardHeader>
 
-        <form @submit.prevent="handleCreate" class="space-y-4">
+        <form class="space-y-4" @submit.prevent="handleCreate">
           <div class="space-y-2">
             <Label for="orgName">Organization name</Label>
-            <Input
-              id="orgName"
-              v-model="name"
-              type="text"
-              required
-              placeholder="My Company"
-            />
+            <Input id="orgName" v-model="name" type="text" required placeholder="My Company" />
           </div>
 
           <p v-if="error" class="text-sm text-destructive">{{ error }}</p>

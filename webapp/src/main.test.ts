@@ -1,24 +1,28 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 
 vi.mock('@/App.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/views/ChatHomeView.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/services/socket', () => ({ connect: vi.fn() }))
+vi.mock('@/services/socket', () => ({ connect: vi.fn(), fenceWorkspaceTransitions: vi.fn() }))
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
+}
 
 afterEach(async () => {
   await flushPromises()
   vi.unstubAllGlobals()
-  localStorage.clear()
   document.body.innerHTML = ''
 })
 
 it('restores an existing login through the configured backend after a reload', async () => {
   vi.resetModules()
   document.body.innerHTML = '<div id="app"></div>'
-  localStorage.setItem(
-    AUTH_KEYS.accessToken,
+  writeStored(
+    STORED.accessToken,
     `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`,
   )
   let resolveConfig!: (value: Response) => void
@@ -26,7 +30,7 @@ it('restores an existing login through the configured backend after a reload', a
     resolveConfig = resolve
   })
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
+    const url = requestUrl(input)
     if (url === '/config.json') return configResponse
     if (url === 'https://configured-backend.example/api/v1/auth/me/') {
       return new Response(
@@ -46,7 +50,7 @@ it('restores an existing login through the configured backend after a reload', a
   await import('./main')
   await flushPromises()
   try {
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['/config.json'])
+    expect(fetchMock.mock.calls.map(([url]) => requestUrl(url))).toEqual(['/config.json'])
   } finally {
     resolveConfig(
       new Response(
@@ -57,10 +61,31 @@ it('restores an existing login through the configured backend after a reload', a
     )
   }
   await vi.waitFor(() => {
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    expect(fetchMock.mock.calls.map(([url]) => requestUrl(url))).toEqual([
       '/config.json',
       'https://configured-backend.example/api/v1/auth/me/',
     ])
-    expect(localStorage.getItem(AUTH_KEYS.activeOrganization)).toBe('org-1')
+    expect(readStored(STORED.activeOrganization)).toBe('org-1')
   })
+})
+
+it('fences realtime traffic of workspaces the workspace store reports as transitioning', async () => {
+  vi.resetModules()
+  // Config never loads: the fence is wired before anything else starts.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise<Response>(() => undefined)),
+  )
+  await import('./main')
+  const { fenceWorkspaceTransitions } = await import('@/services/socket')
+  const { useWorkspaceStore } = await import('@/stores/workspaces')
+  const [registration] = vi.mocked(fenceWorkspaceTransitions).mock.calls
+  if (!registration) throw new Error('main.ts registered no workspace transition fence')
+  const [fence] = registration
+  expect(fence('ws-1')).toBe(false)
+  vi.spyOn(useWorkspaceStore(), 'isWorkspaceTransitioning').mockImplementation(
+    (workspaceId) => workspaceId === 'ws-1',
+  )
+  expect(fence('ws-1')).toBe(true)
+  expect(fence('ws-2')).toBe(false)
 })

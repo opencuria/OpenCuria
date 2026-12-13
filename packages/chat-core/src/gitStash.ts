@@ -21,8 +21,8 @@
 
 import type { GitCommit, GitStashInfo } from "./gitTypes";
 
-/** Build the synthetic single-parent row for one stash entry. */
-export function stashCommitNode(stash: GitStashInfo): GitCommit {
+/** Build the synthetic row of one stash entry, a child of its base commit. */
+function stashCommitNode(stash: GitStashInfo, baseHash: string): GitCommit {
   return {
     hash: stash.hash,
     message: stash.message,
@@ -34,7 +34,7 @@ export function stashCommitNode(stash: GitStashInfo): GitCommit {
     committer: stash.author,
     committerEmail: stash.authorEmail,
     committerDate: stash.timestamp,
-    parents: stash.baseHash ? [stash.baseHash] : [],
+    parents: [baseHash],
     body: "",
     stash: { ...stash },
   };
@@ -52,31 +52,34 @@ export function insertStashCommits(
   stashes: GitStashInfo[],
 ): GitCommit[] {
   if (stashes.length === 0 || commits.length === 0) return [...commits];
-  const indexByHash = new Map<string, number>();
-  for (let i = 0; i < commits.length; i++) {
-    const hash = commits[i]?.hash;
-    if (hash !== undefined && !indexByHash.has(hash)) indexByHash.set(hash, i);
-  }
-  interface PendingStash {
-    index: number;
-    node: GitCommit;
-  }
-  const pending: PendingStash[] = [];
-  for (const stash of stashes) {
-    if (!stash.baseHash) continue;
-    const index = indexByHash.get(stash.baseHash);
-    if (index === undefined) continue;
-    pending.push({ index, node: stashCommitNode(stash) });
-  }
-  if (pending.length === 0) return [...commits];
+  const pending = stashPlacements(stashes, firstIndexByHash(commits));
   // Same base index: keep stash order (newest first); the reverse splice
   // below inserts them stacked, so sort ascending and splice from the end.
   pending.sort((a, b) => a.index - b.index);
   const out = [...commits];
-  for (let i = pending.length - 1; i >= 0; i--) {
-    const item = pending[i]!;
-    out.splice(item.index, 0, item.node);
-  }
+  for (const item of pending.reverse()) out.splice(item.index, 0, item.node);
   return out;
 }
 
+/** Index of each commit hash's first occurrence. */
+function firstIndexByHash(commits: GitCommit[]): Map<string, number> {
+  const indexByHash = new Map<string, number>();
+  commits.forEach((commit, index) => {
+    if (!indexByHash.has(commit.hash)) indexByHash.set(commit.hash, index);
+  });
+  return indexByHash;
+}
+
+/** Stash nodes with the index of their base commit; unknown bases are skipped. */
+function stashPlacements(
+  stashes: GitStashInfo[],
+  indexByHash: Map<string, number>,
+): { index: number; node: GitCommit }[] {
+  return stashes.flatMap((stash) => {
+    const base = stash.baseHash;
+    const index = base ? indexByHash.get(base) : undefined;
+    return base && index !== undefined
+      ? [{ index, node: stashCommitNode(stash, base) }]
+      : [];
+  });
+}

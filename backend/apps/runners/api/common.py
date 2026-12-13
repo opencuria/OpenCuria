@@ -3,23 +3,59 @@
 from __future__ import annotations
 
 import uuid
+from typing import TypeVar
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Status
 
+from apps.accounts.api_auth import authenticated_user
 from apps.organizations.services import OrganizationService
-from common.exceptions import ConflictError, NotFoundError
+from apps.runners.models.workspaces import Workspace
+from apps.runners.services.composition import get_runner_service
+from common.api_errors import error_status
+from common.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+)
 from common.schemas import ErrorOut
 
-from ..exceptions import RunnerOfflineError, RunnerTimeoutError, WorkspaceStateError
-from ..models.workspaces import Workspace
-from ..services import get_runner_service
+Body = TypeVar("Body")
+#: A runners answer: the body, a service error or the missing API key scope.
+Answer = Status[Body] | Status[ErrorOut] | Status[dict[str, str]]
+#: Like ``Answer``, with a 200 body returned as is (the route's response
+#: schema serializes it).
+RawAnswer = Body | Status[ErrorOut] | Status[dict[str, str]]
+
+
+#: The service errors routers answer with a status; each route catches its own.
+RoutedError = AuthenticationError | NotFoundError | ConflictError
+#: HTTP status of each routed error type (types are disjoint).
+_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
+    (AuthenticationError, 403),
+    (NotFoundError, 404),
+    (ConflictError, 409),
+)
+
+
+def service_error(exc: RoutedError) -> Status[ErrorOut]:
+    """Answer a refused caller with 403, a missing resource with 404, a conflict 409."""
+    status = next(code for kind, code in _ERROR_STATUS if isinstance(exc, kind))
+    return error_status(status, exc)
+
+
+def validation_error(exc: ValueError) -> Status[ErrorOut]:
+    """Answer input a service refused with 400 and the refusal's message."""
+    return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
 
 
 async def require_org_membership_async(request: HttpRequest, org_id: uuid.UUID) -> None:
     """Validate organization membership for async endpoints."""
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
+    await sync_to_async(OrganizationService().require_membership)(
+        authenticated_user(request), org_id
+    )
 
 
 def get_owned_workspace(
@@ -29,11 +65,11 @@ def get_owned_workspace(
     try:
         return get_runner_service().workspace_access.get_workspace_for_user(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
         )
     except NotFoundError:
-        raise NotFoundError("Workspace", str(workspace_id))
+        raise NotFoundError("Workspace", str(workspace_id)) from None
 
 
 async def get_owned_workspace_async(
@@ -43,26 +79,3 @@ async def get_owned_workspace_async(
 ) -> Workspace:
     """Async wrapper around the owner-scoped workspace lookup."""
     return await sync_to_async(get_owned_workspace)(request, org_id, workspace_id)
-
-
-def git_error_to_response(exc: Exception) -> Status[ErrorOut]:
-    """Map runner RPC errors of Git, editor and voice calls to ``ErrorOut``."""
-    if isinstance(exc, NotFoundError):
-        return Status(404, ErrorOut(detail=exc.message, code=exc.code))
-    if isinstance(exc, RunnerTimeoutError):
-        return Status(504, ErrorOut(detail=exc.message, code="runner_timeout"))
-    if isinstance(exc, RunnerOfflineError):
-        return Status(409, ErrorOut(detail=str(exc), code="runner_offline"))
-    if isinstance(exc, WorkspaceStateError):
-        return Status(409, ErrorOut(detail=str(exc), code="workspace_conflict"))
-    if isinstance(exc, ConflictError):
-        return Status(409, ErrorOut(detail=exc.message, code=exc.code))
-    if isinstance(exc, ValueError):
-        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
-    if isinstance(exc, RuntimeError):
-        message = str(exc)
-        lowered = message.lower()
-        if any(marker in lowered for marker in ("timed out", "timeout")):
-            return Status(504, ErrorOut(detail=message, code="runner_timeout"))
-        return Status(502, ErrorOut(detail=message, code="runner_call_failed"))
-    return Status(502, ErrorOut(detail=str(exc), code="runner_call_failed"))

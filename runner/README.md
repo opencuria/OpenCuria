@@ -83,4 +83,19 @@ the runner host at the provider where possible.
 - `src/interfaces/`: Socket.IO transport (`websocket/`: connection plus one
   handler module per domain), desktop proxy and file transfers.
 
-The import graph must stay acyclic (`tests/test_architecture.py`).
+The layers and the acyclic import graph are import-linter contracts
+(`pyproject.toml`, `lint-imports`). Tests mirror `src/` under `tests/`
+(`tests/<path>/test_<module>[_<aspect>].py`); tests of the whole runner
+(contracts, guest Python, generated code) live in `tests/project/`.
+
+Every warning fails its test and pytest-randomly runs the tests in a random
+order: the header shows the seed, `-p randomly --randomly-seed=<seed>` repeats
+an order. Branch coverage has a floor per `src` package
+(`../scripts/repo_rules/coverage/runner.json`):
+
+```bash
+.venv/bin/pytest -n 2 -p no:cacheprovider
+.venv/bin/pytest -n 2 --cov --cov-report=json  # then, in ../scripts:
+python3 -m repo_rules.coverage_floors runner ../runner/coverage.json
+PYTHONPATH=../scripts .venv/bin/python -m repo_rules.mutmut_launcher run && (cd ../scripts && python3 -m repo_rules.mutation_floors runner ../runner)
+```

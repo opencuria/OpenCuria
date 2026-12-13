@@ -31,10 +31,7 @@ describe("workspace readiness", () => {
       }),
     ).toBe(false);
     expect(
-      isWorkspaceReadyForChat(
-        { status: "running", runner_online: true },
-        true,
-      ),
+      isWorkspaceReadyForChat({ status: "running", runner_online: true }, true),
     ).toBe(false);
   });
 });

@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const auth = vi.hoisted(() => ({
+  initialized: true,
+  isAuthenticated: false,
+  hasOrganizations: false,
+  activeOrganizationId: null as string | null,
+  initialize: vi.fn(),
+}))
+
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
+
+const notifications = vi.hoisted(() => ({ add: vi.fn(), error: vi.fn() }))
+vi.mock('@/stores/notifications', () => ({ useNotificationStore: () => notifications }))
+
+const page = vi.hoisted(() => ({ default: { template: '<div />' } }))
+vi.mock('@/views/LoginView.vue', () => page)
+vi.mock('@/views/SsoCallbackView.vue', () => page)
+vi.mock('@/views/CreateOrganizationView.vue', () => page)
+vi.mock('@/components/layout/AppLayout.vue', () => page)
+vi.mock('@/views/ChatHomeView.vue', () => page)
+vi.mock('@/views/WorkspacesView.vue', () => page)
+vi.mock('@/views/ScheduledTasksView.vue', () => page)
+vi.mock('@/views/WorkspaceDetailView.vue', () => page)
+
+const { router } = await import('./index')
+
+/** The path a navigation to `path` ends on. */
+async function land(path: string): Promise<string> {
+  await router.push(path)
+  return router.currentRoute.value.fullPath
+}
+
+/** Whether the page marks an otherwise unhandled rejection with `reason` as handled. */
+function rejectionHandled(reason: unknown): boolean {
+  const event = Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+describe('router guard', () => {
+  beforeEach(async () => {
+    Object.assign(auth, {
+      initialized: true,
+      isAuthenticated: false,
+      hasOrganizations: false,
+      activeOrganizationId: null,
+    })
+    auth.initialize.mockReset()
+    // Leave every case on a page no rule redirects.
+    await router.push('/login')
+  })
+
+  it('initializes the session once before the first decision', async () => {
+    auth.initialized = false
+    auth.initialize.mockImplementation(() => {
+      auth.initialized = true
+    })
+    expect(await land('/workspaces')).toBe('/login')
+    expect(auth.initialize).toHaveBeenCalledOnce()
+  })
+
+  it('sends signed-out users to the login page and lets them see guest pages', async () => {
+    expect(await land('/workspaces/ws-1')).toBe('/login')
+    expect(await land('/create-organization')).toBe('/login')
+    expect(await land('/sso/callback')).toBe('/sso/callback')
+  })
+
+  it('sends signed-in users away from guest pages', async () => {
+    auth.isAuthenticated = true
+    expect(await land('/sso/callback')).toBe('/create-organization')
+    auth.hasOrganizations = true
+    expect(await land('/sso/callback')).toBe('/')
+  })
+
+  it('asks for an organization before the app unless one was active before', async () => {
+    auth.isAuthenticated = true
+    expect(await land('/workspaces')).toBe('/create-organization')
+    auth.activeOrganizationId = 'org-1'
+    expect(await land('/workspaces')).toBe('/workspaces')
+  })
+
+  it('keeps users with organizations out of the organization setup', async () => {
+    auth.isAuthenticated = true
+    auth.hasOrganizations = true
+    expect(await land('/create-organization')).toBe('/')
+    expect(await land('/scheduled-tasks')).toBe('/scheduled-tasks')
+  })
+})
+
+describe('failed navigation', () => {
+  beforeEach(async () => {
+    Object.assign(auth, { initialized: true, isAuthenticated: false })
+    auth.initialize.mockReset()
+    notifications.add.mockReset()
+    notifications.error.mockReset()
+    await router.push('/login')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('offers to load a page anew whose code did not load', async () => {
+    const failure = new TypeError('Failed to fetch dynamically imported module: /assets/Page.js')
+    router.addRoute({ path: '/unloadable', component: () => Promise.reject(failure) })
+
+    await expect(router.push('/unloadable?tab=git')).rejects.toBe(failure)
+
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(notifications.add).toHaveBeenCalledOnce()
+    const [type, title, details] = notifications.add.mock.calls[0] ?? []
+    expect([type, title, details?.message]).toEqual([
+      'error',
+      'Could not open the page',
+      'Its code did not load. Check your connection and reload.',
+    ])
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    expect(details?.action?.label).toBe('Reload')
+    details?.action?.onClick()
+    expect(assign).toHaveBeenCalledWith('/unloadable?tab=git')
+    expect(notifications.error).not.toHaveBeenCalled()
+    // The notice handles the rejection; the page does not report it again.
+    expect(rejectionHandled(failure)).toBe(true)
+    expect(rejectionHandled(new TypeError(failure.message))).toBe(false)
+  })
+
+  it.for([
+    ['an error', new Error('session lookup failed'), true],
+    ['a thrown value', 'session lookup failed', false],
+  ] as const)('reports %s of a guard without a reload', async ([, failure, remembered]) => {
+    auth.initialized = false
+    auth.initialize.mockRejectedValue(failure)
+
+    await expect(router.push('/workspaces')).rejects.toBe(failure)
+
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(notifications.error).toHaveBeenCalledWith('Could not open the page', 'Please try again.')
+    expect(notifications.add).not.toHaveBeenCalled()
+    // Only error objects can be remembered; the notice handles their rejection.
+    expect(rejectionHandled(failure)).toBe(remembered)
+  })
+})

@@ -1,7 +1,7 @@
 /** Credentials and service REST APIs, including service-scoped OAuth actions. */
 
 import { createCredentialServicesApi, createCredentialsApi } from '@opencuria/client/settings'
-import type { OAuthConnectOut } from '@/types'
+import type { OAuthConnectResult } from '@opencuria/client/types/credentials'
 import { getApiClient } from './api'
 
 export const {
@@ -25,25 +25,21 @@ export const {
 export function connectOAuthService(
   serviceId: string,
   data: { name?: string; organization_credential: boolean },
-): Promise<OAuthConnectOut> {
-  return getApiClient().request<OAuthConnectOut>(
-    'POST',
-    `/credential-services/${encodeURIComponent(serviceId)}/oauth/connect/`,
-    data,
-    undefined,
-    'include',
-  )
+): Promise<OAuthConnectResult> {
+  return getApiClient().post('/credential-services/{service_id}/oauth/connect/', {
+    path: { service_id: serviceId },
+    body: data,
+    credentials: 'include',
+  })
 }
 
 export function reconnectOAuthCredential(
   credentialId: string,
   name?: string,
-): Promise<OAuthConnectOut> {
-  return getApiClient().request<OAuthConnectOut>(
-    'POST',
-    `/credentials/${encodeURIComponent(credentialId)}/oauth/reconnect/`,
-    { name },
-    undefined,
-    'include',
-  )
+): Promise<OAuthConnectResult> {
+  return getApiClient().post('/credentials/{credential_id}/oauth/reconnect/', {
+    path: { credential_id: credentialId },
+    body: name === undefined ? {} : { name },
+    credentials: 'include',
+  })
 }

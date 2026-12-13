@@ -1,6 +1,4 @@
-"""
-App-specific exceptions for the runners app.
-"""
+"""App-specific exceptions for the runners app."""
 
 from __future__ import annotations
 
@@ -66,8 +64,6 @@ class WorkspaceNotFoundError(NotFoundError):
 
 class WorkspaceStateError(ConflictError):
     """Raised when a workspace operation conflicts with its current state."""
-
-    pass
 
 
 class HarnessActionError(RuntimeError):

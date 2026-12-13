@@ -12,10 +12,29 @@ __pycache__/
 /backend/media/
 .venv/
 *.egg-info/
+# coverage.py data and its JSON report (pytest --cov)
+.coverage
+.coverage.*
+coverage.json
+# JUnit reports of the CI pytest steps (--junitxml)
+/backend/test-results.xml
+/push-proxy/test-results.xml
+/runner/test-results.xml
+
+# mutmut working copies of the sources and tests (mutmut run) and the floor
+# check's output the mutation workflow keeps (tee)
+/backend/mutants/
+/push-proxy/mutants/
+/runner/mutants/
+/backend/mutation-floors.txt
+/push-proxy/mutation-floors.txt
+/runner/mutation-floors.txt
 
 # Node
 node_modules/
 dist/
+# V8 coverage reports of the TypeScript test runs (npm run test:coverage)
+/packages/*/coverage/
 
 # IDE
 .vscode/
@@ -32,3 +51,6 @@ dist/
 
 # Push proxy provider keys (mounted read-only into its container).
 /push-proxy/secrets/
+# Stryker sandboxes and mutation reports (npm run test:mutation)
+/.stryker-tmp/
+/reports/

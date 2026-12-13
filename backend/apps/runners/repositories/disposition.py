@@ -3,31 +3,31 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
-from ..locking import lock_runner
-from ..models.images import (
-    ImageBuildJob,
-    ImageInstance,
-)
-from ..models.runners import Runner
-from ..models.workspaces import (
+from apps.runners.enums import TaskType
+from apps.runners.models.images import ImageBuildJob, ImageInstance
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
-from .deletion import DeletionRepository
+from apps.runners.repositories.locking import lock_runner
+from common.generated import realtime_runner as runner_events
+
+from .deletion import DeletionRepository, DeletionRequestView
 from .images import ImageAssignmentRepository
-from .lifecycle import OperationRepository, TaskRepository
+from .lifecycle import NewTask, OperationRepository, TaskRepository
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ class DispositionState:
 
     operation_id: uuid.UUID
     runner: Runner
-    identity: dict[str, Any]
+    identity: runner_events.OperationIdentity
     task_type: str
     status: str
     phase: str
@@ -48,6 +48,12 @@ class DispositionState:
     current_task_id: uuid.UUID | None
 
 
+def _retry_count(command: LifecycleCommand) -> int:
+    """Return the retries spent on the operation (stored by ``create_retry``)."""
+    count = command.payload.get("_retry_count", 0)
+    return count if isinstance(count, int) else 0
+
+
 def _snapshot(command: LifecycleCommand) -> DispositionState:
     """Copy loaded operation/workspace fields without exposing lazy relations."""
     task = command.task
@@ -55,12 +61,12 @@ def _snapshot(command: LifecycleCommand) -> DispositionState:
     return DispositionState(
         operation_id=task.id,
         runner=task.runner,
-        identity=OperationRepository.envelope(command, {}),
+        identity=OperationRepository.identity(command),
         task_type=task.type,
         status=task.status,
         phase=command.phase,
         diagnostic=task.error,
-        retry_count=command.payload.get("_retry_count", 0),
+        retry_count=_retry_count(command),
         workspace_id=task.workspace_id,
         workspace_owner_id=workspace.created_by_id if workspace else None,
         workspace_status=workspace.status if workspace else None,
@@ -107,7 +113,7 @@ class DispositionRepository:
 
     @staticmethod
     @contextmanager
-    def locked(state: DispositionState) -> Iterator[DispositionRepository]:
+    def locked(state: DispositionState) -> Generator[DispositionRepository, None, None]:
         """Keep the existing allocation/callback lock order through all writes.
 
         Policy validation and retry allocation run inside this transaction so
@@ -198,10 +204,14 @@ class DispositionRepository:
     def release(
         self,
         workspace_status: str | None,
+        *,
         credentials_present: bool | None = None,
         observed_status: str | None = None,
     ) -> None:
-        """Mark the command disposed and release its workspace reservation."""
+        """Mark the command disposed and release its workspace reservation.
+
+        The workspace keeps its status when *workspace_status* is ``None``.
+        """
         self._command.phase = "disposed"
         self._command.payload = {
             **self._command.payload,
@@ -212,7 +222,8 @@ class DispositionRepository:
             workspace = self._workspace
             workspace.current_task = None
             workspace.active_operation = None
-            workspace.status = workspace_status
+            if workspace_status is not None:
+                workspace.status = workspace_status
             # Keep the disposed operation's reason visible after release.
             workspace.lifecycle_error = (
                 self._task.error if self._task.status == "failed" else ""
@@ -226,75 +237,144 @@ class DispositionRepository:
     def create_retry(self, retry_count: int) -> uuid.UUID:
         """Allocate a new task identity inside the disposition transaction."""
         new = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=self._task.runner,
-            task_type=self._task.type,
-            workspace=self._workspace,
-            operation_payload={**self._command.payload, "_retry_count": retry_count},
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=self._task.runner,
+                task_type=TaskType(self._task.type),
+                workspace=self._workspace,
+                operation_payload={
+                    **self._command.payload,
+                    "_retry_count": retry_count,
+                },
+            )
         )
         return new.id
+
+
+@dataclass(frozen=True)
+class OperationRecord:
+    """An unfinished lifecycle command with its task facts (no command inputs)."""
+
+    task_id: uuid.UUID
+    task_type: str
+    task_status: str
+    task_error: str
+    workspace_id: uuid.UUID | None
+    workspace_name: str | None
+    workspace_current_task_id: uuid.UUID | None
+    phase: str
+    target: str
+    heartbeat_at: datetime | None
+    deadline_at: datetime
+    deliveries: int
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class CaptureRequestRecord:
+    """A workspace capture and the image version it publishes."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    workspace_name: str
+    image_id: uuid.UUID
+    image_name: str
+    phase: str
+    child_id: uuid.UUID | None
+    image_creating_task_id: uuid.UUID | None
+    prior_running: bool
+    resume_suppressed: bool
+    diagnostic: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RecreateRequestRecord:
+    """A workspace recreation (reset, update or a capture's replacement)."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    workspace_name: str
+    phase: str
+    reason: str
+    child_id: uuid.UUID | None
+    diagnostic: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ActivityRecords:
+    """Execution facts of one runner and the workflows that enclose them."""
+
+    operations: list[OperationRecord]
+    capture_requests: list[CaptureRequestRecord]
+    recreate_requests: list[RecreateRequestRecord]
+    deletions: list[DeletionRequestView]
 
 
 class ActivityRepository:
     """Read workflow relationships without exposing command inputs or secrets."""
 
     @staticmethod
-    def records(runner: Runner) -> dict:
+    def records(runner: Runner) -> ActivityRecords:
         """Return execution facts and their enclosing workflows for one runner."""
-        return {
-            "operations": list(
-                LifecycleCommand.objects.filter(task__runner=runner)
+        return ActivityRecords(
+            operations=[
+                OperationRecord(**row)
+                for row in LifecycleCommand.objects.filter(task__runner=runner)
                 .exclude(task__status="completed")
                 .order_by("-created_at")
                 .values(
                     "task_id",
-                    "task__type",
-                    "task__status",
-                    "task__error",
-                    "task__workspace_id",
-                    "task__workspace__name",
-                    "task__workspace__current_task_id",
                     "phase",
                     "target",
                     "heartbeat_at",
                     "deadline_at",
                     "deliveries",
                     "created_at",
+                    task_type=F("task__type"),
+                    task_status=F("task__status"),
+                    task_error=F("task__error"),
+                    workspace_id=F("task__workspace_id"),
+                    workspace_name=F("task__workspace__name"),
+                    workspace_current_task_id=F("task__workspace__current_task_id"),
                 )
-            ),
-            "capture_requests": list(
-                CaptureRequest.objects.filter(workspace__runner=runner)
+            ],
+            capture_requests=[
+                CaptureRequestRecord(**row)
+                for row in CaptureRequest.objects.filter(workspace__runner=runner)
                 .order_by("-created_at")
                 .values(
                     "id",
                     "workspace_id",
-                    "workspace__name",
                     "image_id",
-                    "image__name",
                     "phase",
                     "child_id",
-                    "image__creating_task_id",
                     "prior_running",
                     "resume_suppressed",
                     "diagnostic",
                     "created_at",
+                    workspace_name=F("workspace__name"),
+                    image_name=F("image__name"),
+                    image_creating_task_id=F("image__creating_task_id"),
                 )
-            ),
-            "recreate_requests": list(
-                WorkspaceRecreateRequest.objects.filter(
+            ],
+            recreate_requests=[
+                RecreateRequestRecord(**row)
+                for row in WorkspaceRecreateRequest.objects.filter(
                     workspace__runner=runner
                 ).values(
                     "id",
                     "workspace_id",
-                    "workspace__name",
                     "phase",
                     "reason",
                     "child_id",
                     "diagnostic",
                     "created_at",
+                    workspace_name=F("workspace__name"),
                 )
-            ),
-            "deletions": [
+            ],
+            deletions=[
                 request
                 for request in DeletionRepository.list(runner.organization_id)
                 if any(
@@ -305,4 +385,4 @@ class ActivityRepository:
                     )
                 )
             ],
-        }
+        )

@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import Literal, Protocol, TypedDict
 
 from common import stream_diagnostics
 
 from .base import (
     WorkspaceByteStream,
 )
-
-if TYPE_CHECKING:
-    from .runner_streams import RunnerStreamMux
 
 #: Bounded per-stream queue depth (chunks of at most
 #: ``WorkspaceByteStream.MAX_CHUNK_SIZE`` each).
@@ -40,26 +37,35 @@ STREAM_QUEUE_BYTES = 16 * 1024 * 1024
 STREAM_PACE_TIMEOUT = 10.0
 
 
+class StreamItem(TypedDict, total=False):
+    """One queued stream event: an output chunk or the terminal close marker."""
+
+    type: Literal["chunk", "closed"]
+    stream: str
+    data: bytes
+    size: int
+
+
 class StreamState:
     """Bookkeeping for one open :class:`RunnerByteStream`."""
 
     __slots__ = (
-        "connection_id",
-        "queue",
-        "closed",
         "close_error",
         "close_event",
+        "closed",
+        "connection_id",
+        "drained",
         "exit_code",
+        "managed",
+        "opened_at",
+        "queue",
+        "queued_bytes",
         "stderr_buf",
         "stderr_total",
-        "opened_at",
         "stdout_bytes",
-        "managed",
-        "drained",
-        "queued_bytes",
     )
 
-    def __init__(self, connection_id: str, queue: asyncio.Queue) -> None:
+    def __init__(self, connection_id: str, queue: asyncio.Queue[StreamItem]) -> None:
         self.connection_id = connection_id
         self.queue = queue
         self.closed = False
@@ -106,12 +112,36 @@ class StreamState:
             self.drained.clear()
 
 
+class StreamMux(Protocol):
+    """Connection-multiplexed stream operations a :class:`RunnerByteStream` uses."""
+
+    async def receive(self, connection_id: str) -> bytes:
+        """Return the next stdout chunk of a connection; ``b""`` marks EOF."""
+        ...
+
+    async def send(self, connection_id: str, data: bytes) -> None:
+        """Write raw bytes to a connection's stdin."""
+        ...
+
+    async def send_eof(self, connection_id: str) -> None:
+        """Half-close a connection's stdin."""
+        ...
+
+    async def close(self, connection_id: str) -> None:
+        """Close a connection."""
+        ...
+
+    async def wait_closed(self, connection_id: str) -> int | None:
+        """Wait for a connection's remote close; return the exit code if known."""
+        ...
+
+
 class RunnerByteStream(WorkspaceByteStream):
     """Runner-backed byte stream (one ``workspace:stream_*`` connection)."""
 
     def __init__(
         self,
-        mux: RunnerStreamMux,
+        mux: StreamMux,
         workspace_id: str,
         connection_id: str,
     ) -> None:

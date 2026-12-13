@@ -7,12 +7,17 @@ import hashlib
 import json
 import re
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 from asgiref.sync import sync_to_async
 
-from ...access.base import WorkspaceAccessor
-from ..repositories import HarnessEngineRepository
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.repositories.engine_transcripts import (
+    HarnessEngineRepository,
+    OwnedCheckpoint,
+)
+
 from .errors import CodexRecoveryError
 from .rollout_media import strip_snapshot_media
 from .state_io import (
@@ -32,7 +37,7 @@ def home_for(session_id: str) -> str:
     return f"/workspace/.opencuria/harness/codex/{uuid.UUID(str(session_id))}/config"
 
 
-def validate_snapshot(record: dict[str, Any], home: str) -> None:
+def validate_snapshot(record: object, home: str) -> None:
     """Reject foreign homes, unsafe artifacts, corruption and oversized state."""
     if not isinstance(record, dict) or set(record) != {"version", "home", "files"}:
         raise ValueError("Invalid Codex checkpoint record")
@@ -41,7 +46,7 @@ def validate_snapshot(record: dict[str, Any], home: str) -> None:
     files = record["files"]
     if not isinstance(files, list) or not 0 < len(files) <= MAX_STATE_FILES:
         raise ValueError("Invalid Codex checkpoint file count")
-    seen = set()
+    seen: set[str] = set()
     total = 0
 
     for item in files:
@@ -73,6 +78,20 @@ def validate_snapshot(record: dict[str, Any], home: str) -> None:
         raise ValueError("Codex checkpoint has no rollout")
 
 
+class CheckpointStore(Protocol):
+    """Where a thread's encrypted, owner-fenced checkpoint lives."""
+
+    async def load(self, external_id: str, home: str) -> dict[str, Any]:
+        """Return the thread's one validated checkpoint entry."""
+        ...
+
+    async def save(
+        self, external_id: str, generation: str, snapshot: dict[str, Any]
+    ) -> None:
+        """Replace the thread's checkpoint with *generation*."""
+        ...
+
+
 class CodexSessionStore:
     """Production adapter; execution supplies its current durable ownership fence.
 
@@ -92,7 +111,6 @@ class CodexSessionStore:
         repository: type[HarnessEngineRepository] | None = None,
     ) -> None:
         """Bind a store to its session and current durable run ownership."""
-
         self.session_id = uuid.UUID(str(session_id))
         self.external_session_id = str(external_session_id or "")
         if self.external_session_id:
@@ -116,8 +134,9 @@ class CodexSessionStore:
         entry = rows[0]
         if set(entry) != {"uuid", "generation", "snapshot"}:
             raise ValueError("Invalid Codex stored checkpoint")
-        uuid.UUID(entry["generation"])
-        if entry["uuid"] != entry["generation"]:
+        generation = entry["generation"]
+        uuid.UUID(str(generation))
+        if entry["uuid"] != generation:
             raise ValueError("Invalid Codex checkpoint generation")
         validate_snapshot(entry["snapshot"], home)
         return entry
@@ -142,13 +161,15 @@ class CodexSessionStore:
         await sync_to_async(
             self.repository.replace_owned_checkpoint, thread_sensitive=True
         )(
-            self.session_id,
-            run_id=self.run_id,
-            owner_token=self.owner_token,
-            external_session_id=external_id,
-            subpath=SUBPATH,
-            generation=generation,
-            snapshot=snapshot,
+            OwnedCheckpoint(
+                session_id=self.session_id,
+                run_id=self.run_id,
+                owner_token=self.owner_token,
+                external_session_id=external_id,
+                subpath=SUBPATH,
+                generation=generation,
+                snapshot=snapshot,
+            )
         )
         self.external_session_id = external_id
 
@@ -215,7 +236,7 @@ async def capture(accessor: WorkspaceAccessor, home: str) -> dict[str, Any]:
 
 
 async def materialize_skills(
-    accessor: WorkspaceAccessor, home: str, skills: list[str]
+    accessor: WorkspaceAccessor, home: str, skills: object
 ) -> None:
     """Publish selected skill bodies through native Codex discovery, not prompts."""
     if not isinstance(skills, list) or len(skills) > 128:
@@ -241,27 +262,37 @@ async def materialize_skills(
     await state_action(accessor, "skills", home)
 
 
+@dataclass(frozen=True)
+class ThreadCheckpoint:
+    """The stored checkpoint a run's managed home restores.
+
+    An empty *external_id* starts a fresh home; otherwise the store must hold
+    exactly *generation* of that thread.
+    """
+
+    store: CheckpointStore | None
+    external_id: str
+    generation: object
+
+
 async def prepare_home(
     accessor: WorkspaceAccessor,
     home: str,
-    *,
-    store: CodexSessionStore | None,
-    external_id: str,
-    generation: Any,
-    skills: Any,
+    checkpoint: ThreadCheckpoint,
+    skills: object,
 ) -> None:
     """Restore the thread's checkpoint into *home* (or start fresh) with skills."""
-    if external_id:
-        if store is None:
+    if checkpoint.external_id:
+        if checkpoint.store is None:
             raise CodexRecoveryError(
                 "Codex resume checkpoint unavailable; fork or start a new conversation"
             )
-        checkpoint = await store.load(external_id, home)
-        if checkpoint["generation"] != generation:
+        stored = await checkpoint.store.load(checkpoint.external_id, home)
+        if stored["generation"] != checkpoint.generation:
             raise CodexRecoveryError(
                 "Codex checkpoint generation mismatch; fork or start a new conversation"
             )
-        await restore_snapshot(accessor, home, checkpoint["snapshot"])
+        await restore_snapshot(accessor, home, stored["snapshot"])
     else:
         await state_action(accessor, "fresh", home)
     await materialize_skills(accessor, home, skills)

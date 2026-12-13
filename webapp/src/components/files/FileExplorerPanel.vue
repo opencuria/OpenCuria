@@ -31,7 +31,7 @@ const contextMenu = ref<{
 // Load root on first open
 onMounted(() => {
   if (store.tree.length === 0) {
-    store.fetchDirectory(props.workspaceId, '/workspace')
+    void store.fetchDirectory(props.workspaceId, '/workspace')
   }
 })
 
@@ -40,7 +40,7 @@ watch(
   () => props.workspaceId,
   () => {
     store.reset()
-    store.fetchDirectory(props.workspaceId, '/workspace')
+    void store.fetchDirectory(props.workspaceId, '/workspace')
   },
 )
 
@@ -57,7 +57,7 @@ function handleContextMenu(event: MouseEvent, node: FileNode): void {
 }
 
 function handleDownload(path: string): void {
-  store.downloadFile(props.workspaceId, path)
+  void store.downloadFile(props.workspaceId, path)
 }
 
 function handleRefresh(): void {
@@ -70,13 +70,7 @@ function handleRefresh(): void {
     <!-- Header -->
     <div class="flex shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
       <span class="text-xs font-medium text-foreground">Files</span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        class="h-6 w-6"
-        title="Refresh"
-        @click="handleRefresh"
-      >
+      <Button variant="ghost" size="icon-sm" class="h-6 w-6" title="Refresh" @click="handleRefresh">
         <RefreshCw :size="12" />
       </Button>
     </div>

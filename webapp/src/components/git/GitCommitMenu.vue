@@ -7,7 +7,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from '@/components/ui/context-menu'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 import { useGitStore } from '@/stores/git'
 
 defineProps<{

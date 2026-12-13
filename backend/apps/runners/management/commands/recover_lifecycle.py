@@ -1,34 +1,48 @@
 """Independent durable delivery worker; Redis is transport only."""
 
 import asyncio
-import os
 
 import socketio
 import structlog
 from asgiref.sync import sync_to_async
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from redis.asyncio import Redis
+from typing_extensions import override
 
 from apps.runners.services.recovery import RecoveryService
+from common.realtime import SOCKETIO_REDIS_CHANNEL
 from common.systemd import notify_systemd
 
 logger = structlog.get_logger(__name__)
 
 
 class Command(BaseCommand):
+    """Deliver and reconcile durable lifecycle commands next to the ASGI app."""
+
     help = "Recover durable runner lifecycle commands (run alongside ASGI)"
 
-    def handle(self, *args, **options) -> None:
+    @override
+    def handle(self, *args: object, **options: object) -> None:
         """Run the independent recovery loop until shutdown."""
         asyncio.run(self.run())
 
     async def run(self) -> None:
-        """Isolate whole-tick failures and back off without abandoning intents."""
-        redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+        """Isolate whole-tick failures and back off without abandoning intents.
+
+        Commands reach the runners through the Socket.IO server of the API
+        process, so the worker publishes on the same Redis channel.
+        """
+        redis_url: str | None = settings.SOCKETIO_REDIS_URL
+        if redis_url is None:
+            raise CommandError(
+                "SOCKETIO_REDIS_URL is not set: the lifecycle worker reaches "
+                "the runners only through the API server's Redis channel"
+            )
         manager = socketio.AsyncRedisManager(
             redis_url,
-            channel="opencuria-runner",
+            channel=SOCKETIO_REDIS_CHANNEL,
             write_only=True,
         )
         service = RecoveryService()
@@ -55,7 +69,11 @@ class Command(BaseCommand):
                     notify_systemd(notification)
                 except Exception:
                     failures += 1
-                    logger.exception("lifecycle_worker_tick_failed", failures=failures)
+                    logger.exception(
+                        "lifecycle_worker_tick_failed",
+                        failures=failures,
+                        secret_safe=True,
+                    )
                     # Failures do not renew the watchdog: a stuck delivery loop must
                     # be restarted even when its Python process is still alive.
                     notify_systemd(

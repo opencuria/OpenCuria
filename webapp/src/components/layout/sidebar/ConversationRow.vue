@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /**
  * One-line conversation row: status slot, truncated title, trailing
  * time/workspace replaced by a hover menu (rename / mark read / unread / delete).
@@ -42,23 +43,15 @@ const props = withDefaults(
   { active: false, showWorkspace: false, inbox: false, actionsDisabled: false },
 )
 
-const emit = defineEmits<{
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-}>()
+const emit = defineEmits<ConversationEvents>()
 
 const editing = ref(false)
 const editTitle = ref('')
 const inputRef = ref<{ $el: HTMLInputElement } | null>(null)
 
 const title = computed(() => conversationTitle(props.conversation))
-const needsAttention = computed(() => Boolean(props.conversation.needs_attention))
-const attentionKind = computed<HarnessAttentionKind>(
-  () => props.conversation.attention_kind ?? '',
-)
+const needsAttention = computed(() => props.conversation.needs_attention)
+const attentionKind = computed<HarnessAttentionKind>(() => props.conversation.attention_kind)
 const attentionIcon = computed(() => {
   if (attentionKind.value === 'question') return MessageCircleQuestion
   if (attentionKind.value === 'permission') return ShieldAlert
@@ -119,8 +112,8 @@ async function startRename(): Promise<void> {
   editing.value = true
   editTitle.value = title.value
   await nextTick()
-  inputRef.value?.$el?.focus()
-  inputRef.value?.$el?.select()
+  inputRef.value?.$el.focus()
+  inputRef.value?.$el.select()
 }
 
 function cancelRename(): void {
@@ -168,20 +161,10 @@ function tooltipDate(): string {
       @keydown.esc.prevent="cancelRename"
       @click.stop
     />
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Confirm rename"
-      @click.stop="confirmRename"
-    >
+    <Button variant="ghost" size="icon-xs" aria-label="Confirm rename" @click.stop="confirmRename">
       <Check />
     </Button>
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Cancel rename"
-      @click.stop="cancelRename"
-    >
+    <Button variant="ghost" size="icon-xs" aria-label="Cancel rename" @click.stop="cancelRename">
       <X />
     </Button>
   </div>

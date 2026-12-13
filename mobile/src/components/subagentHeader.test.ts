@@ -1,23 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
 import { subagentHeader } from "./subagentHeader";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 
 function session(
   id: string,
   overrides: Partial<HarnessSession> = {},
 ): HarnessSession {
-  return {
+  return buildHarnessSession({
     id,
     workspace_id: "workspace",
     title: id,
-    mode: "build",
-    agent_name: "build",
     model: "model",
-    status: "idle",
-    cost: 0,
-    tokens: {},
     ...overrides,
-  };
+  });
 }
 
 const root = session("root", { title: "Audit auth flow" });

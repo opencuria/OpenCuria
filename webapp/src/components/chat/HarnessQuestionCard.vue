@@ -1,29 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useHarnessPartDetail } from '@/lib/harnessPartDetail'
+import { computed } from 'vue'
+import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { MessageCircleQuestion } from '@lucide/vue'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
 import { parseQuestionRows, questionCardStatus } from '@opencuria/chat-core/harnessQuestion'
 
 const props = defineProps<{ part: HarnessPart }>()
-const open = ref(false)
-const partRef = computed(() => props.part)
-const {
-  loading: detailLoading,
-  error: detailError,
-  load: loadDetail,
-  setExpanded,
-} = useHarnessPartDetail(partRef)
-watch(open, (expanded) => {
-  setExpanded(expanded)
-  if (expanded) void loadDetail()
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part, {
+  reloadWhenSettled: true,
 })
-watch(
-  () => props.part.state,
-  (state) => {
-    if (open.value && (state === 'completed' || state === 'error')) void loadDetail()
-  },
-)
 const rows = computed(() =>
   props.part.detail_loaded === false && props.part.display?.question_rows?.length
     ? props.part.display.question_rows.map((row) => ({
@@ -38,7 +23,9 @@ const status = computed(() => {
   }
   return questionCardStatus(props.part)
 })
-const countLabel = computed(() => (rows.value.length > 1 ? `${rows.value.length} questions` : null))
+const countLabel = computed(() =>
+  rows.value.length > 1 ? `${String(rows.value.length)} questions` : null,
+)
 </script>
 
 <template>

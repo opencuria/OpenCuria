@@ -1,20 +1,19 @@
-
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import HarnessMentionSheet from './HarnessMentionSheet.vue'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
+import { nth } from '@/components/queries.fixtures'
 
 function fileCandidate(index: number): MentionCandidate {
   return {
     kind: 'file',
-    label: `f${index}.ts`,
-    insert: `file:/workspace/f${index}.ts`,
+    label: `f${String(index)}.ts`,
+    insert: `file:/workspace/f${String(index)}.ts`,
   }
 }
 
 describe('HarnessMentionSheet', () => {
-
   it('shows the plugin a skill suggestion comes from', () => {
     const wrapper = mount(HarnessMentionSheet, {
       props: {
@@ -26,8 +25,8 @@ describe('HarnessMentionSheet', () => {
       },
     })
     const options = wrapper.findAll('[data-testid="composer-mention-option"]')
-    expect(options[0]!.text()).toContain('Lint rules')
-    expect(options[0]!.text()).toContain('Team tools')
-    expect(options[1]!.text()).toBe('f1.ts')
+    expect(nth(options, 0).text()).toContain('Lint rules')
+    expect(nth(options, 0).text()).toContain('Team tools')
+    expect(nth(options, 1).text()).toBe('f1.ts')
   })
 })

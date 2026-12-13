@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import WorkspaceChatHeader from './WorkspaceChatHeader.vue'
-import { WorkspaceStatus } from '@/types'
-import type { WorkspaceDetail } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 const sidebarStubs = {
   SidebarTrigger: { template: '<button data-testid="sidebar-trigger" />' },
@@ -21,35 +22,23 @@ const dropdownStubs = {
   },
 }
 
-function makeWorkspace(): WorkspaceDetail {
-  return {
+function makeWorkspace(): Workspace {
+  return buildWorkspace({
     id: 'ws-1',
     name: 'Alpha workspace',
-    status: WorkspaceStatus.RUNNING,
-    runner_online: true,
-    active_operation: null,
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
-  } as WorkspaceDetail
+  })
 }
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
-    id: 'session-1',
+  return buildHarnessSession({
     workspace_id: 'ws-1',
-    harness_id: 'native',
-    parent_id: null,
     title: 'First chat',
-    mode: 'build',
-    agent_name: 'build',
     model: 'acme/think',
     reasoning_effort: 'high',
-    status: 'idle',
-    unread: false,
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }
 
 function baseProps(overrides: Record<string, unknown> = {}) {
@@ -75,7 +64,6 @@ function mountHeader(props: Record<string, unknown> = {}) {
 }
 
 describe('WorkspaceChatHeader', () => {
-
   it('renames the workspace inline', async () => {
     const wrapper = mountHeader()
     await wrapper.find('[data-testid="workspace-chat-header-name"]').trigger('click')
@@ -97,7 +85,7 @@ describe('WorkspaceChatHeader', () => {
 
   it('shows a start action in the overflow menu for a stopped workspace', async () => {
     const stopped = makeWorkspace()
-    stopped.status = WorkspaceStatus.STOPPED
+    stopped.status = 'stopped'
     const wrapper = mountHeader({ workspace: stopped })
     expect(wrapper.find('[data-testid="workspace-chat-header-stop"]').exists()).toBe(false)
     const start = wrapper.find('[data-testid="workspace-chat-header-start"]')
@@ -106,9 +94,9 @@ describe('WorkspaceChatHeader', () => {
     expect(wrapper.emitted('start-workspace')).toEqual([[]])
   })
   it('F079 captures a clean stopped workspace even though chat cannot run', async () => {
-    const workspace = {
+    const workspace: Workspace = {
       ...makeWorkspace(),
-      status: WorkspaceStatus.STOPPED,
+      status: 'stopped',
       credentials_present: false,
     }
     const wrapper = mountHeader({ workspace, canPrompt: false })
@@ -131,17 +119,13 @@ describe('WorkspaceChatHeader', () => {
     wrapper.unmount()
   })
   it('F081 never shows a green running indicator for failed or stopped workspaces', () => {
-    for (const status of [
-      WorkspaceStatus.STOPPED,
-      WorkspaceStatus.FAILED,
-      WorkspaceStatus.DELETE_FAILED,
-    ]) {
+    for (const status of ['stopped', 'failed', 'delete_failed']) {
       const wrapper = mountHeader({ workspace: { ...makeWorkspace(), status } })
       const dot = wrapper.get('[data-testid="workspace-chat-header-status"] span.rounded-full')
       expect(dot.classes()).not.toContain('bg-green-500')
       expect(
         wrapper.get('[data-testid="workspace-chat-header-capture-image"]').attributes('disabled'),
-      )[status === WorkspaceStatus.STOPPED ? 'toBeUndefined' : 'toBeDefined']()
+      )[status === 'stopped' ? 'toBeUndefined' : 'toBeDefined']()
       wrapper.unmount()
     }
   })
@@ -209,55 +193,4 @@ it('disables actions including an already-open rename during capture', async () 
     wrapper.get('[data-testid="workspace-chat-header-name"]').attributes('disabled'),
   ).toBeDefined()
   wrapper.unmount()
-})
-
-describe('WorkspaceChatHeader workspace status', () => {
-  const GIB = 1024 ** 3
-  const popoverStubs = {
-    Popover: { template: '<div><slot /></div>' },
-    PopoverTrigger: { template: '<div><slot /></div>' },
-    PopoverContent: { template: '<div data-testid="status-popover"><slot /></div>' },
-    WorkspaceStatusPanel: {
-      template: '<button data-testid="panel-increase-disk" @click="$emit(\'increase-disk\')" />',
-    },
-  }
-
-  function mountWithDisk(usedGib: number, freeGib: number) {
-    return mount(WorkspaceChatHeader, {
-      props: baseProps({
-        workspace: {
-          ...makeWorkspace(),
-          disk_usage: {
-            used_bytes: usedGib * GIB,
-            free_bytes: freeGib * GIB,
-            total_bytes: (usedGib + freeGib) * GIB,
-            observed_at: '2026-10-25T12:00:00Z',
-          },
-        },
-      }),
-      global: { stubs: { ...sidebarStubs, ...dropdownStubs, ...popoverStubs } },
-    })
-  }
-
-  it('surfaces an almost full disk next to the status, escalating when full', async () => {
-    const wrapper = mountWithDisk(18.6, 1.4)
-    const alert = wrapper.get('[data-testid="workspace-chat-header-disk-alert"]')
-    expect(alert.text()).toBe('Disk 93% full')
-    expect(alert.classes()).toContain('text-amber-600')
-
-    await wrapper.setProps({
-      workspace: {
-        ...makeWorkspace(),
-        disk_usage: {
-          used_bytes: 99 * GIB,
-          free_bytes: GIB,
-          total_bytes: 100 * GIB,
-          observed_at: '',
-        },
-      },
-    })
-    expect(wrapper.get('[data-testid="workspace-chat-header-disk-alert"]').classes()).toContain(
-      'text-destructive',
-    )
-  })
 })

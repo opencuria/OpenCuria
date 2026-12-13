@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from apps.harness.providers.models_catalog import ProviderModel
@@ -57,10 +58,12 @@ def normalize_codex_model(value: str | None, *, provider: str | None = None) -> 
     return model
 
 
-def codex_provider(model: str, engine_state: dict | None = None) -> str:
+def codex_provider(model: str, engine_state: Mapping[str, object] | None = None) -> str:
     """Validate routing against the persisted binding, including direct run APIs."""
     bound = (engine_state or {}).get("provider_id")
-    normalized = normalize_codex_model(model, provider=bound)
+    normalized = normalize_codex_model(
+        model, provider=None if bound is None else str(bound)
+    )
     return normalized.split("/", 1)[0]
 
 

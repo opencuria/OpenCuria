@@ -17,18 +17,20 @@ import {
   type WorkspaceStatusTone,
 } from "@opencuria/chat-core/workspaceLifecycle";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
-import { versionLabel, workspaceRecreateOptions } from "@opencuria/chat-core/imageVersions";
-import { workspaceWindowsView, type WindowsLicenseTone } from "@opencuria/chat-core/windowsLicense";
+import {
+  versionLabel,
+  workspaceRecreateOptions,
+} from "@opencuria/chat-core/imageVersions";
+import {
+  workspaceWindowsView,
+  type WindowsLicenseTone,
+} from "@opencuria/chat-core/windowsLicense";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import type { NativeFormStatus, NativeFormTone } from "../ui/NativeForm.types";
 
-export type WorkspaceGroupId =
-  | "running"
-  | "stopped"
-  | "unavailable"
-  | "removed";
+type WorkspaceGroupId = "running" | "stopped" | "unavailable" | "removed";
 
 export interface WorkspaceGroup {
   id: WorkspaceGroupId;
@@ -45,7 +47,6 @@ export interface WorkspaceState {
   /** Persisted transition such as "Starting…", or null at rest. */
   operation: string | null;
 }
-
 
 const GROUP_TITLES: Record<WorkspaceGroupId, string> = {
   running: "Running",
@@ -80,6 +81,15 @@ export function workspaceState(workspace: Workspace): WorkspaceState {
   };
 }
 
+/** Whether a workspace's name or id contains `needle` (lowercase). */
+function matchesQuery(workspace: Workspace, needle: string): boolean {
+  return (
+    !needle ||
+    workspace.name.toLowerCase().includes(needle) ||
+    workspace.id.toLowerCase().includes(needle)
+  );
+}
+
 /**
  * Running (and transitioning) workspaces first, then stopped, then those that
  * cannot run right now; removed ones only on request. Names sort A–Z.
@@ -94,12 +104,7 @@ export function groupWorkspaces(
   const needle = query.trim().toLowerCase();
   const groups = new Map<WorkspaceGroupId, Workspace[]>();
   for (const workspace of workspaces) {
-    if (
-      needle &&
-      !workspace.name.toLowerCase().includes(needle) &&
-      !workspace.id.toLowerCase().includes(needle)
-    )
-      continue;
+    if (!matchesQuery(workspace, needle)) continue;
     const group = GROUP_OF_TONE[workspaceState(workspace).tone];
     if (group === "removed" && !showRemoved) continue;
     groups.set(group, [...(groups.get(group) ?? []), workspace]);
@@ -142,7 +147,7 @@ export function workspacePickerActions(
         return {
           id: workspace.id,
           title: workspace.name,
-          subtitle: state.tone === "running" ? undefined : state.label,
+          ...(state.tone === "running" ? {} : { subtitle: state.label }),
           selected: workspace.id === activeWorkspaceId,
         };
       }),
@@ -209,11 +214,11 @@ export function workspaceSystem(
 }
 
 /** Storage almost full, as a short warning; null when there is room. */
-export function storageWarning(workspace: Workspace): string | null {
+function storageWarning(workspace: Workspace): string | null {
   const usage = workspace.disk_usage;
   if (!usage || workspace.status === "deleted") return null;
   const view = describeDiskUsage(usage);
-  return view.level === "ok" ? null : `Storage ${view.percent}% full`;
+  return view.level === "ok" ? null : `Storage ${String(view.percent)}% full`;
 }
 
 /** One line under the name: status, image and any storage warning. */
@@ -263,23 +268,23 @@ export function autoStopLabel(
   if (!workspace.auto_stop_at || workspace.status !== "running") return null;
   const remaining = new Date(workspace.auto_stop_at).getTime() - now;
   if (remaining <= 0 || remaining > 10 * 60 * 1000) return null;
-  return `Stops in ${Math.max(1, Math.round(remaining / 60000))} min`;
+  return `Stops in ${String(Math.max(1, Math.round(remaining / 60000)))} min`;
 }
 
 export function formatMemory(megabytes: number): string {
   return megabytes >= 1024 && megabytes % 1024 === 0
-    ? `${megabytes / 1024} GiB`
+    ? `${String(megabytes / 1024)} GiB`
     : megabytes >= 1024
       ? `${(megabytes / 1024).toFixed(1)} GiB`
-      : `${megabytes} MiB`;
+      : `${String(megabytes)} MiB`;
 }
 
 export function formatDisk(gigabytes: number): string {
-  return `${gigabytes} GiB`;
+  return `${String(gigabytes)} GiB`;
 }
 
 export function formatVcpus(count: number): string {
-  return `${count} vCPU${count === 1 ? "" : "s"}`;
+  return `${String(count)} vCPU${count === 1 ? "" : "s"}`;
 }
 
 /** Memory steps: 512 MiB below 4 GiB, whole GiB above. */
@@ -297,13 +302,15 @@ export function resetActionTitle(workspace: Workspace): string {
   const update = workspaceRecreateOptions(workspace).find(
     (option) => option.kind === "update",
   );
-  return update ? `Update to v${update.version ?? "?"}` : "Reset workspace";
+  return update
+    ? `Update to v${String(update.version ?? "?")}`
+    : "Reset workspace";
 }
 
 /** Reset is offered for workspaces based on a tracked image, as in the webapp. */
 export function canRecreate(workspace: Workspace): boolean {
   return (
-    Boolean(workspace.base_image || workspace.pending_base_image) &&
+    Boolean(workspace.base_image ?? workspace.pending_base_image) &&
     workspace.runner_online &&
     ["running", "stopped", "failed"].includes(workspace.status)
   );

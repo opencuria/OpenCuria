@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,15 +12,13 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.interactions.service import InteractionService
+from apps.harness.models.engine_runs import HarnessRun
+from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.sessions.conversations import ConversationService
 from common.exceptions import ConflictError
 
-from ..interactions.service import InteractionService
-from ..models import (
-    HarnessSession,
-    HarnessSessionStatus,
-)
-from ..sessions.conversations import ConversationService
-from ..sessions.session_repository import HarnessSessionRepository
 from .state import RunRegistry
 
 log = structlog.get_logger(__name__)
@@ -55,7 +54,7 @@ class RunCancellation:
         """
         current = asyncio.current_task()
         while True:
-            pending: dict[asyncio.Task, str] = {}
+            pending: dict[asyncio.Task[object], str] = {}
             for key, run in tuple(self.ports.run_registry.records.items()):
                 self.cancel_owned_task(key)
                 for task in (run.task, run.admission):
@@ -115,7 +114,9 @@ class RunCancellation:
         ):
             return
         registry.unlink_parent(key)
-        parent_run = registry.get(parent) if parent else None
+        if not parent:
+            return
+        parent_run = registry.get(parent)
         if parent_run is not None and not parent_run.is_running:
             self.forget_run(parent)
 
@@ -129,12 +130,11 @@ class RunCancellation:
             # No follow-up here (the run's cleanup is unconfirmed), but clients
             # must not keep showing messages that will never be delivered.
             log.warning("harness_steers_discarded", session_id=key, count=len(dropped))
-            try:
+            # RuntimeError: no running loop to schedule the notice on.
+            with contextlib.suppress(RuntimeError):
                 self.ports.spawn_background(
                     self.ports.emit_empty_steer_queue(key, workspace_id)
                 )
-            except RuntimeError:  # pragma: no cover - no running loop
-                pass
         self.ports.run_registry.release_context(key)
         self.ports.run_registry.release_event_lock(key)
         try:
@@ -157,7 +157,7 @@ class RunCancellation:
                     changed = True
         return keys
 
-    def owned_run_task(self, key: str) -> asyncio.Task | None:
+    def owned_run_task(self, key: str) -> asyncio.Task[object] | None:
         """Return the run owner for *key*.
 
         Child admissions are the parent tool task (``harness-tool-*``).
@@ -174,7 +174,7 @@ class RunCancellation:
             return None
         return admission
 
-    def _startup_admission(self, key: str) -> asyncio.Task | None:
+    def _startup_admission(self, key: str) -> asyncio.Task[object] | None:
         """Return an in-flight ``start_run`` when no background owner exists yet."""
         task = self.ports.run_registry.get_task(key)
         if task is not None and not task.done():
@@ -210,7 +210,7 @@ class RunCancellation:
             self.ports.run_registry.request_abort(key)
             self.cancel_owned_task(key)
 
-    async def _join_owned_task(self, key: str, task: asyncio.Task) -> None:
+    async def _join_owned_task(self, key: str, task: asyncio.Task[object]) -> None:
         """Wait for *task* without abandoning it if this stop is cancelled."""
         if task.done() or task is asyncio.current_task():
             return
@@ -219,8 +219,8 @@ class RunCancellation:
         except asyncio.CancelledError:
             if not task.done():
                 raise
-        except Exception:  # pragma: no cover - abort must not raise
-            log.exception("harness_abort_run_error", session_id=key)
+        except Exception:  # pragma: no cover -- abort must not raise
+            log.exception("harness_abort_run_error", session_id=key, secret_safe=True)
         # The done callback may have replaced a pre-entry task. Join that
         # owner too, without cancelling it: it is already settling.
         finalizer = self.ports.run_registry.get_task(key)
@@ -232,7 +232,7 @@ class RunCancellation:
         while True:
             closure.update(self.descendant_keys(root))
             self._arm_abort_keys(closure)
-            pending: list[tuple[str, asyncio.Task]] = []
+            pending: list[tuple[str, asyncio.Task[object]]] = []
             seen: set[int] = set()
             for key in closure:
                 candidates = (
@@ -263,7 +263,7 @@ class RunCancellation:
                 continue
         rows = await sync_to_async(self.ports.sessions.list_by_ids)(ids)
         fresh = session
-        unresolved = (
+        unresolved: list[HarnessRun] = (
             await sync_to_async(
                 self.ports.run_service_for_engine().repository.list_open_for_sessions,
                 thread_sensitive=True,
@@ -277,7 +277,7 @@ class RunCancellation:
             task = self.owned_run_task(key)
             if key in unresolved_ids or (task is not None and not task.done()):
                 continue
-            if row.status != HarnessSessionStatus.IDLE:
+            if row.status != HarnessSessionStatus.IDLE.value:
                 await sync_to_async(self.ports.sessions.mark_status)(
                     row, HarnessSessionStatus.IDLE
                 )
@@ -306,7 +306,7 @@ class RunCancellation:
         durable_attempts = await sync_to_async(
             self.ports.run_service_for_engine().repository.list_open_for_sessions,
             thread_sensitive=True,
-        )(list(uuid.UUID(key) for key in closure))
+        )([uuid.UUID(key) for key in closure])
         for attempt in durable_attempts:
             attempt_key = str(attempt.session_id)
             if (
@@ -337,7 +337,7 @@ class RunCancellation:
         remaining = await sync_to_async(
             self.ports.run_service_for_engine().repository.list_open_for_sessions,
             thread_sensitive=True,
-        )(list(uuid.UUID(key) for key in closure))
+        )([uuid.UUID(key) for key in closure])
         if remaining:
             raise ConflictError(
                 "External engine cleanup is pending; the session remains busy"
@@ -355,7 +355,9 @@ class RunCancellation:
             log.error(
                 "harness_background_task_failed",
                 session_id=key,
-                error=str(exc),
+                error_type=type(exc).__name__,
+                exc_info=exc,
+                secret_safe=True,
             )
 
     def user_abort_requested(self, session: HarnessSession) -> bool:
@@ -375,7 +377,7 @@ class RunCancellation:
         return self.ports.run_registry.is_aborted(key)
 
     def parent_stop_in_progress(self, session: HarnessSession) -> bool:
-        """True when user stop must end *session* instead of returning a tool error."""
+        """Return whether a user stop must end *session* instead of a tool error."""
         if self.user_abort_requested(session):
             return True
         parent_task = self.ports.run_registry.get_task(str(session.id))

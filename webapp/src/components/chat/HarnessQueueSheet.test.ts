@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import type { DOMWrapper } from '@vue/test-utils'
 
 import HarnessQueueSheet from './HarnessQueueSheet.vue'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
 import type { HarnessScheduledMessage, HarnessSteer } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 function makeSteer(id: string, content: string): HarnessSteer {
   return { id, content, created_at: '2026-10-16T10:00:00Z' }
@@ -36,6 +38,10 @@ const menuStubs = {
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
 
+function testIdOf(row: DOMWrapper<Element>): string | undefined {
+  return row.attributes('data-testid')
+}
+
 function mountScheduled(scheduled: HarnessScheduledMessage[], props = {}) {
   return mount(HarnessQueueSheet, {
     props: { steers: [], scheduled, ...props },
@@ -53,12 +59,12 @@ describe('HarnessQueueSheet', () => {
     const rows = wrapper.findAll('[data-testid="composer-queue-row"]')
     expect(rows).toHaveLength(2)
     const texts = wrapper.findAll('[data-testid="composer-queue-text"]')
-    expect(texts[0]!.text()).toBe('Use pnpm')
-    expect(texts[1]!.text()).toBe(
+    expect(nth(texts, 0).text()).toBe('Use pnpm')
+    expect(nth(texts, 1).text()).toBe(
       'Please also update the changelog and bump the version in package.json',
     )
-    expect(texts[1]!.classes()).toContain('truncate')
-    expect(texts[1]!.attributes('title')).toBe(long)
+    expect(nth(texts, 1).classes()).toContain('truncate')
+    expect(nth(texts, 1).attributes('title')).toBe(long)
     expect(wrapper.get('[data-testid="composer-queue-sheet"]').attributes('aria-label')).toBe(
       'Queued messages',
     )
@@ -84,11 +90,8 @@ describe('HarnessQueueSheet', () => {
         global: { stubs: menuStubs },
       })
 
-      const rows = wrapper.findAll('li')
-      expect(rows.map((row) => row.attributes('data-testid'))).toEqual([
-        'composer-queue-row',
-        'composer-scheduled-row',
-      ])
+      const rowIds = wrapper.findAll('li').map(testIdOf)
+      expect(rowIds).toEqual(['composer-queue-row', 'composer-scheduled-row'])
       const time = wrapper.get('[data-testid="composer-scheduled-time"]')
       expect(time.text()).toBe(formatSendTime(TOMORROW_9))
       expect(time.text()).toMatch(/^Tomorrow, /)
@@ -102,11 +105,11 @@ describe('HarnessQueueSheet', () => {
       const wrapper = mountScheduled([makeScheduled('a'), makeScheduled('b')])
 
       const sendNow = wrapper.findAll('[data-testid="composer-scheduled-send-now"]')
-      expect(sendNow[0]!.attributes('aria-label')).toBe('Send now')
-      await sendNow[1]!.trigger('click')
+      expect(nth(sendNow, 0).attributes('aria-label')).toBe('Send now')
+      await nth(sendNow, 1).trigger('click')
       const withdraw = wrapper.findAll('[data-testid="composer-scheduled-withdraw"]')
-      expect(withdraw[0]!.attributes('aria-label')).toBe('Withdraw scheduled message')
-      await withdraw[0]!.trigger('click')
+      expect(nth(withdraw, 0).attributes('aria-label')).toBe('Withdraw scheduled message')
+      await nth(withdraw, 0).trigger('click')
 
       expect(wrapper.emitted('send-scheduled')).toEqual([['b']])
       expect(wrapper.emitted('withdraw-scheduled')).toEqual([['a']])
@@ -125,7 +128,7 @@ describe('HarnessQueueSheet', () => {
 
     it('reschedules from the time menu', async () => {
       const wrapper = mountScheduled([makeScheduled('a'), makeScheduled('b')])
-      const row = wrapper.findAll('[data-testid="composer-scheduled-row"]')[1]!
+      const row = nth(wrapper.findAll('[data-testid="composer-scheduled-row"]'), 1)
 
       expect(row.get('[data-testid="composer-scheduled-time"]').attributes('title')).toBe(
         'Reschedule',

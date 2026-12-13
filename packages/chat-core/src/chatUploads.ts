@@ -5,14 +5,14 @@ export const CHAT_UPLOAD_DIR = "/workspace/.opencuria/user-uploaded";
 
 /** Sanitize browser filename input to the runner-compatible safe name. */
 export function sanitizeUploadFilename(name: string): string {
-  const raw = (name ?? "").trim();
+  const raw = name.trim();
   const safe = raw.replace(/[^a-zA-Z0-9._-]/g, "_");
   if (!safe || safe === "." || safe === "..") return "upload";
   return safe;
 }
 
 /** Single `@file:` mention token (without trailing space). */
-export function buildUploadMentionToken(path: string): string {
+function buildUploadMentionToken(path: string): string {
   return `@file:${path}`;
 }
 
@@ -25,8 +25,7 @@ export function appendUploadMentions(prompt: string, paths: string[]): string {
 }
 
 /** True when `prompt` already references `path` via an exact `@file:` token. */
-export function hasUploadMention(prompt: string, path: string): boolean {
+function hasUploadMention(prompt: string, path: string): boolean {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|\\s)@file:${escaped}(?=\\s|$)`).test(prompt);
 }
-

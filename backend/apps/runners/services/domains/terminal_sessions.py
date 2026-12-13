@@ -2,33 +2,34 @@
 
 from __future__ import annotations
 
-import logging
 import time
 import uuid
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
-from common import realtime
-
-from ...enums import TaskType, WorkspaceStatus
-from ...exceptions import (
-    RunnerOfflineError,
+from apps.runners.enums import TaskType
+from apps.runners.exceptions import (
     WorkspaceNotFoundError,
-    WorkspaceStateError,
 )
-from ..session_state import TerminalRoute, TerminalStart
+from apps.runners.repositories.lifecycle import NewTask
+from apps.runners.services.session_state import TerminalRoute, TerminalStart
+from common import realtime
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
+from common.utils import generate_uuid
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import Task
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..ports import RunnerTransport
-    from ..session_state import InteractiveSessionState
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.session_state import InteractiveSessionState
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 #: Requests whose runner never confirmed a PTY are forgotten after this long.
@@ -54,9 +55,10 @@ async def load_runner_task(
     )
     if task is None or str(task.workspace_id) != str(workspace_id):
         logger.warning(
-            "Runner event rejected: task %s is not a task of workspace %s",
-            task_id,
-            workspace_id,
+            "runner_event_rejected",
+            reason="task of another workspace",
+            task_id=task_id,
+            workspace_id=workspace_id,
         )
         return None
     if not ownership.validate_task_runner(task, runner_id):
@@ -103,25 +105,16 @@ class TerminalSessionsService:
             raise WorkspaceNotFoundError(str(workspace_id))
 
         self.ownership.ensure_workspace_available(workspace)
-
-        if workspace.status != WorkspaceStatus.RUNNING:
-            raise WorkspaceStateError(
-                f"Workspace '{workspace_id}' is '{workspace.status}', "
-                f"must be '{WorkspaceStatus.RUNNING}' to start a terminal"
-            )
-
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-
-        from common.utils import generate_uuid
+        runner = self.ownership.running_runner(workspace, "to start a terminal")
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.START_TERMINAL,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.START_TERMINAL,
+                workspace=workspace,
+            )
         )
 
         self._remember_terminal_start(
@@ -135,7 +128,7 @@ class TerminalSessionsService:
         )
         await self.runner_transport.emit_to_runner(
             runner,
-            "task:start_terminal",
+            runner_events.TASK_START_TERMINAL,
             {
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
@@ -146,10 +139,10 @@ class TerminalSessionsService:
 
         await sync_to_async(self.tasks.mark_in_progress)(task)
         logger.info(
-            "Dispatched start_terminal to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
+            "start_terminal_dispatched",
+            runner_id=str(runner.id),
+            workspace_id=workspace_id,
+            task_id=task_id,
         )
         await sync_to_async(self.workspaces.touch_activity)(workspace)
         return task
@@ -202,13 +195,13 @@ class TerminalSessionsService:
         owners = self._terminal_owners(start, workspace_id)
         if not owners:
             logger.info(
-                "Closing unowned terminal: workspace=%s, terminal=%s",
-                workspace_id,
-                terminal_id,
+                "terminal_unowned_closing",
+                workspace_id=workspace_id,
+                terminal_id=terminal_id,
             )
             await self._close_runner_terminal(workspace_id, terminal_id)
             await realtime.emit_to_frontend(
-                "workspace:error",
+                frontend_events.WORKSPACE_ERROR,
                 {
                     "workspace_id": workspace_id,
                     "task_id": task_id,
@@ -222,13 +215,11 @@ class TerminalSessionsService:
             workspace_id=workspace_id, runner_id=runner_id, owners=owners
         )
         logger.info(
-            "Terminal started: workspace=%s, terminal=%s",
-            workspace_id,
-            terminal_id,
+            "terminal_started", workspace_id=workspace_id, terminal_id=terminal_id
         )
 
         await realtime.emit_to_frontend(
-            "terminal:started",
+            frontend_events.TERMINAL_STARTED,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -252,15 +243,15 @@ class TerminalSessionsService:
         """
         if not self._route_accepts(terminal_id, workspace_id, runner_id):
             logger.warning(
-                "terminal:output rejected for terminal %s (workspace=%s, runner=%s)",
-                terminal_id,
-                workspace_id,
-                runner_id,
+                "terminal_output_rejected",
+                terminal_id=terminal_id,
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return
 
         await realtime.emit_to_frontend(
-            "terminal:output",
+            frontend_events.TERMINAL_OUTPUT,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -292,24 +283,29 @@ class TerminalSessionsService:
         """Drop the route of a PTY the runner ended and tell its clients why."""
         if not self._route_accepts(terminal_id, workspace_id, runner_id):
             logger.warning(
-                "terminal:closed rejected for terminal %s (workspace=%s, runner=%s)",
-                terminal_id,
-                workspace_id,
-                runner_id,
+                "terminal_closed_rejected",
+                terminal_id=terminal_id,
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return
 
         self.state.terminals.pop(terminal_id, None)
         logger.info(
-            "Terminal closed: workspace=%s, terminal=%s, reason=%s",
-            workspace_id,
-            terminal_id,
-            reason,
+            "terminal_closed",
+            workspace_id=workspace_id,
+            terminal_id=terminal_id,
+            reason=reason,
         )
-        payload = {"workspace_id": workspace_id, "terminal_id": terminal_id}
+        payload: frontend_events.TerminalClosed = {
+            "workspace_id": workspace_id,
+            "terminal_id": terminal_id,
+        }
         if reason:
             payload["reason"] = reason
-        await realtime.emit_to_frontend("terminal:closed", payload, workspace_id)
+        await realtime.emit_to_frontend(
+            frontend_events.TERMINAL_CLOSED, payload, workspace_id
+        )
 
     async def release_frontend_terminals(
         self, sid: str, workspace_id: str | None = None
@@ -331,16 +327,19 @@ class TerminalSessionsService:
                 orphaned.append((route.workspace_id, terminal_id))
         for orphan_workspace_id, terminal_id in orphaned:
             logger.info(
-                "Closing detached terminal: workspace=%s, terminal=%s",
-                orphan_workspace_id,
-                terminal_id,
+                "terminal_detached_closing",
+                workspace_id=orphan_workspace_id,
+                terminal_id=terminal_id,
             )
             try:
                 await self._close_runner_terminal(orphan_workspace_id, terminal_id)
             except Exception:
                 # The runner closes it on its own once lease renewals stop.
                 logger.warning(
-                    "Could not close detached terminal %s", terminal_id, exc_info=True
+                    "terminal_detached_close_failed",
+                    terminal_id=terminal_id,
+                    exc_info=True,
+                    secret_safe=True,
                 )
 
     async def renew_terminal_leases(self, runner: Runner) -> None:
@@ -350,7 +349,7 @@ class TerminalSessionsService:
         routes) are closed by the runner after its lease timeout.
         """
         runner_id = str(runner.id)
-        leases = [
+        leases: list[runner_events.TerminalLease] = [
             {"terminal_id": terminal_id, "workspace_id": route.workspace_id}
             for terminal_id, route in self.state.terminals.items()
             if route.runner_id == runner_id and route.owners
@@ -358,7 +357,7 @@ class TerminalSessionsService:
         if not leases:
             return
         await self.runner_transport.emit_to_runner(
-            runner, "terminal:renew", {"terminals": leases}
+            runner, runner_events.TERMINAL_RENEW, {"terminals": leases}
         )
 
     async def _close_runner_terminal(self, workspace_id: str, terminal_id: str) -> None:
@@ -370,7 +369,7 @@ class TerminalSessionsService:
             return
         await self.runner_transport.emit_to_runner(
             workspace.runner,
-            "terminal:close",
+            runner_events.TERMINAL_CLOSE,
             {"workspace_id": workspace_id, "terminal_id": terminal_id},
         )
 
@@ -381,20 +380,12 @@ class TerminalSessionsService:
         data: str,
     ) -> None:
         """Forward terminal input from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
-        if workspace is None:
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.is_online:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            return
-
         await self.runner_transport.emit_to_runner(
-            runner,
-            "terminal:input",
+            workspace.runner,
+            runner_events.TERMINAL_INPUT,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -411,20 +402,12 @@ class TerminalSessionsService:
         rows: int,
     ) -> None:
         """Forward terminal resize from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
-        if workspace is None:
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.is_online:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            return
-
         await self.runner_transport.emit_to_runner(
-            runner,
-            "terminal:resize",
+            workspace.runner,
+            runner_events.TERMINAL_RESIZE,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -439,24 +422,18 @@ class TerminalSessionsService:
         terminal_id: str,
     ) -> None:
         """Forward terminal close request from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
         if workspace is None:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
         route = self.state.terminals.get(terminal_id)
         if route is not None and route.workspace_id == workspace_id:
             # Stop renewing at once; the runner still confirms the close.
             self.state.terminals.pop(terminal_id, None)
-        runner = workspace.runner
-        if not runner.is_online:
+        if not workspace.runner.is_online:
             return
-
         await self.runner_transport.emit_to_runner(
-            runner,
-            "terminal:close",
+            workspace.runner,
+            runner_events.TERMINAL_CLOSE,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,

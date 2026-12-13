@@ -1,4 +1,5 @@
 import { computed, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 
 /** Persist collapsed workspace IDs independently for each authenticated user/org scope. */
 export function useSidebarWorkspaceCollapse(scope: MaybeRefOrGetter<string>): {
@@ -6,10 +7,7 @@ export function useSidebarWorkspaceCollapse(scope: MaybeRefOrGetter<string>): {
   setCollapsed: (workspaceId: string, collapsed: boolean) => void
 } {
   const collapsedWorkspaceIds = ref<string[]>([])
-  const storageKey = computed(() => {
-    const resolvedScope = toValue(scope)
-    return resolvedScope ? `opencuria-sidebar-collapsed-workspaces:${resolvedScope}` : ''
-  })
+  const storageKey = computed(() => toValue(scope))
 
   watch(
     storageKey,
@@ -17,7 +15,7 @@ export function useSidebarWorkspaceCollapse(scope: MaybeRefOrGetter<string>): {
       collapsedWorkspaceIds.value = []
       if (!key || typeof window === 'undefined') return
       try {
-        const raw = window.localStorage.getItem(key)
+        const raw = readStored(storedFamilyKey(STORED_FAMILIES.collapsedWorkspaces, key))
         if (raw == null) return
         const parsed: unknown = JSON.parse(raw)
         if (
@@ -43,7 +41,10 @@ export function useSidebarWorkspaceCollapse(scope: MaybeRefOrGetter<string>): {
     const key = storageKey.value
     if (!key || typeof window === 'undefined') return
     try {
-      window.localStorage.setItem(key, JSON.stringify(collapsedWorkspaceIds.value))
+      writeStored(
+        storedFamilyKey(STORED_FAMILIES.collapsedWorkspaces, key),
+        JSON.stringify(collapsedWorkspaceIds.value),
+      )
     } catch {
       // Ignore quota / private-mode failures; the in-memory state is already updated.
     }

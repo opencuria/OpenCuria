@@ -8,20 +8,23 @@ import shlex
 
 from pydantic import BaseModel, Field
 
-from ..access.base import (
+from apps.harness.access.base import (
     BLOCKED_ENV_EXACT,
     BLOCKED_ENV_PREFIXES,
     HARNESS_WORKSPACE_ROOT,
     RunnerAccessorError,
     sanitize_exec_workdir,
     sanitize_harness_path,
-    validate_harness_env,
 )
-from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from .base import Tool, ToolContext, ToolError, ToolResult
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.harness.json_types import is_object
+
+from .base import Tool, ToolContext, ToolError, ToolResult, command_target
 from .truncate import MAX_BYTES, MAX_LINES
 
 __all__ = [
+    "BLOCKED_ENV_EXACT",
+    "BLOCKED_ENV_PREFIXES",
     "BashArgs",
     "BashTool",
     "GlobArgs",
@@ -30,11 +33,9 @@ __all__ = [
     "GrepTool",
     "ListArgs",
     "ListTool",
-    "BLOCKED_ENV_EXACT",
-    "BLOCKED_ENV_PREFIXES",
-    "truncate_output",
     "detect_external_directory",
     "shell_permission_action",
+    "truncate_output",
 ]
 
 # Output truncation for bash, mirroring OpenCode's max_lines/max_bytes.
@@ -115,41 +116,50 @@ def _is_external_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
     return True
 
 
+def _native_spans(command: str, guest: GuestPlatform) -> list[tuple[int, int]] | None:
+    """Return the spans of guest-native workspace paths, or None if one escapes.
+
+    Linux guests return every spelling unchanged: no native spans there.
+    """
+    spans: list[tuple[int, int]] = []
+    for match in _WINDOWS_PATH_RE.finditer(command):
+        mapped = guest.to_workspace_path(match.group(0))
+        if mapped is None:
+            return None
+        if mapped != match.group(0):
+            spans.append(match.span())
+    return spans
+
+
 def detect_external_directory(command: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
-    """Return True when *command* references paths outside /workspace.
+    r"""Return True when *command* references paths outside /workspace.
 
     Conservative: any absolute path outside ``/workspace`` counts,
     including quoted strings and ``/workspace/../..`` escapes (resolved
     via ``normpath``). Safe device aliases (``/dev/null`` et al.) and
     ``/workspace`` paths are ignored. Empty commands return False. On
-    Windows guests drive and UNC paths outside ``C:\\workspace`` count
+    Windows guests drive and UNC paths outside ``C:\workspace`` count
     too, while MSYS2 spellings of the workspace (``/c/workspace``) do not.
     """
     if not command or not command.strip():
         return False
-    # Linux guests return every spelling unchanged: no native spans there.
-    native_spans: list[tuple[int, int]] = []
-    for match in _WINDOWS_PATH_RE.finditer(command):
-        mapped = guest.to_workspace_path(match.group(0))
-        if mapped is None:
-            return True
-        if mapped != match.group(0):
-            native_spans.append(match.span())
+    native_spans = _native_spans(command, guest)
+    if native_spans is None:
+        return True
     posix_tokens = [
         match.group(0)
         for match in _EXTERNAL_PATH_RE.finditer(command)
         if not any(start <= match.start() < end for start, end in native_spans)
     ]
-    for token in posix_tokens:
-        if _is_external_path(token, guest):
-            return True
+    if any(_is_external_path(token, guest) for token in posix_tokens):
+        return True
     if ".." not in command:
         return False
-    for candidate in posix_tokens:
-        if candidate.startswith(HARNESS_WORKSPACE_ROOT + "/"):
-            if _is_external_path(candidate, guest):
-                return True
-    return False
+    return any(
+        candidate.startswith(HARNESS_WORKSPACE_ROOT + "/")
+        and _is_external_path(candidate, guest)
+        for candidate in posix_tokens
+    )
 
 
 def shell_permission_action(
@@ -178,7 +188,7 @@ def shell_permission_action(
         if target != session:
             prefix.append(f"cd {shlex.quote(workdir)} &&")
     env = args.get("env")
-    if isinstance(env, dict) and env:
+    if is_object(env) and env:
         assignments = " ".join(
             f"{key}={shlex.quote(str(value))}" for key, value in env.items()
         )
@@ -224,7 +234,7 @@ class ListArgs(BaseModel):
     path: str = Field(default=HARNESS_WORKSPACE_ROOT)
 
 
-class BashTool(Tool):
+class BashTool(Tool[BashArgs]):
     """Run a shell command with timeout and truncated output."""
 
     name = "bash"
@@ -236,13 +246,12 @@ class BashTool(Tool):
         "(last lines kept; full output spilled to a file when clipped). "
         "Independent bash calls in one step run in parallel."
     )
-    args_schema: type[BaseModel] = BashArgs
+    args_schema = BashArgs
     permission_key = "bash"
     truncate_direction = "tail"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: BashArgs) -> str:
         """Return a short title for a bash invocation."""
-        assert isinstance(args, BashArgs)
         command = args.command.strip().splitlines()[0] if args.command else ""
         return f"$ {command[:80]}"
 
@@ -251,20 +260,10 @@ class BashTool(Tool):
     ) -> ToolResult:
         """Execute a shell command via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, BashArgs)
         args = validated
         if not args.command.strip():
             raise ToolError("command must not be empty", tool=self.name)
-        try:
-            workdir = sanitize_exec_workdir(
-                args.workdir or ctx.directory, guest_of(ctx.accessor)
-            )
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        try:
-            env = validate_harness_env(args.env or {})
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+        workdir, env = command_target(self.name, args.workdir, args.env, ctx)
         try:
             result = await ctx.accessor.exec_wait(
                 args.command,
@@ -300,7 +299,33 @@ class BashTool(Tool):
         return ToolResult(output=output, truncated=truncated, metadata=metadata)
 
 
-class GlobTool(Tool):
+async def _search(tool: str, ctx: ToolContext, command: str) -> list[str]:
+    """Run a search command in the workspace; return its non-empty lines.
+
+    Exit code 1 means no match; anything else above 0 is a failure.
+    """
+    try:
+        result = await ctx.accessor.exec_wait(
+            command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
+        )
+    except (RunnerAccessorError, TimeoutError) as exc:
+        raise ToolError(str(exc), tool=tool) from exc
+    if result.exit_code not in (0, 1):
+        raise ToolError(
+            f"{tool} failed with exit {result.exit_code}: {result.stderr.strip()}",
+            tool=tool,
+        )
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def _capped(line: str) -> str:
+    """Clip one grep output line to the line-length cap."""
+    if len(line) <= GREP_MAX_LINE_LENGTH:
+        return line
+    return f"{line[:GREP_MAX_LINE_LENGTH]}{_GREP_LINE_SUFFIX}"
+
+
+class GlobTool(Tool[GlobArgs]):
     """Find files by glob pattern (rg --files, find fallback)."""
 
     name = "glob"
@@ -308,12 +333,11 @@ class GlobTool(Tool):
         "Find files matching a glob pattern under a path in the workspace VM. "
         "Implemented via the workspace accessor (find on the runner)."
     )
-    args_schema: type[BaseModel] = GlobArgs
+    args_schema = GlobArgs
     permission_key = "glob"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: GlobArgs) -> str:
         """Return a short title for a glob invocation."""
-        assert isinstance(args, GlobArgs)
         return f"Glob {args.pattern}"
 
     async def execute(
@@ -321,7 +345,6 @@ class GlobTool(Tool):
     ) -> ToolResult:
         """Search for files via rg --files (find fallback) on the runner."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, GlobArgs)
         args = validated
         base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         command = (
@@ -332,18 +355,7 @@ class GlobTool(Tool):
             f"{shlex.quote(args.pattern.rsplit('/', 1)[-1])} 2>/dev/null) "
             f"| head -n {GLOB_MAX_RESULTS + 1}"
         )
-        try:
-            result = await ctx.accessor.exec_wait(
-                command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        if result.exit_code not in (0, 1):
-            raise ToolError(
-                f"glob failed with exit {result.exit_code}: {result.stderr.strip()}",
-                tool=self.name,
-            )
-        paths = [line for line in result.stdout.splitlines() if line.strip()]
+        paths = await _search(self.name, ctx, command)
         truncated = len(paths) > GLOB_MAX_RESULTS
         paths = paths[:GLOB_MAX_RESULTS]
         return ToolResult(
@@ -353,7 +365,7 @@ class GlobTool(Tool):
         )
 
 
-class GrepTool(Tool):
+class GrepTool(Tool[GrepArgs]):
     """Search file contents with ripgrep (fallback: grep -r)."""
 
     name = "grep"
@@ -361,12 +373,11 @@ class GrepTool(Tool):
         "Search file contents under a path in the workspace VM. Uses ripgrep when "
         "available (respects .gitignore by default), else grep -r."
     )
-    args_schema: type[BaseModel] = GrepArgs
+    args_schema = GrepArgs
     permission_key = "grep"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: GrepArgs) -> str:
         """Return a short title for a grep invocation."""
-        assert isinstance(args, GrepArgs)
         return f"Grep {args.pattern[:60]}"
 
     async def execute(
@@ -374,7 +385,6 @@ class GrepTool(Tool):
     ) -> ToolResult:
         """Search contents via rg (or grep fallback) on the runner."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, GrepArgs)
         args = validated
         base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         include_glob = f" --glob {shlex.quote(args.include)}" if args.include else ""
@@ -387,26 +397,9 @@ class GrepTool(Tool):
             "2>/dev/null) "
             f"| head -n {GREP_MAX_RESULTS + 1}"
         )
-        try:
-            result = await ctx.accessor.exec_wait(
-                command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        if result.exit_code not in (0, 1):
-            raise ToolError(
-                f"grep failed with exit {result.exit_code}: {result.stderr.strip()}",
-                tool=self.name,
-            )
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        lines = await _search(self.name, ctx, command)
         truncated = len(lines) > GREP_MAX_RESULTS
-        lines = lines[:GREP_MAX_RESULTS]
-        capped: list[str] = []
-        for line in lines:
-            if len(line) > GREP_MAX_LINE_LENGTH:
-                line = f"{line[:GREP_MAX_LINE_LENGTH]}{_GREP_LINE_SUFFIX}"
-            capped.append(line)
-        lines = capped
+        lines = [_capped(line) for line in lines[:GREP_MAX_RESULTS]]
         return ToolResult(
             output="\n".join(lines),
             truncated=truncated,
@@ -414,17 +407,16 @@ class GrepTool(Tool):
         )
 
 
-class ListTool(Tool):
+class ListTool(Tool[ListArgs]):
     """List directory entries via the workspace accessor."""
 
     name = "list"
     description = "List files and directories under a path in the workspace VM."
-    args_schema: type[BaseModel] = ListArgs
+    args_schema = ListArgs
     permission_key = "read"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ListArgs) -> str:
         """Return a short title for a list invocation."""
-        assert isinstance(args, ListArgs)
         return f"List {args.path}"
 
     async def execute(
@@ -432,7 +424,6 @@ class ListTool(Tool):
     ) -> ToolResult:
         """List a directory via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, ListArgs)
         args = validated
         safe_path = sanitize_harness_path(
             args.path or ctx.directory, guest_of(ctx.accessor)

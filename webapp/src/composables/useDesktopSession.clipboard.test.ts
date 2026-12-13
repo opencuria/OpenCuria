@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useDesktopStore } from '@/stores/desktop'
 import * as api from '@/services/workspaces.api'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 import {
   clipboardCopyCalls,
   setupDesktopSessionTest,
@@ -11,38 +11,25 @@ import {
   surface,
   teardownDesktopSessionTest,
 } from './useDesktopSession.fixtures'
+import { desktopNotifications } from './desktopSessionModules.fixtures'
 
-const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-
-vi.mock('@/lib/clipboard', () => ({
-  copyToClipboard: vi.fn(),
-}))
-vi.mock('@/services/workspaces.api', () => ({
-  getDesktopStatus: vi.fn(),
-  startDesktop: vi.fn(),
-  stopDesktop: vi.fn(),
-  renewDesktop: vi.fn(),
-  takeDesktopControl: vi.fn(),
-  writeDesktopClipboard: vi.fn(),
-  readDesktopClipboard: vi.fn(),
-  copyDesktopSelectionDuringGesture: vi.fn(),
-}))
-vi.mock('@/stores/notifications', () => ({
-  useNotificationStore: () => notificationMocks,
-}))
-vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => {}) }))
+vi.mock('@/stores/clipboard', async () =>
+  (await import('./desktopSessionModules.fixtures')).clipboardStoreModule(),
+)
+vi.mock('@/services/workspaces.api', async () =>
+  (await import('./desktopSessionModules.fixtures')).workspacesApiModule(),
+)
+vi.mock('@/stores/notifications', async () =>
+  (await import('./desktopSessionModules.fixtures')).notificationsStoreModule(),
+)
+vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => undefined) }))
 let count = 0
-beforeEach(() => {
-  setupDesktopSessionTest()
-  notificationMocks.success.mockReset()
-  notificationMocks.error.mockReset()
-})
+beforeEach(setupDesktopSessionTest)
 afterEach(teardownDesktopSessionTest)
 
 describe('VM clipboard copying', () => {
-
   it('does not load or copy while busy or computer-use controls the desktop', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     store.setComputerUseActive(true)
@@ -68,7 +55,7 @@ describe('VM clipboard copying', () => {
   })
 
   it('rejects in-flight VM data if the workspace changes or the session is disposed', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     const first = surface(id)
@@ -109,7 +96,7 @@ describe('VM clipboard copying', () => {
   })
 
   it('keeps fetch failures generic and lets the shared clipboard helper handle them', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
     vi.mocked(api.readDesktopClipboard).mockRejectedValue(new Error('secret network detail'))
@@ -124,7 +111,7 @@ describe('VM clipboard copying', () => {
 
 describe('synchronous desktop selection copying', () => {
   function connectedSurface() {
-    const id = `selection-${++count}`
+    const id = `selection-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     return { id, store, ...surface(id) }
@@ -168,11 +155,11 @@ describe('synchronous desktop selection copying', () => {
     expect(session.copySelectionDuringGesture(window)).toBe(false)
     expect(exec).not.toHaveBeenCalled()
     expect(setData).not.toHaveBeenCalled()
-    expect(notificationMocks.error).toHaveBeenCalledExactlyOnceWith(
+    expect(desktopNotifications.error).toHaveBeenCalledExactlyOnceWith(
       'Copy failed',
       'Unable to copy the desktop selection. Try again.',
     )
-    expect(notificationMocks.error.mock.calls.flat().join(' ')).not.toContain('secret backend')
+    expect(desktopNotifications.error.mock.calls.flat().join(' ')).not.toContain('secret backend')
     expect(copyToClipboard).not.toHaveBeenCalled()
   })
 
@@ -214,24 +201,24 @@ describe('VM clipboard pasting', () => {
   it.each(['héllo 世界\nsecond line', ''])(
     'writes supplied native paste text exactly without reading the browser clipboard or toasting (%s)',
     async (text) => {
-      const id = `viewer-${++count}`
+      const id = `viewer-${String(++count)}`
       const store = useDesktopStore()
       store.setConnected(id, `/ws/desktop/${id}/`)
       const { session } = surface(id)
-      const readText = vi.fn(async () => 'must not be read')
+      const readText = vi.fn(() => Promise.resolve('must not be read'))
       stubNavigatorClipboard({ readText })
       vi.mocked(api.writeDesktopClipboard).mockResolvedValue({ text: '' })
 
       expect(await session.pasteToVmClipboard(text)).toBe(true)
       expect(readText).not.toHaveBeenCalled()
       expect(api.writeDesktopClipboard).toHaveBeenCalledExactlyOnceWith(id, text)
-      expect(notificationMocks.success).not.toHaveBeenCalled()
-      expect(notificationMocks.error).not.toHaveBeenCalled()
+      expect(desktopNotifications.success).not.toHaveBeenCalled()
+      expect(desktopNotifications.error).not.toHaveBeenCalled()
     },
   )
 
   it('reports a generic write failure without exposing backend error details', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
     stubNavigatorClipboard({ readText: vi.fn().mockResolvedValue('local text') })
@@ -240,17 +227,17 @@ describe('VM clipboard pasting', () => {
     )
 
     expect(await session.pasteToVmClipboard()).toBe(false)
-    expect(notificationMocks.error).toHaveBeenCalledExactlyOnceWith(
+    expect(desktopNotifications.error).toHaveBeenCalledExactlyOnceWith(
       'Paste failed',
       'Unable to write to the VM clipboard. Please try again.',
     )
-    expect(notificationMocks.error.mock.calls.flat().join(' ')).not.toContain(
+    expect(desktopNotifications.error.mock.calls.flat().join(' ')).not.toContain(
       'sensitive server response',
     )
   })
 
   it('does not write or report stale browser reads after a workspace switch or disposal', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const switched = surface(id)
     let resolveRead!: (value: string) => void
@@ -273,18 +260,20 @@ describe('VM clipboard pasting', () => {
     expect(await disposedPaste).toBe(false)
 
     expect(api.writeDesktopClipboard).not.toHaveBeenCalled()
-    expect(notificationMocks.success).not.toHaveBeenCalled()
-    expect(notificationMocks.error).not.toHaveBeenCalled()
+    expect(desktopNotifications.success).not.toHaveBeenCalled()
+    expect(desktopNotifications.error).not.toHaveBeenCalled()
   })
 
   it('writes only to the captured workspace and suppresses completion feedback after switching mid-write', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session, workspaceId } = surface(id)
     let resolveWrite!: () => void
     vi.mocked(api.writeDesktopClipboard).mockReturnValueOnce(
       new Promise((resolve) => {
-        resolveWrite = () => resolve({ text: '' })
+        resolveWrite = () => {
+          resolve({ text: '' })
+        }
       }),
     )
 
@@ -293,16 +282,16 @@ describe('VM clipboard pasting', () => {
     workspaceId.value = `${id}-new`
     resolveWrite()
     expect(await pending).toBe(false)
-    expect(notificationMocks.success).not.toHaveBeenCalled()
-    expect(notificationMocks.error).not.toHaveBeenCalled()
+    expect(desktopNotifications.success).not.toHaveBeenCalled()
+    expect(desktopNotifications.error).not.toHaveBeenCalled()
   })
 
   it('rejects read-only or concurrent operations without starting another browser read', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
-    const readText = vi.fn(async () => 'local text')
+    const readText = vi.fn(() => Promise.resolve('local text'))
     stubNavigatorClipboard({ readText })
     store.setComputerUseActive(true)
     expect(await session.pasteToVmClipboard()).toBe(false)

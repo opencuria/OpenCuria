@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { ToolDetailSheetProps } from "../ToolDetailSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
+import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock("react-native-svg", () => {
   const { View } = require("react-native") as typeof import("react-native");
@@ -46,8 +47,8 @@ function open(patch: Partial<GitDiffTarget>) {
   const target: GitDiffTarget = {
     path: "src/a.ts",
     label: "Working tree",
-    load: jest.fn(async () => ({ original: "a\n", modified: "b\n" })),
-    loadImage: jest.fn(async () => cached),
+    load: jest.fn(() => Promise.resolve({ original: "a\n", modified: "b\n" })),
+    loadImage: jest.fn(() => Promise.resolve(cached)),
     ...patch,
   };
   const view = render(
@@ -61,7 +62,7 @@ function open(patch: Partial<GitDiffTarget>) {
 it("shows the cached new version of an image until the sheet closes", async () => {
   const { target, unmount } = open({ path: "assets/logo.png" });
   const image = await screen.findByLabelText("logo.png");
-  expect(image.props.source).toEqual([
+  expect(image).toHaveProp("source", [
     expect.objectContaining({ uri: "file:///cache/logo.png" }),
   ]);
   expect(target.load).not.toHaveBeenCalled();
@@ -80,7 +81,9 @@ it("releases an image that arrives after the sheet closed", async () => {
     loadImage: () => new Promise((done) => (resolve = done)),
   });
   unmount();
-  await act(async () => resolve(cached));
+  await actAsync(() => {
+    resolve(cached);
+  });
   expect(release).toHaveBeenCalledTimes(1);
 });
 
@@ -98,17 +101,25 @@ it("reports image load failures with a retry", async () => {
   expect(loadImage).toHaveBeenCalledTimes(2);
 });
 
+it("shows the fallback for a diff that fails without a message", async () => {
+  open({ load: jest.fn(() => Promise.reject(new Error(""))) });
+  expect(await screen.findByText("Failed to load diff")).toBeTruthy();
+});
+
 it("previews an SVG and switches to the textual diff as Source", async () => {
   open({
     path: "icon.svg",
-    load: jest.fn(async () => ({
-      original: '<svg><circle r="1"/></svg>\n',
-      modified: '<svg><circle r="2"/></svg>\n',
-    })),
+    load: jest.fn(() =>
+      Promise.resolve({
+        original: '<svg><circle r="1"/></svg>\n',
+        modified: '<svg><circle r="2"/></svg>\n',
+      }),
+    ),
   });
-  expect(
-    (await screen.findByTestId("svg-preview")).props.accessibilityLabel,
-  ).toBe('<svg><circle r="2"/></svg>\n');
+  expect(await screen.findByTestId("svg-preview")).toHaveProp(
+    "accessibilityLabel",
+    '<svg><circle r="2"/></svg>\n',
+  );
   expect(screen.queryByTestId("git-diff-rows")).toBeNull();
   expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
 

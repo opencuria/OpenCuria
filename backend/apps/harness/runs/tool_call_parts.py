@@ -15,20 +15,18 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..media.attachments import select_persisted_tool_attachments
-from ..media.tool_media import ToolMediaStore
-from ..models import HarnessMessage, HarnessPart, HarnessSession
-from ..sessions.part_repository import HarnessPartRepository
+from apps.harness.json_types import dict_items
+from apps.harness.media.attachments import select_persisted_tool_attachments
+from apps.harness.media.tool_media import ToolMediaStore
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.repositories.parts import HarnessPartRepository
 
 log = structlog.get_logger(__name__)
 
 
 def _event_tool_attachments(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Return sanitizable attachment dicts from a tool_completed event."""
-    attachments = event.get("attachments", [])
-    if not isinstance(attachments, list):
-        return []
-    return [item for item in attachments if isinstance(item, dict)]
+    return dict_items(event.get("attachments", []))
 
 
 class ToolCallParts:
@@ -56,53 +54,18 @@ class ToolCallParts:
         pending card; it never creates an orphan card or reopens a terminal one.
         """
         call_id = str(event.get("call_id", "") or "")
-        run_ctx = self._run_context(str(session.id))
-        tool_parts = run_ctx.setdefault("tool_parts", {})
-        part = None
-        if call_id:
-            part_id = tool_parts.get(call_id)
-            if part_id:
-                part = await sync_to_async(
-                    lambda: self.parts.find_by_call_id(
-                        assistant.id, call_id, type="tool", part_id=part_id
-                    )
-                )()
-            if part is None:
-                part = await sync_to_async(
-                    lambda: self.parts.find_by_call_id(
-                        assistant.id, call_id, type="tool"
-                    )
-                )()
-
-        incoming_tool = str(event.get("tool", "") or "")
-        incoming_arguments = event.get("arguments", "")
+        tool_parts = self._run_context(str(session.id)).setdefault("tool_parts", {})
+        part = (
+            await self._queued_part(assistant, call_id, tool_parts.get(call_id))
+            if call_id
+            else None
+        )
         if part is not None:
-            if call_id:
-                tool_parts[call_id] = str(part.id)
-            if part.state not in ("pending", "running"):
-                return part
-            current_input = dict(part.input or {})
-            merged_input = dict(current_input)
-            if incoming_tool:
-                merged_input["tool"] = incoming_tool
-            if incoming_arguments not in (None, "", {}, []):
-                merged_input["arguments"] = incoming_arguments
-            meta = dict(part.meta or {})
-            if event.get("step") is not None:
-                meta["step"] = event.get("step")
-            await sync_to_async(self.parts.set_input)(part, merged_input)
-            title = str(event.get("title", "") or part.title or "")
-            if title != part.title or meta != dict(part.meta or {}):
-                part = await sync_to_async(self.parts.mark_state)(
-                    part,
-                    part.state,
-                    title=title,
-                    meta=meta,
-                )
+            if part.state in ("pending", "running"):
+                part = await self._enrich_queued(part, event)
             if call_id:
                 tool_parts[call_id] = str(part.id)
             return part
-
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="tool",
@@ -110,12 +73,49 @@ class ToolCallParts:
             call_id=call_id,
             title=str(event.get("title", "") or ""),
             input={
-                "tool": incoming_tool,
-                "arguments": incoming_arguments or "",
+                "tool": str(event.get("tool", "") or ""),
+                "arguments": event.get("arguments", "") or "",
             },
             meta={"step": event.get("step")},
         )
         tool_parts[call_id] = str(part.id)
+        return part
+
+    async def _queued_part(
+        self, assistant: HarnessMessage, call_id: str, part_id: str | None
+    ) -> HarnessPart | None:
+        """Find the call's card: the run's known row first, then by call id."""
+        part = None
+        if part_id:
+            part = await sync_to_async(self.parts.find_by_call_id)(
+                assistant.id, call_id, part_type="tool", part_id=part_id
+            )
+        if part is None:
+            part = await sync_to_async(self.parts.find_by_call_id)(
+                assistant.id, call_id, part_type="tool"
+            )
+        return part
+
+    async def _enrich_queued(
+        self, part: HarnessPart, event: dict[str, Any]
+    ) -> HarnessPart:
+        """Merge a later announcement's tool, arguments, title and step."""
+        merged_input = dict(part.input or {})
+        incoming_tool = str(event.get("tool", "") or "")
+        incoming_arguments = event.get("arguments", "")
+        if incoming_tool:
+            merged_input["tool"] = incoming_tool
+        if incoming_arguments not in (None, "", {}, []):
+            merged_input["arguments"] = incoming_arguments
+        meta = dict(part.meta or {})
+        if event.get("step") is not None:
+            meta["step"] = event.get("step")
+        await sync_to_async(self.parts.set_input)(part, merged_input)
+        title = str(event.get("title", "") or part.title or "")
+        if title != part.title or meta != dict(part.meta or {}):
+            part = await sync_to_async(self.parts.mark_state)(
+                part, part.state, title=title, meta=meta
+            )
         return part
 
     async def record_started(
@@ -176,7 +176,8 @@ class ToolCallParts:
     ) -> HarnessPart | None:
         """Return the tool part for *call_id* (run ctx first, then DB)."""
         part = None
-        part_id = (run_ctx.get("tool_parts", {}) or {}).get(call_id)
+        tool_parts: dict[str, Any] = run_ctx.get("tool_parts") or {}
+        part_id = tool_parts.get(call_id)
         if part_id is not None:
             part = await sync_to_async(self.parts.get_by_id)(part_id)
         if part is None and call_id:

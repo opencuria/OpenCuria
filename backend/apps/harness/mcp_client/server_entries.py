@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
-from typing import Any
 
 import structlog
 
-from apps.plugins import runtime as plugin_runtime
-from apps.plugins.runtime_snapshot import (
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
+from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.runtime_snapshot import (
+    EffectivePluginSnapshot,
     McpServerUnavailableError,
+    PluginMcpServerSnapshot,
     PreparedPluginRuntime,
 )
 
@@ -18,30 +21,50 @@ from .discovery import McpServerHealthError
 
 log = structlog.get_logger(__name__)
 
+#: What opening one server raises when the server, its runtime artifact,
+#: its desktop or the workspace fails (health errors are RuntimeErrors).
+#: The server is skipped and the run goes on.
+SERVER_FAILURES: tuple[type[Exception], ...] = ACCESSOR_FAILURES
+
 
 def record_skip(
     skipped: list[dict[str, str]], *, plugin: str, server: str, error: Exception
 ) -> None:
-    """Record a server skip with a bounded, secret-free error note.
+    """Record a server skip with a bounded error note for the model.
 
-    The note keeps the exception *type* plus a short sanitized hint so
-    operators can tell a runner timeout from a bad binary path without
-    leaking payloads (stdout/stderr may carry secrets). The chained
-    traceback stays attached via ``exc_info`` for debugging.
+    The note keeps the exception *type* plus the first line of its message so
+    the agent can tell a runner timeout from a bad binary path; later lines
+    (stdout/stderr tails) are dropped. Logs never carry the note (see
+    :func:`skips_for_log`): they get the type and the chained traceback
+    without messages.
     """
     detail = str(error).strip().splitlines()[0][:200] if str(error).strip() else ""
-    note = f"{type(error).__name__}: skipped" + (f" ({detail})" if detail else "")
-    skipped.append({"plugin": plugin, "server": server, "error": note})
+    error_type = type(error).__name__
+    note = f"{error_type}: skipped" + (f" ({detail})" if detail else "")
+    skipped.append(
+        {"plugin": plugin, "server": server, "error": note, "error_type": error_type}
+    )
     log.warning(
         "mcp_server_skipped",
         plugin=plugin,
         server=server,
-        error=note,
+        error_type=error_type,
         exc_info=error,
+        secret_safe=True,
     )
 
 
-def is_computer_use(plugin: Any, server: Any) -> bool:
+def skips_for_log(skipped: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Return skip records without their notes, whose message line may quote secrets."""
+    return [
+        {key: value for key, value in item.items() if key != "error"}
+        for item in skipped
+    ]
+
+
+def is_computer_use(
+    plugin: EffectivePluginSnapshot, server: PluginMcpServerSnapshot
+) -> bool:
     """Whether *server* is the Computer Use REPL (managed desktop kind)."""
     return server.tool_policy.get("desktop_kind") == "computeruse" or (
         plugin.slug == "computer-use" and server.slug == "cua_repl"
@@ -52,17 +75,21 @@ def is_computer_use(plugin: Any, server: Any) -> bool:
 class ServerEntry:
     """A guest-resolved server with its rendered configuration for one run."""
 
-    plugin: Any
-    server: Any
+    plugin: EffectivePluginSnapshot
+    server: PluginMcpServerSnapshot
     env: dict[str, str] = field(repr=False)
     headers: dict[str, str] = field(repr=False)
-    oauth_credential_id: Any = field(default=None, repr=False)
+    oauth_credential_id: uuid.UUID | None = field(default=None, repr=False)
 
 
 def resolve_server_entries(
     prepared: PreparedPluginRuntime, guest_name: str, skipped: list[dict[str, str]]
 ) -> list[ServerEntry]:
-    """Resolve guest overrides and credentials; record unusable servers."""
+    """Resolve guest overrides and credentials; record unusable servers.
+
+    Raises:
+        PluginCredentialConfigError: A server's credentials are misconfigured.
+    """
     entries: list[ServerEntry] = []
     for plugin in prepared.snapshot.plugins:
         plaintexts = prepared.plaintexts_for(plugin.id)
@@ -71,21 +98,12 @@ def resolve_server_entries(
                 server = configured.for_guest(guest_name)
             except McpServerUnavailableError as exc:
                 record_skip(
-                    skipped,
-                    plugin=plugin.slug,
-                    server=configured.slug,
-                    error=exc,
+                    skipped, plugin=plugin.slug, server=configured.slug, error=exc
                 )
                 continue
-            try:
-                rendered_env, rendered_headers = plugin_runtime.render_server_config(
-                    plugin, server, plaintexts
-                )
-            except plugin_runtime.PluginCredentialConfigError:
-                raise
-            except Exception as exc:
-                record_skip(skipped, plugin=plugin.slug, server=server.slug, error=exc)
-                continue
+            rendered_env, rendered_headers = plugin_runtime.render_server_config(
+                plugin, server, plaintexts
+            )
             oauth_credential_id = prepared.oauth_credentials.get(server.id)
             if server.auth_type == "oauth" and not oauth_credential_id:
                 record_skip(
@@ -110,9 +128,9 @@ def resolve_server_entries(
 def new_connection(
     entry: ServerEntry,
     *,
-    workspace_id: Any,
-    organization_id: Any,
-    run_context: dict[str, Any],
+    workspace_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    run_context: dict[str, object],
 ) -> McpServerConnection:
     """Build an unopened connection for *entry*."""
     plugin, server = entry.plugin, entry.server
@@ -145,13 +163,20 @@ def new_connection(
 
 
 async def open_server_connection(
-    connection: McpServerConnection, server: Any, accessor: Any
+    connection: McpServerConnection,
+    server: PluginMcpServerSnapshot,
+    accessor: WorkspaceAccessor,
 ) -> None:
     """Provision the server's runtime artifact (if any) and open *connection*."""
-    if server.runtime_artifact:
-        artifact = await accessor.ensure_runtime_artifact(
-            server.runtime_artifact["id"],
-            server.runtime_artifact["version"],
+    artifact = server.runtime_artifact
+    if artifact:
+        provisioned = await accessor.ensure_runtime_artifact(
+            str(artifact["id"]), str(artifact["version"])
         )
-        connection.command = [artifact["path"], *list(server.args)]
+        path = provisioned.get("path")
+        if not isinstance(path, str) or not path:
+            raise McpServerHealthError(
+                f"MCP server {server.slug} runtime artifact has no path"
+            )
+        connection.command = [path, *list(server.args)]
     await connection.open(accessor)

@@ -1,26 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { bindDesktopClipboard, createDesktopClipboardReader } from './desktopClipboard'
+import { present } from '@/components/queries.fixtures'
 
 function createFrame() {
   const frame = document.createElement('iframe')
   document.body.appendChild(frame)
-  const doc = frame.contentDocument!
-  doc.open()
-  doc.write('<!doctype html><html><body><canvas tabindex="0"></canvas></body></html>')
-  doc.close()
-  const canvas = doc.querySelector('canvas')!
+  const doc = present(frame.contentDocument)
+  doc.body.innerHTML = '<canvas tabindex="0"></canvas>'
+  const canvas = present(doc.querySelector('canvas'))
   canvas.focus()
   return {
     frame,
     doc,
-    win: frame.contentWindow as Window & typeof globalThis,
+    win: present(frame.contentWindow),
     canvas,
   }
 }
 
 function keyboard(
-  win: Window & typeof globalThis,
+  win: Window,
   target: EventTarget,
   type: 'keydown' | 'keyup',
   options: KeyboardEventInit,
@@ -31,7 +30,7 @@ function keyboard(
 }
 
 function pasteEvent(
-  win: Window & typeof globalThis,
+  win: Window,
   target: EventTarget,
   text: string,
   types: string[] = ['text/plain'],
@@ -56,19 +55,19 @@ describe('bindDesktopClipboard', () => {
   ] as const)('forwards %s+C as a balanced guest Control chord', (_name, modifier) => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy,
       paste,
     })
-    const forwarded: Array<{ type: string; key: string; code: string; ctrl: boolean }> = []
+    const forwarded: { type: string; key: string; code: string; ctrl: boolean }[] = []
     canvas.addEventListener('keydown', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push({ type: 'keydown', key: key.key, code: key.code, ctrl: key.ctrlKey })
     })
     canvas.addEventListener('keyup', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push({ type: 'keyup', key: key.key, code: key.code, ctrl: key.ctrlKey })
     })
 
@@ -100,15 +99,15 @@ describe('bindDesktopClipboard', () => {
       enabled: () => true,
       copy,
       copySelectionDuringGesture,
-      paste: async () => true,
+      paste: () => Promise.resolve(true),
     })
-    const forwarded: Array<[string, string, string, boolean]> = []
+    const forwarded: [string, string, string, boolean][] = []
     canvas.addEventListener('keydown', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push(['keydown', key.key, key.code, key.ctrlKey])
     })
     canvas.addEventListener('keyup', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push(['keyup', key.key, key.code, key.ctrlKey])
     })
 
@@ -132,17 +131,49 @@ describe('bindDesktopClipboard', () => {
     expect(doc.querySelector('[aria-label="Desktop clipboard input"]')).toBeNull()
   })
 
+  it('replays a copy on the focused SVG element of the frame, else on its body', () => {
+    const { frame, doc, win, canvas } = createFrame()
+    const cleanup = bindDesktopClipboard(frame, {
+      enabled: () => true,
+      copy: vi.fn(),
+      paste: vi.fn(() => Promise.resolve(true)),
+    })
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('tabindex', '0')
+    doc.body.appendChild(svg)
+    svg.focus()
+    expect(doc.activeElement).toBe(svg)
+    const replayed = (target: EventTarget) => {
+      const keys: string[] = []
+      target.addEventListener('keydown', (event) => {
+        if (event.target === target && event instanceof win.KeyboardEvent) keys.push(event.key)
+      })
+      return keys
+    }
+    const onSvg = replayed(svg)
+    keyboard(win, svg, 'keydown', { key: 'c', ctrlKey: true })
+    expect(onSvg).toEqual(['Control', 'c'])
+    svg.blur()
+    canvas.blur()
+    const onBody = replayed(doc.body)
+    keyboard(win, doc.body, 'keydown', { key: 'c', ctrlKey: true })
+    expect(onBody).toEqual(['Control', 'c'])
+    cleanup()
+  })
+
   it('blocks Ctrl/Cmd clipboard traffic while disabled, including native paste', () => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => false,
       blocked: () => true,
       copy,
       paste,
     })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     const receivedByCanvas: string[] = []
     const receivedByInput: string[] = []
     for (const type of ['keydown', 'keyup', 'paste'] as const) {
@@ -176,22 +207,24 @@ describe('bindDesktopClipboard', () => {
 
   it('forwards Shift+Ctrl+V to the terminal only after VM paste succeeds', async () => {
     const { frame, doc, win, canvas } = createFrame()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy: vi.fn(),
       paste,
     })
-    const forwarded: Array<[string, string, boolean, boolean]> = []
+    const forwarded: [string, string, boolean, boolean][] = []
     for (const type of ['keydown', 'keyup'] as const) {
       canvas.addEventListener(type, (event) => {
-        const key = event as KeyboardEvent
+        const key = event
         forwarded.push([type, key.key, key.ctrlKey, key.shiftKey])
       })
     }
 
     keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true, shiftKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     pasteEvent(win, input, 'terminal text')
     await Promise.resolve()
     await Promise.resolve()
@@ -211,14 +244,14 @@ describe('bindDesktopClipboard', () => {
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy,
-      paste: async () => true,
+      paste: () => Promise.resolve(true),
     })
     const editors: HTMLElement[] = [
       doc.createElement('input'),
       doc.createElement('textarea'),
       doc.createElement('div'),
     ]
-    editors[2]!.setAttribute('contenteditable', 'true')
+    present(editors[2]).setAttribute('contenteditable', 'true')
     doc.body.append(...editors)
     for (const editor of editors) {
       keyboard(win, editor, 'keydown', { key: 'c', ctrlKey: true })
@@ -237,16 +270,18 @@ describe('bindDesktopClipboard', () => {
 
   it('never forwards a failed or disposed native paste and restores focus on cleanup', async () => {
     const { frame, doc, win, canvas } = createFrame()
-    const failedPaste = vi.fn(async () => false)
+    const failedPaste = vi.fn(() => Promise.resolve(false))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy: vi.fn(),
       paste: failedPaste,
     })
     const forwarded: string[] = []
-    canvas.addEventListener('keydown', (event) => forwarded.push((event as KeyboardEvent).key))
+    canvas.addEventListener('keydown', (event) => forwarded.push(event.key))
     keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     pasteEvent(win, input, 'rejected')
     await Promise.resolve()
     await Promise.resolve()
@@ -269,7 +304,7 @@ describe('createDesktopClipboardReader', () => {
 
   it('resolves from the clipboard event before querying the fallback', async () => {
     vi.useFakeTimers()
-    const fallback = vi.fn(async () => 'REST fallback')
+    const fallback = vi.fn(() => Promise.resolve('REST fallback'))
     const reader = createDesktopClipboardReader(fallback)
     const result = reader.read()
 

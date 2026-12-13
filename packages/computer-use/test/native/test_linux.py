@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from support import native
+from driver_fixtures import native
 
 
 class ErrorReplyTests(unittest.TestCase):
@@ -15,13 +15,14 @@ class ErrorReplyTests(unittest.TestCase):
                 "UnknownObject: No such object path"
             )
         )
-        self.assertEqual(reply["code"], "STALE_ELEMENT")
+        assert reply["code"] == "STALE_ELEMENT"
         # Xlib reports closed windows by error class name.
         bad_drawable = type("BadDrawable", (Exception,), {})
-        self.assertEqual(
-            native.linux.error_reply(bad_drawable("code = 9"))["code"], "WINDOW_CLOSED"
+        assert (
+            native.linux.error_reply(bad_drawable("code = 9"))["code"]
+            == "WINDOW_CLOSED"
         )
         reply = native.linux.error_reply(
             native.common.DriverError("NOT_FOUND", "missing")
         )
-        self.assertEqual((reply["code"], reply["error"]), ("NOT_FOUND", "missing"))
+        assert (reply["code"], reply["error"]) == ("NOT_FOUND", "missing")

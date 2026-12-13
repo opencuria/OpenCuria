@@ -37,17 +37,18 @@ export function usePluginDraft(key: string): {
   const draft = useResource<PluginDraft>(
     resources,
     draftResource(key),
-    async () => ({ pluginId: null, form: emptyPluginForm() }),
+    () => Promise.resolve({ pluginId: null, form: emptyPluginForm() }),
     // Drafts are created before their editor opens; never load one.
     { enabled: false },
   );
-  const set = draft.set;
   const update = useCallback(
-    (change: (form: PluginFormModel) => PluginFormModel) =>
-      set((current) =>
-        current ? { ...current, form: change(current.form) } : current!,
-      ),
-    [set],
+    (change: (form: PluginFormModel) => PluginFormModel) => {
+      resources.update<PluginDraft>(draftResource(key), (current) => ({
+        ...current,
+        form: change(current.form),
+      }));
+    },
+    [resources, key],
   );
   return { draft: draft.data, update };
 }

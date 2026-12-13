@@ -1,19 +1,30 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
-import type { RunnerStorageGeneration, RunnerStorageRuntime } from '@opencuria/client/types/runners'
+import {
+  buildStorageGeneration,
+  buildStorageResource,
+  buildStorageRuntime,
+  buildStorageWorkspace,
+} from '@opencuria/client/types/runners.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 const generations = [
-  {
+  buildStorageGeneration({
     id: 'g',
     name: 'Base image',
     status: 'ready',
     observed_state: 'unknown',
     dependencies: [
-      { id: 'ws', name: 'My workspace', status: 'stopped', observed_state: 'unknown' },
+      buildStorageWorkspace({
+        id: 'ws',
+        name: 'My workspace',
+        status: 'stopped',
+        observed_state: 'unknown',
+      }),
     ],
-  },
-] as RunnerStorageGeneration[]
+  }),
+]
 it('offers keyboard-accessible selection and distinguishes lifecycle, observation and domain usage', async () => {
   const wrapper = mount(RunnerDependencyMap, { props: { runtimes: [], generations } })
   await flushPromises()
@@ -41,57 +52,53 @@ it('offers keyboard-accessible selection and distinguishes lifecycle, observatio
 })
 it('discloses other resource count without showing raw IDs, while retaining linked unresolved targets', async () => {
   const runtimes = [
-    {
+    buildStorageRuntime({
       resources: [
-        {
+        buildStorageResource({
           physical_id: 'workspace-physical',
           kind: 'workspace',
-          workspace: { id: 'ws', name: 'Active' },
+          workspace: buildStorageWorkspace({ id: 'ws', name: 'Active' }),
           dependencies: ['missing'],
-          aliases: [],
-        },
-        { physical_id: '/private/disks/loose', kind: 'disk', dependencies: [], aliases: [] },
+        }),
+        buildStorageResource({ physical_id: '/private/disks/loose', kind: 'disk' }),
       ],
-    },
-  ] as unknown as RunnerStorageRuntime[]
+    }),
+  ]
   const wrapper = mount(RunnerDependencyMap, { props: { runtimes, generations: [] } })
   await flushPromises()
   expect(wrapper.text()).toContain('Other resources (2)')
   expect(wrapper.text()).toContain('Unresolved · missing')
   expect(wrapper.text()).not.toContain('/private/disks')
   expect(wrapper.find('button[aria-label="Inspect loose"]').exists()).toBe(false)
-  await wrapper
-    .findAll('button')
-    .find((b) => b.text().includes('Other resources (2)'))!
-    .trigger('click')
+  await present(
+    wrapper.findAll('button').find((b) => b.text().includes('Other resources (2)')),
+  ).trigger('click')
   expect(wrapper.find('button[aria-label="Inspect loose"]').exists()).toBe(true)
   wrapper.unmount()
 })
 
 it('shows valid normalized VM telemetry only on physical QEMU workspace nodes', async () => {
+  const vmWorkspace = buildStorageWorkspace({ id: 'ws', name: 'VM', status: 'running' })
   const runtimes = [
-    {
+    buildStorageRuntime({
       resources: [
-        {
+        buildStorageResource({
           physical_id: 'vm',
           kind: 'workspace',
-          workspace: { id: 'ws', name: 'VM', status: 'running' },
+          workspace: vmWorkspace,
           state: 'running',
           dependencies: ['disk'],
-          aliases: [],
-        },
-        {
+        }),
+        buildStorageResource({
           physical_id: 'disk',
           kind: 'disk',
-          workspace: { id: 'ws', name: 'VM', status: 'running' },
+          workspace: vmWorkspace,
           state: 'present',
-          dependencies: [],
-          aliases: [],
           allocated_bytes: 2048,
-        },
+        }),
       ],
-    },
-  ] as unknown as RunnerStorageRuntime[]
+    }),
+  ]
   const sample = {
     cpu_usage_percent: 25,
     ram_used_bytes: 1024,
@@ -119,37 +126,45 @@ it('shows valid normalized VM telemetry only on physical QEMU workspace nodes', 
   expect(wrapper.text()).not.toContain('VM CPU')
   await wrapper.setProps({ vmMetrics: { ws: { ...sample, ram_used_bytes: -1 } } })
   expect(wrapper.text()).not.toContain('VM CPU')
+  // The runner reports each counter only when it could read it.
+  await wrapper.setProps({ vmMetrics: { ws: { ram_used_bytes: 1024, ram_total_bytes: 4096 } } })
+  expect(wrapper.text()).not.toContain('VM CPU')
+  await wrapper.setProps({ vmMetrics: { ws: { cpu_usage_percent: 25, ram_total_bytes: 4096 } } })
+  expect(wrapper.text()).not.toContain('VM CPU')
+  await wrapper.setProps({ vmMetrics: { ws: sample } })
+  expect(wrapper.text()).toContain('VM CPU 25%')
   wrapper.unmount()
 })
 
 it('does not color cached observed states as current or show telemetry on an exited VM', async () => {
   const runtimes = [
-    {
+    buildStorageRuntime({
       fresh: false,
       resources: [
-        {
+        buildStorageResource({
           physical_id: 'vm',
           kind: 'workspace',
-          workspace: { id: 'ws', name: 'Cached VM' },
+          workspace: buildStorageWorkspace({ id: 'ws', name: 'Cached VM' }),
           state: 'running',
-          dependencies: [],
-          aliases: [],
-        },
+        }),
       ],
-    },
-  ] as unknown as RunnerStorageRuntime[]
+    }),
+  ]
   const wrapper = mount(RunnerDependencyMap, { props: { runtimes, generations: [] } })
   expect(wrapper.get('button[aria-label="Inspect Cached VM"]').find('.bg-success').exists()).toBe(
     false,
   )
   expect(wrapper.find('[title="Last confirmed observed state: running"]').exists()).toBe(true)
-  await wrapper.setProps({ runtimes: [{ ...runtimes[0]!, fresh: true }] })
+  await wrapper.setProps({ runtimes: [{ ...nth(runtimes, 0), fresh: true }] })
   expect(wrapper.get('button[aria-label="Inspect Cached VM"]').find('.bg-success').exists()).toBe(
     true,
   )
   await wrapper.setProps({
     runtimes: [
-      { ...runtimes[0]!, resources: [{ ...runtimes[0]!.resources[0]!, state: 'exited' }] },
+      {
+        ...nth(runtimes, 0),
+        resources: [{ ...nth(nth(runtimes, 0).resources, 0), state: 'exited' }],
+      },
     ],
     vmMetrics: {
       ws: {

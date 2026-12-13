@@ -11,6 +11,8 @@ import {
   workspaceFiles,
 } from '@/services/workspaceFiles.fixtures'
 import { onEditorModelDisposal } from '@/lib/editorModelLifecycle'
+import { present } from '@/components/queries.fixtures'
+import { makeRepoSnapshot } from './git.fixtures'
 
 vi.mock('@/services/editor.api', () => ({
   readEditorFile: vi.fn(),
@@ -47,36 +49,37 @@ beforeEach(() => {
   vi.resetAllMocks()
   resetWorkspaceFiles()
   setActivePinia(createPinia())
-  vi.mocked(readEditorFile).mockImplementation(async (_ws, path) => content(path))
-  vi.mocked(saveEditorFile).mockImplementation(async (_ws, path, text) =>
-    content(path, text, 'worktree-2'),
+  vi.mocked(readEditorFile).mockImplementation((_ws, path) => Promise.resolve(content(path)))
+  vi.mocked(saveEditorFile).mockImplementation((_ws, path, text) =>
+    Promise.resolve(content(path, text, 'worktree-2')),
   )
-  vi.mocked(readGitFileContent).mockImplementation(async (_ws, _repo, _path, revision) => ({
-    ok: true,
-    content: revision === 'worktree' ? 'after\n' : revision === 'index' ? 'before\n' : 'head\n',
-    revision: `${revision}-1`,
-    exists: true,
-  }))
-  vi.mocked(runGitOperation).mockResolvedValue({ ok: true, snapshot: {} } as never)
+  vi.mocked(readGitFileContent).mockImplementation((_ws, { revision }) =>
+    Promise.resolve({
+      ok: true,
+      content: revision === 'worktree' ? 'after\n' : revision === 'index' ? 'before\n' : 'head\n',
+      revision: `${revision}-1`,
+      exists: true,
+    }),
+  )
+  vi.mocked(runGitOperation).mockResolvedValue({ ok: true, snapshot: makeRepoSnapshot() })
 })
 
 describe('editor workspace tabs and shared buffers', () => {
-
   it('never reuses a logged-out document model even if the same file reopens immediately', async () => {
     const dispose = vi.fn()
     const stop = onEditorModelDisposal(dispose)
     const store = useEditorStore()
     try {
       await store.openFile(WS, FILE)
-      const previousId = store.activeTab!.id
+      const previousId = present(store.activeTab).id
       store.reset()
       const reopen = store.openFile(WS, FILE)
-      const nextId = store.activeTab!.id
+      const nextId = present(store.activeTab).id
       expect(nextId).not.toBe(previousId)
       await nextTick()
       await reopen
       expect(dispose).toHaveBeenCalledExactlyOnceWith(previousId)
-      expect(store.activeTab!.id).toBe(nextId)
+      expect(present(store.activeTab).id).toBe(nextId)
     } finally {
       stop()
     }
@@ -85,19 +88,19 @@ describe('editor workspace tabs and shared buffers', () => {
   it('retains open tabs, active selection and unsaved edits across workspace changes', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    const first = store.activeTab!.id
+    const first = present(store.activeTab).id
     store.updateContent(first, 'unsaved\n')
     await store.openFile(WS, `${REPO}/b.txt`)
-    const second = store.activeTab!.id
+    const second = present(store.activeTab).id
     expect(store.tabs).toHaveLength(2)
     store.activateTab(first)
     await store.openFile('ws-2', FILE)
     expect(store.tabs).toHaveLength(1)
-    expect(store.activeTab!.content).toBe('before\n')
+    expect(present(store.activeTab).content).toBe('before\n')
     store.setWorkspace(WS)
-    expect(store.activeTab!.id).toBe(first)
-    expect(store.activeTab!.content).toBe('unsaved\n')
-    expect(store.activeTab!.dirty).toBe(true)
+    expect(present(store.activeTab).id).toBe(first)
+    expect(present(store.activeTab).content).toBe('unsaved\n')
+    expect(present(store.activeTab).dirty).toBe(true)
     store.showChat()
     expect(store.isOpen).toBe(false)
     store.activateTab(second)
@@ -109,13 +112,13 @@ describe('editor workspace tabs and shared buffers', () => {
     vi.mocked(readEditorFile).mockReturnValueOnce(read.promise)
     const store = useEditorStore()
     const oldOpen = store.openFile(WS, FILE)
-    const signal = vi.mocked(readEditorFile).mock.calls[0]![2]!
-    expect(store.closeTab(store.activeTab!.id)).toBe(true)
+    const signal = present(present(vi.mocked(readEditorFile).mock.calls[0])[2])
+    expect(store.closeTab(present(store.activeTab).id)).toBe(true)
     expect(signal.aborted).toBe(true)
     await store.openFile(WS, FILE)
     read.resolve(content(FILE, 'stale'))
     await oldOpen
-    expect(store.activeTab!.content).toBe('before\n')
+    expect(present(store.activeTab).content).toBe('before\n')
     store.reset()
     expect(store.tabs).toEqual([])
     expect(store.hasUnsavedChanges).toBe(false)
@@ -127,7 +130,7 @@ describe('editor safe saves', () => {
   it('saves exact content with its revision and clears the dirty marker', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    const id = store.activeTab!.id
+    const id = present(store.activeTab).id
     store.updateContent(id, 'Ä\r\nno final newline')
     expect(await store.saveTab(id)).toBe(true)
     expect(saveEditorFile).toHaveBeenCalledWith(WS, FILE, 'Ä\r\nno final newline', 'worktree-1')
@@ -139,7 +142,7 @@ describe('editor safe saves', () => {
     vi.mocked(saveEditorFile).mockReturnValueOnce(save.promise)
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    const id = store.activeTab!.id
+    const id = present(store.activeTab).id
     store.updateContent(id, 'first edit')
     const pending = store.saveTab(id)
     store.updateContent(id, 'later edit')
@@ -162,7 +165,7 @@ describe('editor safe saves', () => {
     )
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    const id = store.activeTab!.id
+    const id = present(store.activeTab).id
     store.updateContent(id, 'my draft')
     expect(await store.saveTab(id)).toBe(false)
     expect(store.activeTab).toMatchObject({ content: 'my draft', dirty: true, conflict: true })
@@ -181,12 +184,11 @@ describe('editor safe saves', () => {
 })
 
 describe('editor Git diffs and partial operations', () => {
-
   it('stages a hunk using both snapshot revisions and refreshes open files', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt')
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt' })
     expect(readEditorFile).not.toHaveBeenCalled()
-    expect(await store.applyChange(store.activeTab!.id, 'stage', range)).toBe(true)
+    expect(await store.applyChange(present(store.activeTab).id, 'stage', range)).toBe(true)
     expect(runGitOperation).toHaveBeenCalledWith(WS, {
       operation: 'stage_patch',
       repo_path: REPO,
@@ -195,13 +197,13 @@ describe('editor Git diffs and partial operations', () => {
       expected_index_revision: 'index-1',
       expected_worktree_revision: 'worktree-1',
     })
-    expect(store.activeTab!.busy).toBe(false)
+    expect(present(store.activeTab).busy).toBe(false)
   })
 
   it('blocks unsaved staging and uses the saved revision on a later operation', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt')
-    const id = store.activeTab!.id
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt' })
+    const id = present(store.activeTab).id
     store.updateContent(id, 'draft\n')
     expect(await store.applyChange(id, 'stage', range)).toBe(false)
     expect(runGitOperation).not.toHaveBeenCalled()
@@ -215,8 +217,8 @@ describe('editor Git diffs and partial operations', () => {
 
   it('unstages selected staged hunks and surfaces stale patch errors', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt', true)
-    const id = store.activeTab!.id
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt', staged: true })
+    const id = present(store.activeTab).id
     vi.mocked(runGitOperation).mockRejectedValueOnce(
       new ApiRequestError(409, 'Changed', 'stale_document'),
     )
@@ -231,7 +233,6 @@ describe('editor Git diffs and partial operations', () => {
 })
 
 describe('editor previews', () => {
-
   it.each([
     ['/workspace/image.png', 'image', 'image/png'],
     ['/workspace/spec.pdf', 'pdf', 'application/pdf'],
@@ -249,21 +250,21 @@ describe('editor previews', () => {
         readOnly: true,
         size: 1024,
       })
-      store.updateContent(store.activeTab!.id, 'bad overwrite')
-      expect(store.activeTab!.dirty).toBe(false)
-      expect(await store.saveTab(store.activeTab!.id)).toBe(false)
+      store.updateContent(present(store.activeTab).id, 'bad overwrite')
+      expect(present(store.activeTab).dirty).toBe(false)
+      expect(await store.saveTab(present(store.activeTab).id)).toBe(false)
 
       // Reloading asks for a fresh link; an unchanged file keeps its preview URL.
       files.link.mockResolvedValueOnce(makeFileLink(path, { contentUrl: 'https://files.test/new' }))
-      await store.reloadTab(store.activeTab!.id)
+      await store.reloadTab(present(store.activeTab).id)
       expect(files.forget).toHaveBeenCalledWith(WS, path)
       expect(files.link).toHaveBeenCalledTimes(2)
-      expect(store.activeTab!.contentUrl).toBe(`https://files.test/content${path}`)
+      expect(present(store.activeTab).contentUrl).toBe(`https://files.test/content${path}`)
       files.link.mockResolvedValueOnce(
         makeFileLink(path, { contentUrl: 'https://files.test/new', modifiedAt: 1_800_000_000 }),
       )
-      await store.reloadTab(store.activeTab!.id)
-      expect(store.activeTab!.contentUrl).toBe('https://files.test/new')
+      await store.reloadTab(present(store.activeTab).id)
+      expect(present(store.activeTab).contentUrl).toBe('https://files.test/new')
     },
   )
 
@@ -291,7 +292,7 @@ describe('editor previews', () => {
       size: 9_000_000,
       previewBytes: 7,
     })
-    expect(await store.saveTab(store.activeTab!.id)).toBe(false)
+    expect(await store.saveTab(present(store.activeTab).id)).toBe(false)
     expect(saveEditorFile).not.toHaveBeenCalled()
   })
 })

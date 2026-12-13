@@ -6,7 +6,12 @@ import contextlib
 import time
 from typing import Any
 
-from common import BATCH, PROPERTIES, REGISTRY, STRUCTURE_EVENTS
+from gi.repository import Gio, GLib
+
+from common import BATCH, PROPERTIES, REGISTRY, STRUCTURE_EVENTS, Request
+
+#: The accessibility bus launcher on the session bus.
+A11Y_BUS = ("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress")
 
 
 class AtspiBus:
@@ -30,45 +35,9 @@ class AtspiBus:
     )
 
     def __init__(self, addresses: list[str] | None = None) -> None:
-        import gi
-
-        gi.require_version("Gio", "2.0")
-        from gi.repository import Gio, GLib
-
         self.Gio = Gio
         self.GLib = GLib
-        self.connection = None
-        candidates = list(addresses or [])
-        candidates.append("")  # last resort: the session bus launcher
-        failure: Exception | None = None
-        for address in candidates:
-            try:
-                if not address:
-                    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-                    address = session.call_sync(
-                        "org.a11y.Bus",
-                        "/org/a11y/bus",
-                        "org.a11y.Bus",
-                        "GetAddress",
-                        None,
-                        GLib.VariantType("(s)"),
-                        Gio.DBusCallFlags.NONE,
-                        2000,
-                        None,
-                    ).unpack()[0]
-                self.connection = Gio.DBusConnection.new_for_address_sync(
-                    address,
-                    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-                    | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-                    None,
-                    None,
-                )
-                self.address = address
-                break
-            except Exception as exc:  # noqa: BLE001 - a stale address: try the next
-                failure = exc
-        if self.connection is None:
-            raise failure or RuntimeError("No accessibility bus")
+        self.connection, self.address = self._connect(addresses or [])
         self.context = GLib.MainContext.default()
         self.activity: dict[str, float] = {}
         self.changes: dict[str, dict[str, Any]] = {}
@@ -78,15 +47,61 @@ class AtspiBus:
         self.listening = False
         self.pids: dict[str, int | None] = {}
 
+    @staticmethod
+    def _connect(addresses: list[str]) -> tuple[Gio.DBusConnection, str]:
+        """Connect to the first reachable address; the launcher's is the last resort."""
+        failure: Exception | None = None
+        for candidate in [*addresses, ""]:
+            opened = AtspiBus._open(candidate)
+            if not isinstance(opened, Exception):
+                return opened
+            failure = opened
+        raise failure or RuntimeError("No accessibility bus")
+
+    @staticmethod
+    def _open(candidate: str) -> tuple[Gio.DBusConnection, str] | Exception:
+        """Connect to *candidate* (the launcher's address if empty), or the failure."""
+        try:
+            address = candidate or AtspiBus._launcher_address()
+            connection = Gio.DBusConnection.new_for_address_sync(
+                address,
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+                | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+                None,
+                None,
+            )
+        except Exception as exc:  # noqa: BLE001 -- a stale address: try the next
+            return exc
+        return connection, address
+
+    @staticmethod
+    def _launcher_address() -> str:
+        """Return the address the session bus's accessibility launcher hands out."""
+        session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        name, path, interface, method = A11Y_BUS
+        return str(
+            session.call_sync(
+                name,
+                path,
+                interface,
+                method,
+                None,
+                GLib.VariantType("(s)"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            ).unpack()[0]
+        )
+
     def _event(
         self,
-        _connection: Any,
+        _connection: object,
         sender: str,
         path: str,
         _interface: str,
         member: str,
-        parameters: Any = None,
-        *_: Any,
+        parameters: GLib.Variant | None = None,
+        *_: object,
     ) -> None:
         now = time.monotonic()
         self.activity[sender] = now
@@ -124,7 +139,7 @@ class AtspiBus:
         }
 
     def take(self, bus: str) -> dict[str, Any]:
-        """Changed object paths of one application since the previous take."""
+        """Return the changed object paths of one application since the previous take."""
         return self.changes.pop(bus, None) or self._empty()
 
     def listen(self) -> None:
@@ -146,7 +161,7 @@ class AtspiBus:
             )
         self.many(
             [
-                (
+                Request(
                     REGISTRY,
                     "/org/a11y/atspi/registry",
                     REGISTRY,
@@ -155,7 +170,7 @@ class AtspiBus:
                     "(sass)",
                 )
                 for event in self.EVENTS
-            ]  # fmt: skip
+            ]
         )
 
     def unlisten(self) -> None:
@@ -165,7 +180,7 @@ class AtspiBus:
         self.listening = False
         self.many(
             [
-                (
+                Request(
                     REGISTRY,
                     "/org/a11y/atspi/registry",
                     REGISTRY,
@@ -174,7 +189,7 @@ class AtspiBus:
                     "(s)",
                 )
                 for event in self.EVENTS
-            ]  # fmt: skip
+            ]
         )
         for subscription in self.subscriptions:
             self.connection.signal_unsubscribe(subscription)
@@ -182,21 +197,15 @@ class AtspiBus:
         self.pump()
 
     def pump(self) -> None:
+        """Deliver the events that arrived (without waiting for more)."""
         for _ in range(100000):
             if not self.context.pending():
                 break
-            self.context.iteration(False)
+            self.context.iteration(may_block=False)
 
-    def call(
-        self,
-        bus: str,
-        path: str,
-        interface: str,
-        method: str,
-        args: Any = None,
-        signature: str | None = None,
-        timeout: int = 3000,
-    ) -> tuple:
+    def call(self, request: Request, timeout: int = 3000) -> tuple[Any, ...]:
+        """Call one method and return its reply; failures raise."""
+        bus, path, interface, method, args, signature = request
         variant = self.GLib.Variant(signature, args) if signature else None
         return self.connection.call_sync(
             bus,
@@ -210,21 +219,45 @@ class AtspiBus:
             None,
         ).unpack()
 
-    def get(self, bus: str, path: str, interface: str, name: str) -> Any:
-        return self.call(bus, path, PROPERTIES, "Get", (interface, name), "(ss)")[0]
+    def _get(self, bus: str, path: str, interface: str, name: str) -> tuple[Any, ...]:
+        return self.call(
+            Request(bus, path, PROPERTIES, "Get", (interface, name), "(ss)")
+        )
 
-    def many(self, requests: list[tuple], timeout: int = 3000) -> list[Any]:
+    def get_int(self, bus: str, path: str, interface: str, name: str) -> int:
+        """Return an integer property of an object."""
+        return int(self._get(bus, path, interface, name)[0])
+
+    def get_float(self, bus: str, path: str, interface: str, name: str) -> float:
+        """Return a number property of an object."""
+        return float(self._get(bus, path, interface, name)[0])
+
+    def get_text(self, bus: str, path: str, interface: str, name: str) -> str:
+        """Return a text property of an object."""
+        return str(self._get(bus, path, interface, name)[0])
+
+    def get_object(
+        self, bus: str, path: str, interface: str, name: str
+    ) -> tuple[str, str] | None:
+        """Return an object reference property (bus name, object path); None if unset."""
+        value = self._get(bus, path, interface, name)[0]
+        return (str(value[0]), str(value[1])) if value else None
+
+    def many(self, requests: list[Request], timeout: int = 3000) -> list[Any]:
         """Issue requests concurrently; failures are returned, not raised."""
         results: list[Any] = [None] * len(requests)
         for start in range(0, len(requests), BATCH):
             pending = [0]
 
             def done(
-                connection: Any, result: Any, index: int, pending: list[int] = pending
+                connection: Gio.DBusConnection,
+                result: Gio.AsyncResult,
+                index: int,
+                pending: list[int] = pending,
             ) -> None:
                 try:
                     results[index] = connection.call_finish(result).unpack()
-                except Exception as exc:  # noqa: BLE001 - returned to the caller
+                except Exception as exc:  # noqa: BLE001 -- returned to the caller
                     results[index] = exc
                 pending[0] -= 1
 
@@ -247,23 +280,26 @@ class AtspiBus:
                 )
             deadline = time.monotonic() + timeout / 1000 + 2
             while pending[0] > 0 and time.monotonic() < deadline:
-                self.context.iteration(True)
+                self.context.iteration(may_block=True)
         return results
 
     def pid(self, bus: str) -> int | None:
+        """Return the process ID of an application's bus connection, if the broker tells."""
         if bus not in self.pids:
             try:
                 self.pids[bus] = int(
                     self.call(
-                        "org.freedesktop.DBus",
-                        "/org/freedesktop/DBus",
-                        "org.freedesktop.DBus",
-                        "GetConnectionUnixProcessID",
-                        (bus,),
-                        "(s)",
+                        Request(
+                            "org.freedesktop.DBus",
+                            "/org/freedesktop/DBus",
+                            "org.freedesktop.DBus",
+                            "GetConnectionUnixProcessID",
+                            (bus,),
+                            "(s)",
+                        ),
                         1000,
                     )[0]
                 )
-            except Exception:  # noqa: BLE001 - some brokers hide credentials
+            except Exception:  # noqa: BLE001 -- some brokers hide credentials
                 self.pids[bus] = None
         return self.pids[bus]

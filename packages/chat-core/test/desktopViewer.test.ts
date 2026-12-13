@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  DESKTOP_STARTUP_MS,
-  RELEASE_GRACE_MS,
   createDesktopViewerCoordinator,
   type DesktopStatus,
   type DesktopViewerIntent,
 } from "../src/desktopViewer";
-import { buildDesktopViewerUrl, createDesktopReconnectBackoff } from "../src/desktopSurface";
+import { buildDesktopStatus } from "../src/desktopViewer.fixtures";
+
+/** How long a released viewer intent waits for a replacement (chat-core desktopViewer.ts). */
+const RELEASE_GRACE_MS = 1_500;
+
+/** How long a desktop start may take before the viewer gives up (desktopViewer.ts). */
+const DESKTOP_STARTUP_MS = 30_000;
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
 
 function heldStatus(revision: number, extra: Partial<DesktopStatus> = {}) {
-  return {
+  return buildDesktopStatus({
     active: true,
     proxy_url: "/ws/desktop/ws/",
     viewer_held: true,
@@ -20,31 +24,31 @@ function heldStatus(revision: number, extra: Partial<DesktopStatus> = {}) {
     revision,
     epoch: "epoch-1",
     ...extra,
-  } satisfies DesktopStatus;
+  });
 }
 
 function transport(status: (intent: number) => DesktopStatus) {
   let revision = 0;
-  const calls: Array<{ action: string; intent?: DesktopViewerIntent }> = [];
+  const calls: { action: string; intent?: DesktopViewerIntent }[] = [];
   return {
     calls,
     port: {
-      start: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      start: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         revision = intent.intent_revision;
         calls.push({ action: "start", intent });
-        return { task_id: "start" };
+        return Promise.resolve({ task_id: "start" });
       }),
-      stop: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      stop: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         calls.push({ action: "stop", intent });
-        return { task_id: "stop" };
+        return Promise.resolve({ task_id: "stop" });
       }),
-      renew: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      renew: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         calls.push({ action: "renew", intent });
-        return status(revision);
+        return Promise.resolve(status(revision));
       }),
-      status: vi.fn(async () => {
+      status: vi.fn(() => {
         calls.push({ action: "status" });
-        return status(revision);
+        return Promise.resolve(status(revision));
       }),
     },
   };
@@ -190,7 +194,7 @@ describe("desktop viewer coordinator", () => {
     await expect(coordinator.reconnect("ws", true)).resolves.toBe(true);
     expect(port.renew).toHaveBeenCalledTimes(1);
 
-    const start = vi.fn(async () => undefined);
+    const start = vi.fn(() => Promise.resolve());
     await expect(coordinator.reconnect("ws", false, start)).resolves.toBe(
       false,
     );
@@ -203,34 +207,80 @@ describe("desktop viewer coordinator", () => {
   });
 });
 
-describe("desktop surface rules", () => {
-  it("opens the viewer with a ticket and the viewer intent only", () => {
-    const url = new URL(
-      buildDesktopViewerUrl("https://curia.test", "/ws/desktop/ws/", "t:k", {
-        viewer_client_id: VIEWER,
-        intent_revision: 4,
+describe("desktop viewer close", () => {
+  /** A coordinator holding a ready intent whose stop request waits. */
+  async function closing() {
+    const { port } = transport((revision) => heldStatus(revision));
+    const coordinator = createDesktopViewerCoordinator({ transport: port });
+    coordinator.retain("ws", {});
+    await coordinator.acquire("ws");
+    await settle();
+    let answer!: { resolve: () => void; reject: (error: Error) => void };
+    port.stop.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        answer = {
+          resolve: () => {
+            resolve({ task_id: "stop" });
+          },
+          reject,
+        };
       }),
     );
-    expect(url.origin + url.pathname).toBe("https://curia.test/ws/desktop/ws/");
-    expect(url.searchParams.get("ticket")).toBe("t:k");
-    expect(url.searchParams.get("resize")).toBe("scale");
-    expect(url.searchParams.get("viewer_client_id")).toBe(VIEWER);
-    expect(url.searchParams.get("intent_revision")).toBe("4");
-    // The proxy derives the WebSocket path; no credential is ever in a URL.
-    expect(url.searchParams.has("path")).toBe(false);
-    expect(url.searchParams.has("token")).toBe(false);
+    return { port, coordinator, closed: coordinator.close("ws"), answer };
+  }
+
+  it("leaves an intent started while the tombstone was on its way alone", async () => {
+    const { port, coordinator, closed, answer } = await closing();
+    await coordinator.acquire("ws");
+    await settle();
+    const observed = port.status.mock.calls.length;
+    answer.resolve();
+    await expect(closed).resolves.toBe(true);
+    expect(port.status.mock.calls.length).toBe(observed);
+    expect(coordinator.snapshot("ws")).toMatchObject({
+      wanted: true,
+      ready: true,
+      revision: 2,
+    });
   });
 
-  it("retries a lost viewer three times before giving up", async () => {
-    const retry = vi.fn();
-    const exhausted = vi.fn();
-    const backoff = createDesktopReconnectBackoff(retry, exhausted);
-    for (const delay of [1_000, 2_000, 4_000]) {
-      backoff.schedule();
-      await vi.advanceTimersByTimeAsync(delay);
-    }
-    backoff.schedule();
-    expect(retry).toHaveBeenCalledTimes(3);
-    expect(exhausted).toHaveBeenCalledTimes(1);
+  it("retries a failed tombstone, but never once a newer intent exists", async () => {
+    const failed = await closing();
+    failed.answer.reject(new Error("offline"));
+    await expect(failed.closed).resolves.toBe(false);
+    expect(failed.coordinator.snapshot("ws").error).toBe("offline");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(failed.port.stop).toHaveBeenCalledTimes(2);
+    expect(failed.port.stop).toHaveBeenLastCalledWith("ws", {
+      viewer_client_id: failed.coordinator.viewerClientId,
+      intent_revision: 1,
+    });
+
+    const superseded = await closing();
+    await superseded.coordinator.acquire("ws");
+    superseded.answer.reject(new Error("offline"));
+    await expect(superseded.closed).resolves.toBe(false);
+    expect(superseded.coordinator.snapshot("ws")).toMatchObject({
+      wanted: true,
+      error: null,
+    });
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(superseded.port.stop).toHaveBeenCalledTimes(1);
+
+    const reacquired = await closing();
+    reacquired.answer.reject(new Error("offline"));
+    await expect(reacquired.closed).resolves.toBe(false);
+    await reacquired.coordinator.acquire("ws");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(reacquired.port.stop).toHaveBeenCalledTimes(1);
+
+    // Another surface of this viewer reported a newer intent meanwhile.
+    const reported = await closing();
+    reported.answer.reject(new Error("offline"));
+    await expect(reported.closed).resolves.toBe(false);
+    reported.port.status.mockReturnValueOnce(Promise.resolve(heldStatus(5)));
+    await reported.coordinator.refresh("ws");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(reported.port.stop).toHaveBeenCalledTimes(1);
   });
 });

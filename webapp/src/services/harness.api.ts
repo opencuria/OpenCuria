@@ -39,14 +39,13 @@ export const {
   saveDefaultConfig: saveProviderConfig,
 } = createHarnessApi(() => getApiClient())
 
-export const HARNESS_ENGINE_CONNECTION_CHANGED_EVENT = 'harness:engine-connection-changed'
 /** Shared model-catalog and engine-availability refresh signal. */
-export const PROVIDER_ACCOUNTS_CHANGED_EVENT = HARNESS_ENGINE_CONNECTION_CHANGED_EVENT
+export const HARNESS_ENGINE_CONNECTION_CHANGED_EVENT = 'harness:engine-connection-changed'
 
 /** Notify mounted chat surfaces after an account or selection mutation. */
 export function notifyProviderAccountsChanged(): void {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new Event(PROVIDER_ACCOUNTS_CHANGED_EVENT))
+  window.dispatchEvent(new Event(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT))
 }
 
 export const {

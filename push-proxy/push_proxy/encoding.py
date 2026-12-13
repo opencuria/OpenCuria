@@ -18,7 +18,7 @@ def b64url_encode(data: bytes) -> str:
 
 def b64url_decode(value: str) -> bytes:
     """Decode unpadded base64url; anything else is rejected."""
-    if not isinstance(value, str) or not _BASE64URL.match(value) or len(value) % 4 == 1:
+    if not _BASE64URL.match(value) or len(value) % 4 == 1:
         raise ValueError("Invalid base64url value")
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 

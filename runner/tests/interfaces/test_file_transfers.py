@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
-import random
 import re
 import sys
 import tempfile
@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import structlog.testing
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.interfaces.file_transfers import (
@@ -25,7 +26,9 @@ from src.interfaces.file_transfers import (
     split_base64_chunks,
 )
 from src.interfaces.websocket.interface import WebSocketInterface
+from src.runtime.base import GuestCommand
 from tests.support.interface import make_interface
+from tests.support.runtime import FakeRuntime
 
 _SMALL_JSON = 64 * 1024
 _HALF_MIB_JSON = 512 * 1024
@@ -41,8 +44,8 @@ class FakeChunkService:
 
     def __init__(self, *, read_content: str = "aGk=") -> None:
         self.read_content = read_content
-        self.read_calls: list[tuple] = []
-        self.write_calls: list[dict] = []
+        self.read_calls: list[tuple[object, str, int | None]] = []
+        self.write_calls: list[dict[str, object]] = []
 
         # Step 4: websocket files/harness handlers call ``service.files``
         # directly. Mirror that surface so handler tests exercise the same
@@ -95,15 +98,24 @@ def _interface(service) -> WebSocketInterface:
     return interface
 
 
-def _payload(workspace_id: uuid.UUID, request_id: str, **extra) -> dict:
+def _payload(
+    workspace_id: uuid.UUID, request_id: str, **extra: object
+) -> dict[str, object]:
     return {"workspace_id": str(workspace_id), "request_id": request_id, **extra}
 
 
-def _emits(interface: WebSocketInterface) -> list[tuple[str, dict]]:
-    return [(c.args[0], c.args[1]) for c in interface._sio.emit.await_args_list]
+def _emit_mock(interface: WebSocketInterface) -> AsyncMock:
+    """The mock :func:`_interface` put in place of the socket's emit."""
+    emit = interface._sio.emit
+    assert isinstance(emit, AsyncMock)
+    return emit
 
 
-def _emits_of(interface: WebSocketInterface, event: str) -> list[dict]:
+def _emits(interface: WebSocketInterface) -> list[tuple[str, dict[str, Any]]]:
+    return [(c.args[0], c.args[1]) for c in _emit_mock(interface).await_args_list]
+
+
+def _emits_of(interface: WebSocketInterface, event: str) -> list[dict[str, Any]]:
     return [p for name, p in _emits(interface) if name == event]
 
 
@@ -131,9 +143,9 @@ def test_split_base64_chunks_shape_and_roundtrip() -> None:
 def test_split_base64_chunks_edge_cases() -> None:
     assert split_base64_chunks("") == []
     assert split_base64_chunks("  \n\t") == []
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="chunk size must be positive"):
         split_base64_chunks("QUJD", size=0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="chunk size must be positive"):
         split_base64_chunks("QUJD", size=-8)
 
 
@@ -169,7 +181,8 @@ async def test_harness_read_large_emits_ordered_chunks() -> None:
     results = _emits_of(interface, "harness:read_file_result")
     assert len(results) == 1
     final = results[0]
-    assert final["content"] == "" and final["chunked"] is True
+    assert final["content"] == ""
+    assert final["chunked"] is True
     assert final["total_chunks"] == total
     assert "".join(p["content"] for p in chunks) == normalize_base64(big)
     for _, payload in _emits(interface):
@@ -216,7 +229,8 @@ async def test_harness_write_out_of_order_happy(content: str) -> None:
     assert len(service.write_calls) == 1
     assert service.write_calls[0]["content_b64"] == content
     results = _emits_of(interface, "harness:write_file_result")
-    assert results and results[-1].get("ok") is True
+    assert results
+    assert results[-1].get("ok") is True
     await handlers["harness:write_file_finish"](
         _payload(workspace_id, request_id, path=path)
     )
@@ -241,7 +255,8 @@ async def test_harness_write_unknown_chunk_errors_small() -> None:
         )
     )
     results = _emits_of(interface, "harness:write_file_result")
-    assert len(results) == 1 and results[0].get("error")
+    assert len(results) == 1
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.write_calls == []
 
@@ -280,7 +295,8 @@ async def test_harness_read_malformed_workspace_answers_small_error() -> None:
     )
     results = _emits_of(interface, "harness:read_file_result")
     assert len(results) == 1
-    assert results[0]["workspace_id"] == "bad" and results[0].get("error")
+    assert results[0]["workspace_id"] == "bad"
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.read_calls == []
 
@@ -327,7 +343,8 @@ async def test_harness_write_malformed_workspace_answers_small_error(
     )
     results = _emits_of(interface, "harness:write_file_result")
     assert len(results) == 1
-    assert results[0]["workspace_id"] == "bad" and results[0].get("error")
+    assert results[0]["workspace_id"] == "bad"
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.write_calls == []
 
@@ -338,23 +355,26 @@ async def test_harness_write_malformed_workspace_answers_small_error(
 # ---------------------------------------------------------------------------
 
 
-class _CapProbeRuntime:
+class _CapProbeRuntime(FakeRuntime):
     """Fake runtime recording mkdir/put_archive; realpath always succeeds."""
 
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
         self.archives: list[tuple[str, str, bytes]] = []
 
-    async def exec_command_wait(
-        self, instance_id, command, workdir=None, env=None, *, max_output: int
-    ):
-        self.commands.append(list(command))
-        if command[:2] == ["realpath", "-m"]:
-            return 0, command[2] + "\n"
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        argv = command.argv
+        self.commands.append(list(argv))
+        if argv[:2] == ["realpath", "-m"]:
+            return 0, argv[2] + "\n"
         return 0, ""
 
-    async def put_archive(self, instance_id, target_dir, archive_data):
-        self.archives.append((instance_id, target_dir, archive_data))
+    @override
+    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        self.archives.append((instance_id, path, data))
 
 
 def _cap_service(monkeypatch, cap_bytes: int):
@@ -436,10 +456,11 @@ def test_non_whitespace_is_preserved_for_downstream_validation(invalid: str) -> 
 
 def test_mixed_payloads_match_whitespace_projection() -> None:
     """Changing normalization cannot accept, reject or alter encoded characters."""
-    generator = random.Random(0)
     alphabet = "QUJDREVG+/=!?\x00\t\n\r\v\f\x1c\x85\u00a0\u2003\u2028\u200bñ"
-    for _ in range(100):
-        payload = "".join(generator.choices(alphabet, k=1000))
+    for seed in range(100):
+        # Deterministic pseudo-random payloads: SHAKE-256 output bytes.
+        stream = hashlib.shake_256(seed.to_bytes(2, "big")).digest(1000)
+        payload = "".join(alphabet[byte % len(alphabet)] for byte in stream)
         assert normalize_base64(payload) == re.sub(r"\s+", "", payload)
 
 
@@ -490,7 +511,7 @@ def transfer(request: pytest.FixtureRequest) -> Transfer:
 @pytest.mark.parametrize(
     ("chunk", "error"),
     [
-        ({"index": "bad"}, "invalid chunk index/total"),
+        ({"index": "bad"}, "index"),
         ({"index": -1}, "chunk index out of range"),
         ({"index": 1}, "chunk index out of range"),
         ({"total_chunks": 2}, "total_chunks mismatch for upload"),
@@ -510,7 +531,9 @@ async def test_invalid_chunk_drops_transfer(
     await handlers[f"{prefix}_chunk"](
         {**payload, "index": 0, "total_chunks": 1, "content": "QUJD", **chunk}
     )
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == error
+    # An index that is no integer is off the contract: refused on arrival,
+    # the error names the field.
+    assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
     label = "write" if prefix.startswith("harness:") else "upload"
     assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
@@ -520,22 +543,24 @@ async def test_invalid_chunk_drops_transfer(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("announced", [None, "bad", 2])
+@pytest.mark.parametrize(
+    ("announced", "error"),
+    [
+        (None, "total_chunks"),
+        ("bad", "total_chunks"),
+        (2, "total_chunks mismatch for write"),
+    ],
+)
 async def test_invalid_finish_count_drops_transfer(
-    transfer: Transfer, announced: object
+    transfer: Transfer, announced: object, error: str
 ) -> None:
-    """Null, unparsable and mismatched finish counts retain their wire errors."""
+    """Null and unparsable counts are off the contract; a mismatch has its error."""
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     await handlers[f"{prefix}_finish"]({**payload, "total_chunks": announced})
     label = "write" if prefix.startswith("harness:") else "upload"
-    error = (
-        f"total_chunks mismatch for {label}"
-        if announced == 2
-        else f"invalid total_chunks for {label}"
-    )
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == error
+    assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
     assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
         f"unknown {label} transfer"
@@ -552,6 +577,7 @@ async def test_buffer_budget_counts_normalized_chunks(
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 3})
+    results: list[dict[str, Any]] = []
     for index in range(3):
         await handlers[f"{prefix}_chunk"](
             {**payload, "index": index, "total_chunks": 3, "content": " Q U J D\n"}
@@ -576,7 +602,7 @@ async def test_write_capacity_and_completion_releases_a_slot() -> None:
         await handlers["harness:write_file_start"](
             {**payload, "request_id": str(index), "total_chunks": 0}
         )
-    assert interface._sio.emit.await_count == 0
+    assert _emit_mock(interface).await_count == 0
     await handlers["harness:write_file_start"](
         {**payload, "request_id": "overflow", "total_chunks": 0}
     )
@@ -669,7 +695,7 @@ async def test_finish_keeps_namespace_specific_error_precedence(
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     invalid = {"workspace_id": str(uuid.uuid4()), "path": "/workspace/other"}
     await handlers[f"{prefix}_finish"](
-        {**payload, field: invalid[field], "total_chunks": None}
+        {**payload, field: invalid[field], "total_chunks": 2}
     )
     expected = (
         f"{'workspace' if field == 'workspace_id' else 'path'} mismatch for write"
@@ -728,4 +754,4 @@ async def test_reply_framing_at_chunk_threshold(
         assert result[0]["content"] == ""
         assert result[0]["chunked"] is True
         assert result[0]["total_chunks"] == 2
-        assert interface._sio.emit.await_args.args[0] == result_event
+        assert _emit_mock(interface).await_args_list[-1].args[0] == result_event

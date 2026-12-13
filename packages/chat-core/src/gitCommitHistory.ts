@@ -5,13 +5,16 @@
  */
 
 import {
-  GIT_HISTORY_LIMIT,
   commitDetailsKey,
   mergeGitHistoryPage,
   normalizeCommitDetails,
 } from "./gitModel";
 import { GitRepoState, gitErrorMessage } from "./gitRepoState";
+import type { GitFileRequest, GitRepo } from "./gitTypes";
 import type { WorkspaceFileLink } from "./workspaceFiles";
+
+/** A file side of the selected repository. */
+type GitFileSide = Omit<GitFileRequest, "repoPath">;
 
 export abstract class GitCommitHistory extends GitRepoState {
   /** Drop the cached commit details of a repository an operation changed. */
@@ -95,19 +98,23 @@ export abstract class GitCommitHistory extends GitRepoState {
     }
   }
 
+  /** Loaded details with more history, while nothing else runs. */
+  private canLoadMoreHistory(repo: GitRepo | null): repo is GitRepo {
+    return (
+      repo !== null &&
+      repo.hasMore &&
+      !this.snapshot.historyLoading &&
+      !this.snapshot.busyOperation &&
+      this.snapshot.repoDetails[repo.path] !== undefined
+    );
+  }
+
   /** Append the next history page (optionally filtered to one branch). */
   async loadMoreHistory(branch?: string): Promise<void> {
     const repo = this.repo;
-    if (
-      !repo ||
-      !repo.hasMore ||
-      this.snapshot.historyLoading ||
-      this.snapshot.busyOperation ||
-      !this.snapshot.repoDetails[repo.path]
-    )
-      return;
+    if (!this.canLoadMoreHistory(repo)) return;
     const gen = this.generation;
-    const pageSize = repo.historyLimit ?? GIT_HISTORY_LIMIT;
+    const pageSize = repo.historyLimit;
     const skip = repo.commits.length;
     this.set({ historyLoading: true });
     try {
@@ -139,43 +146,43 @@ export abstract class GitCommitHistory extends GitRepoState {
   // -- diffs --------------------------------------------------------------------
 
   /** Both sides of a working-tree change (staged: HEAD→index, else index→worktree). */
-  async workingDiff(
+  workingDiff(
     path: string,
     oldPath: string | null,
     staged: boolean,
   ): Promise<{ original: string; modified: string }> {
-    const repo = this.repo;
-    if (!repo) throw new Error("No repository selected");
-    const [original, modified] = await Promise.all([
-      this.git.fileContent(
-        this.workspaceId,
-        repo.path,
-        staged ? (oldPath ?? path) : path,
-        staged ? "head" : "index",
-      ),
-      this.git.fileContent(
-        this.workspaceId,
-        repo.path,
-        path,
-        staged ? "index" : "worktree",
-      ),
-    ]);
-    return { original: original.content, modified: modified.content };
+    return this.fileSides(
+      {
+        path: staged ? (oldPath ?? path) : path,
+        revision: staged ? "head" : "index",
+      },
+      { path, revision: staged ? "index" : "worktree" },
+    );
   }
 
   /** Both sides of one file in a commit (parent → commit). */
-  async commitDiff(
+  commitDiff(
     hash: string,
     path: string,
     oldPath: string,
   ): Promise<{ original: string; modified: string }> {
+    return this.fileSides(
+      { path: oldPath, revision: `${hash}^` },
+      { path, revision: hash },
+    );
+  }
+
+  /** The contents of two sides of files in the selected repository. */
+  private async fileSides(
+    original: GitFileSide,
+    modified: GitFileSide,
+  ): Promise<{ original: string; modified: string }> {
     const repo = this.repo;
     if (!repo) throw new Error("No repository selected");
-    const [original, modified] = await Promise.all([
-      this.git.fileContent(this.workspaceId, repo.path, oldPath, `${hash}^`),
-      this.git.fileContent(this.workspaceId, repo.path, path, hash),
-    ]);
-    return { original: original.content, modified: modified.content };
+    const read = (side: GitFileSide) =>
+      this.git.fileContent(this.workspaceId, { ...side, repoPath: repo.path });
+    const [before, after] = await Promise.all([read(original), read(modified)]);
+    return { original: before.content, modified: after.content };
   }
 
   /**
@@ -190,6 +197,10 @@ export abstract class GitCommitHistory extends GitRepoState {
     if (!repo) throw new Error("No repository selected");
     const revision =
       "hash" in side ? side.hash : side.staged ? "index" : "worktree";
-    return this.git.fileLink(this.workspaceId, repo.path, path, revision);
+    return this.git.fileLink(this.workspaceId, {
+      repoPath: repo.path,
+      path,
+      revision,
+    });
   }
 }

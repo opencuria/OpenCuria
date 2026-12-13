@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import type { ChatInputScope } from "@opencuria/chat-core/chatInputCache";
 import type { SavedDraft } from "../offline/offlineStore";
 import { useChatDraft } from "./useChatDraft";
+import { actAsync } from "../ui/testing.fixtures";
 
 function account(saved: SavedDraft[] = []) {
   let release: () => void = () => undefined;
@@ -15,7 +16,7 @@ function account(saved: SavedDraft[] = []) {
       await loaded;
       return saved;
     }),
-    saveDrafts: jest.fn(async (_drafts: SavedDraft[]) => undefined),
+    saveDrafts: jest.fn<Promise<void>, [SavedDraft[]]>(() => Promise.resolve()),
   };
 }
 
@@ -33,15 +34,19 @@ function renderDraft(
   );
 }
 
-it("shows each chat's own draft again", async () => {
+it("shows each chat's own draft again", () => {
   const device = account();
   device.release();
   const view = renderDraft(device, newChat);
 
-  act(() => view.result.current.setDraft("idea"));
+  act(() => {
+    view.result.current.setDraft("idea");
+  });
   view.rerender({ current: chat });
   expect(view.result.current.draft).toBe("");
-  act(() => view.result.current.setDraft((text) => `${text}reply`));
+  act(() => {
+    view.result.current.setDraft((text) => `${text}reply`);
+  });
 
   view.rerender({ current: newChat });
   expect(view.result.current.draft).toBe("idea");
@@ -51,11 +56,13 @@ it("shows each chat's own draft again", async () => {
   expect(view.result.current.draft).toBe("reply");
 });
 
-it("moves the draft along with the next chat a rule allows", async () => {
+it("moves the draft along with the next chat a rule allows", () => {
   const device = account();
   device.release();
   const view = renderDraft(device, newChat);
-  act(() => view.result.current.setDraft("carried"));
+  act(() => {
+    view.result.current.setDraft("carried");
+  });
 
   act(() => {
     view.result.current.followNext((_from, to) => to.harnessId === "claude");
@@ -70,7 +77,7 @@ it("moves the draft along with the next chat a rule allows", async () => {
   view.rerender({ current: claude });
   expect(view.result.current.draft).toBe("carried");
 
-  let withdraw = () => undefined as void;
+  let withdraw = (): void => undefined;
   act(() => {
     withdraw = view.result.current.followNext(() => true);
   });
@@ -95,42 +102,58 @@ it("shows saved drafts once loaded, unless something was typed", async () => {
   const quiet = account(saved);
   const view = renderDraft(quiet, newChat);
   expect(view.result.current.draft).toBe("");
-  await act(async () => quiet.release());
+  await actAsync(() => {
+    quiet.release();
+  });
   expect(view.result.current.draft).toBe("saved idea");
 
   const busy = account(saved);
   const typing = renderDraft(busy, chat);
-  act(() => typing.result.current.setDraft("typed first"));
-  await act(async () => busy.release());
+  act(() => {
+    typing.result.current.setDraft("typed first");
+  });
+  await actAsync(() => {
+    busy.release();
+  });
   expect(typing.result.current.draft).toBe("typed first");
 });
 
 it("saves when the app leaves the foreground and on unmount", async () => {
-  const listeners: Array<(state: string) => void> = [];
+  const listeners: ((state: string) => void)[] = [];
   jest
     .spyOn(AppState, "addEventListener")
     .mockImplementation((_type, listener) => {
       listeners.push(listener as (state: string) => void);
-      return { remove: jest.fn() } as never;
+      return { remove: jest.fn() };
     });
   const device = account();
   device.release();
   const view = renderDraft(device, chat);
-  act(() => view.result.current.setDraft("almost done"));
+  act(() => {
+    view.result.current.setDraft("almost done");
+  });
 
-  act(() => listeners.forEach((listener) => listener("background")));
-  await waitFor(() =>
+  act(() => {
+    listeners.forEach((listener) => {
+      listener("background");
+    });
+  });
+  await waitFor(() => {
     expect(device.saveDrafts).toHaveBeenCalledWith([
       expect.objectContaining({
         key: "chat-input-w1-s1-native",
         text: "almost done",
       }),
-    ]),
-  );
+    ]);
+  });
 
-  act(() => view.result.current.setDraft(""));
+  act(() => {
+    view.result.current.setDraft("");
+  });
   view.unmount();
-  await waitFor(() => expect(device.saveDrafts).toHaveBeenLastCalledWith([]));
+  await waitFor(() => {
+    expect(device.saveDrafts).toHaveBeenLastCalledWith([]);
+  });
 });
 
 it("adds to the draft of a chat that is not on screen without hiding its saved text", async () => {

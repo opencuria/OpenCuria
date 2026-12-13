@@ -1,6 +1,4 @@
-"""
-Pydantic schemas for the accounts/auth REST API.
-"""
+"""Pydantic schemas for the accounts/auth REST API."""
 
 from __future__ import annotations
 
@@ -60,20 +58,6 @@ class AuthProvidersOut(Schema):
 
 
 # ---------------------------------------------------------------------------
-# User schemas
-# ---------------------------------------------------------------------------
-
-
-class UserOut(Schema):
-    """Response schema for the current user."""
-
-    id: int
-    email: str
-    first_name: str
-    last_name: str
-
-
-# ---------------------------------------------------------------------------
 # API key schemas
 # ---------------------------------------------------------------------------
 
@@ -119,6 +103,15 @@ class APIKeyOut(Schema):
     last_used_at: datetime | None
     expires_at: datetime | None
     permissions: list[str] = Field(default_factory=list)
+
+
+class APIKeyPermissionOut(Schema):
+    """A permission an API key can be granted, for the key editor."""
+
+    value: str
+    label: str
+    description: str
+    group: str
 
 
 class APIKeyCreatedOut(APIKeyOut):

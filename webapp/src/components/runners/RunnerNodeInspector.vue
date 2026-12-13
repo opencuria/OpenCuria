@@ -13,6 +13,7 @@ import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import RunnerStorageMemberCard from './RunnerStorageMemberCard.vue'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,7 +49,7 @@ const canRebuild = computed(
 )
 const buildPending = computed(
   () =>
-    !!props.busy ||
+    props.busy ||
     props.generations.some(
       (i) =>
         i.build_job_id === image.value?.build_job_id &&
@@ -70,10 +71,7 @@ function openWorkspace() {
       <div class="min-w-0 space-y-1">
         <h4 class="truncate text-sm font-semibold">{{ node.label }}</h4>
         <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span
-            >
-            {{ resource?.kind || (workspace ? 'workspace' : 'image') }}</span
-          >
+          <span> {{ resource?.kind || (workspace ? 'workspace' : 'image') }}</span>
           <Badge v-if="image" variant="secondary">{{ generationLabel(image) }}</Badge>
           <Badge
             variant="outline"
@@ -226,37 +224,11 @@ function openWorkspace() {
               /></Button>
             </CollapsibleTrigger>
             <CollapsibleContent class="space-y-3 pt-2">
-              <div
+              <RunnerStorageMemberCard
                 v-for="member in node.storage.resources"
                 :key="member.physical_id"
-                class="space-y-1 rounded-lg border p-3"
-              >
-                <p>
-                  Physical ID: <code>{{ member.physical_id }}</code>
-                </p>
-                <p>
-                  {{ member.kind }} · Observed: {{ runnerStateLabel(member.state) }} ·
-                  {{ member.managed ? 'Managed' : 'Unmanaged' }}
-                </p>
-                <dl class="grid grid-cols-2 gap-2">
-                  <div
-                    v-for="(value, label) in {
-                      Allocated: member.allocated_bytes,
-                      Logical: member.logical_bytes,
-                      Virtual: member.virtual_bytes,
-                      Shared: member.shared_bytes,
-                      Reclaimable: member.reclaimable_bytes,
-                    }"
-                    :key="label"
-                  >
-                    <dt>{{ label }}</dt>
-                    <dd>{{ formatStorageBytes(value) }}</dd>
-                  </div>
-                </dl>
-                <p>Aliases: {{ member.aliases.join(', ') || 'None' }}</p>
-                <p>Physical dependencies: {{ member.dependencies.join(', ') || 'None' }}</p>
-                <p>Provenance: {{ member.provenance || 'Unknown' }}</p>
-              </div>
+                :member="member"
+              />
             </CollapsibleContent>
           </Collapsible>
           <p v-if="image">
@@ -281,7 +253,7 @@ function openWorkspace() {
           variant="outline"
           size="sm"
           :disabled="buildPending"
-          @click="emit('rebuild', image!.definition_id!)"
+          @click="image?.definition_id && emit('rebuild', image.definition_id)"
           ><RotateCw />Build new generation</Button
         >
         <DropdownMenu v-if="image && image.status !== 'deleted'">
@@ -293,17 +265,20 @@ function openWorkspace() {
           <DropdownMenuContent align="end">
             <DropdownMenuItem
               class="text-destructive"
-              @select="emit('delete', { target_type: 'image', target_id: image!.id }, image!.name)"
+              @select="
+                image && emit('delete', { target_type: 'image', target_id: image.id }, image.name)
+              "
               ><Trash2 />Delete this generation</DropdownMenuItem
             >
             <template v-if="image.build_job_id && currentRunnerDefault(image)"
               ><DropdownMenuSeparator /><DropdownMenuItem
                 class="text-destructive"
                 @select="
+                  image?.build_job_id &&
                   emit(
                     'delete',
-                    { target_type: 'assignment', target_id: image!.build_job_id! },
-                    image!.definition_name || image!.name,
+                    { target_type: 'assignment', target_id: image.build_job_id },
+                    image.definition_name || image.name,
                   )
                 "
                 >Delete runner assignment (all generations)</DropdownMenuItem

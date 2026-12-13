@@ -7,7 +7,7 @@
  * viewer's own workspaces and show everyone else's by owner.
  */
 
-export type ImageVersionRetention = "latest" | "kept" | "expires_when_unused";
+type ImageVersionRetention = "latest" | "kept" | "expires_when_unused";
 
 /** The image version a workspace is (or is being) based on. */
 export interface ImageVersionRefInput {
@@ -35,7 +35,7 @@ export interface CapturedImageInput {
   name: string;
   status: string;
   runner_id: string;
-  versions: Array<{ status: string; version?: number | null }>;
+  versions: { status: string; version?: number | null }[];
 }
 
 export interface RecreateWorkspaceInput {
@@ -70,7 +70,7 @@ export function versionLabel(
   ref: Pick<ImageVersionRefInput, "name" | "version"> | null | undefined,
 ): string | null {
   if (!ref) return null;
-  return ref.version ? `${ref.name} · v${ref.version}` : ref.name;
+  return ref.version ? `${ref.name} · v${String(ref.version)}` : ref.name;
 }
 
 export function retentionLabel(version: ImageVersionInput): string | null {
@@ -119,7 +119,7 @@ export function workspaceRecreateOptions(
       id: current.id,
       kind: "reset",
       version: current.version,
-      label: `Reset to v${current.version ?? "?"} (current)`,
+      label: `Reset to v${String(current.version ?? "?")} (current)`,
     });
   }
   if (current.update_available && current.latest_id) {
@@ -127,7 +127,7 @@ export function workspaceRecreateOptions(
       id: current.latest_id,
       kind: "update",
       version: current.latest_version,
-      label: `Update to v${current.latest_version ?? "?"} (latest)`,
+      label: `Update to v${String(current.latest_version ?? "?")} (latest)`,
     });
   }
   return result;
@@ -160,7 +160,7 @@ export function nextImageVersion(
 
 /** Capture into the workspace's own captured image by default, else a new one. */
 export function defaultCaptureTarget(
-  candidates: Array<Pick<CapturedImageInput, "id">>,
+  candidates: Pick<CapturedImageInput, "id">[],
   workspace: { base_image?: ImageVersionRefInput | null } | null | undefined,
 ): string {
   const base = workspace?.base_image;

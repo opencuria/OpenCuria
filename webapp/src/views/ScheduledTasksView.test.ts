@@ -5,13 +5,20 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent } from 'vue'
 import { toast } from 'vue-sonner'
 import ScheduledTasksView from './ScheduledTasksView.vue'
+import ScheduleToolbar from '@/components/scheduled-tasks/ScheduleToolbar.vue'
 import ScheduleWeekGrid from '@/components/scheduled-tasks/ScheduleWeekGrid.vue'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 import type { CalendarBlock } from '@/lib/scheduleCalendar'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from '@opencuria/chat-core/scheduledTasks.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -36,27 +43,20 @@ vi.mock('vue-sonner', () => ({
 
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
-  id,
-  name: `Task ${id}`,
-  workspace_id: 'ws-1',
-  prompt: 'Check',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'weekly',
-  weekdays: [2],
-  cron_expression: '',
-  local_time: '09:00',
-  timezone_name: LOCAL_ZONE,
-  enabled: true,
-  next_run_at: '2026-06-17T09:00:00Z',
-  created_at: '',
-  updated_at: '',
-  ...overrides,
-})
+const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask =>
+  buildScheduledTask({
+    id,
+    name: `Task ${id}`,
+    workspace_id: 'ws-1',
+    prompt: 'Check',
+    recurrence: 'weekly',
+    weekdays: [2],
+    timezone_name: LOCAL_ZONE,
+    next_run_at: '2026-06-17T09:00:00Z',
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  })
 
 const workspace = (id: string, name: string) => ({ id, name, status: 'running' }) as Workspace
 
@@ -91,10 +91,12 @@ beforeEach(() => {
   useWorkspaceStore().workspaces = [workspace('ws-1', 'Alpha'), workspace('ws-2', 'Beta')]
   api.list.mockResolvedValue([task('a'), task('b', { workspace_id: 'ws-2', enabled: false })])
   api.runs.mockResolvedValue([])
-  api.update.mockImplementation(async (id: string, patch: Partial<ScheduledTask>) => ({
-    ...task(id),
-    ...patch,
-  }))
+  api.update.mockImplementation((id: string, patch: Partial<ScheduledTask>) =>
+    Promise.resolve({
+      ...task(id),
+      ...patch,
+    }),
+  )
 })
 
 afterEach(() => {
@@ -103,7 +105,6 @@ afterEach(() => {
 })
 
 describe('ScheduledTasksView', () => {
-
   it('lists tasks by workspace and draws their runs in the week', async () => {
     await useScheduledTaskStore().refresh()
     const { wrapper } = await mountView()
@@ -112,7 +113,11 @@ describe('ScheduledTasksView', () => {
     expect(rail.text()).toContain('Paused')
     expect(api.runs).toHaveBeenCalledWith('a')
     const blocks = grid(wrapper).props('blocks') as CalendarBlock[][]
-    expect(blocks[2]!.map((block) => block.taskId).sort()).toEqual(['a', 'b'])
+    expect(
+      present(blocks[2])
+        .map((block) => block.taskId)
+        .sort(),
+    ).toEqual(['a', 'b'])
   })
 
   it('limits the rail to planned and recorded occurrences in the displayed week', async () => {
@@ -123,15 +128,24 @@ describe('ScheduledTasksView', () => {
       task('monthly', { recurrence: 'cron', cron_expression: '0 9 24 * *' }),
       task('recorded', { recurrence: 'once', run_date: '2026-07-01' }),
     ])
-    api.runs.mockImplementation(async (id: string) => id === 'recorded' ? [{
-      id: 'run-1', scheduled_for: '2026-06-16T09:00:00Z', status: 'succeeded',
-      session_id: 'session-1', started_at: null, finished_at: null,
-      error: '', reason: '', assistant_finish: '', assistant_error: '',
-    }] : [])
+    api.runs.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'recorded'
+          ? [
+              buildScheduledTaskRun({
+                scheduled_for: '2026-06-16T09:00:00Z',
+                session_id: 'session-1',
+              }),
+            ]
+          : [],
+      ),
+    )
     await useScheduledTaskStore().refresh()
     const { wrapper } = await mountView()
-    const railIds = () => wrapper.findAll('[data-testid^="schedule-rail-task-"]')
-      .map((row) => row.attributes('data-testid'))
+    const railIds = () =>
+      wrapper
+        .findAll('[data-testid^="schedule-rail-task-"]')
+        .map((row) => row.attributes('data-testid'))
     expect(railIds()).toEqual(['schedule-rail-task-once', 'schedule-rail-task-recorded'])
     await wrapper.get('[data-testid="schedule-next"]').trigger('click')
     expect(railIds()).toEqual(['schedule-rail-task-future', 'schedule-rail-task-monthly'])
@@ -141,12 +155,32 @@ describe('ScheduledTasksView', () => {
     wrapper.unmount()
   })
 
+  it('shows times in the stored time zone and stores a new choice', async () => {
+    writeStored(STORED.scheduleTimeZone, 'Asia/Tokyo')
+    const { wrapper } = await mountView()
+    expect(grid(wrapper).props('zone')).toBe('Asia/Tokyo')
+    wrapper.findComponent(ScheduleToolbar).vm.$emit('update:zoneChoice', 'Europe/Berlin')
+    await flushPromises()
+    expect(grid(wrapper).props('zone')).toBe('Europe/Berlin')
+    expect(readStored(STORED.scheduleTimeZone)).toBe('Europe/Berlin')
+    wrapper.unmount()
+  })
+
+  it('shows times in the browser zone for an unknown stored zone', async () => {
+    writeStored(STORED.scheduleTimeZone, 'Mars/Olympus_Mons')
+    const { wrapper } = await mountView()
+    expect(grid(wrapper).props('zone')).toBe(LOCAL_ZONE)
+    wrapper.unmount()
+  })
+
   it('moves a run and offers undo', async () => {
     await useScheduledTaskStore().refresh()
     const { wrapper } = await mountView()
-    const block = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
-      (item) => item.taskId === 'a',
-    )!
+    const block = present(
+      present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
+        (item) => item.taskId === 'a',
+      ),
+    )
     grid(wrapper).vm.$emit('move', block, new Date(Date.UTC(2026, 5, 17)), 11 * 60 + 15)
     await flushPromises()
     expect(api.update).toHaveBeenCalledWith('a', {
@@ -156,7 +190,7 @@ describe('ScheduledTasksView', () => {
       cron_expression: '',
       run_date: null,
     })
-    const options = vi.mocked(toast.success).mock.calls[0]![1] as {
+    const options = present(vi.mocked(toast.success).mock.calls[0])[1] as {
       action: { label: string; onClick: () => void }
     }
     expect(options.action.label).toBe('Undo')
@@ -175,9 +209,11 @@ describe('ScheduledTasksView', () => {
     await useScheduledTaskStore().refresh()
     api.update.mockRejectedValueOnce(new Error('Server unavailable'))
     const { wrapper } = await mountView()
-    const block = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
-      (item) => item.taskId === 'a',
-    )!
+    const block = present(
+      present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
+        (item) => item.taskId === 'a',
+      ),
+    )
     grid(wrapper).vm.$emit('move', block, new Date(Date.UTC(2026, 5, 17)), 11 * 60 + 15)
     await flushPromises()
     expect(toast.error).toHaveBeenCalledWith(
@@ -185,7 +221,7 @@ describe('ScheduledTasksView', () => {
       expect.objectContaining({ description: 'Server unavailable' }),
     )
     expect(useScheduledTaskStore().tasks.find((item) => item.id === 'a')?.local_time).toBe('09:00')
-    const moved = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
+    const moved = present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
       (item) => item.taskId === 'a',
     )
     expect(moved?.start).toBe(9 * 60)

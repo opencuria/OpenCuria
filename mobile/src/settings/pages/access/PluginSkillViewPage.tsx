@@ -1,8 +1,17 @@
 import React from "react";
-import { useResource } from "../../resources";
-import { useSettings } from "../../SettingsContext";
+import type { Plugin } from "@opencuria/chat-core/plugins";
 import { TextPage } from "../TextPage";
-import { PLUGINS } from "./resources";
+import { usePlugins } from "./resources";
+
+function findSkill(
+  plugins: Plugin[] | undefined,
+  pluginId: string,
+  skillId: string,
+) {
+  return plugins
+    ?.find((entry) => entry.id === pluginId)
+    ?.skills.find((entry) => entry.id === skillId);
+}
 
 /** A skill of a plugin, read-only: its description and instructions. */
 export function PluginSkillViewPage({
@@ -12,17 +21,14 @@ export function PluginSkillViewPage({
   pluginId: string;
   skillId: string;
 }): React.JSX.Element {
-  const { client, resources } = useSettings();
-  const plugins = useResource(resources, PLUGINS, () => client.plugins.list());
-  const skill = plugins.data
-    ?.find((entry) => entry.id === pluginId)
-    ?.skills?.find((entry) => entry.id === skillId);
+  const plugins = usePlugins();
+  const skill = findSkill(plugins.data, pluginId, skillId);
   return (
     <TextPage
       title={skill?.name ?? "Skill"}
       label="Instructions"
       text={plugins.data ? (skill?.body ?? "") : undefined}
-      notice={skill?.description || undefined}
+      notice={skill?.description}
       noticeTone="default"
       monospace={false}
       loading={!plugins.data && !plugins.error}

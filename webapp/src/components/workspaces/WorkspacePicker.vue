@@ -4,14 +4,13 @@
  *
  * Displays the selected workspace (name + status dot) and opens a dropdown
  * with search, a list of all non-deleted workspaces, and a footer action.
- * Default/localStorage selection logic lives in ChatHomeView; the picker
+ * Default/stored selection logic lives in ChatHomeView; the picker
  * only displays, lets the user choose, and reports newly created workspaces.
  */
 import { computed, ref } from 'vue'
 import { ChevronDown, Container, Plus } from '@lucide/vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
 import { Input } from '@/components/ui/input'
 import {
@@ -37,11 +36,7 @@ const workspaceStore = useWorkspaceStore()
 const searchQuery = ref('')
 const createOpen = ref(false)
 
-const HIDDEN_STATUSES = new Set<string>([
-  WorkspaceStatus.DELETED,
-  WorkspaceStatus.DELETING,
-  WorkspaceStatus.PENDING_DELETION,
-])
+const HIDDEN_STATUSES = new Set<string>(['deleted', 'deleting', 'pending_deletion'])
 
 const selectableWorkspaces = computed<Workspace[]>(() =>
   workspaceStore.workspaces.filter((workspace) => !HIDDEN_STATUSES.has(workspace.status)),
@@ -68,9 +63,7 @@ const filteredWorkspaces = computed<Workspace[]>(() => {
 })
 
 function isWorkspaceBusy(workspace: Workspace): boolean {
-  return Boolean(
-    workspaceStore.isWorkspaceTransitioning(workspace.id) || workspace.has_active_session,
-  )
+  return workspaceStore.isWorkspaceTransitioning(workspace.id) || workspace.has_active_session
 }
 
 function statusDotClass(workspace: Workspace): string {
@@ -85,7 +78,7 @@ function statusLabel(workspace: Workspace): string {
   if (workspace.has_active_session) {
     return 'Busy'
   }
-  if (workspace.status === WorkspaceStatus.RUNNING) {
+  if (workspace.status === 'running') {
     return workspace.runner_online ? 'Running' : 'Runner offline'
   }
   return workspace.status
@@ -113,9 +106,7 @@ function handleCreated(id: string | null): void {
           type="button"
           aria-haspopup="listbox"
           :aria-label="
-            selectedWorkspace
-              ? `Workspace: ${selectedWorkspace.name}`
-              : 'Select workspace'
+            selectedWorkspace ? `Workspace: ${selectedWorkspace.name}` : 'Select workspace'
           "
           data-testid="workspace-picker-trigger"
           class="inline-flex max-w-64 items-center gap-1.5 rounded-full border font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary"

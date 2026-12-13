@@ -4,21 +4,32 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypeVar
 
 import structlog
 
+from apps.runners.domain.json_guards import is_object
+from apps.runners.services.infra.rpc_registry import PendingProcessRequest
 from common.exceptions import ConflictError
-
-from ..infra.rpc_registry import PendingProcessRequest
+from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import JsonObject
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ..infra.ownership import OwnershipService
-    from ..infra.rpc_registry import RpcRegistryService
-    from ..ports import RunnerTransport
+    from apps.runners.models.runners import Runner
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.rpc_registry import RpcRegistryService
+    from apps.runners.services.ports import RunnerTransport
 
 logger = structlog.get_logger(__name__)
+
+#: The payload of one ``harness:process_*`` request.
+ProcessPayload = TypeVar(
+    "ProcessPayload",
+    runner_events.ProcessStart,
+    runner_events.ProcessRequest,
+    runner_events.ProcessVerify,
+)
 
 
 def process_log_paths(
@@ -47,11 +58,11 @@ class ProcessRpc:
     LIVE_TIMEOUT_SECONDS = 10
     RESULT_EVENTS = frozenset(
         {
-            "harness:process_start_result",
-            "harness:process_list_result",
-            "harness:process_get_result",
-            "harness:process_stop_result",
-            "harness:process_verify_result",
+            runner_events.HARNESS_PROCESS_START_RESULT,
+            runner_events.HARNESS_PROCESS_LIST_RESULT,
+            runner_events.HARNESS_PROCESS_GET_RESULT,
+            runner_events.HARNESS_PROCESS_STOP_RESULT,
+            runner_events.HARNESS_PROCESS_VERIFY_RESULT,
         }
     )
 
@@ -69,7 +80,7 @@ class ProcessRpc:
     def handle_reply(
         self,
         event: str,
-        data: dict,
+        data: object,
         runner_id: str | None = None,
     ) -> bool:
         """Route a harness:process_*_result reply to its waiter (sync).
@@ -78,13 +89,25 @@ class ProcessRpc:
         that the workspace belongs to the sending runner, then resolves
         the correlated request future.
         """
-        if event not in self.RESULT_EVENTS or not isinstance(data, dict):
+        if event not in self.RESULT_EVENTS or not is_object(data):
             return False
-        workspace_id = str(data.get("workspace_id", ""))
         request_id = str(data.get("request_id", ""))
         if not request_id:
             logger.warning("%s rejected: missing request_id", event)
             return False
+        if not self._matches_pending(event, request_id, data, runner_id):
+            return False
+        return self.rpc_registry.resolve_process_future(request_id, data)
+
+    def _matches_pending(
+        self,
+        event: str,
+        request_id: str,
+        data: Mapping[str, object],
+        runner_id: str | None,
+    ) -> bool:
+        """Tell whether a reply answers its live request from the owning runner."""
+        workspace_id = str(data.get("workspace_id", ""))
         pending = self.rpc_registry.process_pending.get(request_id)
         if pending is None or pending.future.done():
             return False
@@ -95,34 +118,33 @@ class ProcessRpc:
         ):
             logger.warning("%s rejected: process request context mismatch", event)
             return False
-        if runner_id:
-            try:
-                workspace_uuid = uuid.UUID(workspace_id)
-            except (ValueError, TypeError):
-                logger.warning(
-                    "%s rejected: invalid workspace_id %s",
-                    event,
-                    workspace_id,
-                )
-                return False
-            if not self.ownership.validate_harness_workspace_runner(
-                workspace_uuid, runner_id
-            ):
-                return False
-        return self.rpc_registry.resolve_process_future(request_id, data)
+        if not runner_id:
+            return True
+        try:
+            workspace_uuid = uuid.UUID(workspace_id)
+        except (ValueError, TypeError):
+            logger.warning(
+                "%s rejected: invalid workspace_id %s",
+                event,
+                workspace_id,
+            )
+            return False
+        return self.ownership.validate_harness_workspace_runner(
+            workspace_uuid, runner_id
+        )
 
     async def call(
         self,
         *,
         request_id: str,
-        event: str,
-        payload: dict,
+        event: runner_events.BackendToRunnerEvent[ProcessPayload],
+        payload: ProcessPayload,
         runner: Runner,
-        timeout: float,
-    ) -> dict:
-        """Emit a process RPC and wait for its correlated result."""
+        budget_seconds: float,
+    ) -> JsonObject:
+        """Emit a process RPC and wait up to *budget_seconds* for its result."""
         loop = asyncio.get_running_loop()
-        future: asyncio.Future = loop.create_future()
+        future: asyncio.Future[JsonObject] = loop.create_future()
         self.rpc_registry.process_pending[request_id] = PendingProcessRequest(
             future=future,
             workspace_id=str(payload["workspace_id"]),
@@ -131,10 +153,10 @@ class ProcessRpc:
         )
         try:
             await self.runner_transport.emit_to_runner(runner, event, payload)
-            return await asyncio.wait_for(future, timeout)
+            return await asyncio.wait_for(future, budget_seconds)
         except TimeoutError as exc:
             raise ConflictError(
-                f"Runner did not respond to '{event}' within {timeout:.0f}s"
+                f"Runner did not respond to '{event}' within {budget_seconds:.0f}s"
             ) from exc
         finally:
             self.rpc_registry.process_pending.pop(request_id, None)

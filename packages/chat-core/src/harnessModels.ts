@@ -2,18 +2,11 @@
  * Multi-provider catalog helpers for the composer model/effort picker.
  */
 
+import type { components } from "./generated/openapi";
 import type { HarnessId, HarnessSession } from "./harness";
 
-export interface ProviderModel {
-  id: string;
-  name: string;
-  provider?: string;
-  reasoning_efforts: string[];
-  default_effort: string;
-  supports_tools: boolean;
-  context_length: number;
-  max_output_tokens: number;
-}
+/** A model of an engine's catalog (`GET /harness/engines/{id}/models/`). */
+export type ProviderModel = components["schemas"]["EngineModelOut"];
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   openrouter: "OpenRouter",
@@ -29,7 +22,7 @@ export function providerDisplayName(provider?: string): string {
   return PROVIDER_DISPLAY_NAMES[provider] ?? provider;
 }
 
-export const EFFORT_LABELS: Record<string, string> = {
+const EFFORT_LABELS: Record<string, string> = {
   none: "None",
   minimal: "Minimal",
   low: "Low",
@@ -43,7 +36,7 @@ export const EFFORT_LABELS: Record<string, string> = {
 };
 
 /** Compact labels for controls that show every effort side by side. */
-export const EFFORT_SHORT_LABELS: Record<string, string> = {
+const EFFORT_SHORT_LABELS: Record<string, string> = {
   minimal: "Min",
   medium: "Med",
   xhigh: "X-High",
@@ -68,9 +61,10 @@ export function formatContextLength(contextLength: number): string {
   if (!Number.isFinite(contextLength) || contextLength <= 0) return "";
   if (contextLength >= 1_000_000) {
     const millions = contextLength / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}m`;
+    return `${Number.isInteger(millions) ? String(millions) : millions.toFixed(1)}m`;
   }
-  if (contextLength >= 1_000) return `${Math.round(contextLength / 1_000)}k`;
+  if (contextLength >= 1_000)
+    return `${String(Math.round(contextLength / 1_000))}k`;
   return String(contextLength);
 }
 
@@ -121,14 +115,7 @@ export function formatHarnessModelEffort(
 }
 
 /** Engine discovery DTO shared by web and mobile. Native uses agent defaults. */
-export interface HarnessEngine {
-  id: HarnessId;
-  name: string;
-  modes: string[];
-  connected: boolean;
-  default_model: string | null;
-  default_effort: string | null;
-}
+export type HarnessEngine = components["schemas"]["HarnessEngineOut"];
 
 export function harnessEngineLabel(
   id: string,
@@ -165,7 +152,7 @@ export function harnessAgentDefaults(
     models,
   }: {
     engines: HarnessEngine[];
-    agentConfigs: Array<{ agent: string; model?: string; effort?: string }>;
+    agentConfigs: { agent: string; model?: string; effort?: string }[];
     /** The engine's model catalog. */
     models: ProviderModel[];
   },
@@ -187,12 +174,15 @@ export function harnessAgentDefaults(
  * A new chat on the built-in engine cannot start without a model; Claude and
  * Codex fall back to their engine defaults. Composers keep Send disabled.
  */
-export function isNewChatModelMissing(engine: HarnessId, model: string): boolean {
+export function isNewChatModelMissing(
+  engine: HarnessId,
+  model: string,
+): boolean {
   return engine === "native" && !model.trim();
 }
 
 /** The session model is the public routing binding; never derive it from a draft model. */
-export function sessionProvider(model: string): string {
+function sessionProvider(model: string): string {
   const separator = model.indexOf("/");
   return separator > 0 ? model.slice(0, separator) : "";
 }

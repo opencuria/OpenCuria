@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.src.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo"
+  },
+  "include": [
+    "test/**/*.mjs",
+    "build.mjs",
+    "eslint.config.ts",
+    "vitest.config.ts"
+  ]
+}

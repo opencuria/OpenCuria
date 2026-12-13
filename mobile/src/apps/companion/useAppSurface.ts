@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AppRecordingContext } from "@opencuria/chat-core/visualRecording";
 import type {
   FrameCapture,
@@ -22,7 +22,7 @@ import {
 } from "./companionNative";
 
 /** Logs from this long before a recording come along: often the cause. */
-export const EARLIER_EVENTS_MS = 60_000;
+const EARLIER_EVENTS_MS = 60_000;
 
 /**
  * The open app's side of one recording: native observation starts the first
@@ -42,8 +42,12 @@ class AppObservation {
     this.ready = startAppObservation(recording.id)
       .then(async (size) => {
         const subscriptions = [
-          onAppTouch((event) => this.touch(event)),
-          onAppEvent((event) => this.event(event)),
+          onAppTouch((event) => {
+            this.touch(event);
+          }),
+          onAppEvent((event) => {
+            this.event(event);
+          }),
         ];
         recording.onEnd(async () => {
           for (const subscription of subscriptions) subscription.remove();
@@ -78,7 +82,7 @@ class AppObservation {
       point: { x: event.x, y: event.y },
       mode: event.mode,
       t_ms: this.recording.time(event.t),
-      element: event.element,
+      ...(event.element ? { element: event.element } : {}),
     });
   }
 
@@ -108,7 +112,10 @@ export function useAppSurface(shown: boolean, app: AppRecordingContext): void {
   const recording = useActiveRecording();
   const live = recording?.phase === "recording" ? recording.id : null;
   const appRef = useRef(app);
-  appRef.current = app;
+  // Read by the effect below, which runs when the recording or `shown` change.
+  useLayoutEffect(() => {
+    appRef.current = app;
+  });
   useEffect(() => {
     const current = activeRecording();
     if (!live || !shown || current?.id !== live) return;

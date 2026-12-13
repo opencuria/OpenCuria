@@ -46,7 +46,8 @@ const preview = computed(() => truncatePreview(props.part.output || ''))
       v-if="preview"
       class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-[11px]"
       :class="failed ? 'text-destructive' : 'text-muted-foreground'"
-    >{{ preview }}</pre>
+      >{{ preview }}</pre
+    >
     <p v-else-if="part.state === 'running'" class="text-[11px] text-muted-foreground">Running…</p>
   </div>
 </template>

@@ -3,7 +3,7 @@ import type { ContextMenuTriggerProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { reactiveOmit } from '@vueuse/core'
 import { ContextMenuTrigger, useForwardProps } from 'reka-ui'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 
 const props = defineProps<ContextMenuTriggerProps & { class?: HTMLAttributes['class'] }>()
 
@@ -14,7 +14,7 @@ const forwardedProps = useForwardProps(delegatedProps)
 <template>
   <ContextMenuTrigger
     data-slot="context-menu-trigger"
-    v-bind="forwardedProps"
+    v-bind="definedProps(forwardedProps)"
     :class="cn('select-none', props.class)"
   >
     <slot />

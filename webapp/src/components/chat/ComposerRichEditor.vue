@@ -14,10 +14,10 @@ const props = withDefaults(
     disabled?: boolean
     placeholder?: string
     ariaLabel?: string
-    ariaInvalid?: boolean
-    ariaDescribedby?: string
-    ariaControls?: string
-    ariaActiveDescendant?: string
+    ariaInvalid?: boolean | undefined
+    ariaDescribedby?: string | undefined
+    ariaControls?: string | undefined
+    ariaActiveDescendant?: string | undefined
     testId?: string
     editorClass?: string
   }>(),
@@ -46,7 +46,8 @@ const MAX_HEIGHT = 200
 function nodeText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
   if (!(node instanceof HTMLElement)) return ''
-  if (node.dataset.mentionRaw) return node.dataset.mentionRaw
+  const raw = node.dataset['mentionRaw']
+  if (raw) return raw
   if (node.tagName === 'BR') return '\n'
   let result = ''
   for (const child of Array.from(node.childNodes)) result += nodeText(child)
@@ -82,8 +83,9 @@ function offsetFor(node: Node, offset: number): number {
 
 function cursor(): number {
   const selection = window.getSelection()
-  if (!selection?.rangeCount || !editor.value?.contains(selection.anchorNode)) return value().length
-  return offsetFor(selection.anchorNode!, selection.anchorOffset)
+  const anchor = selection?.anchorNode
+  if (!selection?.rangeCount || !anchor || !editor.value?.contains(anchor)) return value().length
+  return offsetFor(anchor, selection.anchorOffset)
 }
 
 function insertNewline(): void {
@@ -150,53 +152,58 @@ function resize(): void {
   el.style.height = 'auto'
   const height = el.scrollHeight
   if (!height) return
-  el.style.height = `${Math.min(height, MAX_HEIGHT)}px`
+  el.style.height = `${String(Math.min(height, MAX_HEIGHT))}px`
   el.style.overflowY = height > MAX_HEIGHT ? 'auto' : 'hidden'
 }
 
-function chip(token: ComposerToken): HTMLElement {
-  const badge = document.createElement('span')
-  badge.dataset.mentionRaw = token.raw
-  badge.dataset.testid = token.kind === 'file' ? 'composer-file-badge' : 'composer-agent-badge'
-  badge.setAttribute('contenteditable', 'false')
-  badge.className =
-    'mx-0.5 inline-flex max-w-[min(100%,12rem)] items-center gap-1 align-middle rounded-md border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground'
-  badge.title = token.kind === 'file' ? token.path : token.raw
-  const icon = document.createElement('span')
-  icon.className = 'group/icon relative inline-flex size-4 shrink-0 items-center justify-center'
+/** Remove the token `badge` renders, wherever it sits in the current text. */
+function removeChip(badge: HTMLElement, token: ComposerToken): void {
+  const parts = parseComposerSegments(value())
+  // Determine the offset in the current DOM (which may have changed since creation).
+  let start = 0
+  for (const sibling of Array.from(editor.value?.childNodes ?? [])) {
+    if (sibling === badge) break
+    start += nodeText(sibling).length
+  }
+  const current = parts.find(
+    (part) => part.kind !== 'text' && part.start === start && part.raw === token.raw,
+  )
+  if (!current) return
+  const next = removeComposerToken(value(), current.start, current.end)
+  emit('update:modelValue', next.text)
+  render(next.text, next.cursor)
+  emit('input')
+  focus()
+  setCursor(next.cursor)
+}
+
+function removeButton(badge: HTMLElement, token: ComposerToken): HTMLButtonElement {
   const remove = document.createElement('button')
   remove.type = 'button'
   remove.tabIndex = 0
-  remove.dataset.testid = 'composer-badge-remove'
+  remove.dataset['testid'] = 'composer-badge-remove'
   remove.className =
     'absolute inset-0 flex items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/icon:opacity-100 hover:text-foreground focus:opacity-100'
   remove.setAttribute('aria-label', `Remove ${token.name} mention`)
   remove.textContent = '×'
-  remove.addEventListener('mousedown', (event) => event.preventDefault())
+  remove.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+  })
   remove.addEventListener('click', (event) => {
     event.preventDefault()
     event.stopPropagation()
-    const parts = parseComposerSegments(value())
-    // Determine the offset in the current DOM (which may have changed since creation).
-    let start = 0
-    for (const sibling of Array.from(editor.value?.childNodes ?? [])) {
-      if (sibling === badge) break
-      start += nodeText(sibling).length
-    }
-    const current = parts.find(
-      (part) => part.kind !== 'text' && part.start === start && part.raw === token.raw,
-    )
-    if (!current) return
-    const next = removeComposerToken(value(), current.start, current.end)
-    emit('update:modelValue', next.text)
-    render(next.text, next.cursor)
-    emit('input')
-    focus()
-    setCursor(next.cursor)
+    removeChip(badge, token)
   })
+  return remove
+}
+
+/** File icon or agent glyph; hovering it reveals the remove button. */
+function chipIcon(badge: HTMLElement, token: ComposerToken): HTMLElement {
+  const icon = document.createElement('span')
+  icon.className = 'group/icon relative inline-flex size-4 shrink-0 items-center justify-center'
   if (token.kind === 'file') {
     const img = document.createElement('img')
-    img.dataset.testid = 'composer-badge-icon'
+    img.dataset['testid'] = 'composer-badge-icon'
     img.src = workspaceFileIconUrl(token.path)
     img.alt = ''
     img.setAttribute('aria-hidden', 'true')
@@ -210,11 +217,22 @@ function chip(token: ComposerToken): HTMLElement {
     icon.append(agent)
     icon.classList.add('text-primary', 'group-hover/icon:text-transparent')
   }
-  icon.append(remove)
+  icon.append(removeButton(badge, token))
+  return icon
+}
+
+function chip(token: ComposerToken): HTMLElement {
+  const badge = document.createElement('span')
+  badge.dataset['mentionRaw'] = token.raw
+  badge.dataset['testid'] = token.kind === 'file' ? 'composer-file-badge' : 'composer-agent-badge'
+  badge.setAttribute('contenteditable', 'false')
+  badge.className =
+    'mx-0.5 inline-flex max-w-[min(100%,12rem)] items-center gap-1 align-middle rounded-md border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground'
+  badge.title = token.kind === 'file' ? token.path : token.raw
   const label = document.createElement('span')
   label.textContent = token.kind === 'file' ? token.name : `@agent:${token.name}`
   label.className = 'truncate'
-  badge.append(icon, label)
+  badge.append(chipIcon(badge, token), label)
   return badge
 }
 
@@ -242,7 +260,7 @@ function onInput(): void {
     const badges = Array.from(editor.value.querySelectorAll<HTMLElement>('[data-mention-raw]'))
     if (
       tokens.length !== badges.length ||
-      tokens.some((token, index) => token.raw !== badges[index]?.dataset.mentionRaw)
+      tokens.some((token, index) => token.raw !== badges[index]?.dataset['mentionRaw'])
     ) {
       render(text, offset)
     } else {

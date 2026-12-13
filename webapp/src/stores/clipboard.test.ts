@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useClipboardStore } from './clipboard'
 
 const originalClipboard = navigator.clipboard
-const originalExecCommand = document.execCommand
+const ownExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
 
 function requestLoadFailed(store: ReturnType<typeof useClipboardStore>): boolean | undefined {
   return (store.request as { loadFailed?: boolean } | null)?.loadFailed
@@ -40,11 +40,8 @@ describe('clipboard store', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     stubClipboard(originalClipboard)
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      writable: true,
-      value: originalExecCommand,
-    })
+    if (ownExecCommand) Object.defineProperty(document, 'execCommand', ownExecCommand)
+    else Reflect.deleteProperty(document, 'execCommand')
   })
 
   it('publishes an async request as loading, then retains its loaded text', async () => {
@@ -61,12 +58,12 @@ describe('clipboard store', () => {
     expect(requestLoadFailed(store)).toBe(false)
 
     content.resolve('loaded text')
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(store.request).toMatchObject({
         text: 'loaded text',
         loading: false,
-      }),
-    )
+      })
+    })
 
     store.finish()
     await expect(result).resolves.toBe(false)
@@ -78,7 +75,9 @@ describe('clipboard store', () => {
     const result = store.requestCopy(content.promise, 'artifact')
     content.reject(new Error('sensitive response detail'))
 
-    await vi.waitFor(() => expect(store.request?.error).toBeTruthy())
+    await vi.waitFor(() => {
+      expect(store.request?.error).toBeTruthy()
+    })
     expect(requestLoadFailed(store)).toBe(true)
     expect(store.request).toMatchObject({
       label: 'artifact',
@@ -101,13 +100,13 @@ describe('clipboard store', () => {
     const firstResult = store.requestCopy(first.promise, 'artifact')
     const secondResult = store.requestCopy(Promise.resolve('second text'), 'artifact')
 
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(store.request).toMatchObject({
         label: 'artifact',
         text: 'second text',
         loading: false,
-      }),
-    )
+      })
+    })
     first.resolve('stale first text')
     await Promise.resolve()
 
@@ -122,7 +121,9 @@ describe('clipboard store', () => {
     stubClipboard({ writeText })
     const store = useClipboardStore()
     const result = store.requestCopy(Promise.resolve('copy this'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.loading).toBe(false))
+    await vi.waitFor(() => {
+      expect(store.request?.loading).toBe(false)
+    })
 
     await store.copyNow()
 
@@ -133,19 +134,21 @@ describe('clipboard store', () => {
   })
 
   it('ignores duplicate Copy now attempts while one OS write is pending', async () => {
-    const write = deferred<void>()
+    const write = deferred<undefined>()
     const writeText = vi.fn(() => write.promise)
     stubClipboard({ writeText })
     const store = useClipboardStore()
-    store.requestCopy(Promise.resolve('copy this'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.loading).toBe(false))
+    void store.requestCopy(Promise.resolve('copy this'), 'artifact')
+    await vi.waitFor(() => {
+      expect(store.request?.loading).toBe(false)
+    })
 
     const firstAttempt = store.copyNow()
     const secondAttempt = store.copyNow()
     expect(store.busy).toBe(true)
     expect(writeText).toHaveBeenCalledOnce()
 
-    write.resolve()
+    write.resolve(undefined)
     await Promise.all([firstAttempt, secondAttempt])
     expect(store.request).toBeNull()
     expect(store.busy).toBe(false)

@@ -1,0 +1,10 @@
+{
+  "floors": {
+    "src/lib/browserStorage.ts": 100,
+    "src/lib/desktopSurfaceRecovery.ts": 100,
+    "src/lib/markdownHtml.ts": 100,
+    "src/lib/storedSession.ts": 100,
+    "src/services/desktopFrameCapture.ts": 100,
+    "total": 100
+  }
+}

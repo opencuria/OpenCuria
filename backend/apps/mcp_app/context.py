@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+
+from apps.accounts.models import User
 
 from .errors import ToolError
 
@@ -24,7 +25,7 @@ class ToolContext:
     on that chat's tree and never start or steer work in a looser mode.
     """
 
-    user: Any
+    user: User
     organization_id: uuid.UUID
     organization_name: str
     role: str

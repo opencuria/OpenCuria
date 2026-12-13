@@ -7,11 +7,14 @@ unknown values mean Linux.
 
 from __future__ import annotations
 
-LINUX = "linux"
-WINDOWS = "windows"
-GUEST_OS_CHOICES = ((LINUX, "Linux"), (WINDOWS, "Windows"))
+from typing import Final, Literal
+
+#: The guest operating systems a workspace can run.
+GuestOs = Literal["linux", "windows"]
+LINUX: Final = "linux"
+WINDOWS: Final = "windows"
 
 
-def normalize_guest_os(value: str | None) -> str:
+def normalize_guest_os(value: str | None) -> GuestOs:
     """Map stored or reported guest OS values to a known one (default Linux)."""
     return WINDOWS if value == WINDOWS else LINUX

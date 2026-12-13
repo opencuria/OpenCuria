@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import prefetch_related_objects
 
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.locking import lock_runner
 from common.exceptions import NotFoundError
 
-from ..locking import lock_runner
-from ..models.images import ImageInstance
-from ..models.workspaces import Workspace
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
-from .workspaces import WorkspaceRepository
+from .workspaces import NewWorkspace, WorkspaceRepository
+
+if TYPE_CHECKING:
+    from apps.credentials.models import Credential
 
 
 class WorkspaceConfigurationRepository:
@@ -26,7 +29,9 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     @contextmanager
-    def creating(runner_id: uuid.UUID, image_id: uuid.UUID) -> Iterator[ImageInstance]:
+    def creating(
+        runner_id: uuid.UUID, image_id: uuid.UUID
+    ) -> Generator[ImageInstance, None, None]:
         """Lock runner then image selection until creation commits or rolls back."""
         with transaction.atomic():
             lock_runner(runner_id)
@@ -34,7 +39,7 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     @contextmanager
-    def updating(workspace_id: uuid.UUID) -> Iterator[Workspace]:
+    def updating(workspace_id: uuid.UUID) -> Generator[Workspace, None, None]:
         """Reload under runner → workspace locks and hold them through validation.
 
         The initial read finds the runner only. Policy must use the second read,
@@ -52,23 +57,22 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     def initialize(
+        new: NewWorkspace,
         *,
-        workspace_fields: dict[str, Any],
-        user: Any,
-        credentials: list,
+        credentials: list[Credential],
         credentials_present: bool,
     ) -> Workspace:
         """Persist workspace-owned state inside the creation scope."""
-        workspace = WorkspaceRepository.create(**workspace_fields)
+        workspace = WorkspaceRepository.create(new)
         WorkspaceProcessRepository.restore_definitions(
             workspace,
-            workspace_fields["base_image_instance"].process_definitions,
-            created_by=user,
+            new.base_image_instance.process_definitions,
+            created_by=new.created_by,
         )
         WorkspaceRepository.set_credentials(workspace, credentials)
         if credentials_present:
-            WorkspaceRepository.update_credentials_present(workspace, True)
-            workspace = WorkspaceRepository.get_by_id(workspace.id)
+            WorkspaceRepository.update_credentials_present(workspace, present=True)
+            return WorkspaceRepository.get_by_id(workspace.id) or workspace
         return workspace
 
 
@@ -76,7 +80,6 @@ class WorkspaceConfigurationRepository:
 class WorkspaceReadRelations:
     """Runner facts and image records needed by the workspace read service."""
 
-    annotated_runner_online: bool | None
     runner_status: str | None
     auto_stop_timeout_minutes: int | None
     base_image: ImageInstance | None
@@ -91,7 +94,7 @@ class WorkspaceReadRepository:
     def load_relations_many(
         workspaces: list[Workspace],
     ) -> dict[uuid.UUID, WorkspaceReadRelations]:
-        """Preload read relations while retaining request-local annotations."""
+        """Preload the read relations of *workspaces* in a bounded number of queries."""
         prefetch_related_objects(
             workspaces,
             "runner__organization",
@@ -107,17 +110,12 @@ class WorkspaceReadRepository:
     def load_relations(
         workspace: Workspace, *, include_pending_image: bool = True
     ) -> WorkspaceReadRelations:
-        """Read related facts without replacing request-local workspace annotations."""
+        """Read the runner, organization and image facts of *workspace*."""
         runner = getattr(workspace, "runner", None)
         organization = getattr(runner, "organization", None)
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
         return WorkspaceReadRelations(
-            annotated_runner_online=(
-                bool(workspace.runner_is_online)
-                if hasattr(workspace, "runner_is_online")
-                else None
-            ),
             runner_status=runner.status if runner is not None else None,
             auto_stop_timeout_minutes=(
                 organization.workspace_auto_stop_timeout_minutes

@@ -2,6 +2,7 @@
  * Workspace creation and resource rules shared by the web and native clients:
  * which images can start a workspace, on which runners, with which resources.
  */
+import { nonEmpty } from "./text";
 
 export interface RunnerResourceInput {
   id: string;
@@ -29,7 +30,7 @@ export interface ImageMinimums {
 }
 
 /** What the server reports about an image's guest; missing means Linux. */
-export interface ImageGuestInput {
+interface ImageGuestInput {
   guest_os?: GuestOs;
   minimums?: ImageMinimums | null;
 }
@@ -66,7 +67,7 @@ export interface CapturedImageOptionInput<
 }
 
 /** The guest of an image option: its OS and the resources it needs. */
-export interface ImageGuest {
+interface ImageGuest {
   guestOs: GuestOs;
   minimums: ImageMinimums | null;
 }
@@ -98,11 +99,9 @@ export interface WorkspaceImageOptions<
   A extends CapturedImageInstanceInput = CapturedImageInstanceInput,
 > {
   /** Organization images built from definitions. */
-  definitions: Array<
-    Extract<WorkspaceImageOption<B, A>, { kind: "definition" }>
-  >;
+  definitions: Extract<WorkspaceImageOption<B, A>, { kind: "definition" }>[];
   /** The user's captured images. */
-  captured: Array<Extract<WorkspaceImageOption<B, A>, { kind: "captured" }>>;
+  captured: Extract<WorkspaceImageOption<B, A>, { kind: "captured" }>[];
 }
 
 export interface QemuResourceLimits {
@@ -124,7 +123,7 @@ export interface QemuResources {
 }
 
 /** Limits assumed for creation before a runner is known. */
-export const DEFAULT_QEMU_LIMITS: QemuResourceLimits = {
+const DEFAULT_QEMU_LIMITS: QemuResourceLimits = {
   minVcpus: 1,
   maxVcpus: 8,
   defaultVcpus: 2,
@@ -193,50 +192,74 @@ export function workspaceImageOptions<
 >(input: {
   definitions: ImageDefinitionOptionInput[];
   buildsByDefinition: Record<string, B[] | undefined>;
-  capturedImages: Array<CapturedImageOptionInput<A>>;
-  runners: Array<Pick<RunnerResourceInput, "id" | "status">>;
+  capturedImages: CapturedImageOptionInput<A>[];
+  runners: Pick<RunnerResourceInput, "id" | "status">[];
 }): WorkspaceImageOptions<B, A> {
   const online = input.runners.filter(isOnline);
-  const definitions: WorkspaceImageOptions<B, A>["definitions"] = [];
-  for (const definition of input.definitions) {
-    if (!isDefinitionSelectableForWorkspace(definition)) continue;
-    const runnerBuilds = (input.buildsByDefinition[definition.id] ?? []).filter(
-      (build) =>
-        build.status === "active" &&
-        !!build.image_instance_id &&
-        online.some((runner) => runner.id === build.runner_id),
-    );
-    if (!runnerBuilds.length) continue;
-    definitions.push({
-      kind: "definition",
-      value: `definition:${definition.id}`,
-      label: definition.name,
-      definitionId: definition.id,
-      runnerBuilds,
-      ...imageGuest(definition),
-    });
-  }
-  const captured: WorkspaceImageOptions<B, A>["captured"] = [];
-  for (const image of input.capturedImages) {
-    const latest = image.versions.find(
-      (version) => version.id === image.latest_id,
-    );
-    if (!latest || image.status !== "active") continue;
-    const sourceRunner = latest.source_runner_id
-      ? input.runners.find((runner) => runner.id === latest.source_runner_id)
-      : null;
-    if (latest.status !== "ready" || !image.runner_online || !sourceRunner)
-      continue;
-    captured.push({
-      kind: "captured",
-      value: `captured:${latest.id}`,
-      label: `${image.name} · v${image.latest_version}`,
-      capturedImageId: image.id,
-      imageInstance: latest,
-      ...imageGuest(latest),
-    });
-  }
-  return { definitions, captured };
+  return {
+    definitions: input.definitions.flatMap((definition) => {
+      const option = definitionOption(
+        definition,
+        input.buildsByDefinition[definition.id] ?? [],
+        online,
+      );
+      return option ? [option] : [];
+    }),
+    captured: input.capturedImages.flatMap((image) => {
+      const option = capturedOption(image, input.runners);
+      return option ? [option] : [];
+    }),
+  };
+}
+
+/** A selectable definition with an active build on an online runner. */
+function definitionOption<B extends RunnerImageBuildOptionInput>(
+  definition: ImageDefinitionOptionInput,
+  builds: B[],
+  online: Pick<RunnerResourceInput, "id">[],
+): WorkspaceImageOptions<B>["definitions"][number] | null {
+  if (!isDefinitionSelectableForWorkspace(definition)) return null;
+  const runnerBuilds = builds.filter(
+    (build) =>
+      build.status === "active" &&
+      !!build.image_instance_id &&
+      online.some((runner) => runner.id === build.runner_id),
+  );
+  if (!runnerBuilds.length) return null;
+  return {
+    kind: "definition",
+    value: `definition:${definition.id}`,
+    label: definition.name,
+    definitionId: definition.id,
+    runnerBuilds,
+    ...imageGuest(definition),
+  };
+}
+
+/** An active captured image whose ready latest version's runner is known. */
+function capturedOption<A extends CapturedImageInstanceInput>(
+  image: CapturedImageOptionInput<A>,
+  runners: Pick<RunnerResourceInput, "id">[],
+):
+  | WorkspaceImageOptions<RunnerImageBuildOptionInput, A>["captured"][number]
+  | null {
+  const latest = image.versions.find(
+    (version) => version.id === image.latest_id,
+  );
+  if (!latest || image.status !== "active") return null;
+  const sourceRunner = latest.source_runner_id
+    ? runners.find((runner) => runner.id === latest.source_runner_id)
+    : null;
+  if (latest.status !== "ready" || !image.runner_online || !sourceRunner)
+    return null;
+  return {
+    kind: "captured",
+    value: `captured:${latest.id}`,
+    label: `${image.name} · v${String(image.latest_version)}`,
+    capturedImageId: image.id,
+    imageInstance: latest,
+    ...imageGuest(latest),
+  };
 }
 
 /** The preselected image: the first organization image, else the first captured one. */
@@ -270,8 +293,8 @@ export function definitionImageInstanceForRunner(
   option: WorkspaceImageOption | null | undefined,
   runnerId: string | null | undefined,
 ): string | null {
-  if (!option || option.kind !== "definition") return null;
-  const selected = runnerId || option.runnerBuilds[0]?.runner_id;
+  if (option?.kind !== "definition") return null;
+  const selected = nonEmpty(runnerId) ?? option.runnerBuilds[0]?.runner_id;
   if (!selected) return null;
   return (
     option.runnerBuilds.find((build) => build.runner_id === selected)
@@ -332,20 +355,23 @@ export function qemuResourceLimits(
   };
 }
 
+/** The limits and defaults a resource value is carried over between. */
+interface ResourceFit {
+  min: number;
+  max: number;
+  previousDefault: number;
+  nextDefault: number;
+}
+
 /**
  * Carry a resource value over to another runner. A value still at the
  * previous default was never customized, so it follows the new default; a
  * value outside the new limits falls back to the new default as well.
  */
-export function fitQemuResource(
-  value: number,
-  min: number,
-  max: number,
-  previousDefault: number,
-  nextDefault: number,
-): number {
-  if (Number.isNaN(value) || value === previousDefault) return nextDefault;
-  if (value < min || value > max) return nextDefault;
+function fitQemuResource(value: number, fit: ResourceFit): number {
+  if (Number.isNaN(value) || value === fit.previousDefault)
+    return fit.nextDefault;
+  if (value < fit.min || value > fit.max) return fit.nextDefault;
   return value;
 }
 
@@ -356,27 +382,24 @@ export function fitQemuResources(
   next: QemuResourceLimits,
 ): QemuResources {
   return {
-    vcpus: fitQemuResource(
-      resources.vcpus,
-      next.minVcpus,
-      next.maxVcpus,
-      previous.defaultVcpus,
-      next.defaultVcpus,
-    ),
-    memoryMb: fitQemuResource(
-      resources.memoryMb,
-      next.minMemoryMb,
-      next.maxMemoryMb,
-      previous.defaultMemoryMb,
-      next.defaultMemoryMb,
-    ),
-    diskSizeGb: fitQemuResource(
-      resources.diskSizeGb,
-      next.minDiskSizeGb,
-      next.maxDiskSizeGb,
-      previous.defaultDiskSizeGb,
-      next.defaultDiskSizeGb,
-    ),
+    vcpus: fitQemuResource(resources.vcpus, {
+      min: next.minVcpus,
+      max: next.maxVcpus,
+      previousDefault: previous.defaultVcpus,
+      nextDefault: next.defaultVcpus,
+    }),
+    memoryMb: fitQemuResource(resources.memoryMb, {
+      min: next.minMemoryMb,
+      max: next.maxMemoryMb,
+      previousDefault: previous.defaultMemoryMb,
+      nextDefault: next.defaultMemoryMb,
+    }),
+    diskSizeGb: fitQemuResource(resources.diskSizeGb, {
+      min: next.minDiskSizeGb,
+      max: next.maxDiskSizeGb,
+      previousDefault: previous.defaultDiskSizeGb,
+      nextDefault: next.defaultDiskSizeGb,
+    }),
   };
 }
 

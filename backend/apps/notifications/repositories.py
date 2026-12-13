@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from pydantic import JsonValue
 
 from common.exceptions import NotFoundError
 
@@ -16,6 +17,25 @@ from .models import MobileDevice, PushDelivery
 
 RECONCILE_PREFIX = "reconcile:"
 EXPIRY_PREFIX = "expire:"
+#: An outbox payload (JSON object).
+Payload = dict[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class DeviceRegistration:
+    """One installation's registration; handles and secret already encrypted."""
+
+    device_id: uuid.UUID
+    user_id: int
+    org_id: uuid.UUID
+    platform: str
+    notifications_enabled: bool
+    live_activities_enabled: bool
+    encrypted_push_handle: str
+    push_handle_hash: str
+    encryption_key: str
+    encrypted_auth_secret: str
+    auth_hash: str
 
 
 class NotificationRepository:
@@ -50,66 +70,44 @@ class NotificationRepository:
 
     @staticmethod
     @transaction.atomic
-    def register(
-        device_id: uuid.UUID,
-        user_id: int,
-        org_id: uuid.UUID,
-        *,
-        max_devices: int,
-        **fields: Any,
-    ) -> MobileDevice:
+    def register(registration: DeviceRegistration, *, max_devices: int) -> MobileDevice:
         """Serialize registration and retire a token's previous bindings.
 
         A new device evicts the member's least recently seen devices beyond
         *max_devices*, with their queued deliveries.
         """
-        existing = MobileDevice.objects.select_for_update().filter(id=device_id).first()
+        existing = (
+            MobileDevice.objects.select_for_update()
+            .filter(id=registration.device_id)
+            .first()
+        )
         if existing and (
-            existing.user_id != user_id or existing.organization_id != org_id
+            existing.user_id != registration.user_id
+            or existing.organization_id != registration.org_id
         ):
             raise NotFoundError("Mobile device")
         if existing is None:
-            devices = list(
-                MobileDevice.objects.select_for_update()
-                .filter(user_id=user_id, organization_id=org_id)
-                .order_by("-last_seen_at", "-id")
-                .values_list("id", flat=True)
-            )
-            MobileDevice.objects.filter(id__in=devices[max_devices - 1 :]).delete()
-        # The proxy issues the same handle for the same native token, so an
-        # equal hash is this phone registered again or by another account. The
-        # same member's registrations in other organizations stay: one phone
-        # receives the pushes of each organization it signed in to.
-        handle_hash = fields.get("push_handle_hash")
-        if handle_hash:
-            previous = (
-                MobileDevice.objects.filter(
-                    push_handle_hash=handle_hash, platform=fields["platform"]
-                )
-                .exclude(id=device_id)
-                .exclude(Q(user_id=user_id) & ~Q(organization_id=org_id))
-            )
-            PushDelivery.objects.filter(device__in=previous).delete()
-            previous.delete()
-        if existing and not fields.get("live_activities_enabled"):
-            fields.update(encrypted_activity_handle="")
-        fields["notifications_enabled_at"] = (
-            (
-                existing.notifications_enabled_at
-                if existing and existing.notifications_enabled
-                else timezone.now()
-            )
-            if fields.get("notifications_enabled")
-            else None
-        )
+            _evict_beyond(registration, max_devices)
+        if registration.push_handle_hash:
+            _retire_previous_bindings(registration)
+        defaults: dict[str, object] = {
+            "user_id": registration.user_id,
+            "organization_id": registration.org_id,
+            "platform": registration.platform,
+            "notifications_enabled": registration.notifications_enabled,
+            "live_activities_enabled": registration.live_activities_enabled,
+            "encrypted_push_handle": registration.encrypted_push_handle,
+            "push_handle_hash": registration.push_handle_hash,
+            "encryption_key": registration.encryption_key,
+            "encrypted_auth_secret": registration.encrypted_auth_secret,
+            "auth_hash": registration.auth_hash,
+            "notifications_enabled_at": _enabled_at(existing, registration),
+            "last_seen_at": timezone.now(),
+        }
+        if existing and not registration.live_activities_enabled:
+            defaults["encrypted_activity_handle"] = ""
         device, _ = MobileDevice.objects.update_or_create(
-            id=device_id,
-            defaults={
-                "user_id": user_id,
-                "organization_id": org_id,
-                **fields,
-                "last_seen_at": timezone.now(),
-            },
+            id=registration.device_id, defaults=defaults
         )
         if not device.notifications_enabled:
             PushDelivery.objects.filter(
@@ -132,7 +130,7 @@ class NotificationRepository:
 
     @staticmethod
     def clear_activity(device_id: uuid.UUID, encrypted_handle: str) -> None:
-        """A stale proxy response cannot remove a newly rotated handle."""
+        """Clear the activity handle unless it was rotated since the push."""
         MobileDevice.objects.filter(
             id=device_id, encrypted_activity_handle=encrypted_handle
         ).update(encrypted_activity_handle="")
@@ -164,7 +162,7 @@ class NotificationRepository:
         device: MobileDevice,
         event_key: str,
         kind: str,
-        payload: dict,
+        payload: Payload,
         *,
         due_at: datetime | None = None,
     ) -> None:
@@ -182,7 +180,7 @@ class NotificationRepository:
 
     @staticmethod
     @transaction.atomic
-    def enqueue_reconcile(device: MobileDevice, payload: dict) -> None:
+    def enqueue_reconcile(device: MobileDevice, payload: Payload) -> None:
         """Queue one Live Activity reconcile, replacing the device's earlier ones.
 
         Keeps repeated activity registrations from growing the shared outbox.
@@ -253,8 +251,8 @@ class NotificationRepository:
         )
 
     @staticmethod
-    def due_activity(job: PushDelivery) -> list[tuple[uuid.UUID, dict]]:
-        """The device's other due activity jobs, with their payloads.
+    def due_activity(job: PushDelivery) -> list[tuple[uuid.UUID, Payload]]:
+        """Return the device's other due activity jobs, with their payloads.
 
         The claim's per-device lease keeps other workers off them.
         """
@@ -286,7 +284,7 @@ class NotificationRepository:
     @staticmethod
     @transaction.atomic
     def schedule_expiry(
-        device: MobileDevice, due_at: datetime | None, payload: dict
+        device: MobileDevice, due_at: datetime | None, payload: Payload
     ) -> None:
         """Keep one future activity refresh, at *due_at*; none when it is None.
 
@@ -323,3 +321,47 @@ class NotificationRepository:
         """Remove outbox rows and registrations older than the supplied cutoffs."""
         PushDelivery.objects.filter(created_at__lt=deliveries_before).delete()
         MobileDevice.objects.filter(last_seen_at__lt=devices_before).delete()
+
+
+def _evict_beyond(registration: DeviceRegistration, max_devices: int) -> None:
+    """Make room for a new device: drop the member's least recently seen ones."""
+    devices = list(
+        MobileDevice.objects.select_for_update()
+        .filter(user_id=registration.user_id, organization_id=registration.org_id)
+        .order_by("-last_seen_at", "-id")
+        .values_list("id", flat=True)
+    )
+    MobileDevice.objects.filter(id__in=devices[max_devices - 1 :]).delete()
+
+
+def _retire_previous_bindings(registration: DeviceRegistration) -> None:
+    """Remove other registrations of the same native token.
+
+    The proxy issues the same handle for the same native token, so an equal
+    hash is this phone registered again or by another account. The same
+    member's registrations in other organizations stay: one phone receives
+    the pushes of each organization it signed in to.
+    """
+    previous = (
+        MobileDevice.objects.filter(
+            push_handle_hash=registration.push_handle_hash,
+            platform=registration.platform,
+        )
+        .exclude(id=registration.device_id)
+        .exclude(
+            Q(user_id=registration.user_id) & ~Q(organization_id=registration.org_id)
+        )
+    )
+    PushDelivery.objects.filter(device__in=previous).delete()
+    previous.delete()
+
+
+def _enabled_at(
+    existing: MobileDevice | None, registration: DeviceRegistration
+) -> datetime | None:
+    """Return when notifications were turned on; None while they are off."""
+    if not registration.notifications_enabled:
+        return None
+    if existing and existing.notifications_enabled:
+        return existing.notifications_enabled_at
+    return timezone.now()

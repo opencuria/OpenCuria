@@ -60,24 +60,37 @@ class PushCapabilitiesOut(Schema):
 
 
 class DeviceOut(Schema):
+    """A registered installation and what it opted into."""
+
     id: uuid.UUID
     notifications_enabled: bool
     live_activities_enabled: bool
 
 
 class ActivityRowOut(Schema):
-    sessionId: str  # noqa: N815 - shared native widget wire format
-    workspaceId: str  # noqa: N815
+    """One run on the Live Activity: running, waiting or checked off."""
+
+    sessionId: str  # noqa: N815 -- shared native widget wire format
+    workspaceId: str  # noqa: N815 -- native widget wire format
     title: str
-    workspaceName: str  # noqa: N815
-    phase: str
-    finishedAt: str | None  # noqa: N815
+    workspaceName: str  # noqa: N815 -- native widget wire format
+    phase: Literal[
+        "running",
+        "waiting_for_approval",
+        "waiting_for_input",
+        "completed",
+        "error",
+        "interrupted",
+    ]
+    finishedAt: str | None  # noqa: N815 -- native widget wire format
 
 
 class ActivitySnapshotOut(Schema):
-    organizationId: str  # noqa: N815
-    deviceId: str  # noqa: N815
-    activeCount: int  # noqa: N815
-    finishedCount: int  # noqa: N815
+    """The Live Activity of one installation, as the native widget renders it."""
+
+    organizationId: str  # noqa: N815 -- native widget wire format
+    deviceId: str  # noqa: N815 -- native widget wire format
+    activeCount: int  # noqa: N815 -- native widget wire format
+    finishedCount: int  # noqa: N815 -- native widget wire format
     activities: list[ActivityRowOut]
-    updatedAt: str  # noqa: N815
+    updatedAt: str  # noqa: N815 -- native widget wire format

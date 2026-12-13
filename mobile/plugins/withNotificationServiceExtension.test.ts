@@ -1,56 +1,47 @@
-import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-
-const require = createRequire(import.meta.url);
-const xcode = require("xcode");
-const withNotificationServiceExtension = require("./withNotificationServiceExtension.js");
-const { addSourceToTarget, TARGET } = withNotificationServiceExtension;
+import withNotificationServiceExtension, {
+  addSourceToTarget,
+  TARGET,
+} from "./withNotificationServiceExtension.js";
+import { dig, pbxObject, records, xcodeProject } from "./xcodeProject.fixtures";
 
 /** The widget extension as expo-widgets leaves it, next to the service extension. */
 function project() {
-  const result = xcode.project("project.pbxproj");
-  result.hash = {
-    project: {
-      objects: {
-        PBXNativeTarget: {
-          WIDGET: {
-            name: "ExpoWidgetsTarget",
-            buildPhases: [{ value: "SOURCES", comment: "Sources" }],
-          },
-          WIDGET_comment: "ExpoWidgetsTarget",
-        },
-        PBXSourcesBuildPhase: {
-          SOURCES: { isa: "PBXSourcesBuildPhase", files: [] },
-          SOURCES_comment: "Sources",
-        },
-        PBXGroup: {
-          WIDGET_GROUP: {
-            name: "ExpoWidgetsTarget",
-            path: "ExpoWidgetsTarget",
-            children: [],
-          },
-          WIDGET_GROUP_comment: "ExpoWidgetsTarget",
-          NSE_GROUP: {
-            name: TARGET,
-            path: TARGET,
-            children: [
-              { value: "NSE_FILE", comment: "OpenCuriaPushCrypto.swift" },
-            ],
-          },
-          NSE_GROUP_comment: TARGET,
-        },
-        PBXFileReference: {
-          NSE_FILE: {
-            isa: "PBXFileReference",
-            path: "OpenCuriaPushCrypto.swift",
-          },
-          NSE_FILE_comment: "OpenCuriaPushCrypto.swift",
-        },
-        PBXBuildFile: {},
+  return xcodeProject({
+    PBXNativeTarget: {
+      WIDGET: {
+        name: "ExpoWidgetsTarget",
+        buildPhases: [{ value: "SOURCES", comment: "Sources" }],
       },
+      WIDGET_comment: "ExpoWidgetsTarget",
     },
-  };
-  return result;
+    PBXSourcesBuildPhase: {
+      SOURCES: { isa: "PBXSourcesBuildPhase", files: [] },
+      SOURCES_comment: "Sources",
+    },
+    PBXGroup: {
+      WIDGET_GROUP: {
+        name: "ExpoWidgetsTarget",
+        path: "ExpoWidgetsTarget",
+        children: [],
+      },
+      WIDGET_GROUP_comment: "ExpoWidgetsTarget",
+      NSE_GROUP: {
+        name: TARGET,
+        path: TARGET,
+        children: [{ value: "NSE_FILE", comment: "OpenCuriaPushCrypto.swift" }],
+      },
+      NSE_GROUP_comment: TARGET,
+    },
+    PBXFileReference: {
+      NSE_FILE: {
+        isa: "PBXFileReference",
+        path: "OpenCuriaPushCrypto.swift",
+      },
+      NSE_FILE_comment: "OpenCuriaPushCrypto.swift",
+    },
+    PBXBuildFile: {},
+  });
 }
 
 describe("withNotificationServiceExtension", () => {
@@ -58,17 +49,22 @@ describe("withNotificationServiceExtension", () => {
     const p = project();
     addSourceToTarget(p, "ExpoWidgetsTarget", "OpenCuriaPushCrypto.swift");
     addSourceToTarget(p, "ExpoWidgetsTarget", "OpenCuriaPushCrypto.swift");
-    const objects = p.hash.project.objects;
-    const [child] = objects.PBXGroup.WIDGET_GROUP.children;
-    expect(objects.PBXGroup.WIDGET_GROUP.children).toHaveLength(1);
-    expect(child.value).not.toBe("NSE_FILE");
-    expect(objects.PBXFileReference[child.value]).toMatchObject({
+    const children = records(
+      pbxObject(p, "PBXGroup", "WIDGET_GROUP")["children"],
+    );
+    expect(children).toHaveLength(1);
+    const reference = String(children[0]?.["value"]);
+    expect(reference).not.toBe("NSE_FILE");
+    expect(pbxObject(p, "PBXFileReference", reference)).toMatchObject({
       path: "OpenCuriaPushCrypto.swift",
       sourceTree: '"<group>"',
     });
-    const [built] = objects.PBXSourcesBuildPhase.SOURCES.files;
-    expect(objects.PBXSourcesBuildPhase.SOURCES.files).toHaveLength(1);
-    expect(objects.PBXBuildFile[built.value].fileRef).toBe(child.value);
+    const files = records(
+      pbxObject(p, "PBXSourcesBuildPhase", "SOURCES")["files"],
+    );
+    expect(files).toHaveLength(1);
+    const built = String(files[0]?.["value"]);
+    expect(pbxObject(p, "PBXBuildFile", built)["fileRef"]).toBe(reference);
   });
 
   it("registers the extension with EAS in the shared app group", () => {
@@ -82,7 +78,9 @@ describe("withNotificationServiceExtension", () => {
       withNotificationServiceExtension(base, props),
       props,
     );
-    expect(config.extra.eas.build.experimental.ios.appExtensions).toEqual([
+    expect(
+      dig(config.extra, "eas", "build", "experimental", "ios", "appExtensions"),
+    ).toEqual([
       {
         targetName: TARGET,
         bundleIdentifier: "com.example.app.NotificationService",

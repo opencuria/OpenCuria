@@ -8,9 +8,12 @@ import type {
   HarnessScheduledMessage,
   HarnessSession,
   HarnessSteer,
+  HarnessSubtaskFinishedEvent,
+  HarnessSubtaskStartedEvent,
   HarnessTodo,
 } from '@opencuria/chat-core/harness'
 import {
+  type HarnessPartDeltaOptions,
   applyPartDelta,
   applySubtaskFinished,
   applySubtaskStarted,
@@ -19,20 +22,51 @@ import {
   routeAssistantMessage,
 } from '@opencuria/chat-core/harnessReducer'
 import { sortHarnessParts } from '@opencuria/chat-core/harnessSnapshots'
+import { nonEmpty } from '@opencuria/chat-core/text'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
+import { omitKeys } from '@/lib/records'
 import { useAuthStore } from '../auth'
 import type { HarnessActions, HarnessState } from './state'
 
-export function createRealtime(state: HarnessState, harness: HarnessActions) {
-  const {
-    sessions,
-    messagesBySession,
-    todosBySession,
-    pendingPermissions,
-    pendingQuestions,
-    viewingSessionId,
-  } = state
+/** Run settings a status event may carry for the session and its running turn. */
+interface RunExtras {
+  model?: string | undefined
+  reasoning_effort?: string | undefined
+}
 
+interface StatusExtras extends RunExtras {
+  message_id?: string | undefined
+  user_message_id?: string | undefined
+}
+
+/** The assistant message a status event names (else the last message), while it runs. */
+function runningAssistant(
+  state: HarnessState,
+  sessionId: string,
+  messageId?: string,
+): HarnessMessage | undefined {
+  const messages = state.messagesBySession.value[sessionId]
+  const target = messageId
+    ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
+    : messages?.[messages.length - 1]
+  return target?.role === 'assistant' && target.completed_at == null ? target : undefined
+}
+
+/** The run's model and effort: the event's, else the session's. */
+function runSettings(
+  state: HarnessState,
+  sessionId: string,
+  extras?: RunExtras,
+): { model: string; effort: string } {
+  const session = state.sessions.value.find((s) => s.id === sessionId)
+  return {
+    model: nonEmpty(extras?.model) ?? nonEmpty(session?.model) ?? '',
+    effort: extras?.reasoning_effort ?? session?.reasoning_effort ?? '',
+  }
+}
+
+/** Streamed turns: routing deltas and subtasks to the live assistant message. */
+function createLiveTurns(state: HarnessState, harness: HarnessActions) {
   /** Route by persisted message ID, ignoring discarded or completed turns. */
   function resolveLiveMessage(
     sessionId: string,
@@ -51,76 +85,40 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     return { messages, message: routeAssistantMessage(messages, sessionId, messageId) }
   }
 
+  function stampRunModel(sessionId: string, messageId?: string, extras?: RunExtras): void {
+    const last = runningAssistant(state, sessionId, messageId)
+    if (!last) return
+    const { model, effort } = runSettings(state, sessionId, extras)
+    if (!last.model && model) last.model = model
+    if (!last.reasoning_effort && effort) last.reasoning_effort = effort
+  }
+
+  function stampAssistantCompleted(sessionId: string, messageId?: string): void {
+    const last = runningAssistant(state, sessionId, messageId)
+    if (last) last.completed_at = new Date().toISOString()
+  }
+
   function handlePartUpdated(
     sessionId: string,
     delta: HarnessPartDelta,
-    opts: { step?: number; partId?: string | null; partPosition?: number; messageId: string },
+    opts: HarnessPartDeltaOptions,
   ): void {
     const routed = resolveLiveMessage(sessionId, opts.messageId)
     if (!routed) return
-    applyPartDelta(routed.messages, sessionId, delta, {
-      step: opts.step,
-      partId: opts.partId,
-      partPosition: opts.partPosition,
-      messageId: opts.messageId,
-    })
+    applyPartDelta(routed.messages, sessionId, delta, opts)
     stampRunModel(sessionId, opts.messageId)
-  }
-
-  function handleTodoUpdated(sessionId: string, todos: HarnessTodo[]): void {
-    todosBySession.value[sessionId] = applyTodoUpdate(todosBySession.value[sessionId] ?? [], {
-      todos,
-    })
-    harness.trimInactiveTranscripts()
-  }
-
-  function handleSessionSummary(sessionId: string, summary: string): void {
-    const session = sessions.value.find((s) => s.id === sessionId)
-    // A newer run already started: its own summary will follow when it settles.
-    if (session && session.status === 'idle') session.summary = summary
-  }
-
-  /** `harness.steer_queue`: full snapshot of the queued steers. */
-  function handleSteerQueue(sessionId: string, steers: HarnessSteer[] | undefined): void {
-    harness.setQueuedSteers(sessionId, steers ?? [])
-  }
-
-  /** `harness.scheduled_messages`: full snapshot of the scheduled messages. */
-  function handleScheduledMessages(
-    sessionId: string,
-    messages: HarnessScheduledMessage[] | undefined,
-  ): void {
-    harness.setScheduledMessages(sessionId, messages ?? [])
   }
 
   function handleSubtaskStarted(
     sessionId: string,
-    event: {
-      subtask_id: string
-      agent: string
-      description: string
-      part_id: string
-      part_position?: number
-      child_session_id?: string
-      model?: string
-      reasoning_effort?: string
-      message_id: string
-    },
+    event: Omit<HarnessSubtaskStartedEvent, 'workspace_id' | 'session_id'>,
   ): void {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return
     applySubtaskStarted(routed.message, sessionId, {
+      ...event,
       workspace_id: '',
       session_id: sessionId,
-      message_id: event.message_id,
-      subtask_id: event.subtask_id,
-      agent: event.agent,
-      description: event.description,
-      part_id: event.part_id,
-      part_position: event.part_position,
-      child_session_id: event.child_session_id,
-      model: event.model,
-      reasoning_effort: event.reasoning_effort,
     })
     routed.message.parts = sortHarnessParts(routed.message.parts)
     stampRunModel(sessionId, event.message_id)
@@ -128,114 +126,95 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
 
   function handleSubtaskFinished(
     sessionId: string,
-    event: {
-      subtask_id: string
-      agent?: string
-      status: string
-      summary: string
-      child_session_id?: string
-      message_id: string
-    },
+    event: Omit<HarnessSubtaskFinishedEvent, 'workspace_id' | 'session_id'>,
   ): void {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return
     applySubtaskFinished(routed.message, {
+      ...event,
       workspace_id: '',
       session_id: sessionId,
-      message_id: event.message_id,
-      subtask_id: event.subtask_id,
-      agent: event.agent,
-      status: event.status,
-      summary: event.summary,
-      child_session_id: event.child_session_id,
     })
   }
 
-  function stampRunModel(
-    sessionId: string,
-    messageId?: string,
-    extras?: { model?: string; reasoning_effort?: string },
+  return {
+    stampRunModel,
+    stampAssistantCompleted,
+    handlePartUpdated,
+    handleSubtaskStarted,
+    handleSubtaskFinished,
+  }
+}
+
+type LiveTurns = ReturnType<typeof createLiveTurns>
+
+/** Session status events: the session row, the running turn and its read state. */
+function createSessionStatus(state: HarnessState, harness: HarnessActions, turns: LiveTurns) {
+  const { sessions, viewingSessionId } = state
+
+  function applyToSession(
+    session: HarnessSession,
+    status: HarnessSession['status'],
+    extras?: StatusExtras,
   ): void {
-    const session = sessions.value.find((s) => s.id === sessionId)
-    const messages = messagesBySession.value[sessionId]
-    const target = messageId
-      ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
-      : messages?.[messages.length - 1]
-    const last = target?.role === 'assistant' ? target : undefined
-    if (!last || last.completed_at != null) return
-    const model = extras?.model || session?.model || ''
-    const effort =
-      extras?.reasoning_effort !== undefined
-        ? extras.reasoning_effort
-        : (session?.reasoning_effort ?? '')
-    if (!last.model && model) last.model = model
-    if (!last.reasoning_effort && effort) last.reasoning_effort = effort
+    session.status = status
+    // The summary describes the finished run; the backend clears it too.
+    if (status === 'busy') session.summary = ''
+    // Busy sessions remain protected; account for streamed growth once the
+    // run settles instead of recalculating its size on every delta.
+    // The event names the run's model: a chat stored without a model ran on
+    // its agent's default and keeps following it.
+    if (extras?.model && session.model) session.model = extras.model
+    if (extras?.reasoning_effort !== undefined) session.reasoning_effort = extras.reasoning_effort
   }
 
-  function stampAssistantCompleted(sessionId: string, messageId?: string): void {
-    const messages = messagesBySession.value[sessionId]
-    const target = messageId
-      ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
-      : messages?.[messages.length - 1]
-    const last = target?.role === 'assistant' ? target : undefined
-    if (!last || last.completed_at != null) return
-    last.completed_at = new Date().toISOString()
+  function startTurn(sessionId: string, session?: HarnessSession, extras?: StatusExtras): void {
+    // Already-completed parts are immutable history and remain detail-loadable
+    // while the new turn runs; never invalidate their in-flight hydration.
+    // Anchor the fresh turn before the first delta arrives: create the
+    // server-id assistant shell after the (possibly optimistic)
+    // follow-up user so deltas route to the new turn — never to the
+    // previous answer — and Thinking shows on the fresh empty turn.
+    if (extras?.message_id) {
+      ensureBusyAssistant(
+        harness.messagesFor(sessionId),
+        sessionId,
+        extras.message_id,
+        extras.user_message_id,
+      )
+    }
+    turns.stampRunModel(sessionId, extras?.message_id, extras)
+    if (session && !session.manual_unread) session.unread = false
+  }
+
+  function settleTurn(sessionId: string, session?: HarnessSession, extras?: StatusExtras): void {
+    turns.stampRunModel(sessionId, extras?.message_id, extras)
+    turns.stampAssistantCompleted(sessionId, extras?.message_id)
+    // Include sessions first populated only by streamed deltas in the LRU.
+    harness.touchTranscript(sessionId, true)
+    harness.trimInactiveTranscripts()
+    if (session) session.unread = true
+    if (viewingSessionId.value === sessionId) harness.markViewedSessionRead()
   }
 
   function handleSessionStatus(
     sessionId: string,
     status: HarnessSession['status'],
-    extras?: {
-      model?: string
-      reasoning_effort?: string
-      message_id?: string
-      user_message_id?: string
-    },
+    extras?: StatusExtras,
   ): void {
     if (harness.isDiscardedMessage(sessionId, extras?.message_id)) return
     const session = sessions.value.find((s) => s.id === sessionId)
-    if (session) {
-      session.status = status
-      // The summary describes the finished run; the backend clears it too.
-      if (status === 'busy') session.summary = ''
-      // Busy sessions remain protected; account for streamed growth once the
-      // run settles instead of recalculating its size on every delta.
-      if (extras?.model) session.model = extras.model
-      if (extras?.reasoning_effort !== undefined) {
-        session.reasoning_effort = extras.reasoning_effort
-      }
-    }
-    if (status === 'busy') {
-      // Already-completed parts are immutable history and remain detail-loadable
-      // while the new turn runs; never invalidate their in-flight hydration.
-      // Anchor the fresh turn before the first delta arrives: create the
-      // server-id assistant shell after the (possibly optimistic)
-      // follow-up user so deltas route to the new turn — never to the
-      // previous answer — and Thinking shows on the fresh empty turn.
-      if (extras?.message_id) {
-        ensureBusyAssistant(
-          harness.messagesFor(sessionId),
-          sessionId,
-          extras.message_id,
-          extras.user_message_id,
-        )
-      }
-      stampRunModel(sessionId, extras?.message_id, extras)
-      if (session && !session.manual_unread) session.unread = false
-      return
-    }
-    stampRunModel(sessionId, extras?.message_id, extras)
-    if (status === 'idle') {
-      stampAssistantCompleted(sessionId, extras?.message_id)
-      // Include sessions first populated only by streamed deltas in the LRU.
-      harness.touchTranscript(sessionId, true)
-      harness.trimInactiveTranscripts()
-      if (session) session.unread = true
-      if (viewingSessionId.value === sessionId) harness.markViewedSessionRead()
-      return
-    }
-    if (session && !session.manual_unread) session.unread = false
+    if (session) applyToSession(session, status, extras)
+    if (status === 'busy') startTurn(sessionId, session, extras)
+    else settleTurn(sessionId, session, extras)
   }
+
+  return { handleSessionStatus }
+}
+
+/** Permission and question gates opened and settled by the server. */
+function createGateEvents(state: HarnessState) {
+  const { pendingPermissions, pendingQuestions } = state
 
   function handlePermissionRequired(request: HarnessPermissionRequest): void {
     pendingPermissions.value[request.request_id] = { ...request, status: 'pending' }
@@ -245,7 +224,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     const pending = pendingPermissions.value[requestId]
     if (!pending) return
     pending.status = decision === 'reject' ? 'rejected' : 'approved'
-    delete pendingPermissions.value[requestId]
+    pendingPermissions.value = omitKeys(pendingPermissions.value, requestId)
   }
 
   function handleQuestionRequired(request: HarnessQuestionRequest): void {
@@ -261,22 +240,55 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
         request,
       )
     }
-    delete pendingQuestions.value[requestId]
+    pendingQuestions.value = omitKeys(pendingQuestions.value, requestId)
     if (status === 'answered') return
   }
 
   return {
-    handlePartUpdated,
-    handleTodoUpdated,
-    handleSessionSummary,
-    handleSteerQueue,
-    handleScheduledMessages,
-    handleSubtaskStarted,
-    handleSubtaskFinished,
-    handleSessionStatus,
     handlePermissionRequired,
     handlePermissionResolved,
     handleQuestionRequired,
     handleQuestionResolved,
+  }
+}
+
+export function createRealtime(state: HarnessState, harness: HarnessActions) {
+  const { sessions, todosBySession } = state
+  const turns = createLiveTurns(state, harness)
+
+  function handleTodoUpdated(sessionId: string, todos: HarnessTodo[]): void {
+    todosBySession.value[sessionId] = applyTodoUpdate({ todos })
+    harness.trimInactiveTranscripts()
+  }
+
+  function handleSessionSummary(sessionId: string, summary: string): void {
+    const session = sessions.value.find((s) => s.id === sessionId)
+    // A newer run already started: its own summary will follow when it settles.
+    if (session?.status === 'idle') session.summary = summary
+  }
+
+  /** `harness.steer_queue`: full snapshot of the queued steers. */
+  function handleSteerQueue(sessionId: string, steers: HarnessSteer[] | undefined): void {
+    harness.setQueuedSteers(sessionId, steers ?? [])
+  }
+
+  /** `harness.scheduled_messages`: full snapshot of the scheduled messages. */
+  function handleScheduledMessages(
+    sessionId: string,
+    messages: HarnessScheduledMessage[] | undefined,
+  ): void {
+    harness.setScheduledMessages(sessionId, messages ?? [])
+  }
+
+  return {
+    handlePartUpdated: turns.handlePartUpdated,
+    handleTodoUpdated,
+    handleSessionSummary,
+    handleSteerQueue,
+    handleScheduledMessages,
+    handleSubtaskStarted: turns.handleSubtaskStarted,
+    handleSubtaskFinished: turns.handleSubtaskFinished,
+    ...createSessionStatus(state, harness, turns),
+    ...createGateEvents(state),
   }
 }

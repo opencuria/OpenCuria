@@ -37,14 +37,7 @@ def authenticate(header: str | None, audience: str, now: float | None = None) ->
     scheme, _, params = header.strip().partition(" ")
     if scheme.lower() != "vapid":
         raise VapidError("Use the vapid authorization scheme")
-    values = {}
-    position = 0
-    while position < len(params):
-        match = _PARAM.match(params, position)
-        if not match or match.end() == position or match.group(1) in values:
-            raise VapidError("Malformed VAPID authorization")
-        values[match.group(1)] = match.group(2)
-        position = match.end()
+    values = _parameters(params)
     if set(values) != {"t", "k"}:
         raise VapidError("VAPID authorization needs t and k")
     try:
@@ -76,3 +69,16 @@ def authenticate(header: str | None, audience: str, now: float | None = None) ->
     if expires < current - _LEEWAY or expires > current + MAX_TOKEN_LIFETIME + _LEEWAY:
         raise VapidError("VAPID token expired or valid for too long")
     return Sender(thumbprint=server_key_thumbprint(raw_key))
+
+
+def _parameters(params: str) -> dict[str, str]:
+    """Parse `name=value` pairs separated by commas; repeated names are refused."""
+    values: dict[str, str] = {}
+    position = 0
+    while position < len(params):
+        match = _PARAM.match(params, position)
+        if not match or match.end() == position or match.group(1) in values:
+            raise VapidError("Malformed VAPID authorization")
+        values[match.group(1)] = match.group(2)
+        position = match.end()
+    return values

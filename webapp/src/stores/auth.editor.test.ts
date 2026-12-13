@@ -3,14 +3,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from './auth'
 import { useEditorStore } from './editor'
 import { getMe } from '@/services/auth.api'
-import type { UserOrg } from '@/types'
+import type { Organization } from '@opencuria/client/types/account'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/editor.api', () => ({
-  readEditorFile: vi.fn(async (_workspace: string, path: string) => ({
-    path,
-    content: 'private text',
-    revision: 'revision',
-  })),
+  readEditorFile: vi.fn((_workspace: string, path: string) =>
+    Promise.resolve({
+      path,
+      content: 'private text',
+      revision: 'revision',
+    }),
+  ),
 }))
 vi.mock('@/services/auth.api', async () => {
   const actual = await vi.importActual<typeof import('@/services/auth.api')>('@/services/auth.api')
@@ -18,11 +21,10 @@ vi.mock('@/services/auth.api', async () => {
 })
 
 const user = { id: 17, email: 'user@example.com', first_name: '', last_name: '' }
-const org: UserOrg = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
-const nextOrg: UserOrg = { ...org, id: 'org-b' }
+const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
+const nextOrg: Organization = { ...org, id: 'org-b' }
 
 beforeEach(() => {
-  localStorage.clear()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })
@@ -37,7 +39,7 @@ describe('editor authentication boundaries', () => {
       auth.activeOrganizationId = org.id
       const editor = useEditorStore()
       await editor.openFile('workspace-a', '/workspace/private.txt')
-      editor.updateContent(editor.activeTab!.id, 'private draft')
+      editor.updateContent(present(editor.activeTab).id, 'private draft')
       expect(editor.hasUnsavedChanges).toBe(true)
 
       if (change === 'logout') auth.logout()

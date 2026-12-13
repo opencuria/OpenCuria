@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from django.apps import AppConfig
-from django.db.models.signals import post_migrate
+
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["CredentialsConfig"]
 
 
 class CredentialsConfig(AppConfig):
@@ -15,6 +17,6 @@ class CredentialsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the service catalog and activations for new organizations."""
-        from . import catalog, signals  # noqa: F401
+        from apps.credentials import signals
 
-        post_migrate.connect(catalog.seed, sender=self)
+        signals.connect(self)

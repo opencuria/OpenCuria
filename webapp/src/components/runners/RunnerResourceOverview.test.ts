@@ -1,32 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { Runner, RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
+import type { RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/client/types/runners'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
+import { buildRunner, buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/runners.api', () => ({
   getRunnerMetricsLatest: vi.fn(),
   getRunnerMetricsHistory: vi.fn(),
 }))
 const timestamp = '2026-10-03T00:00:00Z'
-const runner = {
+const runner = buildRunner({
   id: 'a',
-  status: RunnerStatus.ONLINE,
   qemu_max_active_vcpus: 8,
-  qemu_max_active_memory_mb: null,
   qemu_max_active_disk_size_gb: 50,
-  qemu_default_vcpus: 2,
-  qemu_min_vcpus: 1,
   qemu_max_vcpus: 4,
-  qemu_default_memory_mb: 4096,
-  qemu_min_memory_mb: 1024,
   qemu_max_memory_mb: 8192,
   qemu_default_disk_size_gb: 50,
   qemu_min_disk_size_gb: 20,
   qemu_max_disk_size_gb: 100,
-} as Runner
-const sample: RunnerSystemMetrics = {
+})
+const sample: RunnerSystemMetrics = buildRunnerSystemMetrics({
   runner_id: 'a',
   timestamp,
   cpu_usage_percent: 70,
@@ -34,7 +29,7 @@ const sample: RunnerSystemMetrics = {
   ram_total_bytes: 1000,
   disk_used_bytes: 200,
   disk_total_bytes: 1000,
-}
+})
 const latest = vi.mocked(getRunnerMetricsLatest)
 const history = vi.mocked(getRunnerMetricsHistory)
 const mounted: ReturnType<typeof mount>[] = []
@@ -55,7 +50,9 @@ describe('RunnerResourceOverview', () => {
       .mockResolvedValue([{ ...sample, timestamp: '2026-10-02T23:00:00Z' }, sample])
   })
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.useRealTimers()
   })
 
@@ -71,10 +68,9 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.text()).toContain('High utilization')
     expect(wrapper.text()).toContain('Unlimited')
     expect(wrapper.find('svg[viewBox="0 0 100 100"]').exists()).toBe(true)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('QEMU caps'))!
-      .trigger('click')
+    await present(
+      wrapper.findAll('button').find((button) => button.text().includes('QEMU caps')),
+    ).trigger('click')
     expect(wrapper.text()).toContain('Default 2 vCPU · Min 1 · Max 4')
     expect(wrapper.text()).toContain('not actual usage or host capacity')
   })
@@ -96,7 +92,7 @@ describe('RunnerResourceOverview', () => {
   })
 
   it('fetches last-known samples offline and mutes their utilization', async () => {
-    const wrapper = overview({ ...runner, status: RunnerStatus.OFFLINE })
+    const wrapper = overview({ ...runner, status: 'offline' })
     await flushPromises()
     expect(latest).toHaveBeenCalledWith('a')
     expect(wrapper.text()).toContain('70.0%')
@@ -119,7 +115,7 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([sample])
     await vi.advanceTimersByTimeAsync(60_000)
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
-    await wrapper.setProps({ runner: { ...runner, status: RunnerStatus.OFFLINE } })
+    await wrapper.setProps({ runner: { ...runner, status: 'offline' } })
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
   })
 
@@ -130,7 +126,7 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.find('[aria-live="polite"]').text()).toContain(
       'Host sample could not be refreshed',
     )
-    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry')!
+    const retry = present(wrapper.findAll('button').find((button) => button.text() === 'Retry'))
     await retry.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('70.0%')

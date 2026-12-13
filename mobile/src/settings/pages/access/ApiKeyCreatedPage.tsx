@@ -1,10 +1,10 @@
 import React from "react";
-import { useResource } from "../../resources";
+import { useStoredText } from "../../resources";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { TextPage } from "../TextPage";
 import { accessSummary } from "./apiKeys";
 import { apiKeySecret } from "./NewApiKeyPage";
-import { API_KEYS, API_KEY_PERMISSIONS } from "./resources";
+import { useApiKeys } from "./resources";
 
 /** A new key's secret, shown once; OpenCuria only stores a hash. */
 export function ApiKeyCreatedPage({
@@ -12,26 +12,16 @@ export function ApiKeyCreatedPage({
 }: {
   keyId: string;
 }): React.JSX.Element {
-  const { client, resources } = useSettings();
+  const { resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const secret = useResource<string>(
-    resources,
-    apiKeySecret(keyId),
-    async () => "",
-    {
-      enabled: false,
-    },
-  );
-  const keys = useResource(resources, API_KEYS, () => client.apiKeys.list());
-  const permissions = useResource(resources, API_KEY_PERMISSIONS, () =>
-    client.apiKeys.permissions(),
-  );
+  const secret = useStoredText(resources, apiKeySecret(keyId));
+  const { keys, permissions } = useApiKeys();
   const key = keys.data?.find((entry) => entry.id === keyId);
   return (
     <TextPage
       title={key?.name ?? "API key"}
       label="API key"
-      text={secret.data ?? ""}
+      text={secret ?? ""}
       emptyText="The key is no longer shown. Create a new key if you did not save it."
       notice="Copy your key now. It will not be shown again; OpenCuria only stores a hash."
       footer={

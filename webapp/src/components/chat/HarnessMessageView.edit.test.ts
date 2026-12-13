@@ -4,9 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import HarnessMessageView from './HarnessMessageView.vue'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
-import { resetProviderCatalogCache } from '@/lib/providerCatalog'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -60,6 +61,14 @@ function seedSkills(): void {
 function seedSession(overrides: Partial<HarnessSession> = {}): void {
   useHarnessStore().sessions = [
     {
+      summary: '',
+      skill_ids: [],
+      unread: false,
+      manual_unread: false,
+      needs_attention: false,
+      attention_kind: '',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
       id: 'session-1',
       workspace_id: 'ws-1',
       harness_id: 'native',
@@ -91,7 +100,7 @@ function makeAssistant(overrides: Partial<HarnessMessage> = {}): HarnessMessage 
 describe('HarnessMessageView edit/fork', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetProviderCatalogCache()
+    invalidateProviderCatalog()
   })
 
   it('shows edit but no fork for persisted user messages', () => {
@@ -248,8 +257,8 @@ describe('HarnessMessageView edit/fork', () => {
     const pills = wrapper.findAll('[data-testid="message-skill-pill"]')
     expect(wrapper.find('[data-testid="message-skills"]').exists()).toBe(true)
     expect(pills).toHaveLength(1)
-    expect(pills[0]!.text()).toContain('Lint rules')
-    expect(pills[0]!.classes()).toContain('bg-primary/10')
-    expect(pills[0]!.classes()).toContain('text-primary')
+    expect(nth(pills, 0).text()).toContain('Lint rules')
+    expect(nth(pills, 0).classes()).toContain('bg-primary/10')
+    expect(nth(pills, 0).classes()).toContain('text-primary')
   })
 })

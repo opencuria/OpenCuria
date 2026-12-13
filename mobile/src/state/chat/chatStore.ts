@@ -8,7 +8,7 @@
  * snapshot is never mutated and unrelated transcript rows retain their identity.
  */
 
-import { type OpenCuriaClient } from "@opencuria/client/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   HarnessMessage,
   HarnessPermissionRequest,
@@ -34,11 +34,12 @@ import {
   cloneScheduledMessage,
   cloneSession,
   cloneTodo,
-  errorMessage,
   freezeMessages,
   freezeTree,
   type ChatControllerSnapshot,
 } from "./chatSnapshot";
+import { nonEmpty } from "@opencuria/chat-core/text";
+import { errorMessage } from "../errors";
 
 /** Messages a chat opens with; the rest is added in front afterwards. */
 export const TAIL_MESSAGES = 30;
@@ -62,7 +63,10 @@ export interface ChatControllerOptions {
   isVisible?: () => boolean;
 }
 
-export type SessionEvent = { workspace_id: string; session_id: string };
+export interface SessionEvent {
+  workspace_id: string;
+  session_id: string;
+}
 type RootScopedSessionEvent = SessionEvent & { root_session_id?: string };
 
 /** The newest messages of a chat being opened, requested with the session list. */
@@ -78,6 +82,16 @@ export interface TimelinePrefetch {
 
 type Gate = HarnessPermissionRequest | HarnessQuestionRequest;
 
+/** What a timeline response is authoritative for. */
+interface GateScope {
+  /** The response's session and the subtasks below it. */
+  sessions: ReadonlySet<string>;
+  /** Gates known when the request began. */
+  knownGates: ReadonlySet<string>;
+  /** Agent of a session, for gates that do not name theirs. */
+  agentOf: (sessionId: string) => string | undefined;
+}
+
 /**
  * Replace the pending gates of `scope` that were known when the request began
  * with those of a timeline response, which is authoritative for exactly them.
@@ -85,18 +99,18 @@ type Gate = HarnessPermissionRequest | HarnessQuestionRequest;
 function syncTimelineGates<T extends Gate>(
   gates: Map<string, T>,
   incoming: readonly T[],
-  scope: ReadonlySet<string>,
-  knownGates: ReadonlySet<string>,
-  agentOf: (sessionId: string) => string | undefined,
+  scope: GateScope,
 ): void {
   for (const [id, request] of gates) {
-    if (scope.has(request.session_id) && knownGates.has(id)) gates.delete(id);
+    if (scope.sessions.has(request.session_id) && scope.knownGates.has(id))
+      gates.delete(id);
   }
   for (const request of incoming) {
-    if (!scope.has(request.session_id)) continue;
+    if (!scope.sessions.has(request.session_id)) continue;
     gates.set(request.request_id, {
       ...request,
-      agent_name: request.agent_name || agentOf(request.session_id),
+      agent_name:
+        nonEmpty(request.agent_name) ?? scope.agentOf(request.session_id),
       status: "pending",
     });
   }
@@ -105,7 +119,7 @@ function syncTimelineGates<T extends Gate>(
 /** Shared state and bookkeeping of `ChatController`; see `chatController.ts`. */
 export abstract class ChatStore {
   protected readonly listeners = new Set<() => void>();
-  protected readonly detachRealtime: Array<() => void> = [];
+  protected readonly detachRealtime: (() => void)[] = [];
   protected releaseWorkspace: (() => void) | null = null;
   protected disposed = false;
 
@@ -184,7 +198,9 @@ export abstract class ChatStore {
       load: (sessionId, range) => this.loadTimeline(sessionId, range),
       tailLimit: TAIL_MESSAGES,
       pageLimit: EARLIER_PAGE_MESSAGES,
-      onChange: () => this.publish(),
+      onChange: () => {
+        this.publish();
+      },
       loadDetail: (sessionId, partId) =>
         this.client.harness.getPart(sessionId, partId),
       read: (sessionId) => this.messagesBySession.get(sessionId),
@@ -192,7 +208,9 @@ export abstract class ChatStore {
         this.messagesBySession.set(sessionId, freezeMessages(messages)),
       sessions: () => this.sessions,
       retainedSessionIds: () => this.retainedTranscriptSessionIds(),
-      forget: (sessionId) => this.forgetSession(sessionId),
+      forget: (sessionId) => {
+        this.forgetSession(sessionId);
+      },
     });
     this.connected = client.realtime.isConnected;
     this.snapshot = this.buildSnapshot();
@@ -212,33 +230,15 @@ export abstract class ChatStore {
     const activeSession =
       this.sessions.find((session) => session.id === this.activeSessionId) ??
       null;
-    const lineage = activeSession
-      ? freezeTree(
-          collectAncestorSessions(activeSession.id, this.sessions).map(
-            cloneSession,
-          ),
-        )
-      : [];
-    const descendantIds = activeSession
-      ? new Set(collectDescendantSessionIds(activeSession.id, this.sessions))
-      : new Set<string>();
+    const descendantIds = new Set(
+      activeSession
+        ? collectDescendantSessionIds(activeSession.id, this.sessions)
+        : [],
+    );
     return Object.freeze({
       sessions: freezeTree(this.sessions.map(cloneSession)),
-      messages: this.activeSessionId
-        ? freezeMessages([
-            ...(this.messagesBySession.get(this.activeSessionId) ??
-              EMPTY_MESSAGES),
-          ])
-        : this.pendingPrompt?.workspaceId === this.workspaceId
-          ? freezeMessages([this.pendingPrompt.message])
-          : EMPTY_MESSAGES,
-      todos: this.activeSessionId
-        ? freezeTree(
-            (this.todosBySession.get(this.activeSessionId) ?? EMPTY_TODOS).map(
-              cloneTodo,
-            ),
-          )
-        : EMPTY_TODOS,
+      messages: this.snapshotMessages(),
+      ...this.activeQueues(),
       permissions: freezeTree(
         [...this.permissionsById.values()]
           .filter((request) => descendantIds.has(request.session_id))
@@ -249,25 +249,17 @@ export abstract class ChatStore {
           .filter((request) => descendantIds.has(request.session_id))
           .map(cloneQuestionRequest),
       ),
-      steers: this.activeSessionId
-        ? freezeTree(
-            (this.steersBySession.get(this.activeSessionId) ?? []).map(
-              (steer) => ({ ...steer }),
-            ),
-          )
-        : EMPTY_STEERS,
-      scheduled: this.activeSessionId
-        ? freezeTree(
-            (this.scheduledBySession.get(this.activeSessionId) ?? []).map(
-              cloneScheduledMessage,
-            ),
-          )
-        : EMPTY_SCHEDULED,
       activeSessionId: this.activeSessionId,
       activeSession: activeSession
         ? freezeTree(cloneSession(activeSession))
         : null,
-      activeSessionLineage: lineage,
+      activeSessionLineage: activeSession
+        ? freezeTree(
+            collectAncestorSessions(activeSession.id, this.sessions).map(
+              cloneSession,
+            ),
+          )
+        : [],
       workspaceId: this.workspaceId,
       loading: this.loading,
       partial: Boolean(
@@ -275,14 +267,59 @@ export abstract class ChatStore {
       ),
       error: this.error,
       connected: this.connected,
-      busy: Boolean(
-        (this.workspaceId &&
-          this.pendingSends.has(`new:${this.workspaceId}`)) ||
-        (this.activeSessionId &&
-          (activeSession?.status === "busy" ||
-            this.pendingSends.has(this.activeSessionId))),
-      ),
+      busy: this.isBusy(activeSession),
     });
+  }
+
+  /** The open chat's messages, or the first prompt of a chat being created. */
+  private snapshotMessages(): HarnessMessage[] {
+    if (this.activeSessionId)
+      return freezeMessages([
+        ...(this.messagesBySession.get(this.activeSessionId) ?? EMPTY_MESSAGES),
+      ]);
+    return this.pendingPrompt?.workspaceId === this.workspaceId
+      ? freezeMessages([this.pendingPrompt.message])
+      : EMPTY_MESSAGES;
+  }
+
+  /** Todos, queued steers and scheduled messages of the open chat. */
+  private activeQueues(): Pick<
+    ChatControllerSnapshot,
+    "todos" | "steers" | "scheduled"
+  > {
+    const sessionId = this.activeSessionId;
+    if (!sessionId)
+      return {
+        todos: EMPTY_TODOS,
+        steers: EMPTY_STEERS,
+        scheduled: EMPTY_SCHEDULED,
+      };
+    return {
+      todos: freezeTree(
+        (this.todosBySession.get(sessionId) ?? EMPTY_TODOS).map(cloneTodo),
+      ),
+      steers: freezeTree(
+        (this.steersBySession.get(sessionId) ?? []).map((steer) => ({
+          ...steer,
+        })),
+      ),
+      scheduled: freezeTree(
+        (this.scheduledBySession.get(sessionId) ?? []).map(
+          cloneScheduledMessage,
+        ),
+      ),
+    };
+  }
+
+  /** A turn of the open chat (or of the chat being created) is running. */
+  private isBusy(activeSession: HarnessSession | null): boolean {
+    if (this.workspaceId && this.pendingSends.has(`new:${this.workspaceId}`))
+      return true;
+    return Boolean(
+      this.activeSessionId &&
+      (activeSession?.status === "busy" ||
+        this.pendingSends.has(this.activeSessionId)),
+    );
   }
 
   protected publish(): void {
@@ -377,6 +414,22 @@ export abstract class ChatStore {
     };
   }
 
+  /** The selection, which exists whenever a workspace is open. */
+  protected requireSelection(): SelectionContext {
+    const context = this.captureSelection();
+    if (!context) throw new Error("Open a workspace first");
+    return context;
+  }
+
+  /** No other workspace was opened since `scope` and the controller lives. */
+  protected workspaceIsCurrent(
+    scope: Pick<SelectionContext, "workspaceGeneration"> | null,
+  ): boolean {
+    return (
+      !this.disposed && scope?.workspaceGeneration === this.workspaceGeneration
+    );
+  }
+
   protected selectionIsCurrent(
     context: SelectionContext,
     sessionId?: string,
@@ -428,40 +481,52 @@ export abstract class ChatStore {
   ): void {
     if (this.disposed || !this.workspaceId) return;
     const previous = this.sessions;
+    const changedDuringRequest = (id: string) =>
+      (this.sessionRevisions.get(id) ?? 0) > (requestRevisions.get(id) ?? 0);
+    const next = this.mergeServerSessions(
+      incoming,
+      previous,
+      changedDuringRequest,
+    );
+    // Preserve sessions created or otherwise updated locally after this list request began.
+    const listed = new Set(next.map((session) => session.id));
+    for (const current of previous) {
+      if (listed.has(current.id) || this.sessionTombstones.has(current.id))
+        continue;
+      if (changedDuringRequest(current.id)) next.push(current);
+    }
+    this.commitSessionList(previous, next);
+  }
+
+  /** The server's sessions of this workspace; local changes made meanwhile win. */
+  private mergeServerSessions(
+    incoming: HarnessSession[],
+    previous: HarnessSession[],
+    changedDuringRequest: (id: string) => boolean,
+  ): HarnessSession[] {
     const next: HarnessSession[] = [];
-    const seen = new Set<string>();
     for (const serverSession of incoming) {
       if (
         serverSession.workspace_id !== this.workspaceId ||
         this.sessionTombstones.has(serverSession.id)
       )
         continue;
-      seen.add(serverSession.id);
       this.ownedSessionIds.add(serverSession.id);
       const current = previous.find((item) => item.id === serverSession.id);
-      const changedDuringRequest =
-        (this.sessionRevisions.get(serverSession.id) ?? 0) >
-        (requestRevisions.get(serverSession.id) ?? 0);
       next.push(
-        changedDuringRequest && current
+        changedDuringRequest(serverSession.id) && current
           ? { ...serverSession, ...current }
           : serverSession,
       );
     }
-    // Preserve sessions created or otherwise updated locally after this list request began.
-    for (const current of previous) {
-      if (seen.has(current.id) || this.sessionTombstones.has(current.id))
-        continue;
-      if (
-        (this.sessionRevisions.get(current.id) ?? 0) >
-        (requestRevisions.get(current.id) ?? 0)
-      ) {
-        next.push(current);
-      } else {
-        this.forgetSession(current.id);
-        this.ownedSessionIds.delete(current.id);
-      }
-    }
+    return next;
+  }
+
+  /** Take the new list over and forget whatever left it. */
+  private commitSessionList(
+    previous: HarnessSession[],
+    next: HarnessSession[],
+  ): void {
     this.sessions = next;
     const ids = new Set(next.map((session) => session.id));
     for (const childId of [...this.trustedChildSessionIds]) {
@@ -530,7 +595,7 @@ export abstract class ChatStore {
   ): Promise<void> {
     try {
       await this.timeline.fetch(sessionId, {
-        context: `${context.workspaceGeneration}:${context.selectionGeneration}`,
+        context: `${String(context.workspaceGeneration)}:${String(context.selectionGeneration)}`,
         refreshAfterExisting,
         isCurrent: () =>
           this.selectionIsCurrent(context, sessionId) &&
@@ -575,25 +640,13 @@ export abstract class ChatStore {
   ): void {
     // A timeline response lists the gates of its session and of the subtasks
     // below it. Never wipe a concurrently pending gate from a parent or sibling.
-    const scope = new Set(
-      collectDescendantSessionIds(sessionId, this.sessions),
-    );
-    const agentOf = (id: string) =>
-      this.sessions.find((item) => item.id === id)?.agent_name;
-    syncTimelineGates(
-      this.permissionsById,
-      timeline.permissions,
-      scope,
+    const scope: GateScope = {
+      sessions: new Set(collectDescendantSessionIds(sessionId, this.sessions)),
       knownGates,
-      agentOf,
-    );
-    syncTimelineGates(
-      this.questionsById,
-      timeline.questions,
-      scope,
-      knownGates,
-      agentOf,
-    );
+      agentOf: (id) => this.sessions.find((item) => item.id === id)?.agent_name,
+    };
+    syncTimelineGates(this.permissionsById, timeline.permissions, scope);
+    syncTimelineGates(this.questionsById, timeline.questions, scope);
     this.publish();
   }
 
@@ -671,7 +724,7 @@ export abstract class ChatStore {
   }
 
   /** Selected and gated sessions; the timeline owns the policy. */
-  protected retainedTranscriptSessionIds(): Array<string | null> {
+  protected retainedTranscriptSessionIds(): (string | null)[] {
     return [
       this.activeSessionId,
       ...[...this.permissionsById.values(), ...this.questionsById.values()].map(

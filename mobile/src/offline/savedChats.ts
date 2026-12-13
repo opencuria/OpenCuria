@@ -4,21 +4,34 @@ import type {
   HarnessTodo,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import type { ConversationWorkspace, WorkspaceConversationGroup } from "@opencuria/chat-core/conversationGroups";
-import { collectAncestorSessions, collectDescendantSessionIds } from "@opencuria/chat-core/harnessSubtaskActivity";
-import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import type {
+  ConversationWorkspace,
+  WorkspaceConversationGroup,
+} from "@opencuria/chat-core/conversationGroups";
+import {
+  collectAncestorSessions,
+  collectDescendantSessionIds,
+} from "@opencuria/chat-core/harnessSubtaskActivity";
+import {
+  freezeTree,
+  type ChatControllerSnapshot,
+} from "../state/chat/chatSnapshot";
 import type {
   OfflineAccount,
   SavedChat,
   SavedTranscript,
 } from "./offlineStore";
 
-/** A chat that is opened is saved soon, so it is there when the network goes. */
-export const SAVE_DELAY_MS = 1_000;
+/**
+ * A chat that is opened is saved soon, so it is there when the network goes.
+ */
+const SAVE_DELAY_MS = 1_000;
 /** A streaming reply is saved this often; its end is saved right away. */
-export const STREAMING_SAVE_DELAY_MS = 10_000;
+const STREAMING_SAVE_DELAY_MS = 10_000;
 
-const NONE = Object.freeze([]) as unknown as never[];
+/** One frozen empty list for every list of the empty snapshot. */
+const NONE: never[] = [];
+Object.freeze(NONE);
 
 const EMPTY: ChatControllerSnapshot = Object.freeze({
   sessions: NONE,
@@ -52,6 +65,7 @@ export function savedConversations(chats: SavedChat[]): HarnessConversation[] {
             unread: false,
             manual_unread: false,
             needs_attention: false,
+            attention_kind: "" as const,
           },
         ]
       : [],
@@ -80,10 +94,7 @@ export function groupSavedConversations<W extends ConversationWorkspace>(
         null;
       group = {
         workspaceId: conversation.workspace_id,
-        name:
-          workspace?.name.trim() ||
-          conversation.workspace_name.trim() ||
-          `Workspace ${conversation.workspace_id.slice(0, 8)}`,
+        name: groupName(workspace, conversation),
         workspace,
         online: false,
         conversations: [],
@@ -101,13 +112,24 @@ export function groupSavedConversations<W extends ConversationWorkspace>(
   );
 }
 
+/** The workspace's name, else the row's, else a short id. */
+function groupName(
+  workspace: ConversationWorkspace | null,
+  conversation: HarnessConversation,
+): string {
+  const names = [workspace?.name.trim(), conversation.workspace_name.trim()];
+  return (
+    names.find((name) => name) ??
+    `Workspace ${conversation.workspace_id.slice(0, 8)}`
+  );
+}
+
 /** A chat list row for a chat the list did not contain yet. */
 export function conversationFromSession(
   session: HarnessSession,
   workspaceName: string,
 ): HarnessConversation {
-  const at =
-    session.updated_at ?? session.created_at ?? new Date().toISOString();
+  const at = session.updated_at;
   return {
     session_id: session.id,
     harness_id: session.harness_id,
@@ -120,17 +142,12 @@ export function conversationFromSession(
     model: session.model,
     reasoning_effort: session.reasoning_effort,
     unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
     updated_at: at,
     last_message_at: at,
   };
-}
-
-function freezeTree<T>(value: T): T {
-  if (!value || typeof value !== "object" || Object.isFrozen(value))
-    return value;
-  for (const child of Object.values(value as Record<string, unknown>))
-    freezeTree(child);
-  return Object.freeze(value);
 }
 
 function snapshotOf(transcript: SavedTranscript): ChatControllerSnapshot {
@@ -165,7 +182,12 @@ export class SavedChatView {
   private snapshot = EMPTY;
   private generation = 0;
 
-  constructor(private readonly account: OfflineAccount | null) {}
+  constructor(
+    private readonly account: Pick<
+      OfflineAccount,
+      "loadChat" | "markOpened"
+    > | null,
+  ) {}
 
   readonly getSnapshot = (): ChatControllerSnapshot => this.snapshot;
 
@@ -273,7 +295,7 @@ export class SavedChatWriter {
 
   constructor(
     private readonly source: ChatSource,
-    private readonly account: OfflineAccount,
+    private readonly account: Pick<OfflineAccount, "saveChat">,
     /** The chat's list row; null for subtasks. */
     private readonly conversation: (
       session: HarnessSession,
@@ -282,7 +304,9 @@ export class SavedChatWriter {
 
   /** Follow the live chat; returns the stop function, which saves what is pending. */
   start(): () => void {
-    const unsubscribe = this.source.subscribe(() => this.observe());
+    const unsubscribe = this.source.subscribe(() => {
+      this.observe();
+    });
     this.observe();
     return () => {
       unsubscribe();
@@ -290,27 +314,39 @@ export class SavedChatWriter {
     };
   }
 
-  private observe(): void {
+  /** The chat to save: loaded completely, in its own workspace, not empty. */
+  private savable(): {
+    chat: ReturnType<ChatSource["getSnapshot"]>;
+    session: HarnessSession;
+  } | null {
     const chat = this.source.getSnapshot();
     const session = chat.activeSession;
-    if (
-      chat.loading ||
-      // A chat still missing its older messages must not replace a whole copy.
-      chat.partial ||
-      !session ||
-      chat.workspaceId !== session.workspace_id ||
-      !chat.messages.length
-    )
-      return;
+    // A chat still missing its older messages must not replace a whole copy.
+    if (chat.loading || chat.partial || !session) return null;
+    if (chat.workspaceId !== session.workspace_id || !chat.messages.length)
+      return null;
+    return { chat, session };
+  }
+
+  /** Whether the chat on screen is the one saved last, unchanged. */
+  private unchanged(
+    chat: ReturnType<ChatSource["getSnapshot"]>,
+    session: HarnessSession,
+  ): boolean {
     const saved = this.saved;
-    const opened = saved?.sessionId !== session.id;
-    if (
-      !opened &&
-      sameMessages(saved!.messages, chat.messages) &&
-      sameValue(saved!.todos, chat.todos) &&
-      sameValue(saved!.session, session)
-    )
-      return;
+    return (
+      saved?.sessionId === session.id &&
+      sameMessages(saved.messages, chat.messages) &&
+      sameValue(saved.todos, chat.todos) &&
+      sameValue(saved.session, session)
+    );
+  }
+
+  private observe(): void {
+    const savable = this.savable();
+    if (!savable || this.unchanged(savable.chat, savable.session)) return;
+    const { chat, session } = savable;
+    const opened = this.saved?.sessionId !== session.id;
     this.saved = {
       sessionId: session.id,
       session,
@@ -326,22 +362,39 @@ export class SavedChatWriter {
       todos: chat.todos,
     };
     const conversation = session.parent_id ? null : this.conversation(session);
-    if (this.pending) {
-      // Waiting already: the save takes the newest state when it runs.
-      this.pending = { ...this.pending, transcript, conversation };
-      if (!chat.busy) {
-        clearTimeout(this.pending.timer);
-        this.pending.timer = setTimeout(() => this.flush(), SAVE_DELAY_MS);
-      }
-      return;
-    }
+    if (this.pending) this.refresh(transcript, conversation, chat.busy);
+    else this.schedule(transcript, conversation, chat.busy && !opened);
+  }
+
+  /** Waiting already: the save takes the newest state when it runs. */
+  private refresh(
+    transcript: SavedTranscript,
+    conversation: HarnessConversation | null,
+    busy: boolean,
+  ): void {
+    if (!this.pending) return;
+    this.pending = { ...this.pending, transcript, conversation };
+    if (busy) return;
+    clearTimeout(this.pending.timer);
+    this.pending.timer = setTimeout(() => {
+      this.flush();
+    }, SAVE_DELAY_MS);
+  }
+
+  /** A chat just opened is saved soon even while its reply streams. */
+  private schedule(
+    transcript: SavedTranscript,
+    conversation: HarnessConversation | null,
+    streaming: boolean,
+  ): void {
     this.pending = {
       transcript,
       conversation,
-      // A chat just opened is saved soon even while its reply streams.
       timer: setTimeout(
-        () => this.flush(),
-        chat.busy && !opened ? STREAMING_SAVE_DELAY_MS : SAVE_DELAY_MS,
+        () => {
+          this.flush();
+        },
+        streaming ? STREAMING_SAVE_DELAY_MS : SAVE_DELAY_MS,
       ),
     };
   }

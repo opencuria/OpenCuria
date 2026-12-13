@@ -28,6 +28,7 @@ import {
   isWorkspacePath,
   pointerElement,
   recordingFramePath,
+  sameTarget,
   type AppRecordingContext,
   type AppRecordingEvent,
   type PointerElement,
@@ -41,9 +42,10 @@ import {
   type Size,
   type TargetRegion,
 } from "./visualRecording";
+import { Subscribers } from "./subscribers";
 
 /** A frame a port captured; `t_ms` counts from the recording's start. */
-export interface CapturedFrame {
+interface CapturedFrame {
   /** Identifies the pixels; the next capture compares against it. */
   id: string;
   width: number;
@@ -78,7 +80,7 @@ export type VisualSurfaceSpec =
   | { kind: "app"; size: Size; capture: FrameCapture };
 
 /** A finger or mouse on a surface. */
-export interface SurfacePointer {
+interface SurfacePointer {
   event: Exclude<PointerEventName, "leave">;
   /**
    * Image pixels, a file's zero-based column (`x`) and line (`y`), or a frame
@@ -141,11 +143,23 @@ function acceptable(
 const sameRegion = (a?: TargetRegion, b?: TargetRegion): boolean =>
   a === b || (!!a && !!b && a.every((value, index) => value === b[index]));
 
-const sameTarget = (a: PointerTarget | null, b: PointerTarget | null) =>
-  a?.kind === b?.kind &&
-  a?.path === b?.path &&
-  a?.width === b?.width &&
-  a?.height === b?.height;
+/** A frame on screen with the size it was captured at. */
+interface ShownFrame {
+  frame: RecordingFrame;
+  size: Size;
+}
+
+/** The same target, region and precision as the last recorded view. */
+function sameView(
+  last: RecordingView,
+  view: Omit<RecordingView, "t_ms">,
+): boolean {
+  return (
+    sameTarget(last.target, view.target) &&
+    sameRegion(last.region, view.region) &&
+    Boolean(last.approximate) === Boolean(view.approximate)
+  );
+}
 
 abstract class Surface implements VisualSurface {
   abstract readonly kind: VisualSurfaceSpec["kind"];
@@ -188,6 +202,13 @@ abstract class Surface implements VisualSurface {
   deactivated(): void {
     if (this.pressed) this.recorder.leave();
     this.pressed = false;
+  }
+
+  /** Time of a pointer the active surface takes, else null. */
+  protected pointerTime(input: SurfacePointer): number | null {
+    if (this.hidden || !this.active) return null;
+    const t = input.t_ms ?? this.recorder.now();
+    return this.throttle(input, t) ? t : null;
   }
 
   /** Track the press; false for a move too soon after the last one. */
@@ -250,32 +271,38 @@ class TargetSurface extends Surface {
     if (this.measured) this.recordView();
   }
 
-  protected recordView(): void {
+  protected override recordView(): void {
+    const region = this.clamp(this.region);
     this.recorder.view({
       target: this.target,
-      region: this.clamp(this.region),
+      ...(region ? { region } : {}),
       ...(this.approximate ? { approximate: true } : {}),
     });
   }
 
   pointer(input: SurfacePointer): void {
-    if (this.hidden || !this.active || !this.pointable) return;
-    const t = input.t_ms ?? this.recorder.now();
-    if (!this.throttle(input, t)) return;
+    if (!this.pointable) return;
+    const t = this.pointerTime(input);
+    if (t === null) return;
     const point = this.inside(input.point);
-    const line =
-      point && this.lines && input.event === "down"
-        ? pointerElement({ role: "line", text: this.lines[point.y] })
-        : undefined;
+    const line = point && this.pressedLine(input, point.y);
     this.recorder.sample({
       t_ms: t,
       event: input.event,
-      x: point?.x ?? null,
-      y: point?.y ?? null,
+      ...coordinates(point),
       target: point ? this.target : null,
       mode: input.mode,
       ...(line ? { element: line } : {}),
     });
+  }
+
+  /** The line a press lands on, as the pointer's element. */
+  private pressedLine(
+    input: SurfacePointer,
+    line: number,
+  ): PointerElement | undefined {
+    if (!this.lines || input.event !== "down") return undefined;
+    return pointerElement({ role: "line", text: this.lines[line] });
   }
 
   private inside(
@@ -285,18 +312,16 @@ class TargetSurface extends Surface {
       return null;
     const x = Math.floor(point.x);
     const y = Math.floor(point.y);
+    const { width, height } = this.target;
+    if (y < 0 || y >= height) return null;
+    // A finger beside a short line still points at that line.
     if (this.kind === "file")
-      // A finger beside a short line still points at that line.
-      return y >= 0 && y < this.target.height
-        ? { x: Math.min(Math.max(0, x), this.target.width - 1), y }
-        : null;
-    return x >= 0 && x < this.target.width && y >= 0 && y < this.target.height
-      ? { x, y }
-      : null;
+      return { x: Math.min(Math.max(0, x), width - 1), y };
+    return x >= 0 && x < width ? { x, y } : null;
   }
 
   private clamp(region?: TargetRegion): TargetRegion | undefined {
-    if (!region || !region.every(Number.isFinite)) return undefined;
+    if (!region?.every(Number.isFinite)) return undefined;
     const left = Math.max(0, Math.floor(region[0]));
     const top = Math.max(0, Math.floor(region[1]));
     const right = Math.min(this.target.width, Math.ceil(region[0] + region[2]));
@@ -361,67 +386,95 @@ class FrameSurface extends Surface {
   }
 
   pointer(input: SurfacePointer): void {
-    if (this.hidden || !this.active) return;
-    const t = input.t_ms ?? this.recorder.now();
-    if (!this.throttle(input, t)) return;
+    const t = this.pointerTime(input);
+    if (t === null) return;
     this.touches = this.touches.then(() =>
       this.touch(input, t).catch(() => undefined),
     );
   }
 
   private async touch(input: SurfacePointer, t: number): Promise<void> {
-    const now = this.recorder.now();
-    this.cadence.activity(now);
-    // The press refers to what was on screen: capture it first.
-    if (input.event === "down") await this.recorder.captureFrame(this);
-    if (input.event === "up") this.cadence.dueBy(now + VISUAL_PRESS_RESULT_MS);
+    const capture = this.pace(input);
+    if (capture) await capture;
     if (this.hidden || this.recorder.closed) return;
-    const before = this.recorder.frameAt(t);
-    let shown = before;
-    if (input.event === "down") {
-      // The frame captured for the press, unless it came too late and may
-      // show the press's result already.
-      const captured = this.recorder.frameAt(Number.MAX_SAFE_INTEGER);
-      if (
-        captured &&
-        (!before || captured.frame.t_ms - t <= VISUAL_PRESS_FRAME_MS)
-      )
-        shown = captured;
-    }
-    shown ??= this.recorder.frameAt(Number.MAX_SAFE_INTEGER);
+    const shown = this.shownAt(input, t);
     const point =
       shown && input.point
         ? framePoint(input.point, this.spec.size, shown.size)
         : null;
-    const target: PointerTarget | null =
-      shown && point
-        ? {
-            kind: "app",
-            path: shown.frame.path,
-            width: shown.size.width,
-            height: shown.size.height,
-          }
-        : null;
-    const element =
-      input.event === "down" && input.element
-        ? pointerElement({
-            ...input.element,
-            bounds:
-              input.element.bounds && shown
-                ? frameBounds(input.element.bounds, this.spec.size, shown.size)
-                : undefined,
-          })
-        : undefined;
+    const element = this.pressedElement(input, shown);
     this.recorder.sample({
       t_ms: t,
       event: input.event,
-      x: target ? point!.x : null,
-      y: target ? point!.y : null,
-      target,
+      ...coordinates(point),
+      target: shown && point ? frameTarget(shown) : null,
       mode: input.mode,
       ...(element ? { element } : {}),
     });
   }
+
+  /**
+   * Activity speeds up the cadence; a release asks for its result soon. A
+   * press first captures what was on screen (the returned capture).
+   */
+  private pace(input: SurfacePointer): Promise<void> | undefined {
+    const now = this.recorder.now();
+    this.cadence.activity(now);
+    if (input.event === "down") return this.recorder.captureFrame(this);
+    if (input.event === "up") this.cadence.dueBy(now + VISUAL_PRESS_RESULT_MS);
+    return undefined;
+  }
+
+  /**
+   * The frame a pointer refers to: on screen at `t`, for a press the frame
+   * captured for it unless it came too late and may show the press's result
+   * already, else the newest.
+   */
+  private shownAt(input: SurfacePointer, t: number): ShownFrame | null {
+    const before = this.recorder.frameAt(t);
+    const newest = this.recorder.frameAt(Number.MAX_SAFE_INTEGER);
+    if (
+      input.event === "down" &&
+      newest &&
+      (!before || newest.frame.t_ms - t <= VISUAL_PRESS_FRAME_MS)
+    )
+      return newest;
+    return before ?? newest;
+  }
+
+  /** The control a press lands on, its bounds in frame pixels. */
+  private pressedElement(
+    input: SurfacePointer,
+    shown: ShownFrame | null,
+  ): PointerElement | undefined {
+    if (input.event !== "down" || !input.element) return undefined;
+    const { bounds } = input.element;
+    return pointerElement({
+      ...input.element,
+      bounds:
+        bounds && shown
+          ? frameBounds(bounds, this.spec.size, shown.size)
+          : undefined,
+    });
+  }
+}
+
+/** A sample's coordinates; null away from the target. */
+function coordinates(point: { x: number; y: number } | null): {
+  x: number | null;
+  y: number | null;
+} {
+  return point ? { x: point.x, y: point.y } : { x: null, y: null };
+}
+
+/** The pointer target of an app frame. */
+function frameTarget(shown: ShownFrame): PointerTarget {
+  return {
+    kind: "app",
+    path: shown.frame.path,
+    width: shown.size.width,
+    height: shown.size.height,
+  };
 }
 
 /**
@@ -438,7 +491,7 @@ export class VisualRecorder {
   private readonly sources: string[] = [];
   private readonly views: RecordingView[] = [];
   private readonly events: AppRecordingEvent[] = [];
-  private readonly listeners = new Set<() => void>();
+  private readonly subscribers = new Subscribers();
   private previousFrameId: string | null = null;
   private capturing: Pending | null = null;
   private shown = false;
@@ -467,8 +520,7 @@ export class VisualRecorder {
 
   /** Calls `listener` when the active surface changes. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.subscribers.subscribe(listener);
   }
 
   /** Show a surface on top of the others; invalid workspace paths show nothing. */
@@ -526,7 +578,7 @@ export class VisualRecorder {
     await Promise.all(
       this.surfaces
         .filter((surface) => surface instanceof FrameSurface)
-        .map((surface) => (surface as FrameSurface).settled()),
+        .map((surface) => surface.settled()),
     );
     await this.capturing?.run;
     this.close();
@@ -558,16 +610,16 @@ export class VisualRecorder {
     };
   }
 
-  // Internal API of the surfaces.
+  // The surfaces' API.
 
-  /** @internal */
+  /** Forget a surface that left the recording. */
   remove(surface: Surface): void {
     const index = this.surfaces.indexOf(surface);
     if (index >= 0) this.surfaces.splice(index, 1);
     if (this.current === surface) this.activate();
   }
 
-  /** @internal Leave the active surface's press. */
+  /** Leave the active surface's press. */
   leave(): void {
     this.sample({
       t_ms: this.now(),
@@ -578,7 +630,7 @@ export class VisualRecorder {
     });
   }
 
-  /** @internal */
+  /** Record a pointer sample of the active surface. */
   sample(sample: PointerSample): void {
     if (this.closed || this.pointersFull) return;
     const added = this.pointers.add(sample);
@@ -586,32 +638,19 @@ export class VisualRecorder {
     else if (added === "added") this.samplesSinceView += 1;
   }
 
-  /** @internal */
+  /** Record what the active surface shows. */
   view(view: Omit<RecordingView, "t_ms">): void {
     if (this.closed) return;
     const t = this.now();
     const last = this.views[this.views.length - 1];
-    if (
-      last &&
-      sameTarget(last.target, view.target) &&
-      sameRegion(last.region, view.region) &&
-      Boolean(last.approximate) === Boolean(view.approximate)
-    )
-      return;
+    if (last && sameView(last, view)) return;
     const entry: RecordingView = {
       t_ms: t,
       target: view.target,
       ...(view.region ? { region: view.region } : {}),
       ...(view.approximate ? { approximate: true } : {}),
     };
-    // Scrolling: the view settles into one entry, unless a pointer used it.
-    if (
-      last &&
-      view.target &&
-      sameTarget(last.target, view.target) &&
-      t - last.t_ms < VISUAL_VIEW_SETTLE_MS &&
-      this.samplesSinceView === 0
-    ) {
+    if (last && this.settlesInto(last, entry)) {
       this.views[this.views.length - 1] = entry;
       return;
     }
@@ -620,14 +659,24 @@ export class VisualRecorder {
     this.samplesSinceView = 0;
   }
 
-  /** @internal The frame on screen at `t` with its size. */
-  frameAt(t: number): { frame: RecordingFrame; size: Size } | null {
+  /** Scrolling: the view settles into one entry, unless a pointer used it. */
+  private settlesInto(last: RecordingView, next: RecordingView): boolean {
+    return (
+      next.target !== null &&
+      sameTarget(last.target, next.target) &&
+      next.t_ms - last.t_ms < VISUAL_VIEW_SETTLE_MS &&
+      this.samplesSinceView === 0
+    );
+  }
+
+  /** The frame on screen at `t` with its size. */
+  frameAt(t: number): ShownFrame | null {
     const frame = frameAt(this.frames, t);
     const size = frame && this.frameSizes.get(frame.path);
     return frame && size ? { frame, size } : null;
   }
 
-  /** @internal Capture the frame surface now, or join the running capture. */
+  /** Capture the frame surface now, or join the running capture. */
   captureFrame(surface: FrameSurface): Promise<void> {
     if (this.capturing) return this.capturing.run;
     if (this.closed || this.frames.length >= VISUAL_MAX_FRAMES)
@@ -677,6 +726,6 @@ export class VisualRecorder {
   }
 
   private emit(): void {
-    for (const listener of [...this.listeners]) listener();
+    this.subscribers.notify();
   }
 }

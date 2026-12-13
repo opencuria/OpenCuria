@@ -2,53 +2,88 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import uuid
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
-from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-from common.utils import generate_uuid
-
-from ...desktop import (
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_geometry,
 )
-from ...enums import (
-    TaskType,
-)
-from ...exceptions import (
-    RunnerOfflineError,
-)
-from ...provisioning import (
+from apps.runners.domain.provisioning import (
+    ProvisioningRequest,
     clones_image_instance,
     disk_size_for,
     provisioning_command,
     validate_repository_urls,
 )
-from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
-from ..windows_activation import windows_activation_payload
-from ..workspace_capacity import WorkspaceCapacityService
-from ..workspace_configuration import WorkspaceConfigurationService
+from apps.runners.enums import TaskType
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.workspaces import NewWorkspace, QemuResources
+from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
+from apps.runners.services.qemu_resources import (
+    ResourceRequest,
+    resolve_qemu_resources,
+    validate_runner_qemu_limits,
+)
+from apps.runners.services.windows_activation import windows_activation_payload
+from apps.runners.services.workspace_capacity import WorkspaceCapacityService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
+from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_runner as runner_events
+from common.utils import generate_uuid
+
 from .workspace_lifecycle import task_workspace_operation
 
 if TYPE_CHECKING:
-    from ...models.images import ImageInstance
-    from ...models.runners import Runner
-    from ...models.workspaces import (
-        Task,
-        Workspace,
-    )
-    from ...repositories.images import ImageInstanceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.task_dispatch import TaskDispatchService
+    from apps.accounts.models import User
+    from apps.credentials.services.credentials import ResolvedCredentials
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task
+    from apps.runners.repositories.images import ImageInstanceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.task_dispatch import TaskDispatchService
+
     from .credential_sync import CredentialSyncService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Attachments:
+    """Credentials and plugins a user attaches to a new workspace."""
+
+    #: None attaches no credentials without resolving any.
+    credential_ids: list[uuid.UUID] | None = None
+    plugin_ids: list[uuid.UUID] | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceRequest:
+    """A user's request for a new workspace from one image version."""
+
+    image_instance_id: uuid.UUID | None
+    name: str = ""
+    repos: list[str] = field(default_factory=list[str])
+    #: The runner the user expects to hold the image version.
+    runner_id: uuid.UUID | None = None
+    qemu_vcpus: int | None = None
+    qemu_memory_mb: int | None = None
+    qemu_disk_size_gb: int | None = None
+    desktop_width: int | None = None
+    desktop_height: int | None = None
+    attachments: Attachments = field(default_factory=Attachments)
 
 
 class WorkspaceProvisioningService:
@@ -89,7 +124,7 @@ class WorkspaceProvisioningService:
         self,
         image: ImageInstance,
         *,
-        user,
+        user: User | None,
         organization_id: uuid.UUID | None = None,
         requested_runner_id: uuid.UUID | None = None,
     ) -> Runner:
@@ -111,8 +146,7 @@ class WorkspaceProvisioningService:
                 or selected_build_job.current_generation_id != image.id
             ):
                 raise ConflictError("Selected image version is not active on runner")
-            origin_definition = selected_build_job.image_definition
-            if origin_definition is not None and not origin_definition.is_active:
+            if not selected_build_job.image_definition.is_active:
                 raise ConflictError(
                     "Selected image definition is not available for new workspaces"
                 )
@@ -120,10 +154,6 @@ class WorkspaceProvisioningService:
         else:
             runner = image.runner
 
-        if runner is None:
-            raise ConflictError(
-                f"Image version '{image.id}' is missing runner placement"
-            )
         if organization_id and runner.organization_id != organization_id:
             raise NotFoundError("Image version", str(image.id))
         if requested_runner_id is not None and requested_runner_id != runner.id:
@@ -132,44 +162,68 @@ class WorkspaceProvisioningService:
             )
         return runner
 
+    async def _resolve(
+        self,
+        attachments: Attachments,
+        user: User | None,
+        organization_id: uuid.UUID | None,
+    ) -> ResolvedCredentials | None:
+        """Resolve the selected credentials for *user*; None when none are selected."""
+        if attachments.credential_ids is None:
+            return None
+        return await self.credential_sync.resolve_credential_selection(
+            attachments.credential_ids, user=user, organization_id=organization_id
+        )
+
+    async def _admit_guest(
+        self,
+        runner: Runner,
+        image: ImageInstance,
+        requested: ResourceRequest,
+        *,
+        owner: User | None,
+        current: ResourceRequest | None = None,
+    ) -> QemuResources:
+        """Check the runner can host the guest now; return its QEMU resources."""
+        if not runner.is_online:
+            raise RunnerOfflineError(str(runner.id))
+        validate_runner_qemu_limits(runner)
+        resources = resolve_qemu_resources(
+            runner=runner,
+            requested=requested,
+            current=current,
+            guest_os=image.guest_os,
+        )
+        await sync_to_async(WorkspaceCapacityService.ensure)(
+            runner.id,
+            resources,
+        )
+        await sync_to_async(WindowsLicenseAdmission().preflight)(
+            organization_id=runner.organization_id,
+            guest_os=image.guest_os,
+            owner_id=getattr(owner, "id", None),
+        )
+        return resources
+
     async def create_workspace(
         self,
+        request: WorkspaceRequest,
         *,
-        name: str,
-        repos: list[str],
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        desktop_width: int | None = None,
-        desktop_height: int | None = None,
-        credential_ids: list[uuid.UUID] | None = None,
-        runner_id: uuid.UUID | None = None,
-        image_instance_id: uuid.UUID | None = None,
-        user=None,
+        user: User | None = None,
         organization_id: uuid.UUID | None = None,
-        plugin_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Workspace, Task]:
-        """
-        Create a new workspace on a runner.
+        """Create a new workspace on the runner holding the requested image version.
 
-        If runner_id is not specified, any online runner in the
-        organization is selected. ``credential_ids`` are resolved for
-        ``user`` before anything is persisted or dispatched.
+        ``request.attachments.credential_ids`` are resolved for ``user`` before
+        anything is persisted or dispatched.
 
         Returns the created Workspace and Task records.
         """
+        image_instance_id = request.image_instance_id
         if image_instance_id is None:
             raise ConflictError("An image version is required")
-        repos = validate_repository_urls(repos)
-
-        resolved = (
-            await self.credential_sync.resolve_credential_selection(
-                credential_ids, user=user, organization_id=organization_id
-            )
-            if credential_ids is not None
-            else None
-        )
-
+        repos = validate_repository_urls(request.repos)
+        resolved = await self._resolve(request.attachments, user, organization_id)
         selected_image = await sync_to_async(self.image_instances.get_by_id)(
             image_instance_id
         )
@@ -183,132 +237,108 @@ class WorkspaceProvisioningService:
             selected_image,
             user=user,
             organization_id=organization_id,
-            requested_runner_id=runner_id,
+            requested_runner_id=request.runner_id,
         )
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-
-        validate_runner_qemu_limits(runner)
-        (
-            resolved_qemu_vcpus,
-            resolved_qemu_memory_mb,
-            resolved_qemu_disk_size_gb,
-        ) = resolve_qemu_resources(
-            runner=runner,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            guest_os=selected_image.guest_os,
+        vcpus, memory_mb, disk_size_gb = await self._admit_guest(
+            runner,
+            selected_image,
+            (request.qemu_vcpus, request.qemu_memory_mb, request.qemu_disk_size_gb),
+            owner=user,
         )
-        await sync_to_async(WorkspaceCapacityService.ensure)(
-            runner.id,
-            vcpus=resolved_qemu_vcpus,
-            memory_mb=resolved_qemu_memory_mb,
-            disk_size_gb=resolved_qemu_disk_size_gb,
-        )
-        await sync_to_async(WindowsLicenseAdmission().preflight)(
-            organization_id=runner.organization_id,
-            guest_os=selected_image.guest_os,
-            owner_id=getattr(user, "id", None),
-        )
-
-        resolved_desktop_width, resolved_desktop_height = validate_desktop_geometry(
-            DEFAULT_DESKTOP_WIDTH if desktop_width is None else desktop_width,
-            DEFAULT_DESKTOP_HEIGHT if desktop_height is None else desktop_height,
+        geometry = validate_desktop_geometry(
+            DEFAULT_DESKTOP_WIDTH
+            if request.desktop_width is None
+            else request.desktop_width,
+            DEFAULT_DESKTOP_HEIGHT
+            if request.desktop_height is None
+            else request.desktop_height,
         )
 
         # Persist workspace, associations, plugin activations and task atomically.
         workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(name, repos, workspace_id)
+        workspace_name = self._derive_workspace_name(request.name, repos, workspace_id)
         task_id = generate_uuid()
 
-        resolved_qemu_disk_size_gb = disk_size_for(
-            resolved_qemu_disk_size_gb, selected_image
-        )
+        disk_size_gb = disk_size_for(disk_size_gb, selected_image)
+        # A clone carries its source's files; repos are cloned only on fresh images.
+        repos = [] if clones_image_instance(selected_image) else repos
         command = provisioning_command(
-            workspace_id=workspace_id,
-            workspace_name=workspace_name,
-            image=selected_image,
-            repos=[] if clones_image_instance(selected_image) else repos,
-            qemu_vcpus=resolved_qemu_vcpus,
-            qemu_memory_mb=resolved_qemu_memory_mb,
-            qemu_disk_size_gb=resolved_qemu_disk_size_gb,
+            ProvisioningRequest(
+                workspace_id=workspace_id,
+                workspace_name=workspace_name,
+                image=selected_image,
+                repos=repos,
+                qemu_vcpus=vcpus,
+                qemu_memory_mb=memory_mb,
+                qemu_disk_size_gb=disk_size_gb,
+            )
         )
-        workspace_fields = {
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": workspace_name,
-            "qemu_vcpus": resolved_qemu_vcpus,
-            "qemu_memory_mb": resolved_qemu_memory_mb,
-            "qemu_disk_size_gb": resolved_qemu_disk_size_gb,
-            "desktop_width": resolved_desktop_width,
-            "desktop_height": resolved_desktop_height,
-            "base_image_instance": selected_image,
-            "repos": command.payload.get("repos", []),
-            "created_by": user,
-        }
         workspace, task = await sync_to_async(
             WorkspaceConfigurationService().create, thread_sensitive=True
         )(
-            workspace_fields=workspace_fields,
-            runner=runner,
-            user=user,
-            organization_id=organization_id,
-            credentials=list(resolved.credentials) if resolved is not None else [],
-            plugin_ids=list(plugin_ids or []),
+            NewWorkspace(
+                workspace_id=workspace_id,
+                runner=runner,
+                name=workspace_name,
+                base_image_instance=selected_image,
+                qemu_vcpus=vcpus,
+                qemu_memory_mb=memory_mb,
+                qemu_disk_size_gb=disk_size_gb,
+                desktop_width=geometry[0],
+                desktop_height=geometry[1],
+                repos=list(repos),
+                created_by=user,
+            ),
+            _selection(resolved, organization_id, request.attachments),
             task_id=task_id,
-            operation_payload=command.payload,
-            credentials_present=resolved is not None and resolved.has_material,
             task_type=command.task_type,
+            operation_payload=command.payload,
         )
         # The owner's other clients list the new workspace right away.
         self.frontend_bus.forward_workspace_status(workspace, task_id=str(task_id))
         # Dispatch to runner — include workspace_id so the runner
         # uses the same UUID the backend assigned.
         await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event=command.event,
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(command.task_type),
-            payload={
-                "task_id": str(task_id),
-                **command.payload,
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
+            WorkspaceDispatch(
+                runner=runner,
+                event=command.event,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(command.task_type),
+                payload={
+                    "task_id": str(task_id),
+                    **command.payload,
+                    **self.credential_sync.resolved_credentials_payload(resolved),
+                    **await sync_to_async(windows_activation_payload)(workspace),
+                },
+            )
         )
         logger.info(
-            "Dispatched create_workspace to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
+            "create_workspace_dispatched",
+            runner_id=str(runner.id),
+            workspace_id=workspace_id,
+            task_id=task_id,
         )
         return workspace, task
 
     async def create_workspace_from_image_instance(
         self,
         image_instance_id: uuid.UUID,
+        *,
         name: str = "",
-        credential_ids: list[uuid.UUID] | None = None,
-        user=None,
+        attachments: Attachments | None = None,
+        user: User | None = None,
         organization_id: uuid.UUID | None = None,
-        plugin_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Workspace, Task]:
         """Create a workspace from an image instance.
 
-        Credentials are explicitly selected by the caller (``credential_ids``,
+        Credentials are explicitly selected by the caller (``attachments``,
         resolved for ``user``) and persisted in the new workspace until a
         controlled stop. Captured images do not retain credential
         associations.
         """
-        resolved = (
-            await self.credential_sync.resolve_credential_selection(
-                credential_ids, user=user, organization_id=organization_id
-            )
-            if credential_ids is not None
-            else None
-        )
+        attachments = attachments or Attachments()
+        resolved = await self._resolve(attachments, user, organization_id)
         image = await sync_to_async(self.image_instances.get_by_id)(image_instance_id)
         if image is None:
             raise ValueError(f"Image version '{image_instance_id}' not found")
@@ -321,49 +351,20 @@ class WorkspaceProvisioningService:
             user=user,
             organization_id=organization_id,
         )
-        source_workspace = image.origin_workspace
-        source_resources = (
-            getattr(source_workspace, "qemu_vcpus", None),
-            getattr(source_workspace, "qemu_memory_mb", None),
-            disk_size_for(getattr(source_workspace, "qemu_disk_size_gb", None), image),
-        )
-        desktop_width = (
-            source_workspace.desktop_width
-            if source_workspace is not None
-            else DEFAULT_DESKTOP_WIDTH
-        )
-        desktop_height = (
-            source_workspace.desktop_height
-            if source_workspace is not None
-            else DEFAULT_DESKTOP_HEIGHT
-        )
-
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-
-        validate_runner_qemu_limits(runner)
-        (
-            qemu_vcpus,
-            qemu_memory_mb,
-            qemu_disk_size_gb,
-        ) = resolve_qemu_resources(
-            runner=runner,
-            qemu_vcpus=None,
-            qemu_memory_mb=None,
-            qemu_disk_size_gb=None,
-            current=source_resources,
-            guest_os=image.guest_os,
-        )
-        await sync_to_async(WorkspaceCapacityService.ensure)(
-            runner.id,
-            vcpus=qemu_vcpus,
-            memory_mb=qemu_memory_mb,
-            disk_size_gb=qemu_disk_size_gb,
-        )
-        await sync_to_async(WindowsLicenseAdmission().preflight)(
-            organization_id=runner.organization_id,
-            guest_os=image.guest_os,
-            owner_id=getattr(user, "id", None),
+        source = image.origin_workspace
+        source = source if isinstance(source, Workspace) else None
+        resources = await self._admit_guest(
+            runner,
+            image,
+            (None, None, None),
+            owner=user,
+            current=(
+                None if source is None else source.qemu_vcpus,
+                None if source is None else source.qemu_memory_mb,
+                disk_size_for(
+                    None if source is None else source.qemu_disk_size_gb, image
+                ),
+            ),
         )
 
         workspace_id = generate_uuid()
@@ -376,64 +377,89 @@ class WorkspaceProvisioningService:
         workspace, task = await sync_to_async(
             WorkspaceConfigurationService().create, thread_sensitive=True
         )(
-            workspace_fields={
-                "workspace_id": workspace_id,
-                "runner": runner,
-                "name": workspace_name,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "desktop_width": desktop_width,
-                "desktop_height": desktop_height,
-                "base_image_instance": image,
-                "created_by": user,
-            },
-            runner=runner,
-            user=user,
-            organization_id=organization_id,
-            credentials=list(resolved.credentials) if resolved is not None else [],
-            plugin_ids=list(plugin_ids or []),
+            NewWorkspace(
+                workspace_id=workspace_id,
+                runner=runner,
+                name=workspace_name,
+                base_image_instance=image,
+                qemu_vcpus=resources[0],
+                qemu_memory_mb=resources[1],
+                qemu_disk_size_gb=resources[2],
+                desktop_width=(
+                    DEFAULT_DESKTOP_WIDTH if source is None else source.desktop_width
+                ),
+                desktop_height=(
+                    DEFAULT_DESKTOP_HEIGHT if source is None else source.desktop_height
+                ),
+                created_by=user,
+            ),
+            _selection(resolved, organization_id, attachments),
             task_id=task_id,
-            credentials_present=resolved is not None and resolved.has_material,
             task_type=TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
-            operation_payload={
-                "workspace_id": str(workspace_id),
-                "workspace_name": workspace_name,
-                "image_ref": image.runner_ref,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "guest_os": image.guest_os,
-            },
+            operation_payload=_clone_payload(
+                workspace_id, workspace_name, image, resources
+            ),
         )
         # The owner's other clients list the new workspace right away.
         self.frontend_bus.forward_workspace_status(workspace, task_id=str(task_id))
 
         await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event="task:create_workspace_from_image_instance",
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(
-                TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
-            ),
-            payload={
-                "task_id": str(task_id),
-                "workspace_id": str(workspace_id),
-                "image_ref": image.runner_ref,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "guest_os": image.guest_os,
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
+            WorkspaceDispatch(
+                runner=runner,
+                event=runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(
+                    TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
+                ),
+                payload={
+                    "task_id": str(task_id),
+                    **_clone_payload(workspace_id, None, image, resources),
+                    **self.credential_sync.resolved_credentials_payload(resolved),
+                    **await sync_to_async(windows_activation_payload)(workspace),
+                },
+            )
         )
         logger.info(
-            "Dispatched create_workspace_from_image_instance "
-            "(workspace=%s, image=%s, task=%s)",
-            workspace_id,
-            image_instance_id,
-            task_id,
+            "create_workspace_from_image_instance_dispatched",
+            workspace_id=workspace_id,
+            image_instance_id=image_instance_id,
+            task_id=task_id,
         )
         return workspace, task
+
+
+def _selection(
+    resolved: ResolvedCredentials | None,
+    organization_id: uuid.UUID | None,
+    attachments: Attachments,
+) -> WorkspaceSelection:
+    """Return the selections a new workspace is created with."""
+    if organization_id is None:
+        raise ConflictError("An organization is required to create a workspace")
+    return WorkspaceSelection(
+        organization_id=organization_id,
+        credentials=list(resolved.credentials) if resolved is not None else [],
+        plugin_ids=list(attachments.plugin_ids or []),
+        credentials_present=resolved is not None and resolved.has_material,
+    )
+
+
+def _clone_payload(
+    workspace_id: uuid.UUID,
+    workspace_name: str | None,
+    image: ImageInstance,
+    resources: QemuResources,
+) -> dict[str, object]:
+    """Return the clone command inputs; the persisted copy also names the workspace."""
+    payload: dict[str, object] = {"workspace_id": str(workspace_id)}
+    if workspace_name is not None:
+        payload["workspace_name"] = workspace_name
+    payload.update(
+        image_ref=image.runner_ref,
+        qemu_vcpus=resources[0],
+        qemu_memory_mb=resources[1],
+        qemu_disk_size_gb=resources[2],
+        guest_os=image.guest_os,
+    )
+    return payload

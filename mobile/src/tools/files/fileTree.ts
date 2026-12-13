@@ -12,7 +12,7 @@ export interface FileTreeNode {
   readonly name: string;
   readonly kind: ProjectEntry["kind"];
   readonly ignored?: boolean;
-  readonly children: ReadonlyArray<FileTreeNode>;
+  readonly children: readonly FileTreeNode[];
 }
 
 export interface VisibleFileTreeNode {
@@ -67,8 +67,8 @@ function compareNodes(
 }
 
 export function buildFileTree(
-  entries: ReadonlyArray<ProjectEntry>,
-): ReadonlyArray<FileTreeNode> {
+  entries: readonly ProjectEntry[],
+): readonly FileTreeNode[] {
   const root = createMutableNode("", "", "directory");
 
   for (const entry of entries) {
@@ -102,51 +102,60 @@ export function buildFileTree(
   return [...root.children.values()].sort(compareNodes).map(freezeNode);
 }
 
-function flattenNode(
-  output: VisibleFileTreeNode[],
+interface FlattenContext {
+  readonly output: VisibleFileTreeNode[];
+  readonly expanded: ReadonlySet<string>;
+  /** Paths found by a search; null when not searching. */
+  readonly searchResultPaths: ReadonlySet<string> | null;
+}
+
+/** A searched tree shows every folder; otherwise only expanded ones. */
+function showsChildren(context: FlattenContext, node: FileTreeNode): boolean {
+  if (node.kind !== "directory") return false;
+  return context.searchResultPaths !== null || context.expanded.has(node.path);
+}
+
+/** Flattens the children; true when one of them matches the search. */
+function flattenChildren(
+  context: FlattenContext,
   node: FileTreeNode,
   depth: number,
-  expanded: ReadonlySet<string>,
-  searchResultPaths: ReadonlySet<string> | null,
 ): boolean {
-  const isSearching = searchResultPaths !== null;
-  const matches = searchResultPaths?.has(node.path) ?? false;
-  let descendantMatches = false;
+  let matches = false;
+  for (const child of node.children) {
+    if (flattenNode(context, child, depth + 1)) matches = true;
+  }
+  return matches;
+}
+
+/** Adds the node and its visible descendants; true when one matches the search. */
+function flattenNode(
+  context: FlattenContext,
+  node: FileTreeNode,
+  depth: number,
+): boolean {
+  const { output, searchResultPaths } = context;
   const start = output.length;
   output.push({ node, depth });
-
-  if (node.kind === "directory" && (expanded.has(node.path) || isSearching)) {
-    for (const child of node.children) {
-      if (flattenNode(output, child, depth + 1, expanded, searchResultPaths)) {
-        descendantMatches = true;
-      }
-    }
-  }
-
-  const visible = !isSearching || matches || descendantMatches;
-  if (!visible) {
-    output.length = start;
-    return false;
-  }
-
-  return matches || descendantMatches;
+  const descendantMatches =
+    showsChildren(context, node) && flattenChildren(context, node, depth);
+  if (searchResultPaths === null) return descendantMatches;
+  const found = searchResultPaths.has(node.path) || descendantMatches;
+  if (!found) output.length = start;
+  return found;
 }
 
 export function flattenFileTree(input: {
-  readonly nodes: ReadonlyArray<FileTreeNode>;
+  readonly nodes: readonly FileTreeNode[];
   readonly expanded: ReadonlySet<string>;
   // Null restores normal directory expansion; an empty set is a search with no results.
   readonly searchResultPaths?: ReadonlySet<string> | null;
-}): ReadonlyArray<VisibleFileTreeNode> {
-  const output: VisibleFileTreeNode[] = [];
-  for (const node of input.nodes) {
-    flattenNode(
-      output,
-      node,
-      0,
-      input.expanded,
-      input.searchResultPaths ?? null,
-    );
-  }
-  return output;
+}): readonly VisibleFileTreeNode[] {
+  const context: FlattenContext = {
+    output: [],
+    expanded: input.expanded,
+    searchResultPaths: input.searchResultPaths ?? null,
+  };
+  for (const node of input.nodes) flattenNode(context, node, 0);
+  return context.output;
 }

@@ -1,0 +1,9 @@
+# Floors for packages the proxy only gets through its dependencies. They parse
+# untrusted HTTP and verify provider TLS: floors above their advisories.
+# requirements.txt applies them with `-c`; they never install a package.
+h11>=0.16
+h2>=4.4.1
+hpack>=4.2
+anyio>=4.14.2
+idna>=3.15
+certifi>=2026.10.18

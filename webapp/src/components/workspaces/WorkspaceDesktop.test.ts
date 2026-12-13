@@ -10,26 +10,19 @@ import {
   desktopViewerSession,
   retainDesktopViewer,
   acquireDesktopViewer,
-} from '@/composables/useDesktopSessionCoordinator'
+} from '@/stores/desktopViewer'
 import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
+import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 
-vi.mock('@/services/workspaces.api', () => ({
-  getDesktopStatus: vi.fn(),
-  startDesktop: vi.fn(),
-  stopDesktop: vi.fn(),
-  renewDesktop: vi.fn(),
-  takeDesktopControl: vi.fn(),
-  writeDesktopClipboard: vi.fn(),
-  readDesktopClipboard: vi.fn(),
-}))
+vi.mock('@/services/workspaces.api', () => import('./desktopApi.fixtures'))
 
 vi.mock('@/services/config', () => ({
   getConfig: () => ({ apiBaseUrl: '', wsBaseUrl: '' }),
 }))
 
 vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
 }))
 
 const stopDesktop = vi.mocked(workspacesApi.stopDesktop)
@@ -55,7 +48,9 @@ const intent = () => ({
   intent_revision: desktopViewerSession(workspaceId).revision,
 })
 afterEach(async () => {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
   await flushPromises()
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'clipboard', {
@@ -75,10 +70,9 @@ function mountDesktop() {
 
 describe('WorkspaceDesktop modal', () => {
   beforeEach(() => {
-    workspaceId = `WorkspaceDesktop-${++index}`
+    workspaceId = `WorkspaceDesktop-${String(++index)}`
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.clear()
     modalDesktopHost.value = null
     stopDesktop.mockResolvedValue({ task_id: 'task-2' })
   })
@@ -106,25 +100,26 @@ describe('WorkspaceDesktop modal', () => {
     const owner = {}
     retainDesktopViewer(workspaceId, owner)
     vi.mocked(workspacesApi.startDesktop).mockResolvedValue({ task_id: 'start' })
-    vi.mocked(workspacesApi.getDesktopStatus).mockImplementation(async () => ({
-      active: true,
-      proxy_url: `/ws/desktop/${workspaceId}/`,
-      viewer_held: true,
-      computer_use_active: false,
-      viewer_lease_state: 'held',
-      revision: desktopViewerSession(workspaceId).revision,
-      epoch: 'epoch',
-    }))
+    vi.mocked(workspacesApi.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve(
+        buildDesktopStatus({
+          active: true,
+          proxy_url: `/ws/desktop/${workspaceId}/`,
+          viewer_held: true,
+          viewer_lease_state: 'held',
+          revision: desktopViewerSession(workspaceId).revision,
+          epoch: 'epoch',
+        }),
+      ),
+    )
     await acquireDesktopViewer(workspaceId)
-    vi.mocked(workspacesApi.getDesktopStatus).mockResolvedValue({
-      active: false,
-      proxy_url: null,
-      viewer_held: false,
-      computer_use_active: false,
-      viewer_lease_state: 'released',
-      revision: desktopViewerSession(workspaceId).revision,
-      epoch: 'epoch',
-    })
+    vi.mocked(workspacesApi.getDesktopStatus).mockResolvedValue(
+      buildDesktopStatus({
+        viewer_lease_state: 'released',
+        revision: desktopViewerSession(workspaceId).revision,
+        epoch: 'epoch',
+      }),
+    )
 
     const wrapper = mountDesktop()
     await flushPromises()

@@ -76,20 +76,6 @@ class EgressPolicy:
     ephemeral_ports: tuple[int, int] = (32768, 60999)
 
 
-def parse_allowed_networks(value: str) -> tuple[ipaddress.IPv4Network, ...]:
-    """Parse comma-separated IPv4 CIDRs; raise ``ValueError`` on anything else."""
-    networks: list[ipaddress.IPv4Network] = []
-    for item in value.split(","):
-        text = item.strip()
-        if not text:
-            continue
-        network = ipaddress.ip_network(text, strict=False)
-        if network.version != 4:
-            raise ValueError(f"Only IPv4 networks can be allowed: {text}")
-        networks.append(ipaddress.IPv4Network(network))
-    return tuple(dict.fromkeys(networks))
-
-
 def ephemeral_port_range(path: Path = _PORT_RANGE_FILE) -> tuple[int, int]:
     """Return the host's ephemeral source port range (runner connections)."""
     low, high = (int(value) for value in path.read_text().split())
@@ -209,7 +195,6 @@ __all__ = [
     "ephemeral_port_range",
     "host_ipv4_addresses",
     "interface_xml",
-    "parse_allowed_networks",
     "workspace_bridge_name",
     "workspace_filter_xml",
 ]

@@ -6,7 +6,7 @@ import {
   sendLaterFields,
   sendLaterFromFields,
 } from "@opencuria/chat-core/sendLater";
-import { NativeModal } from "../../ui/primitives";
+import { NativeModal } from "../../ui/NativeModal";
 
 export interface SendLaterSheetProps {
   visible: boolean;
@@ -28,6 +28,13 @@ export function SendLaterSheet(
   if (!props.visible) return null;
   // A fresh picker per presentation starts from its own initial time.
   return <SendLaterForm {...props} />;
+}
+
+/** When the message goes out, or what is wrong with the chosen time. */
+function sendLaterFooter(at: Date | null, error: string | null): string {
+  // sendLaterError reports a missing time, so `at` is set without an error.
+  if (error !== null || !at) return error ?? "Choose a date and time.";
+  return `Sends ${formatSendTime(at)}. A busy agent receives it while it works.`;
 }
 
 function SendLaterForm({
@@ -69,8 +76,9 @@ function SendLaterForm({
                 mode: "date",
                 value: fields.date,
                 minimumDate: today,
-                onChange: (date) =>
-                  setFields((current) => ({ ...current, date })),
+                onChange: (date) => {
+                  setFields((current) => ({ ...current, date }));
+                },
               },
               {
                 kind: "date",
@@ -78,13 +86,12 @@ function SendLaterForm({
                 label: "Time",
                 mode: "time",
                 value: fields.time,
-                onChange: (time) =>
-                  setFields((current) => ({ ...current, time })),
+                onChange: (time) => {
+                  setFields((current) => ({ ...current, time }));
+                },
               },
             ],
-            footer:
-              error ??
-              `Sends ${formatSendTime(at!)}. A busy agent receives it while it works.`,
+            footer: sendLaterFooter(at, error),
             footerTone: error ? "danger" : undefined,
           },
         ],

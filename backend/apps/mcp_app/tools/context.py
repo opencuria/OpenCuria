@@ -9,15 +9,15 @@ from asgiref.sync import sync_to_async
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.providers.base import ProviderError
 from apps.harness.sessions.conversations import ConversationService
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.results import compact, paginate
+from apps.mcp_app.schema import OFFSET, enum, limit, obj, string
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
-
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..registry import ToolSpec, registrar
-from ..results import compact, paginate
-from ..schema import OFFSET, enum, limit, obj, string
+from common.workspace_lifecycle import WorkspaceStatus
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
@@ -57,11 +57,10 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
     workspaces = resolve.list_workspaces(ctx)
     counts["workspaces"] = len(workspaces)
     counts["workspaces_running"] = sum(
-        1 for w in workspaces if str(w.status) == "running"
+        1 for w in workspaces if w.status == WorkspaceStatus.RUNNING.value
     )
     chats = ConversationService().list_conversations(
-        organization_id=ctx.organization_id,
-        workspace_ids=[w.id for w in resolve.list_workspaces(ctx)],
+        workspace_ids=[w.id for w in workspaces],
     )
     counts["chats"] = len(chats)
     counts["chats_running"] = sum(1 for c in chats if c["status"] == "busy")
@@ -78,19 +77,22 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
 
 
 @tool(
-    "opencuria_context",
-    title="Show OpenCuria context",
-    read_only=True,
-    schema=obj({}),
-    description="""
-        Start here. Returns the signed-in user, the active organization and the
-        user's role in it, counts of workspaces, chats (running / waiting for
-        input), scheduled tasks and skills, the chat engines with their
-        connection status, and current_workspace_id, the workspace the agent
-        runs in.
-    """,
+    ToolContract(
+        "opencuria_context",
+        title="Show OpenCuria context",
+        read_only=True,
+        input_schema=obj({}),
+        description="""
+            Start here. Returns the signed-in user, the active organization and the
+            user's role in it, counts of workspaces, chats (running / waiting for
+            input), scheduled tasks and skills, the chat engines with their
+            connection status, and current_workspace_id, the workspace the agent
+            runs in.
+        """,
+    )
 )
-async def opencuria_context(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+async def opencuria_context(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
+    """Show OpenCuria context (the ``opencuria_context`` tool)."""
     return await sync_to_async(_context)(ctx)
 
 
@@ -135,33 +137,36 @@ def _models(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool(
-    "model_list",
-    title="List models",
-    read_only=True,
-    schema=obj(
-        {
-            "engine": enum(
-                ENGINES,
-                "Chat engine: 'native' (OpenCuria agent, uses the organization's "
-                "provider accounts), 'claude' (Claude Agent) or 'codex'.",
-                default="native",
-            ),
-            "query": string(
-                "Optional case-insensitive filter on model ID, name or provider, "
-                "e.g. 'sonnet' or 'openai'."
-            ),
-            "limit": limit(30, 200),
-            "offset": OFFSET,
-        }
-    ),
-    description="""
-        List the models a chat engine can use, with their reasoning effort
-        levels. Use the returned 'model' value as the model argument of
-        chat_start, chat_send or scheduled_task_create. Set reasoning_effort
-        on those tools to one of the returned reasoning_efforts. Omitting the
-        model on creation uses the engine's default.
-        Native catalogs can be long: filter with query.
-    """,
+    ToolContract(
+        "model_list",
+        title="List models",
+        read_only=True,
+        input_schema=obj(
+            {
+                "engine": enum(
+                    ENGINES,
+                    "Chat engine: 'native' (OpenCuria agent, uses the organization's "
+                    "provider accounts), 'claude' (Claude Agent) or 'codex'.",
+                    default="native",
+                ),
+                "query": string(
+                    "Optional case-insensitive filter on model ID, name or provider, "
+                    "e.g. 'sonnet' or 'openai'."
+                ),
+                "limit": limit(30, 200),
+                "offset": OFFSET,
+            }
+        ),
+        description="""
+            List the models a chat engine can use, with their reasoning effort
+            levels. Use the returned 'model' value as the model argument of
+            chat_start, chat_send or scheduled_task_create. Set reasoning_effort
+            on those tools to one of the returned reasoning_efforts. Omitting the
+            model on creation uses the engine's default.
+            Native catalogs can be long: filter with query.
+        """,
+    )
 )
 async def model_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """List models (the ``model_list`` tool)."""
     return await sync_to_async(_models)(ctx, args)

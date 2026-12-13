@@ -11,10 +11,14 @@ export const HARNESS_AGENT_NAMES = [
   "explore",
 ] as const;
 
-/** Max file rows shown in the `@` picker. */
-export const MENTION_FILE_LIMIT = 8;
-/** Max combined agent+file rows shown in the `@` picker. */
-export const MENTION_TOTAL_LIMIT = 10;
+/**
+ * Max file rows shown in the `@` picker.
+ */
+const MENTION_FILE_LIMIT = 8;
+/**
+ * Max combined agent+file rows shown in the `@` picker.
+ */
+const MENTION_TOTAL_LIMIT = 10;
 /** Runner search cap requested when typing `@`. */
 export const MENTION_FIND_LIMIT = 50;
 
@@ -96,8 +100,7 @@ function topMentionFiles(query: string, paths: string[]): MentionCandidate[] {
     if (score === 99) continue;
     const label = workspaceRelativePath(path);
     let index = best.length;
-    while (index > 0) {
-      const previous = best[index - 1]!;
+    for (let previous = best[index - 1]; previous; previous = best[index - 1]) {
       const order =
         score - previous.score || label.localeCompare(previous.label);
       // Equal ranks stay in input order, as with a stable full sort.
@@ -186,12 +189,12 @@ export function detectSlashQuery(text: string, cursor: number): string | null {
  */
 export function filterSkillCandidates(
   query: string,
-  skills: Array<{
+  skills: {
     id: string;
     name: string;
     plugin_name?: string;
     description?: string;
-  }>,
+  }[],
 ): MentionCandidate[] {
   const q = query.toLowerCase();
   return skills

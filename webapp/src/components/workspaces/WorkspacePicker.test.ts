@@ -3,9 +3,10 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspacePicker from './WorkspacePicker.vue'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -13,11 +14,7 @@ const workspaceStore = {
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return Boolean(
-      w?.status === WorkspaceStatus.RUNNING &&
-      w.runner_online &&
-      !this.isWorkspaceTransitioning(id),
-    )
+    return w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id)
   },
   workspaces: [] as Workspace[],
   fetchWorkspaces: vi.fn(),
@@ -45,44 +42,15 @@ function mountPicker(props: Record<string, unknown> = {}) {
 }
 
 function runningWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id: 'ws-1',
-    runner_id: 'runner-1',
     name: 'Alpha',
-    status: WorkspaceStatus.RUNNING,
-    runner_online: true,
-    active_operation: null,
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-03-29T10:00:00.000Z',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-03-29T10:00:00.000Z',
     updated_at: '2026-03-29T10:00:00.000Z',
-    has_active_session: false,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 describe('WorkspacePicker', () => {
@@ -98,7 +66,7 @@ describe('WorkspacePicker', () => {
       .findAll('[data-testid="workspace-picker-option"]')
       .find((item) => item.text().includes('Beta'))
     expect(option).toBeTruthy()
-    await option!.trigger('click')
+    await present(option).trigger('click')
 
     expect(wrapper.emitted('update:modelValue')).toEqual([['ws-2']])
   })

@@ -1,9 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import EditCredentialDialog from './EditCredentialDialog.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -11,25 +12,19 @@ afterEach(() => vi.useRealTimers())
 const credentialStore = vi.hoisted(() => ({ updateCredential: vi.fn() }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentialStore }))
 
-const credential: Credential = {
+const credential: Credential = buildCredential({
   id: 'oauth-1',
   name: 'Notion Work',
-  scope: 'personal',
   service_id: 'svc-oauth',
   service_name: 'Notion OAuth',
   service_slug: 'notion-oauth',
   credential_type: 'mcp_oauth',
-  env_var_name: '',
-  target_path: '',
-  has_public_key: false,
   created_by_id: 1,
   created_at: '2026-01-01',
   updated_at: '2026-01-01',
   oauth_connected: true,
   oauth_status: 'connected',
-  oauth_reconnect_required: false,
-  oauth_expires_at: null,
-}
+})
 const stubs = {
   ...dialogStubs,
   DialogTitle: { template: '<h2><slot /></h2>' },
@@ -69,14 +64,13 @@ describe('EditCredentialDialog', () => {
   })
   it('discards edited names and secrets on Cancel without any automatic writes', async () => {
     const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'TOKEN' })
-    await wrapper.findAll('input')[0]!.setValue('Draft name')
+    await wrapper.get('input').setValue('Draft name')
     await wrapper.get('input[type="password"]').setValue('draft-secret')
     await vi.advanceTimersByTimeAsync(1000)
     expect(credentialStore.updateCredential).not.toHaveBeenCalled()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Cancel')!
-      .trigger('click')
+    const cancel = wrapper.findAll('button').find((button) => button.text() === 'Cancel')
+    assert.exists(cancel)
+    await cancel.trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
     expect(credentialStore.updateCredential).not.toHaveBeenCalled()

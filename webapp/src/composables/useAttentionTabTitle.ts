@@ -7,7 +7,7 @@ const BASE_TITLE = 'OpenCuria'
  */
 export function useAttentionTabTitle(count: Ref<number>): void {
   function apply(value: number): void {
-    document.title = value > 0 ? `(${value}) ${BASE_TITLE}` : BASE_TITLE
+    document.title = value > 0 ? `(${String(value)}) ${BASE_TITLE}` : BASE_TITLE
   }
 
   apply(count.value)

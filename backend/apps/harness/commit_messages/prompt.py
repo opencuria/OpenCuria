@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from apps.harness.json_types import dict_items
+
 #: Upper bound for the patch text sent to the small model.
 MAX_DIFF_CHARS = 24_000
 #: Per-file patch share so one huge file cannot hide all others.
@@ -25,14 +27,15 @@ _LABEL_PREFIX = re.compile(r"^(commit message|commit subject|subject)\s*:\s*", r
 _WRAPPERS = (('"', '"'), ("'", "'"), ("“", "”"), ("„", "“"), ("`", "`"))
 
 
-def changes_to_describe(diff: dict[str, Any] | None) -> tuple[str, list[dict]]:
+def changes_to_describe(
+    diff: dict[str, Any] | None,
+) -> tuple[str, list[dict[str, Any]]]:
     """Return the side to describe: staged files, else all unstaged files."""
     diff = diff or {}
-    staged = [item for item in diff.get("staged") or [] if isinstance(item, dict)]
+    staged = dict_items(diff.get("staged"))
     if staged:
         return "Staged changes", staged
-    unstaged = [item for item in diff.get("unstaged") or [] if isinstance(item, dict)]
-    return "Changes", unstaged
+    return "Changes", dict_items(diff.get("unstaged"))
 
 
 def _file_path(item: dict[str, Any]) -> str:
@@ -68,9 +71,7 @@ def build_commit_message_prompt(
         return ""
     sections: list[str] = []
     subjects = [
-        subject.strip()
-        for subject in (recent_subjects or [])
-        if isinstance(subject, str) and subject.strip()
+        subject.strip() for subject in (recent_subjects or []) if subject.strip()
     ][:STYLE_SUBJECTS]
     if subjects:
         sections.append(

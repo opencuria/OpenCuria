@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any, Literal
 
 from ninja import Schema
 
@@ -81,8 +82,9 @@ class AppManifestOut(Schema):
     slug: str
     version_name: str
     sdk_version: str
-    platform: str
-    expo_config: dict
+    platform: Literal["android", "ios"]
+    #: The public Expo config; free-form JSON in the contract.
+    expo_config: dict[str, Any]
     bundle: AppFileOut
     assets: list[AppAssetOut]
     icon: AppFileOut | None = None

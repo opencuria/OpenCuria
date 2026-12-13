@@ -32,23 +32,37 @@ this bridge.
 
 from __future__ import annotations
 
-import logging
 import re
-from typing import Any
+import ssl
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from typing import Protocol, TypeAlias
 from urllib.parse import urlparse
 
 import anyio
 import httpcore
 import httpx
+import structlog
+from httpcore._backends.base import SOCKET_OPTION
+from typing_extensions import override
 
-from ..access.base import WorkspaceByteStream
-from ..access.runner_streams import validate_workspace_host
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceByteStream
+from apps.harness.access.runner_streams import validate_workspace_host
 
-logger = logging.getLogger(__name__)
+from .streams import ByteStream
+
+log = structlog.get_logger(__name__)
 
 REQUIRED_SCHEMES = ("http", "https")
 
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+
+#: What closing a relay raises once the workspace side is gone.
+_RELAY_FAILURES: tuple[type[Exception], ...] = (
+    *ACCESSOR_FAILURES,
+    anyio.ClosedResourceError,
+    anyio.BrokenResourceError,
+)
 
 
 def _validate_host(host: str) -> str:
@@ -57,6 +71,41 @@ def _validate_host(host: str) -> str:
         return validate_workspace_host(host)
     except ValueError:
         raise ValueError("MCP HTTP url has no valid host") from None
+
+
+class TcpOpener(Protocol):
+    """Opens workspace-local TCP streams (a :class:`WorkspaceAccessor`)."""
+
+    def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> Awaitable[ByteStream]:
+        """Open a relay to *host*:*port* inside the workspace."""
+        ...
+
+
+@dataclass(frozen=True)
+class TlsRelay:
+    """Where a plain relay reopens with TLS terminated in the workspace."""
+
+    opener: TcpOpener
+    host: str
+    port: int
+    timeout: float | None = None
+
+
+async def _close_quietly(stream: ByteStream) -> None:
+    """Half-close and close *stream*; a failing relay is already gone."""
+    for step in (stream.send_eof, stream.aclose):
+        try:
+            await step()
+        except _RELAY_FAILURES:
+            log.debug("workspace_relay_close_failed", exc_info=True, secret_safe=True)
 
 
 class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
@@ -74,22 +123,17 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
 
     def __init__(
         self,
-        stream: Any,
+        stream: ByteStream,
         *,
+        relay: TlsRelay | None = None,
         already_tls: bool = False,
-        accessor: Any = None,
-        host: str = "",
-        port: int = 0,
-        timeout: float | None = None,
     ) -> None:
         self._stream = stream
+        self._relay = relay
         self._already_tls = already_tls
-        self._accessor = accessor
-        self._host = host
-        self._port = int(port or 0)
-        self._timeout = timeout
         self._closed = False
 
+    @override
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         """Read the next chunk (``b""`` marks EOF)."""
         if self._closed:
@@ -97,13 +141,12 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
         if timeout is not None and timeout > 0:
             try:
                 with anyio.fail_after(timeout):
-                    data = await self._stream.receive()
-                    return bytes(data or b"")
+                    return await self._stream.receive()
             except TimeoutError as exc:
                 raise TimeoutError("workspace stream read timed out") from exc
-        data = await self._stream.receive()
-        return bytes(data or b"")
+        return await self._stream.receive()
 
+    @override
     async def write(self, buffer: bytes, timeout: float | None = None) -> None:
         """Write raw bytes to the workspace stream."""
         if self._closed:
@@ -115,23 +158,18 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
                 bytes(buffer[offset : offset + WorkspaceByteStream.MAX_CHUNK_SIZE])
             )
 
+    @override
     async def aclose(self) -> None:
         """Close the workspace stream (idempotent)."""
         if self._closed:
             return
         self._closed = True
-        try:
-            await self._stream.send_eof()
-        except Exception:  # pragma: no cover - best effort
-            pass
-        try:
-            await self._stream.aclose()
-        except Exception:  # pragma: no cover - best effort
-            pass
+        await _close_quietly(self._stream)
 
+    @override
     async def start_tls(
         self,
-        ssl_context: Any,
+        ssl_context: ssl.SSLContext,
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> httpcore.AsyncNetworkStream:
@@ -151,59 +189,43 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
                 "TLS is already terminated by the workspace relay; "
                 "start_tls must not be called again"
             )
-        if self._accessor is None or not self._host or not self._port:
+        relay = self._relay
+        if relay is None or not relay.host or not relay.port:
             raise RuntimeError("start_tls has no workspace relay to upgrade")
-        requested = (server_hostname or self._host).strip()
-        sni = _validate_host(requested)
-        if sni.lower() != self._host.lower():
+        sni = _validate_host((server_hostname or relay.host).strip())
+        if sni.lower() != relay.host.lower():
             raise RuntimeError("start_tls SNI does not match the pinned host")
-        old, self._stream = self._stream, None
-        try:
-            await old.send_eof()
-        except Exception:  # pragma: no cover - best effort
-            pass
-        try:
-            await old.aclose()
-        except Exception:  # pragma: no cover - best effort
-            pass
-        raw = await self._accessor.open_tcp(
-            self._host,
-            self._port,
+        await _close_quietly(self._stream)
+        self._stream = await relay.opener.open_tcp(
+            relay.host,
+            relay.port,
             tls=True,
             server_hostname=sni,
-            timeout=timeout if timeout is not None else self._timeout,
+            timeout=timeout if timeout is not None else relay.timeout,
         )
-        self._stream = raw
         self._already_tls = True
         return self
 
-    def get_extra_info(self, key: str) -> Any:
-        """Return transport extra info (stable subset)."""
-        if key == "ssl_object":
-            return None
-        if key == "server_addr":
-            return None
-        if key == "client_addr":
-            return None
-        if key == "socket":
-            return None
-        return None
+    @override
+    def get_extra_info(self, info: str) -> None:
+        """Return no transport extra info: no backend socket exists."""
 
 
 class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
     """httpcore backend opening all connections via the workspace accessor."""
 
-    def __init__(self, accessor: Any) -> None:
+    def __init__(self, accessor: TcpOpener) -> None:
         self._accessor = accessor
         self.opened: list[tuple[str, int, bool, str | None]] = []
 
+    @override
     async def connect_tcp(
         self,
         host: str,
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: Any | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> WorkspaceNetworkStream:
         """Open a workspace TCP stream (TLS decided per origin scheme).
 
@@ -219,40 +241,22 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
             host, int(port), tls=False, server_hostname=None, timeout=timeout
         )
         return WorkspaceNetworkStream(
-            raw,
-            already_tls=False,
-            accessor=self._accessor,
-            host=host,
-            port=int(port),
-            timeout=timeout,
+            raw, relay=TlsRelay(self._accessor, host, int(port), timeout)
         )
 
-    async def connect_tls(
-        self,
-        host: str,
-        port: int,
-        ssl_context: Any = None,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-        socket_options: Any | None = None,
-    ) -> WorkspaceNetworkStream:
-        """Open a TLS workspace TCP stream (terminated in the workspace)."""
-        sni = _validate_host((server_hostname or host).strip())
-        self.opened.append((host, int(port), True, sni))
-        raw = await self._accessor.open_tcp(
-            host, int(port), tls=True, server_hostname=sni, timeout=timeout
-        )
-        return WorkspaceNetworkStream(raw, already_tls=True)
-
+    @override
     async def connect_unix_socket(
         self,
         path: str,
         timeout: float | None = None,
-        socket_options: Any | None = None,
-    ) -> WorkspaceNetworkStream:  # pragma: no cover - never used
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> WorkspaceNetworkStream:
+        """Refuse unix sockets: MCP HTTP only reaches workspace TCP."""
         raise RuntimeError("unix sockets are not supported for MCP HTTP")
 
+    @override
     async def sleep(self, seconds: float) -> None:
+        """Sleep on the running event loop."""
         await anyio.sleep(seconds)
 
 
@@ -314,7 +318,7 @@ class WorkspaceHTTPTransport(httpx.AsyncHTTPTransport):
 
     def __init__(
         self,
-        accessor: Any,
+        accessor: TcpOpener,
         url: str,
         *,
         http1: bool = True,
@@ -334,8 +338,9 @@ class WorkspaceHTTPTransport(httpx.AsyncHTTPTransport):
         )
         super().__init__(verify=False, trust_env=False, http1=http1, http2=False)
         # Replace the host-side pool with the workspace-backed pool.
-        self._pool = pool  # type: ignore[attr-defined]
+        self._pool = pool
 
+    @override
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Enforce same-origin requests (no cross-origin redirects by hand)."""
         if request_origin(request.url) != self._origin:
@@ -346,7 +351,7 @@ class WorkspaceHTTPTransport(httpx.AsyncHTTPTransport):
 
 
 def build_workspace_http_client(
-    accessor: Any,
+    accessor: TcpOpener,
     url: str,
     *,
     headers: dict[str, str] | None = None,
@@ -372,3 +377,59 @@ def build_workspace_http_client(
         cookies=httpx.Cookies(),
     )
     return client, transport
+
+
+#: Builds one HTTP client for an MCP server from its headers and timeout.
+HttpClientFactory: TypeAlias = Callable[
+    [dict[str, str], httpx.Timeout], httpx.AsyncClient
+]
+
+
+class PerCallClientFactory(Protocol):
+    """The SDK's ``httpx_client_factory`` (``sse_client`` opens one per call)."""
+
+    def __call__(
+        self,
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> httpx.AsyncClient:
+        """Return a fresh client; the SDK enters and closes it."""
+        ...
+
+
+def workspace_client_factory(accessor: TcpOpener, url: str) -> HttpClientFactory:
+    """Return a builder of redirect-free clients for *url* in the workspace."""
+
+    def build(headers: dict[str, str], timeout: httpx.Timeout) -> httpx.AsyncClient:
+        client, _ = build_workspace_http_client(
+            accessor, url, headers=headers, timeout=timeout, follow_redirects=False
+        )
+        return client
+
+    return build
+
+
+def per_call_client_factory(
+    new_client: HttpClientFactory, base_headers: dict[str, str]
+) -> PerCallClientFactory:
+    """Adapt *new_client* to the SDK's per-call factory.
+
+    Every SDK call gets a fresh client (the SDK enters and closes it), never
+    a shared, already entered one. Call headers extend *base_headers*;
+    ``auth`` is the None the caller passes to the SDK, so OAuth clients keep
+    their own auth.
+    """
+
+    def build(
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> httpx.AsyncClient:
+        del auth
+        merged = dict(base_headers)
+        if headers:
+            merged.update(headers)
+        return new_client(merged, timeout or httpx.Timeout(30.0, read=300.0))
+
+    return build

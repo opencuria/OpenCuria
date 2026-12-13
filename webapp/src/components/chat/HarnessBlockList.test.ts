@@ -14,19 +14,19 @@ vi.mock('./HarnessMarkdown.vue', () => ({
 
 function makePart(index: number, type: HarnessPart['type']): HarnessPart {
   return {
-    id: `part-${index}`,
+    id: `part-${String(index)}`,
     session_id: 'session-1',
     type,
     state: 'completed',
-    tool: type === 'tool' ? 'read' : undefined,
-    title: type === 'patch' ? `file-${index}.ts` : `Item ${index}`,
+    title: type === 'patch' ? `file-${String(index)}.ts` : `Item ${String(index)}`,
     output:
       type === 'text'
-        ? `Note ${index}`
+        ? `Note ${String(index)}`
         : type === 'patch'
           ? '--- a/file.ts\n+++ b/file.ts\n-old\n+new'
           : 'ok',
-    ...(type === 'patch' ? { meta: { path: `/workspace/file-${index}.ts` } } : {}),
+    ...(type === 'tool' ? { tool: 'read' } : {}),
+    ...(type === 'patch' ? { meta: { path: `/workspace/file-${String(index)}.ts` } } : {}),
   }
 }
 
@@ -50,14 +50,14 @@ describe('HarnessBlockList', () => {
 
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(80)
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(27)
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 1 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 1 of 13')
     expect(wrapper.find('[data-part-id="part-0"]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-80"]').exists()).toBe(false)
 
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 7 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 7 of 13')
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(80)
     expect(wrapper.find('[data-part-id="part-480"]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-479"]').exists()).toBe(false)
@@ -65,7 +65,7 @@ describe('HarnessBlockList', () => {
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 13 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 13 of 13')
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(40)
     expect(wrapper.find('[data-part-id="part-999"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="harness-patch-card"]').exists()).toBe(true)
@@ -90,7 +90,7 @@ describe('HarnessBlockList', () => {
       ...blocks,
       ...makeMixedBlocks(4).map((block, index) => {
         if (block.kind === 'group') return block
-        return { ...block, part: { ...block.part, id: `live-${index}` } }
+        return { ...block, part: { ...block.part, id: `live-${String(index)}` } }
       }),
     ]
     grown[grown.length - 1] = {
@@ -99,7 +99,7 @@ describe('HarnessBlockList', () => {
     }
     await wrapper.setProps({ blocks: grown })
 
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 2 of 2')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 2 of 2')
     expect(wrapper.find('[data-block-kind]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-79"]').exists()).toBe(false)
     expect(wrapper.find('[data-part-id="part-100"]').text()).toContain('Live answer')

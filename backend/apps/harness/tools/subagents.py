@@ -7,6 +7,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from apps.harness.computer_use.recordings import (
+    extract_recording_path,
+    truncate_task_output,
+)
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .spill import preserve_full_output
 
@@ -73,11 +78,6 @@ async def build_task_result(
 ) -> ToolResult:
     """Build a bounded child result, preserving the full answer when clipped."""
     if agent == "computeruse":
-        from ..computer_use.recordings import (
-            extract_recording_path,
-            truncate_task_output,
-        )
-
         preview, truncated = truncate_task_output(
             output, extract_recording_path(output), TASK_OUTPUT_MAX_CHARS
         )
@@ -99,7 +99,7 @@ async def build_task_result(
     return result
 
 
-class TaskTool(Tool):
+class TaskTool(Tool[TaskArgs]):
     """Delegate to the service that owns persistent child sessions.
 
     Validate the requested agent and depth before dispatch. The service
@@ -118,12 +118,11 @@ class TaskTool(Tool):
         "tool outputs). When starting fresh, the prompt must contain a "
         "highly detailed task description."
     )
-    args_schema: type[BaseModel] = TaskArgs
+    args_schema = TaskArgs
     permission_key = "task"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: TaskArgs) -> str:
         """Return a short title for a task invocation."""
-        assert isinstance(args, TaskArgs)
         return f"Subagent: {args.description[:80]}"
 
     async def execute(
@@ -131,7 +130,6 @@ class TaskTool(Tool):
     ) -> ToolResult:
         """Dispatch a child session through the configured service callback."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, TaskArgs)
         args = validated
         requested = args.agent or args.subagent_type or "general"
         agent = requested.strip().lower()

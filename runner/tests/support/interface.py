@@ -5,17 +5,27 @@ from __future__ import annotations
 import uuid
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
+from src.interfaces.websocket.interface import WebSocketInterface
+from src.models import (
+    DesktopSession,
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceSetup,
+)
+from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
-from src.operations.journal import Journal
+from src.runtime.json_values import JsonObject
+from src.services.operation_journal import Journal
 
 WORKSPACE = str(uuid.UUID(int=101))
 OPERATION = str(uuid.UUID(int=102))
 
 
-def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict:
+def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict[str, Any]:
     """Return the envelope the backend sends for one durable operation."""
     return {
         "operation_id": operation_id,
@@ -27,9 +37,11 @@ def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict:
     }
 
 
-def snapshot(state=None, *, workspace_id: str = WORKSPACE, complete: bool = True):
+def snapshot(
+    state: str | None = None, *, workspace_id: str = WORKSPACE, complete: bool = True
+) -> JsonObject:
     """Return a runner inventory with at most one workspace resource."""
-    resources = []
+    resources: list[JsonObject] = []
     if state is not None:
         resources.append(
             {
@@ -45,28 +57,36 @@ class Socket:
     """Socket.IO stand-in that records handlers and emits."""
 
     def __init__(self, handler=None) -> None:
-        self.handlers = {"/": {event: handler or AsyncMock() for event in COMMANDS}}
+        self.handlers: dict[str, dict[str, Any]] = {
+            "/": {event: handler or AsyncMock() for event in COMMANDS}
+        }
         self.emit = AsyncMock()
 
     def on(self, event, handler) -> None:
         self.handlers["/"][event] = handler
 
 
+class _HandlerCommands:
+    """Command port that runs the transport's registered handler per event."""
+
+    def __init__(self, handlers: dict[str, Any]) -> None:
+        self._handlers = handlers
+
+    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
+        return await self._handlers[event](data)
+
+
 def make_executor(socket, journal, reconciler=None, observer=None) -> OperationExecutor:
     """Wire fake transport callbacks and typed handlers without modifying emit."""
-    handlers = dict(socket.handlers["/"])
-
-    async def execute(event, data):
-        return await handlers[event](data)
-
     executor = OperationExecutor(
         journal,
-        SimpleNamespace(execute=execute),
+        _HandlerCommands(dict(socket.handlers["/"])),
         socket.emit,
-        reconciler=reconciler,
         observer=observer,
         is_connected=lambda: getattr(socket, "connected", True),
     )
+    if reconciler is not None:
+        executor.reconciler = reconciler
     for event in COMMANDS:
         socket.on(event, partial(executor.execute, event))
     socket.on("operation:ack", executor.acknowledge)
@@ -86,7 +106,23 @@ def executor_for(tmp_path, observation=None, handler=None):
     return make_executor(socket, journal, observer=observer), socket, observer
 
 
-def make_interface(service, settings):
+def journaled(
+    journal: Journal, operation_id: str = OPERATION
+) -> tuple[str | None, JsonObject | None]:
+    """Return the event and result journaled for an operation (it must exist)."""
+    record = journal.lookup(operation_id)
+    assert record is not None
+    return record[1], record[2]
+
+
+def journaled_result(journal: Journal, operation_id: str = OPERATION) -> JsonObject:
+    """Return the result journaled for an operation (it must have one)."""
+    result = journaled(journal, operation_id)[1]
+    assert result is not None
+    return result
+
+
+def make_interface(service, settings) -> WebSocketInterface:
     """Construct the same application graph used by the runner entry point."""
     return RunnerApplication(service, settings).interface
 
@@ -106,6 +142,9 @@ class FakeWorkspaceService:
         )
         self.recover_desktop_sessions_from_runtime = AsyncMock()
         self.refresh_credential_presence = AsyncMock()
+        self.inventory_for_runner = AsyncMock(
+            side_effect=AssertionError("no inventory scan in this test")
+        )
         # WebSocket terminal and image handlers call the managers directly.
         self.terminal_manager = AsyncMock()
         self.images = AsyncMock()
@@ -119,7 +158,7 @@ class FakeWorkspaceService:
     class _FakeDesktop:
         def __init__(self) -> None:
             self.epoch = "runner-desktop-epoch"
-            self.sessions = {}
+            self.sessions: dict[uuid.UUID, DesktopSession] = {}
             self.desktop_action = AsyncMock(side_effect=self._desktop_action)
 
         async def _desktop_action(self, workspace_id, action, args=None):
@@ -128,10 +167,10 @@ class FakeWorkspaceService:
             generation = getattr(session, "generation", 0)
             if action == "hold":
                 generation += 1
-                session = SimpleNamespace(
-                    port=6901,
+                session = DesktopSession(
+                    workspace_id,
+                    "instance",
                     viewer_held=args.get("kind") == "viewer",
-                    computeruse_run_ids=set(),
                     generation=generation,
                 )
                 self.sessions[workspace_id] = session
@@ -140,6 +179,8 @@ class FakeWorkspaceService:
                     "port": session.port,
                     "viewer": session.viewer_held,
                     "computer_use": False,
+                    "mcp": False,
+                    "holder_count": int(session.viewer_held),
                     "generation": generation,
                     "epoch": self.epoch,
                 }
@@ -151,32 +192,38 @@ class FakeWorkspaceService:
                 )
                 if not process_alive:
                     self.sessions.pop(workspace_id, None)
+                viewer = bool(session and session.viewer_held)
+                computer_use = bool(session and session.computeruse_run_ids)
                 return {
                     "ok": True,
                     "stopped": not process_alive,
                     "process_alive": process_alive,
-                    "viewer_held": bool(session and session.viewer_held),
-                    "computer_use_active": bool(
-                        session and session.computeruse_run_ids
-                    ),
+                    "viewer": viewer,
+                    "viewer_held": viewer,
+                    "computer_use": computer_use,
+                    "computer_use_active": computer_use,
+                    "mcp": False,
+                    "holder_count": int(viewer) + int(computer_use),
                     "generation": generation,
                     "epoch": self.epoch,
                 }
             raise AssertionError(f"Unexpected desktop action in task handler: {action}")
 
-        def get_desktop_generation(self, workspace_id):
+        def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
             return getattr(self.get_desktop_session(workspace_id), "generation", 0)
 
-        def get_desktop_guest_ip(self, workspace_id):
+        def get_desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:
             return "127.0.0.1"
 
-        def get_desktop_network_name(self, workspace_id):
+        def get_desktop_network_name(self, workspace_id: uuid.UUID) -> str:
             return "workspace-net"
 
-        def get_desktop_session(self, workspace_id):
+        def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
             return self.sessions.get(workspace_id)
 
-        def get_desktop_state_payload(self, workspace_id):
+        def get_desktop_state_payload(
+            self, workspace_id: uuid.UUID
+        ) -> dict[str, object] | None:
             session = self.get_desktop_session(workspace_id)
             if session is None:
                 return None
@@ -186,21 +233,32 @@ class FakeWorkspaceService:
                 "guest_ip": self.get_desktop_guest_ip(workspace_id),
                 "viewer": session.viewer_held,
                 "computer_use": bool(session.computeruse_run_ids),
+                "mcp": False,
+                "holder_count": int(session.viewer_held)
+                + len(session.computeruse_run_ids),
                 "generation": session.generation,
                 "epoch": self.epoch,
             }
 
-    async def _create_workspace_from_image_instance(self, **kwargs):
-        return kwargs["new_workspace_id"], bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _create_workspace_from_image_instance(
+        self, image_ref: str, new_workspace_id: uuid.UUID, setup: WorkspaceSetup
+    ) -> tuple[uuid.UUID, bool]:
+        return new_workspace_id, not setup.credentials.empty
 
-    async def _create_workspace(self, **kwargs):
-        return kwargs.get("workspace_id") or uuid.uuid4(), bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _create_workspace(
+        self, workspace_id: uuid.UUID, request: WorkspaceCreation
+    ) -> tuple[uuid.UUID, bool]:
+        return workspace_id, not request.setup.credentials.empty
 
-    async def _inject_credentials(self, workspace_id, **kwargs):
-        return bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _inject_credentials(
+        self, workspace_id: uuid.UUID, credentials: WorkspaceCredentials
+    ) -> bool:
+        return not credentials.empty
+
+
+class ProxyEvents:
+    """Desktop proxy transport double: connection state and recorded emits."""
+
+    def __init__(self, *, connected: bool = True, emit: AsyncMock | None = None):
+        self.connected = connected
+        self.emit = emit or AsyncMock()

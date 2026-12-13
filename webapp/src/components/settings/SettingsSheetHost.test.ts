@@ -4,7 +4,8 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import SettingsSheetHost from './SettingsSheetHost.vue'
-import { OPEN_SETTINGS_EVENT } from './settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '../../lib/settingsTabs'
+import { present } from '@/components/queries.fixtures'
 
 const mockState = vi.hoisted(() => ({
   replaceMock: vi.fn().mockResolvedValue(undefined),
@@ -15,7 +16,7 @@ const replaceMock = mockState.replaceMock
 
 vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
-  const route = reactive({ path: '/', query: {} as Record<string, unknown> })
+  const route = reactive({ path: '/', query: {} })
   mockState.route = route
   return {
     useRoute: () => route,
@@ -30,7 +31,7 @@ vi.mock('@/stores/auth', () => ({
 }))
 
 function setQuery(query: Record<string, unknown>) {
-  mockState.route!.query = query
+  present(mockState.route).query = query
 }
 
 async function flush() {
@@ -42,8 +43,10 @@ async function flush() {
 async function mountHost() {
   setActivePinia(createPinia())
   replaceMock.mockClear()
-  const events: Array<{ tab?: string }> = []
-  const listener = (e: Event) => events.push((e as CustomEvent<{ tab?: string }>).detail ?? {})
+  const events: unknown[] = []
+  const listener = (e: Event) => {
+    events.push(e instanceof CustomEvent ? e.detail : {})
+  }
   window.addEventListener(OPEN_SETTINGS_EVENT, listener)
   const wrapper = mount(SettingsSheetHost, {
     global: {

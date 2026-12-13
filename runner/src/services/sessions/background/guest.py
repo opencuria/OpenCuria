@@ -6,24 +6,20 @@ import asyncio
 import re
 import shlex
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import TypeAlias
 
 import structlog
 
-from ....models import WorkspaceInfo
-from ....runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
-from ....runtime.stream_wrapper import validated_env
-from ...capture_fence import CaptureFence
-from ...credentials import WORKSPACE_CREDENTIAL_ENV_FILE
-from ...workspace_helpers import (
-    KeyedLockMap,
-)
-from ...workspace_helpers import (
-    sanitize_exec_workdir as _canonical_sanitize_exec_workdir,
-)
+from src.generated import realtime_runner as protocol
+from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.json_values import JsonObject
+from src.runtime.stream_wrapper import validated_env
+from src.services.capture_fence import CaptureFence
+from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
+from src.services.workspace_helpers import KeyedLockMap
+from src.services.workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -31,16 +27,20 @@ logger = structlog.get_logger(__name__)
 BACKGROUND_PROCESS_DIR = "/workspace/.opencuria/processes"
 _BACKGROUND_PROCESS_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
-_BACKGROUND_STOP_GRACE_S = 2.0
-_BACKGROUND_STOP_POLL_S = 0.2
-#: Max candidate entries accepted by a single process_verify request.
+BACKGROUND_STOP_GRACE_S = 2.0
+BACKGROUND_STOP_POLL_S = 0.2
+#: Max candidate entries accepted by a single process_verify request (realtime
+#: contract).
 #: Bounds per-request exec probes (one kill -0 + at most one cat per
 #: candidate) so a hostile/misbehaving backend cannot fan out
 #: unbounded workspace execs.
-_BACKGROUND_VERIFY_MAX_ENTRIES = 100
+BACKGROUND_VERIFY_MAX_ENTRIES = protocol.PROCESS_VERIFY_MAX_ENTRIES
 #: Processes per status probe: bounds argv and output without opening
 #: concurrent SSH channels.
-_BACKGROUND_STATUS_BATCH_SIZE = 100
+BACKGROUND_STATUS_BATCH_SIZE = 100
+
+#: One process status as reported to the backend.
+ProcessStatus: TypeAlias = JsonObject
 
 
 @dataclass
@@ -58,13 +58,27 @@ class BackgroundProcess:
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-def _status_dict(
+@dataclass(frozen=True)
+class BackgroundLaunch:
+    """A process to start: command, working directory, environment and files."""
+
+    process_id: str
+    command: str
+    log_path: str
+    exit_path: str
+    workdir: str = "/workspace"
+    #: May carry credentials: never part of a repr.
+    env: dict[str, str] | None = field(default=None, repr=False)
+    name: str = ""
+
+
+def status_dict(
     process_id: str,
     status: str,
     exit_code: int | None,
     pid: int | None,
     error: str | None = None,
-) -> dict[str, Any]:
+) -> ProcessStatus:
     """Build one background status dict (single canonical shape).
 
     Used by :meth:`BackgroundProcessManager._background_status_locked`
@@ -72,7 +86,7 @@ def _status_dict(
     ``unknown`` dict has identical keys/values. ``error`` is included
     only when set.
     """
-    result: dict[str, Any] = {
+    result: ProcessStatus = {
         "process_id": process_id,
         "status": status,
         "exit_code": exit_code,
@@ -88,21 +102,11 @@ class BackgroundGuest:
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-        sanitize_exec_workdir: Callable[[str], str] | None = None,
+        targets: WorkspaceTargets,
         credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
-        self._get_cached = get_cached
-        self._get_runtime = get_runtime
-        self._sanitize_exec_workdir = (
-            sanitize_exec_workdir
-            if sanitize_exec_workdir is not None
-            else _canonical_sanitize_exec_workdir
-        )
+        self._targets = targets
         self._credential_env_file = credential_env_file
         self._background_processes: dict[uuid.UUID, dict[str, BackgroundProcess]] = {}
         self._background_lock = asyncio.Lock()
@@ -118,7 +122,7 @@ class BackgroundGuest:
         )
 
     @staticmethod
-    def _sanitize_background_file_path(value: str, suffix: str) -> str:
+    def _sanitize_background_file_path(value: object, suffix: str) -> str:
         """Require a log/exit file directly inside the process directory."""
         cleaned = value.strip() if isinstance(value, str) else ""
         prefix = BACKGROUND_PROCESS_DIR.rstrip("/") + "/"
@@ -133,7 +137,7 @@ class BackgroundGuest:
         return cleaned
 
     @staticmethod
-    def _sanitize_process_id(process_id: str) -> str:
+    def sanitize_process_id(process_id: str) -> str:
         """Validate a backend-assigned background process id."""
         cleaned = (process_id or "").strip()
         if not cleaned or not _BACKGROUND_PROCESS_ID_RE.match(cleaned):
@@ -248,11 +252,11 @@ class BackgroundGuest:
     ) -> bool:
         """Poll until *pid* is gone or the stop grace ends; return whether gone."""
         elapsed = 0.0
-        while elapsed <= _BACKGROUND_STOP_GRACE_S:
+        while elapsed <= BACKGROUND_STOP_GRACE_S:
             if not await self._probe_background_pid(runtime, instance_id, pid):
                 return True
-            await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
-            elapsed += _BACKGROUND_STOP_POLL_S
+            await asyncio.sleep(BACKGROUND_STOP_POLL_S)
+            elapsed += BACKGROUND_STOP_POLL_S
         return False
 
     async def _stop_background_pid_graceful(
@@ -276,7 +280,7 @@ class BackgroundGuest:
                 old_pid=pid,
             )
 
-    async def _drop_background_tracking(
+    async def drop_background_tracking(
         self, workspace_id: uuid.UUID, *, reason: str
     ) -> int:
         """Drop in-memory tracking after the VM was rebooted.

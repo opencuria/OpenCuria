@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
+import { present } from '@/components/queries.fixtures'
 
 const { io } = vi.hoisted(() => ({ io: vi.fn() }))
 vi.mock('socket.io-client', () => ({ io }))
@@ -50,7 +51,6 @@ let service: typeof import('./socket')
 beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
-  localStorage.clear()
   const { createPinia, setActivePinia } = await import('pinia')
   setActivePinia(createPinia())
   socket = makeSocket()
@@ -63,7 +63,6 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
-  localStorage.clear()
 })
 
 describe('browser realtime adapter', () => {
@@ -93,20 +92,25 @@ describe('browser realtime adapter', () => {
     const refresh = vi.spyOn(getApiClient(), 'refreshAccessToken').mockResolvedValue(false)
     service.connect()
     socket.trigger('connect_error', new Error('Unauthorized'))
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledOnce()
+    })
     expect(socket.connect).not.toHaveBeenCalled()
     refresh.mockResolvedValue(true)
     socket.trigger('connect_error', new Error('Unauthorized'))
-    await vi.waitFor(() => expect(service.isConnected.value).toBe(true))
-    localStorage.setItem(AUTH_KEYS.accessToken, 'refreshed-token')
-    const authenticate = io.mock.calls[0]![1].auth
+    await vi.waitFor(() => {
+      expect(service.isConnected.value).toBe(true)
+    })
+    writeStored(STORED.accessToken, 'refreshed-token')
+    const authenticate = present(io.mock.calls[0])[1].auth
     const accept = vi.fn()
     authenticate(accept)
     expect(accept).toHaveBeenCalledWith({ token: 'refreshed-token' })
   })
 
   it('forwards terminal and file commands while fencing a transitioning workspace', async () => {
-    const { useWorkspaceStore } = await import('@/stores/workspaces')
+    let transitioning = false
+    service.fenceWorkspaceTransitions((workspaceId) => workspaceId === 'ws-1' && transitioning)
     service.connect()
     service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
     expect(socket.emit).toHaveBeenLastCalledWith('frontend:terminal_input', {
@@ -114,7 +118,7 @@ describe('browser realtime adapter', () => {
       terminal_id: 'terminal-1',
       data: 'aGk=',
     })
-    vi.spyOn(useWorkspaceStore(), 'isWorkspaceTransitioning').mockReturnValue(true)
+    transitioning = true
     socket.emit.mockClear()
     service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
     await expect(service.findWorkspaceFiles('ws-1', 'a', 50)).rejects.toMatchObject({
@@ -132,14 +136,18 @@ describe('browser realtime adapter', () => {
     socket.connect()
     const store = useFileExplorerStore()
     const listing = store.fetchDirectory('ws-1', '/workspace')
-    const request = socket.emit.mock.calls.find(([event]) => event === 'frontend:files_list')![1]
+    const request = present(
+      socket.emit.mock.calls.find(([event]) => event === 'frontend:files_list'),
+    )[1]
     const entries = [{ name: 'a.txt', path: '/workspace/a.txt', type: 'file', size: 3 }]
     socket.trigger('files:list_result', { ...request, entries })
     await listing
     expect(store.tree).toMatchObject(entries)
 
     const search = store.findFiles('ws-1', 'a', 10)
-    const find = socket.emit.mock.calls.find(([event]) => event === 'frontend:files_find')![1]
+    const find = present(
+      socket.emit.mock.calls.find(([event]) => event === 'frontend:files_find'),
+    )[1]
     expect(find.limit).toBe(10)
     socket.trigger('files:find_result', {
       ...find,
@@ -149,9 +157,9 @@ describe('browser realtime adapter', () => {
     await expect(search).resolves.toEqual(['/workspace/a.txt'])
 
     const pending = store.fetchDirectory('ws-1', '/workspace')
-    const late = socket.emit.mock.calls
-      .filter(([event]) => event === 'frontend:files_list')
-      .slice(-1)[0]![1]
+    const late = present(
+      socket.emit.mock.calls.filter(([event]) => event === 'frontend:files_list').slice(-1)[0],
+    )[1]
     const pendingSearch = store.findFiles('ws-1', 'a')
     store.reset()
     await pending

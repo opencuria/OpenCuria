@@ -9,7 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import django_stubs_ext
 from corsheaders.defaults import default_headers
+
+# Django classes the type checker treats as generic (ModelAdmin[Model], ...)
+# accept subscripts at runtime too.
+django_stubs_ext.monkeypatch()
 
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -18,9 +23,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 # Only authenticated admins see it. Empty for source checkouts.
 OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
 
-# SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY are set per environment.
-MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
-MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()
+# Each environment (development.py, production.py) defines what differs:
+# DEBUG, SECRET_KEY, CREDENTIAL_ENCRYPTION_KEY, MCP_OAUTH_* URLs,
+# PUSH_PROXY_URL, ALLOWED_HOSTS, DATABASES, STORAGES, SIO_CORS_ALLOWED_ORIGINS,
+# DESKTOP_COOKIE_SECURE and LOGGING. Settings modules never redefine a name.
 
 # Host names (or IP literals) of self-hosted model servers on private networks
 # that provider base URLs may use; every other provider host must be public.
@@ -29,14 +35,6 @@ PROVIDER_PRIVATE_HOSTS = [
     for host in os.getenv("PROVIDER_PRIVATE_HOSTS", "").split(",")
     if host.strip()
 ]
-
-# Mobile push goes only through this end-to-end encrypted push proxy; it must
-# match the proxy built into the mobile app. Empty turns mobile push off.
-PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "https://push.opencuria.dev").strip()
-
-DEBUG = False
-
-ALLOWED_HOSTS: list[str] = []
 
 # Voice input sends up to 8 MiB of compressed audio as base64 JSON. Keep the
 # request bounded while allowing ten-minute recordings and pointing manifests.
@@ -68,6 +66,8 @@ INSTALLED_APPS = [
     "apps.mobile_apps",
     "apps.workspace_files",
     "apps.licensing",
+    # Composition root: process entry points (management commands) wiring the apps
+    "config",
 ]
 
 MIDDLEWARE = [
@@ -86,7 +86,7 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = "config.urls"
 
-TEMPLATES = [
+TEMPLATES: list[dict[str, object]] = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
         "DIRS": [],
@@ -101,17 +101,6 @@ TEMPLATES = [
         },
     },
 ]
-
-# --- Database ---
-# Overridden per environment
-
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-    }
-}
-
 
 # --- Auth ---
 
@@ -145,7 +134,7 @@ SSO_KEYCLOAK_SCOPE = (
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"  # noqa: E501
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
     },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
@@ -170,21 +159,10 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # processes must share this directory, so deployments point it at their volume.
 MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT", str(BASE_DIR / "media")))
 
-STORAGES = {
-    "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
-    },
-    "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-    },
-}
-
 
 # --- CORS ---
 
-CORS_ALLOW_HEADERS = list(default_headers) + [
-    "X-Organization-Id",
-]
+CORS_ALLOW_HEADERS = [*default_headers, "X-Organization-Id"]
 # MCP OAuth initiation stores a host-only, state-scoped HttpOnly cookie on
 # this backend from the cross-origin browser API request.
 CORS_ALLOW_CREDENTIALS = True
@@ -194,11 +172,13 @@ CORS_ALLOW_CREDENTIALS = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Socket.IO CORS — default allows all in dev, restricted in production.py
-SIO_CORS_ALLOWED_ORIGINS = "*"
+# The Redis every backend process shares (API server, execution service,
+# lifecycle worker): runner reply relay and, in production, the cache.
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
-# Mark the desktop viewer cookie Secure (production: the public URL is https).
-DESKTOP_COOKIE_SECURE = False
+# Socket.IO events reach the clients of every backend process (API server and
+# execution service) through Redis pub/sub; None keeps them in this process.
+SOCKETIO_REDIS_URL: str | None = REDIS_URL
 
 # A chat's Computer Use REPL and desktop reservation close after this idle time.
 COMPUTER_USE_SESSION_IDLE_SECONDS = float(
@@ -206,42 +186,7 @@ COMPUTER_USE_SESSION_IDLE_SECONDS = float(
 )
 
 
-# --- Logging (structlog) ---
+# --- Logging (structlog over the standard library: logging_setup.py) ---
 
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "formatters": {
-        "structured": {
-            "()": "django.utils.log.ServerFormatter",
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
-        },
-    },
-    "handlers": {
-        "console": {
-            "class": "logging.StreamHandler",
-            "formatter": "structured",
-        },
-    },
-    "root": {
-        "handlers": ["console"],
-        "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
-    },
-    "loggers": {
-        # Keep HTTP client internals (URLs, headers) out of the logs.
-        "httpx": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "httpcore": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "hpack": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "h2": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "django": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "apps": {
-            "handlers": ["console"],
-            "level": "DEBUG",
-            "propagate": False,
-        },
-    },
-}
+LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO")
+LOGGING_CONFIG = "config.settings.logging_setup.configure_logging"

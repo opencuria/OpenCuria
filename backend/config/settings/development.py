@@ -10,8 +10,9 @@ import base64
 import hashlib
 import os
 
-from .base import *  # noqa: F401, F403
-from .base import BASE_DIR
+from .base import *  # noqa: F403 -- extends the base settings
+from .base import BASE_DIR, LOG_LEVEL
+from .logging_setup import logging_settings
 
 DEBUG = True
 
@@ -51,3 +52,24 @@ DATABASES = {
 
 # CORS — allow all origins in development
 CORS_ALLOW_ALL_ORIGINS = True
+SIO_CORS_ALLOWED_ORIGINS = "*"
+
+# The development server is plain HTTP.
+DESKTOP_COOKIE_SECURE = False
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
+# Development never runs collectstatic: WhiteNoise serves the apps' static
+# files through the finders and rescans them per request. Explicit, not
+# derived from DEBUG, so the test runner (DEBUG off) serves them the same way.
+WHITENOISE_USE_FINDERS = True
+WHITENOISE_AUTOREFRESH = True
+
+# Readable key-value lines instead of the production JSON lines.
+LOGGING = logging_settings(LOG_LEVEL, "console")

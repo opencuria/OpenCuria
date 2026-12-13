@@ -1,0 +1,11 @@
+# linux.py runs the driver's modules from this folder as top-level modules (no
+# package); its guests run Python 3.8.
+extend = "../../../ruff.toml"
+target-version = "py38"
+
+[lint.isort]
+known-first-party = [
+  "actions", "atspi", "common", "context", "desktop", "driver", "elements", "files",
+  "input_events", "linux", "observation", "popups", "presentation", "tree",
+  "windows",
+]

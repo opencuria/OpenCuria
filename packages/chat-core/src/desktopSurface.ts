@@ -8,6 +8,8 @@ import {
   DEFAULT_DESKTOP_HEIGHT,
   DEFAULT_DESKTOP_WIDTH,
 } from "./workspaceCreation";
+import { itemAt } from "./lists";
+import { nonEmpty } from "./text";
 
 /** The workspace's fixed framebuffer size; the defaults until it is loaded. */
 export function workspaceDesktopSize(
@@ -30,7 +32,7 @@ export function buildDesktopViewerUrl(
   ticket: string,
   intent?: DesktopViewerIntent,
 ): string {
-  const [path, query = ""] = proxyUrl.split("?");
+  const [path = "", query = ""] = proxyUrl.split("?");
   const params = new URLSearchParams(query);
   params.set("ticket", ticket);
   params.set("resize", "scale");
@@ -143,11 +145,15 @@ export function createDesktopReconnectBackoff(
         onExhausted();
         return;
       }
-      timer.start(delays[attempts] ?? delays[delays.length - 1]!);
+      timer.start(itemAt(delays, attempts));
       attempts += 1;
     },
-    pause: () => timer.pause(),
-    resume: () => timer.resume(),
+    pause: () => {
+      timer.pause();
+    },
+    resume: () => {
+      timer.resume();
+    },
     reset() {
       timer.cancel();
       attempts = 0;
@@ -172,6 +178,6 @@ export function computerUseRunId(event: {
   subtask_id: string;
   child_session_id?: string | null;
 }): string | null {
-  if ((event.agent || "").toLowerCase() !== "computeruse") return null;
-  return event.child_session_id || event.subtask_id;
+  if ((event.agent ?? "").toLowerCase() !== "computeruse") return null;
+  return nonEmpty(event.child_session_id) ?? event.subtask_id;
 }

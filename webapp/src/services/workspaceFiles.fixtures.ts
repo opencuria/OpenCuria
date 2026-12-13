@@ -22,7 +22,7 @@ export function makeFileLink(
   path: string,
   overrides: Partial<WorkspaceFileLink> = {},
 ): WorkspaceFileLink {
-  const name = path.split('/').pop() || path
+  const name = path.slice(path.lastIndexOf('/') + 1) || path
   const [kind, mimeType] = KINDS[name.split('.').pop()?.toLowerCase() ?? ''] ?? [
     'binary',
     'application/octet-stream',
@@ -43,24 +43,28 @@ export function makeFileLink(
   }
 }
 
+type Api = WorkspaceFilesApi
+
 function createFake(): Mocked<WorkspaceFilesApi> {
   return {
-    link: vi.fn(async (_workspaceId: string, path: string) => makeFileLink(path)),
-    peekLink: vi.fn(() => undefined),
-    forget: vi.fn(),
-    createUpload: vi.fn(),
-    upload: vi.fn(
-      async (_workspaceId: string, input: { directory: string; filename: string; body: Blob }) => ({
+    link: vi.fn<Api['link']>((_workspaceId, path) => Promise.resolve(makeFileLink(path))),
+    peekLink: vi.fn<Api['peekLink']>(() => undefined),
+    forget: vi.fn<Api['forget']>(),
+    createUpload: vi.fn<Api['createUpload']>(),
+    upload: vi.fn<Api['upload']>((_workspaceId, input) =>
+      Promise.resolve({
         path: `${input.directory}/${input.filename}`,
         size: input.body.size,
       }),
     ),
-    readBytes: vi.fn(async (_workspaceId: string, path: string) => ({
-      link: makeFileLink(path),
-      bytes: new Uint8Array(),
-      truncated: false,
-    })),
-  } as unknown as Mocked<WorkspaceFilesApi>
+    readBytes: vi.fn<Api['readBytes']>((_workspaceId, path) =>
+      Promise.resolve({
+        link: makeFileLink(path),
+        bytes: new Uint8Array(),
+        truncated: false,
+      }),
+    ),
+  }
 }
 
 const fake = createFake()

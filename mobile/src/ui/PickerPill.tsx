@@ -15,9 +15,9 @@ export interface PickerPillProps {
   /** The chosen value, e.g. the model or the repository. */
   value: string;
   /** Quieter detail after the value, e.g. the effort or the branch. */
-  detail?: string;
+  detail?: string | undefined;
   /** Quieter text before the value, e.g. "Plan · ". */
-  prefix?: string;
+  prefix?: string | undefined;
   /** Bounds the label so neighbouring controls keep their room. */
   maxWidth?: number;
   accessibilityLabel: string;

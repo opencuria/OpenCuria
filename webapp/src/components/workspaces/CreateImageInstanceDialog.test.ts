@@ -4,35 +4,32 @@ import { createPinia, setActivePinia } from 'pinia'
 import CreateImageInstanceDialog from './CreateImageInstanceDialog.vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 vi.mock('@/services/workspaces.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/workspaces.api')>()),
-  listCapturedImages: vi.fn(async () => []),
+  listCapturedImages: vi.fn(() => Promise.resolve([])),
 }))
 
 beforeEach(() => setActivePinia(createPinia()))
-it.each([WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED])(
+it.each(['running', 'stopped'] as const)(
   'captures %s without approval as a new image of the workspace',
   async (status) => {
     const workspaces = useWorkspaceStore()
     workspaces.workspaces = [
-      {
+      buildWorkspace({
         id: 'w',
         name: 'Guest',
         runner_id: 'r',
         status,
         active_operation: null,
         credentials_present: false,
-      },
-    ] as Workspace[]
+      }),
+    ]
     const runners = useRunnerStore()
-    runners.runners = [
-      { id: 'r', capabilities: { runtimes: ['qemu'] } },
-    ] as never
-    vi.spyOn(runners, 'runnerById').mockReturnValue({
-      id: 'r',
-    } as never)
+    runners.runners = [buildRunner({ id: 'r' })]
+    vi.spyOn(runners, 'runnerById').mockReturnValue(buildRunner({ id: 'r' }))
     const create = vi.spyOn(workspaces, 'createImageInstance').mockResolvedValue(true)
     const wrapper = mount(CreateImageInstanceDialog, {
       global: {

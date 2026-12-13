@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
-from support import driver_for, tree_text
+from driver_fixtures import driver_for, tree_text
 
 
 class PopupTests(unittest.IsolatedAsyncioTestCase):
     async def test_open_context_menus_of_the_app_join_the_window_tree(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Files", "children": ["/cell"]},
             "/cell": {"role": "table cell", "name": "hallo.txt"},
             "/popup": {
@@ -36,15 +37,15 @@ class PopupTests(unittest.IsolatedAsyncioTestCase):
             id=99, get_attributes=lambda: SimpleNamespace(override_redirect=True)
         )
         driver.root = SimpleNamespace(
-            translate_coords=lambda *_args: SimpleNamespace(child=popup)
+            id=1, translate_coords=lambda *_args: SimpleNamespace(child=popup)
         )
         tree = await driver._tree(bound, {})
         text = tree_text(tree)
-        self.assertIn("menu item Rename...", text)
-        self.assertLess(text.index("hallo.txt"), text.index("Rename..."))
+        assert "menu item Rename..." in text
+        assert text.index("hallo.txt") < text.index("Rename...")
         rename = next(n for n in tree["nodes"] if n["name"] == "Rename...")
-        self.assertTrue(rename.get("popup"))
+        assert rename.get("popup")
         # Without the popup only the window remains.
         driver.atspi.frames = ["/f", "/closed"]
         text = tree_text(await driver._tree(bound, {}))
-        self.assertNotIn("Rename", text)
+        assert "Rename" not in text

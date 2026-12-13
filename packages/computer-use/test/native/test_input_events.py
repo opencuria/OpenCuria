@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from support import BUS, bits, driver_for, native
+from driver_fixtures import BUS, bits, driver_for, native, raises
 
 
 class KeyboardTests(unittest.IsolatedAsyncioTestCase):
@@ -23,23 +23,24 @@ class KeyboardTests(unittest.IsolatedAsyncioTestCase):
         connection.get_keyboard_mapping.return_value = [(1,), (1,), (0, 0), (1,), (0,)]
         driver.connection = connection
         sent = []
-        driver._send_key = lambda _bound, code, pressed, state, shift=False: (
+        driver._send_key = lambda _bound, code, state, *, pressed, shift=False: (
             sent.append((code, pressed, state))
         )
         with patch.object(asyncio, "sleep", new_callable=AsyncMock):
             count = await driver._type_characters(bound, "aA€")
-        self.assertEqual(count, 3)
-        self.assertEqual(sent[0], (38, True, 0))
-        self.assertEqual(sent[2], (38, True, native.input_events.X.ShiftMask))
+        assert count == 3
+        assert sent[0] == (38, True, 0)
+        assert sent[2] == (38, True, native.input_events.X.ShiftMask)
         remapped = connection.change_keyboard_mapping.call_args_list
-        self.assertEqual(remapped[0].args, (12, [(0x01000000 + ord("€"),) * 2]))
-        self.assertEqual(remapped[-1].args, (12, [(0, 0)]))
+        assert remapped[0].args == (12, [(16777216 + ord("€"),) * 2])
+        assert remapped[-1].args == (12, [(0, 0)])
 
 
 class PasteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.driver = native.driver.LinuxDriver.__new__(native.driver.LinuxDriver)
         self.driver.connection = Mock()
+        self.driver.atspi = None
         self.driver._press = AsyncMock()
         self.bound = native.common.BoundWindow(Mock())
         self.clipboard = Mock()
@@ -50,15 +51,13 @@ class PasteTests(unittest.IsolatedAsyncioTestCase):
     async def test_paste_waits_until_new_clipboard_owner_is_ready(self):
         owners = [SimpleNamespace(id=1), SimpleNamespace(id=1), SimpleNamespace(id=2)]
         self.driver.connection.get_selection_owner.side_effect = owners
-        with (
-            patch.object(
-                asyncio,
-                "create_subprocess_exec",
-                new_callable=AsyncMock,
-                return_value=self.clipboard,
-            ),
-            patch.object(asyncio, "sleep", new_callable=AsyncMock),
-        ):
+        subprocess = patch.object(
+            asyncio,
+            "create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=self.clipboard,
+        )
+        with subprocess, patch.object(asyncio, "sleep", new_callable=AsyncMock):
             await self.driver._paste_text(self.bound, "Unicode ä😀")
         self.driver._press.assert_awaited_once_with(self.bound, "Control_L+v")
         self.clipboard.stdin.write.assert_called_once_with("Unicode ä😀".encode())
@@ -76,20 +75,18 @@ class PasteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unacquired_clipboard_does_not_send_a_paste_shortcut(self):
         self.driver.connection.get_selection_owner.return_value = SimpleNamespace(id=1)
-        with (
-            patch.object(
-                asyncio,
-                "create_subprocess_exec",
-                new_callable=AsyncMock,
-                return_value=self.clipboard,
-            ),
-            patch.object(
-                native.input_events,
-                "time",
-                SimpleNamespace(monotonic=Mock(side_effect=[0, 2])),
-            ),
-            self.assertRaises(native.common.DriverError) as error,
-        ):
+        subprocess = patch.object(
+            asyncio,
+            "create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=self.clipboard,
+        )
+        clock = patch.object(
+            native.input_events,
+            "time",
+            SimpleNamespace(monotonic=Mock(side_effect=[0, 2])),
+        )
+        with subprocess, clock, raises(native.common.DriverError) as error:
             await self.driver._paste_text(self.bound, "text")
-        self.assertEqual(error.exception.code, "CLIPBOARD_UNAVAILABLE")
+        assert error.exception.code == "CLIPBOARD_UNAVAILABLE"
         self.driver._press.assert_not_awaited()

@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import HarnessSheetStack from './HarnessSheetStack.vue'
 import type { ComposerSheet } from '@opencuria/chat-core/composerSheets'
 import type { HarnessTodo } from '@opencuria/chat-core/harness'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/components/chat/HarnessMentionSheet.vue', () => ({
   default: {
@@ -22,7 +23,8 @@ vi.mock('@/components/chat/HarnessQuestionSheet.vue', () => ({
 vi.mock('@/components/chat/HarnessPermissionSheet.vue', () => ({
   default: {
     props: ['requests', 'resolving'],
-    template: '<div data-testid="permission-stub">{{ requests.length }}:{{ requests[0]?.tool }}</div>',
+    template:
+      '<div data-testid="permission-stub">{{ requests.length }}:{{ requests[0]?.tool }}</div>',
   },
 }))
 
@@ -121,7 +123,6 @@ function makeSheets(): ComposerSheet[] {
 }
 
 describe('HarnessSheetStack', () => {
-
   it('renders the topmost sheet interactively and lower sheets as peek edges', () => {
     const wrapper = mount(HarnessSheetStack, { props: { sheets: makeSheets() } })
 
@@ -139,15 +140,15 @@ describe('HarnessSheetStack', () => {
     }
   })
 
-  it('forwards question submit/skip and permission resolve events', async () => {
+  it('forwards question submit/skip and permission resolve events', () => {
     const wrapper = mount(HarnessSheetStack, {
       props: {
-        sheets: [makeSheets()[1]!, makeSheets()[2]!],
+        sheets: [nth(makeSheets(), 1), nth(makeSheets(), 2)],
       },
     })
     const questions = wrapper.findAllComponents({ name: 'HarnessQuestionSheet' })
     expect(questions).toHaveLength(1)
-    const question = questions[0]!
+    const question = nth(questions, 0)
     question.vm.$emit('submit', 'q-1', ['a'])
     question.vm.$emit('skip', 'q-1')
 

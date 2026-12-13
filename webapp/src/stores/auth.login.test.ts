@@ -10,7 +10,6 @@ vi.mock('@/services/auth.api', async () => {
 })
 
 beforeEach(() => {
-  localStorage.clear()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })

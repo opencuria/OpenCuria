@@ -14,7 +14,7 @@ import { useTheme } from "../ui/theme";
 
 export const KEY_ACCESSORY_HEIGHT = 52;
 
-export interface AccessoryKey {
+interface AccessoryKey {
   id: string;
   label: string;
   /** A latched modifier. */
@@ -67,7 +67,9 @@ export function KeyAccessoryBar({
               accessibilityRole="button"
               accessibilityLabel={key.label}
               accessibilityState={{ selected: Boolean(key.selected) }}
-              onPress={() => onPress(key.id)}
+              onPress={() => {
+                onPress(key.id);
+              }}
               testID={`${testIDPrefix}-key-${key.id}`}
               android_ripple={{ color: theme.controlFill, borderless: false }}
               style={({ pressed }) => [

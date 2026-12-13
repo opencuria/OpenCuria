@@ -6,15 +6,20 @@ import base64
 
 from pydantic import BaseModel, Field
 
-from ..access.base import RunnerAccessorError, sanitize_harness_path
-from ..access.guest import guest_of
-from ..media.formats import (
+from apps.harness.access.base import (
+    ACCESSOR_FAILURES,
+    RunnerAccessorError,
+    sanitize_harness_path,
+)
+from apps.harness.access.guest import guest_of
+from apps.harness.media.formats import (
     SUPPORTED_IMAGE_MIMES,
     is_pdf_attachment,
     sniff_attachment_mime,
 )
-from ..media.image_preview import image_path_notice, prepare_image
-from ..media.limits import MAX_MEDIA_INGEST_BYTES
+from apps.harness.media.image_preview import image_path_notice, prepare_image
+from apps.harness.media.limits import MAX_MEDIA_INGEST_BYTES
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .file_diffs import build_patch_metadata
 from .file_locks import get_lock
@@ -117,22 +122,13 @@ async def _miss_message(safe_path: str, exc: Exception, ctx: ToolContext) -> str
 
 async def _sibling_suggestions_async(safe_path: str, ctx: ToolContext) -> list[str]:
     """Awaitable sibling lookup (best effort, swallows errors)."""
-    accessor = getattr(ctx, "accessor", None)
-    list_dir = getattr(accessor, "list_dir", None)
-    if list_dir is None:
-        return []
     dirname = safe_path.rsplit("/", 1)[0] or "/workspace"
     wanted = safe_path.rsplit("/", 1)[-1].lower()
     try:
-        entries = await list_dir(dirname)
-    except Exception:
+        entries = await ctx.accessor.list_dir(dirname)
+    except ACCESSOR_FAILURES:
         return []
-    names: list[str] = []
-    for entry in entries or []:
-        name = getattr(entry, "name", "") or ""
-        if not name:
-            continue
-        names.append(name)
+    names = [entry.name for entry in entries if entry.name]
     if not names:
         return []
     ranked = sorted(
@@ -190,7 +186,7 @@ class EditArgs(BaseModel):
     replace_all: bool = Field(default=False, description="Replace every occurrence.")
 
 
-class ReadTool(Tool):
+class ReadTool(Tool[ReadArgs]):
     """Read a text file with an optional line range.
 
     Output lines carry a ``"{lineno}: "`` prefix with 0-based numbers so
@@ -208,12 +204,11 @@ class ReadTool(Tool):
         "This tool can read image files and PDFs and return them "
         "as file attachments."
     )
-    args_schema: type[BaseModel] = ReadArgs
+    args_schema = ReadArgs
     permission_key = "read"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ReadArgs) -> str:
         """Return a short title for a read invocation."""
-        assert isinstance(args, ReadArgs)
         return f"Read {args.path}"
 
     async def execute(
@@ -221,7 +216,6 @@ class ReadTool(Tool):
     ) -> ToolResult:
         """Read a file via the workspace accessor, paginated like OpenCode."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, ReadArgs)
         args = validated
         safe_path = sanitize_harness_path(args.path, guest_of(ctx.accessor))
         try:
@@ -329,7 +323,7 @@ class ReadTool(Tool):
                     raise ValueError("Image read was truncated")
                 preview = await prepare_image(content)
                 content, mime = preview.content, preview.mime
-            except Exception:
+            except ValueError:
                 return ToolResult(
                     output=image_path_notice(safe_path, "preview unavailable"),
                     metadata={"path": safe_path, "size": on_disk},
@@ -355,7 +349,7 @@ class ReadTool(Tool):
         )
 
 
-class WriteTool(Tool):
+class WriteTool(Tool[WriteArgs]):
     """Create or overwrite a file with the given content."""
 
     name = "write"
@@ -363,12 +357,11 @@ class WriteTool(Tool):
         "Create or overwrite a file with the given content. Parent "
         "directories are created implicitly by the runner."
     )
-    args_schema: type[BaseModel] = WriteArgs
+    args_schema = WriteArgs
     permission_key = "edit"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: WriteArgs) -> str:
         """Return a short title for a write invocation."""
-        assert isinstance(args, WriteArgs)
         return f"Write {args.path}"
 
     async def execute(
@@ -376,7 +369,6 @@ class WriteTool(Tool):
     ) -> ToolResult:
         """Write file content via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, WriteArgs)
         args = validated
         safe_path = sanitize_harness_path(args.path, guest_of(ctx.accessor))
         async with get_lock(
@@ -408,7 +400,7 @@ class WriteTool(Tool):
         )
 
 
-class EditTool(Tool):
+class EditTool(Tool[EditArgs]):
     """Exact string replacement inside a text file."""
 
     name = "edit"
@@ -416,12 +408,11 @@ class EditTool(Tool):
         "Replace an exact string in a text file. Fails unless the target "
         "occurs exactly once, unless replace_all is true."
     )
-    args_schema: type[BaseModel] = EditArgs
+    args_schema = EditArgs
     permission_key = "edit"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: EditArgs) -> str:
         """Return a short title for an edit invocation."""
-        assert isinstance(args, EditArgs)
         return f"Edit {args.path}"
 
     async def execute(
@@ -429,7 +420,6 @@ class EditTool(Tool):
     ) -> ToolResult:
         """Apply an exact string replacement via the accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, EditArgs)
         args = validated
         if not args.old_string:
             raise ToolError("old_string must not be empty", tool=self.name)

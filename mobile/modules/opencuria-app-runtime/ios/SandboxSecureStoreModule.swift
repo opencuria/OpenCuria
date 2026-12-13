@@ -143,7 +143,7 @@ final class SandboxSecureStoreModule: Module {
     case 1: return kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     case 3: return kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
     case 6: return kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    // ALWAYS* are deprecated by Apple; the nearest supported level applies.
+    // Apple retired ALWAYS*; the nearest supported level applies.
     case 2: return kSecAttrAccessibleAfterFirstUnlock
     case 4: return kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     default: return kSecAttrAccessibleWhenUnlocked

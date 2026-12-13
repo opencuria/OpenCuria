@@ -11,7 +11,6 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.File
-import java.io.IOException
 import java.util.EnumSet
 
 /**
@@ -23,7 +22,7 @@ import java.util.EnumSet
  *
  * Expo modules ([SandboxFilePermissionService]), React Native's networking
  * and ImageStore ([SandboxedCorePackage]) and `expo/fetch` ([fileUrlGuard])
- * all ask this one policy.
+ * all ask this one policy; [AppPathPolicy] holds its path rules.
  */
 class AppFileAccess(
   context: Context,
@@ -34,29 +33,18 @@ class AppFileAccess(
   private val packageName = context.packageName
   private val packageManager = context.packageManager
   private val contentResolver = context.contentResolver
-  private val writable = listOf(dataDir, cacheDir).mapNotNull(::canonical)
-  private val readable = listOfNotNull(canonical(installDir))
-  private val closed = privateRoots(context).mapNotNull(::canonical)
-  private val shared = listOfNotNull(
-    canonical(File(SHARED_STORAGE)),
-    @Suppress("DEPRECATION") canonical(Environment.getExternalStorageDirectory())
+  private val paths = AppPathPolicy(
+    writable = listOf(dataDir, cacheDir),
+    readable = listOf(installDir),
+    closed = privateRoots(context),
+    shared = listOf(
+      File(SHARED_STORAGE),
+      @Suppress("DEPRECATION") Environment.getExternalStorageDirectory()
+    )
   )
 
   /** What the app may do with a file system path. */
-  fun permissions(path: String): EnumSet<Permission> {
-    val file = canonical(File(path)) ?: return EnumSet.noneOf(Permission::class.java)
-    return when {
-      writable.any(file::isWithin) -> EnumSet.of(Permission.READ, Permission.WRITE)
-      readable.any(file::isWithin) -> EnumSet.of(Permission.READ)
-      closed.any(file::isWithin) -> EnumSet.noneOf(Permission::class.java)
-      shared.any(file::isWithin) -> EnumSet.noneOf(Permission::class.java).apply {
-        val target = File(file)
-        if (target.canRead()) add(Permission.READ)
-        if (target.canWrite()) add(Permission.WRITE)
-      }
-      else -> EnumSet.noneOf(Permission::class.java)
-    }
-  }
+  fun permissions(path: String): EnumSet<Permission> = paths.permissions(path)
 
   /**
    * Whether the app may read [uri] as React Native's `ContentResolver`
@@ -153,13 +141,5 @@ class AppFileAccess(
         deviceProtected.dataDir
       ) + external
     }
-
-    private fun canonical(file: File): String? = try {
-      file.canonicalPath
-    } catch (_: IOException) {
-      null
-    }
   }
 }
-
-private fun String.isWithin(root: String) = this == root || startsWith("$root/")

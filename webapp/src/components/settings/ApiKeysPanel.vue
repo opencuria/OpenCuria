@@ -17,7 +17,7 @@ const apiKeyStore = useApiKeyStore()
 const revokingKey = ref<ApiKey | null>(null)
 
 onMounted(() => {
-  apiKeyStore.fetchKeys()
+  void apiKeyStore.fetchKeys()
 })
 
 function onRevoke(key: ApiKey): void {

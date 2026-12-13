@@ -1,6 +1,7 @@
 import React from "react";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { BottomSheet } from "@expo/ui/community/bottom-sheet";
+import { definedProps } from "./definedProps";
 
 export interface NativeSheetProps {
   visible: boolean;
@@ -41,7 +42,7 @@ export function NativeSheet({
   return (
     <BottomSheet
       index={visible ? 0 : -1}
-      snapPoints={android ? undefined : IOS_DETENTS}
+      {...definedProps({ snapPoints: android ? undefined : IOS_DETENTS })}
       enablePanDownToClose
       onClose={onClose}
     >

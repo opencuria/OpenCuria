@@ -47,9 +47,14 @@ export function useHarnessPartDetail(part: ComputedRef<HarnessPart>) {
     setPinned(expanded)
   }
 
+  /** Read fresh each time: the part can load its details while a request runs. */
+  function detailMissing(): boolean {
+    return part.value.detail_loaded === false
+  }
+
   async function load(): Promise<void> {
     if (
-      part.value.detail_loaded !== false ||
+      !detailMissing() ||
       part.value.state === 'pending' ||
       part.value.state === 'running' ||
       loading.value ||
@@ -61,8 +66,7 @@ export function useHarnessPartDetail(part: ComputedRef<HarnessPart>) {
     error.value = ''
     try {
       const loaded = await request(part.value.session_id, part.value.id)
-      if (!loaded && part.value.detail_loaded === false)
-        error.value = 'Details are not available yet'
+      if (!loaded && detailMissing()) error.value = 'Details are not available yet'
     } catch (reason: unknown) {
       // Resolve failures locally: child lifecycle hooks must never create
       // unhandled Promise rejections.

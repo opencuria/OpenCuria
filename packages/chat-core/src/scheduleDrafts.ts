@@ -3,25 +3,26 @@
  * set times, intervals, cron) stored as the backend's once, daily/weekly or
  * cron recurrences, with previews and descriptions.
  */
+import { firstAndLast, lastItem } from "./lists";
 import {
-  cronMatchesDate,
+  cronWallTimes,
   describeCron,
   describeCronWeekdays,
   formatClock,
   nextCronOccurrences,
   parseCron,
-  parseCronField,
+  parseCronWeekdays,
   splitCronExpressions,
   validateCronExpression,
 } from "./scheduleCron";
 import {
   CLOCK,
+  hourAndMinute,
   isValidDate,
   isValidTimeZone,
   nextDateAt,
   onceOccurrence,
   type ScheduledTask,
-  type ScheduledTaskInput,
 } from "./scheduledTasks";
 
 /** Stored schedule fields of a task. */
@@ -99,36 +100,35 @@ export function defaultScheduleDraft(
 }
 
 /** Cron day-of-week field for UI weekdays (0 = Monday); ranges for ≥3 days. */
-export function cronWeekdayField(weekdays: number[]): string {
+function cronWeekdayField(weekdays: number[]): string {
   const days = [...new Set(weekdays.map((day) => (day + 1) % 7))].sort(
     (a, b) => a - b,
   );
   if (days.length >= 7) return "*";
-  const parts: string[] = [];
-  for (let index = 0; index < days.length; ) {
-    let end = index;
-    while (end + 1 < days.length && days[end + 1] === days[end]! + 1) end += 1;
-    if (end - index >= 2) parts.push(`${days[index]}-${days[end]}`);
-    else
-      for (let item = index; item <= end; item += 1)
-        parts.push(String(days[item]));
-    index = end + 1;
+  return consecutiveRuns(days)
+    .flatMap((run) => {
+      if (run.length < 3) return run.map(String);
+      const [first, last] = firstAndLast(run);
+      return [`${String(first)}-${String(last)}`];
+    })
+    .join(",");
+}
+
+/** Sorted numbers split into runs of consecutive values. */
+function consecutiveRuns(values: readonly number[]): number[][] {
+  const runs: number[][] = [];
+  for (const value of values) {
+    const run = lastItem(runs);
+    if (run && lastItem(run) === value - 1) run.push(value);
+    else runs.push([value]);
   }
-  return parts.join(",");
+  return runs;
 }
 
 function uiWeekdays(field: string): number[] | null {
   if (field === "*") return [...ALL_DAYS];
   try {
-    const days = parseCronField(field, 0, 7, "day-of-week", [
-      "SUN",
-      "MON",
-      "TUE",
-      "WED",
-      "THU",
-      "FRI",
-      "SAT",
-    ]);
+    const days = parseCronWeekdays(field);
     return [...new Set([...days].map((day) => (day + 6) % 7))].sort(
       (a, b) => a - b,
     );
@@ -147,44 +147,42 @@ function intervalMinutes(value: string): number {
   );
 }
 
-/**
- * Build the cron expression equivalent to a draft in any mode. A one-time run
- * maps to its yearly date and time, a starting point for the cron editor.
- */
-export function scheduleDraftToCron(draft: ScheduleDraft): string {
-  if (draft.mode === "cron")
-    return splitCronExpressions(draft.cron_expression).join("; ");
-  if (draft.mode === "once") {
-    const time = draft.times[0] ?? "";
-    if (!CLOCK.test(time) || !isValidDate(draft.date)) return "";
-    const [, month, day] = draft.date.split("-").map(Number);
-    const [hour, minute] = time.split(":").map(Number);
-    return `${minute} ${hour} ${day} ${month} *`;
+/** A one-time run as its yearly date and time. */
+function onceCron(draft: ScheduleDraft): string {
+  const time = draft.times[0] ?? "";
+  if (!CLOCK.test(time) || !isValidDate(draft.date)) return "";
+  const [, month, day] = draft.date.split("-").map(Number);
+  const [hour, minute] = hourAndMinute(time);
+  return `${String(minute)} ${String(hour)} ${String(day)} ${String(month)} *`;
+}
+
+function intervalCron(draft: ScheduleDraft, days: string): string {
+  const every = intervalMinutes(draft.interval);
+  const {
+    window_enabled: windowed,
+    window_start: start,
+    window_end: end,
+  } = draft;
+  if (every >= 60) {
+    const hours = windowed
+      ? `${String(start)}-${String(Math.min(end, 23))}`
+      : "*";
+    return `0 ${hours}/${String(every / 60)} * * ${days}`;
   }
-  const days = cronWeekdayField(draft.weekdays);
-  if (draft.mode === "interval") {
-    const every = intervalMinutes(draft.interval);
-    const {
-      window_enabled: windowed,
-      window_start: start,
-      window_end: end,
-    } = draft;
-    if (every < 60) {
-      const hours = !windowed
-        ? "*"
-        : end - 1 === start
-          ? `${start}`
-          : `${start}-${end - 1}`;
-      return `*/${every} ${hours} * * ${days}`;
-    }
-    const hours = windowed ? `${start}-${Math.min(end, 23)}` : "*";
-    return `0 ${hours}/${every / 60} * * ${days}`;
-  }
+  const hours = !windowed
+    ? "*"
+    : end - 1 === start
+      ? String(start)
+      : `${String(start)}-${String(end - 1)}`;
+  return `*/${String(every)} ${hours} * * ${days}`;
+}
+
+function timesCron(draft: ScheduleDraft, days: string): string {
   const minutesByHour = new Map<number, number[]>();
   for (const time of sortedTimes(
     draft.times.filter((value) => CLOCK.test(value)),
   )) {
-    const [hour, minute] = time.split(":").map(Number) as [number, number];
+    const [hour, minute] = hourAndMinute(time);
     minutesByHour.set(hour, [...(minutesByHour.get(hour) ?? []), minute]);
   }
   // Hours sharing the same minutes collapse into one expression.
@@ -198,19 +196,51 @@ export function scheduleDraftToCron(draft: ScheduleDraft): string {
     .join("; ");
 }
 
+/**
+ * Build the cron expression equivalent to a draft in any mode. A one-time run
+ * maps to its yearly date and time, a starting point for the cron editor.
+ */
+export function scheduleDraftToCron(draft: ScheduleDraft): string {
+  if (draft.mode === "cron")
+    return splitCronExpressions(draft.cron_expression).join("; ");
+  if (draft.mode === "once") return onceCron(draft);
+  const days = cronWeekdayField(draft.weekdays);
+  return draft.mode === "interval"
+    ? intervalCron(draft, days)
+    : timesCron(draft, days);
+}
+
+/** Clock times of a minute and an hour list, or null when one is out of range. */
+function clockTimes(minutesField: string, hoursField: string): string[] | null {
+  const times: string[] = [];
+  for (const hour of hoursField.split(",").map(Number)) {
+    for (const minute of minutesField.split(",").map(Number)) {
+      if (hour > 23 || minute > 59) return null;
+      times.push(formatClock(hour, minute));
+    }
+  }
+  return times;
+}
+
+const TIMES_PART = /^(\d+(?:,\d+)*) (\d+(?:,\d+)*) \* \* (\S+)$/;
+
+/** Day field and clock times of one set-times expression, or null. */
+function timesPart(part: string): { days: string; times: string[] } | null {
+  const match = TIMES_PART.exec(part);
+  if (!match) return null;
+  const [, minutesField = "", hoursField = "", days = ""] = match;
+  const times = clockTimes(minutesField, hoursField);
+  return times && { days, times };
+}
+
 function parseTimesDraft(parts: string[]): ScheduleDraft | null {
   let dayField: string | null = null;
   const times: string[] = [];
   for (const part of parts) {
-    const match = /^(\d+(?:,\d+)*) (\d+(?:,\d+)*) \* \* (\S+)$/.exec(part);
-    if (!match || (dayField !== null && dayField !== match[3])) return null;
-    dayField = match[3]!;
-    for (const hour of match[2]!.split(",").map(Number)) {
-      for (const minute of match[1]!.split(",").map(Number)) {
-        if (hour > 23 || minute > 59) return null;
-        times.push(formatClock(hour, minute));
-      }
-    }
+    const parsed = timesPart(part);
+    if (!parsed || (dayField !== null && dayField !== parsed.days)) return null;
+    dayField = parsed.days;
+    times.push(...parsed.times);
   }
   const weekdays = dayField === null ? null : uiWeekdays(dayField);
   if (!weekdays?.length || times.length > MAX_SCHEDULE_TIMES) return null;
@@ -222,15 +252,29 @@ function parseTimesDraft(parts: string[]): ScheduleDraft | null {
   };
 }
 
-function parseIntervalDraft(part: string): ScheduleDraft | null {
+/** Cadence, hour field and day field of an interval expression. */
+function intervalParts(part: string): {
+  every: number;
+  hourField: string;
+  dayField: string;
+  minutely: boolean;
+} | null {
   const minutely = /^\*\/(\d+) (\*|\d+|\d+-\d+) \* \* (\S+)$/.exec(part);
+  if (minutely) {
+    const [, every = "", hourField = "", dayField = ""] = minutely;
+    return { every: Number(every), hourField, dayField, minutely: true };
+  }
   const hourly = /^0 (\*|\d+-\d+)\/(\d+) \* \* (\S+)$/.exec(part);
-  const match = minutely ?? hourly;
-  if (!match) return null;
-  const every = minutely ? Number(minutely[1]) : Number(hourly![2]) * 60;
-  const option = INTERVAL_OPTIONS.find((item) => item.minutes === every);
-  const hourField = minutely ? minutely[2]! : hourly![1]!;
-  const weekdays = uiWeekdays(match[3]!);
+  if (!hourly) return null;
+  const [, hourField = "", hours = "", dayField = ""] = hourly;
+  return { every: Number(hours) * 60, hourField, dayField, minutely: false };
+}
+
+function parseIntervalDraft(part: string): ScheduleDraft | null {
+  const parsed = intervalParts(part);
+  if (!parsed) return null;
+  const option = INTERVAL_OPTIONS.find((item) => item.minutes === parsed.every);
+  const weekdays = uiWeekdays(parsed.dayField);
   if (!option || !weekdays?.length) return null;
   const draft: ScheduleDraft = {
     ...defaultScheduleDraft(),
@@ -238,14 +282,11 @@ function parseIntervalDraft(part: string): ScheduleDraft | null {
     interval: option.value,
     weekdays,
   };
-  if (hourField !== "*") {
-    const [start, last = start] = hourField.split("-").map(Number) as [
-      number,
-      number?,
-    ];
+  if (parsed.hourField !== "*") {
+    const [start = 0, last = start] = parsed.hourField.split("-").map(Number);
     draft.window_enabled = true;
     draft.window_start = start;
-    draft.window_end = minutely ? last + 1 : last;
+    draft.window_end = parsed.minutely ? last + 1 : last;
   }
   return draft;
 }
@@ -269,11 +310,11 @@ export function scheduleDraftFromTask(task: ScheduleFields): ScheduleDraft {
       times: [task.local_time],
     };
   }
-  const expression = task.cron_expression ?? "";
-  const parts = splitCronExpressions(expression);
+  const parts = splitCronExpressions(task.cron_expression);
   const canonical = parts.join("; ");
+  const [only] = parts;
   for (const candidate of [
-    parts.length === 1 ? parseIntervalDraft(parts[0]!) : null,
+    parts.length === 1 && only !== undefined ? parseIntervalDraft(only) : null,
     parseTimesDraft(parts),
   ]) {
     if (candidate && scheduleDraftToCron(candidate) === canonical)
@@ -317,31 +358,44 @@ export function nextScheduleTime(times: string[]): string {
   return times.includes(candidate) ? "12:00" : candidate;
 }
 
+function timesError(times: readonly string[]): string | undefined {
+  if (!times.length) return "Add at least one time.";
+  if (times.some((time) => !CLOCK.test(time))) return "Enter a valid time.";
+  if (times.length > MAX_SCHEDULE_TIMES)
+    return `Use at most ${String(MAX_SCHEDULE_TIMES)} times.`;
+  return undefined;
+}
+
+function onceErrors(draft: ScheduleDraft): ScheduleDraftErrors {
+  return {
+    ...(isValidDate(draft.date) ? {} : { date: "Choose a date." }),
+    ...(CLOCK.test(draft.times[0] ?? "")
+      ? {}
+      : { times: "Enter a valid time." }),
+  };
+}
+
+function repeatingErrors(draft: ScheduleDraft): ScheduleDraftErrors {
+  const errors: ScheduleDraftErrors = {};
+  if (!draft.weekdays.length) errors.weekdays = "Choose at least one day.";
+  if (draft.mode === "times") {
+    const error = timesError(draft.times);
+    if (error) errors.times = error;
+  } else if (draft.window_enabled && draft.window_end <= draft.window_start) {
+    errors.window = "End must be after start.";
+  }
+  return errors;
+}
+
 export function validateScheduleDraft(
   draft: ScheduleDraft,
 ): ScheduleDraftErrors {
-  const errors: ScheduleDraftErrors = {};
-  if (draft.mode === "once") {
-    if (!isValidDate(draft.date)) errors.date = "Choose a date.";
-    if (!CLOCK.test(draft.times[0] ?? "")) errors.times = "Enter a valid time.";
-    return errors;
-  }
+  if (draft.mode === "once") return onceErrors(draft);
   if (draft.mode === "cron") {
     const error = validateCronExpression(draft.cron_expression);
-    if (error) errors.cron_expression = error;
-    return errors;
+    return error ? { cron_expression: error } : {};
   }
-  if (!draft.weekdays.length) errors.weekdays = "Choose at least one day.";
-  if (draft.mode === "times") {
-    if (!draft.times.length) errors.times = "Add at least one time.";
-    else if (draft.times.some((time) => !CLOCK.test(time)))
-      errors.times = "Enter a valid time.";
-    else if (draft.times.length > MAX_SCHEDULE_TIMES)
-      errors.times = `Use at most ${MAX_SCHEDULE_TIMES} times.`;
-  } else if (draft.window_enabled && draft.window_end <= draft.window_start) {
-    errors["window"] = "End must be after start.";
-  }
-  return errors;
+  return repeatingErrors(draft);
 }
 
 /**
@@ -374,22 +428,39 @@ export function onceScheduleError(
 export function upcomingScheduleRuns(
   draft: ScheduleDraft,
   timezone: string,
-  {
-    count = 4,
-    now = new Date(),
-    nextRunAt = null,
-  }: { count?: number; now?: Date; nextRunAt?: string | null } = {},
+  options: { count?: number; now?: Date; nextRunAt?: string | null } = {},
 ): Date[] {
   if (
     !isValidTimeZone(timezone) ||
     Object.keys(validateScheduleDraft(draft)).length
   )
     return [];
-  if (draft.mode === "once") {
-    const at = onceOccurrence(draft.date, draft.times[0] ?? "", timezone);
-    return at && at > now ? [at] : [];
-  }
-  const cron = scheduleDraftToCron(draft);
+  const now = options.now ?? new Date();
+  if (draft.mode === "once") return upcomingOnce(draft, timezone, now);
+  return upcomingCronRuns(scheduleDraftToCron(draft), timezone, {
+    ...options,
+    now,
+  });
+}
+
+function upcomingOnce(
+  draft: ScheduleDraft,
+  timezone: string,
+  now: Date,
+): Date[] {
+  const at = onceOccurrence(draft.date, draft.times[0] ?? "", timezone);
+  return at && at > now ? [at] : [];
+}
+
+function upcomingCronRuns(
+  cron: string,
+  timezone: string,
+  {
+    count = 4,
+    now,
+    nextRunAt = null,
+  }: { count?: number; now: Date; nextRunAt?: string | null },
+): Date[] {
   const authoritative = nextRunAt ? new Date(nextRunAt) : null;
   if (authoritative && !Number.isNaN(authoritative.getTime()))
     return [
@@ -400,12 +471,7 @@ export function upcomingScheduleRuns(
 }
 
 /** API fields for a draft; a single daily time keeps the classic format. */
-export function schedulePayload(
-  draft: ScheduleDraft,
-): Pick<
-  ScheduledTaskInput,
-  "recurrence" | "weekdays" | "local_time" | "cron_expression" | "run_date"
-> {
+export function schedulePayload(draft: ScheduleDraft): ScheduleFields {
   if (draft.mode === "once") {
     return {
       recurrence: "once",
@@ -416,12 +482,13 @@ export function schedulePayload(
     };
   }
   const times = sortedTimes(draft.times);
-  if (draft.mode === "times" && times.length === 1) {
+  const [onlyTime] = times;
+  if (draft.mode === "times" && times.length === 1 && onlyTime !== undefined) {
     const daily = ALL_DAYS.every((day) => draft.weekdays.includes(day));
     return {
       recurrence: daily ? "daily" : "weekly",
       weekdays: daily ? [] : [...draft.weekdays].sort((a, b) => a - b),
-      local_time: times[0]!,
+      local_time: onlyTime,
       cron_expression: "",
       run_date: null,
     };
@@ -464,10 +531,10 @@ export function describeScheduleDraft(draft: ScheduleDraft): string {
   const every = intervalMinutes(draft.interval);
   const cadence =
     every < 60
-      ? `Every ${every} min`
+      ? `Every ${String(every)} min`
       : every === 60
         ? "Every hour"
-        : `Every ${every / 60} h`;
+        : `Every ${String(every / 60)} h`;
   const activeHours = draft.window_enabled
     ? `, ${hourLabel(draft.window_start)}–${hourLabel(draft.window_end)}`
     : "";
@@ -491,21 +558,12 @@ export function maxRunsPerDay(expression: string, now = new Date()): number {
           now.getUTCDate() + offset,
         ),
       );
-      const walls = new Set<number>();
-      for (const spec of specs) {
-        if (
-          !cronMatchesDate(
-            spec,
-            date.getUTCFullYear(),
-            date.getUTCMonth() + 1,
-            date.getUTCDate(),
-          )
-        )
-          continue;
-        for (const hour of spec.hours)
-          for (const minute of spec.minutes) walls.add(hour * 60 + minute);
-      }
-      most = Math.max(most, walls.size);
+      const walls = cronWallTimes(specs, {
+        year: date.getUTCFullYear(),
+        month: date.getUTCMonth() + 1,
+        day: date.getUTCDate(),
+      });
+      most = Math.max(most, walls.length);
     }
     return most;
   } catch {

@@ -12,13 +12,14 @@ slow proxy cannot cause a second concurrent attempt) and read at most
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
+
+from common.json_values import JsonObject, parse_json_object
 
 from .configuration import PushSettings, get_push_settings
 from .policy import DELIVERY_LIFETIME
@@ -69,6 +70,18 @@ class ProxyMessage:
     urgent: bool = False
 
 
+def request_body(message: ProxyMessage) -> dict[str, str | int | bool]:
+    """Return the JSON body of ``POST /v1/push`` (``PushIn`` of contracts/push).
+
+    Unset fields stay off the wire, so that only what is used must match.
+    """
+    return {
+        key: value
+        for key, value in asdict(message).items()
+        if value is not None and value is not False
+    }
+
+
 def _error_code(status: int, details: dict[str, Any]) -> str:
     error = str(details.get("error", ""))
     provider = str(details.get("provider_code", ""))
@@ -84,12 +97,12 @@ def _retry_after(value: str) -> int:
     return min(int(value), _MAX_RETRY_AFTER) if value.isdigit() else 0
 
 
-def _details(body: bytes) -> dict[str, Any]:
+def _details(body: bytes) -> JsonObject:
     try:
-        details = json.loads(body)
+        details = parse_json_object(body)
     except ValueError:
         return {}
-    return details if isinstance(details, dict) else {}
+    return details or {}
 
 
 def classify(status: int, body: bytes, retry_after: str = "") -> DeliveryResult:
@@ -103,6 +116,18 @@ def classify(status: int, body: bytes, retry_after: str = "") -> DeliveryResult:
     if status in _RETRYABLE and details.get("error") != "provider_rejected":
         return DeliveryResult("retry", code, _retry_after(retry_after))
     return DeliveryResult("failed", code)
+
+
+class PushSender(Protocol):
+    """Hands messages to the push proxy (``PushProxyClient``)."""
+
+    async def send(self, message: ProxyMessage) -> DeliveryResult:
+        """Deliver once; the outbox decides about retries."""
+        ...
+
+    async def close(self) -> None:
+        """Release connections at worker shutdown."""
+        ...
 
 
 class PushProxyClient:
@@ -138,21 +163,15 @@ class PushProxyClient:
         """Deliver once; the outbox decides about retries."""
         if not self.settings.enabled:
             return DeliveryResult("failed", "proxy_disabled")
-        # Unset fields stay off the wire, so that only what is used must match.
-        body = {
-            key: value
-            for key, value in asdict(message).items()
-            if value is not None and value is not False
-        }
         try:
             async with asyncio.timeout(REQUEST_SECONDS):
-                return await self._post(body)
+                return await self._post(request_body(message))
         except TimeoutError:
             return DeliveryResult("retry", "proxy_timeout")
         except httpx.RequestError:
             return DeliveryResult("retry", "proxy_unreachable")
 
-    async def _post(self, body: dict[str, Any]) -> DeliveryResult:
+    async def _post(self, body: dict[str, str | int | bool]) -> DeliveryResult:
         async with self.client.stream(
             "POST",
             f"{self.settings.proxy_url}/v1/push",

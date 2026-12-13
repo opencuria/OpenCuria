@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
+import type { CredentialService } from '@opencuria/chat-core/plugins'
 import type { Credential } from '@opencuria/client/types/credentials'
+import { Dialog } from '@/components/ui/dialog'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 const credentials = vi.hoisted(() => ({
   credentials: [] as Credential[],
-  services: [] as never[],
+  services: [] as CredentialService[],
   loading: false,
   error: null as string | null,
   fetchCredentials: vi.fn(),
@@ -27,9 +30,9 @@ const auth = vi.hoisted(() => ({
   initialized: true,
 }))
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-const routeState = vi.hoisted(() => ({ path: '/', query: {} as Record<string, unknown> }))
-const replace = vi.hoisted(() => vi.fn(async () => undefined))
-const push = vi.hoisted(() => vi.fn(async () => undefined))
+const routeState = vi.hoisted(() => ({ path: '/', query: {} }))
+const replace = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
+const push = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentials }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/stores/notifications', () => ({ useNotificationStore: () => notices }))
@@ -39,26 +42,21 @@ vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
-const oauth = (values: Partial<Credential> = {}): Credential => ({
-  id: 'oauth-1',
-  name: 'Notion Work',
-  scope: 'personal',
-  service_id: 'svc-oauth',
-  service_name: 'Notion',
-  service_slug: 'notion',
-  credential_type: 'mcp_oauth',
-  env_var_name: '',
-  target_path: '',
-  has_public_key: false,
-  created_by_id: 1,
-  created_at: '2026-01-01',
-  updated_at: '2026-01-01',
-  oauth_connected: true,
-  oauth_status: 'connected',
-  oauth_reconnect_required: false,
-  oauth_expires_at: null,
-  ...values,
-})
+const oauth = (values: Partial<Credential> = {}): Credential =>
+  buildCredential({
+    id: 'oauth-1',
+    name: 'Notion Work',
+    service_id: 'svc-oauth',
+    service_name: 'Notion',
+    service_slug: 'notion',
+    credential_type: 'mcp_oauth',
+    created_by_id: 1,
+    created_at: '2026-01-01',
+    updated_at: '2026-01-01',
+    oauth_connected: true,
+    oauth_status: 'connected',
+    ...values,
+  })
 const stubs = {
   SettingsSection: { template: '<div><slot name="actions"/><slot/></div>' },
   CreateCredentialDialog: { template: '<div />', props: ['open', 'preselectedServiceId'] },
@@ -80,8 +78,9 @@ const stubs = {
 function mountPanel(props: Record<string, unknown> = {}) {
   setActivePinia(createPinia())
   const initialCredentials = [...credentials.credentials]
-  credentials.fetchCredentials.mockImplementation(async () => {
+  credentials.fetchCredentials.mockImplementation(() => {
     credentials.credentials = initialCredentials
+    return Promise.resolve()
   })
   return mount(CredentialsPanel, { props, global: { stubs } })
 }
@@ -138,9 +137,9 @@ describe('CredentialsPanel OAuth credential controls', () => {
     expect(wrapper.find('[data-testid="oauth-error"]').text()).toContain(
       'could not be disconnected',
     )
-    expect(
-      (wrapper.vm as unknown as { disconnectingCredential: Credential }).disconnectingCredential.id,
-    ).toBe('oauth-1')
+    // The confirmation stays open on the credential it asked about.
+    expect(wrapper.findComponent(Dialog).attributes('open')).toBe('true')
+    expect(wrapper.get('strong').text()).toBe('Notion Work')
   })
 
   it('keeps multiple account rows independent and enforces organization ownership for members', async () => {

@@ -1,3 +1,13 @@
+/** The async Clipboard API exists only in secure contexts (the DOM types claim it always does). */
+export function asyncClipboard(context: Window): Partial<Clipboard> | undefined {
+  return context.navigator.clipboard
+}
+
+/** The DOM types claim a body; a document that has not parsed one yet has none. */
+function documentBody(document: Document): HTMLElement | null {
+  return document.body
+}
+
 /**
  * Browser-only writer, independent of UI/stores. Call directly in the user
  * event before unrelated awaits. Once a native write starts it cannot be
@@ -10,22 +20,37 @@ export async function writeClipboardText(
 ): Promise<boolean> {
   if (signal?.aborted) return false
   try {
-    if (typeof context.navigator.clipboard?.writeText === 'function') {
-      await context.navigator.clipboard.writeText(text)
+    const clipboard = asyncClipboard(context)
+    if (typeof clipboard?.writeText === 'function') {
+      await clipboard.writeText(text)
       return !signal?.aborted
     }
   } catch {
-    // A denied modern write may still allow a legacy write. Otherwise the UI
+    // A denied Clipboard API write may still allow execCommand. Otherwise the UI
     // supplies a fresh gesture instead of claiming success after an await.
   }
   return !signal?.aborted && copyWithExecCommand(text, context.document)
 }
 
-/** Legacy HTTP path: no focus transfer outside a menu/dialog's focus scope. */
+/**
+ * Run the copy command on the current selection. Installations served over
+ * plain HTTP (`--insecure-http`) have no async Clipboard API, so this is their
+ * only clipboard write. Throws where a browser has no `execCommand`.
+ */
+function runCopyCommand(document: Document): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- plain-HTTP clipboard fallback: the async Clipboard API exists only in secure contexts
+  return document.execCommand('copy')
+}
+
+/**
+ * Plain-HTTP execCommand path: no focus transfer outside a menu/dialog's focus
+ * scope. Returns false (selection restored) when the command is missing or fails.
+ */
 export function copyWithExecCommand(text: string, document: Document = window.document): boolean {
-  if (typeof document === 'undefined' || !document.body) return false
+  const body = documentBody(document)
+  if (!body) return false
   const selection = document.getSelection()
-  if (!selection || typeof document.execCommand !== 'function') return false
+  if (!selection) return false
 
   const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
     selection.getRangeAt(index).cloneRange(),
@@ -43,7 +68,7 @@ export function copyWithExecCommand(text: string, document: Document = window.do
     payloadSet = true
   }
   try {
-    document.body.appendChild(span)
+    body.appendChild(span)
     const range = document.createRange()
     range.selectNodeContents(span)
     selection.removeAllRanges()
@@ -51,7 +76,7 @@ export function copyWithExecCommand(text: string, document: Document = window.do
     document.addEventListener('copy', onCopy, true)
     // Some browsers report true without copying the selected content. Require
     // the copy event and explicit payload delivery as well as command success.
-    return document.execCommand('copy') && payloadSet
+    return runCopyCommand(document) && payloadSet
   } catch {
     return false
   } finally {

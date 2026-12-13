@@ -4,41 +4,42 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import { rejectHaptic } from "../ui/haptics";
+import { rejectHaptic } from "../platform/haptics";
 import { ThemeProvider } from "../ui/theme";
 import { LoginScreen } from "./LoginScreen";
 import { LoginStage } from "./LoginStage";
-import { useSession } from "./SessionContext";
+import { useSession } from "../state/session/SessionContext";
+import { buildSessionValue } from "../state/session/sessionValue.fixtures";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconsHidden(),
 );
 jest.mock("react-native-safe-area-context", () => ({
-  ...jest.requireActual("react-native-safe-area-context"),
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  ...jest.requireActual<typeof import("react-native-safe-area-context")>(
+    "react-native-safe-area-context",
+  ),
+  ...jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
 }));
-jest.mock("./SessionContext", () => ({
-  ...jest.requireActual("./SessionContext"),
+jest.mock("../state/session/SessionContext", () => ({
+  ...jest.requireActual<typeof import("../state/session/SessionContext")>(
+    "../state/session/SessionContext",
+  ),
   useSession: jest.fn(),
 }));
-jest.mock("../ui/haptics", () => ({ rejectHaptic: jest.fn() }));
+jest.mock("../platform/haptics", () => ({ rejectHaptic: jest.fn() }));
 jest.mock("./LoginStage", () => ({
   STAGE_GROUND: "#0B0A14",
   LoginStage: jest.fn(() => null),
 }));
 
-const mockUseSession = useSession as jest.MockedFunction<typeof useSession>;
-const mockStage = LoginStage as jest.MockedFunction<typeof LoginStage>;
+const mockUseSession = jest.mocked(useSession);
+const mockStage = jest.mocked(LoginStage);
 const login = jest.fn().mockResolvedValue(undefined);
 
 function mockSession(error: string | null = null) {
-  mockUseSession.mockReturnValue({
-    login,
-    error,
-    clearError: jest.fn(),
-    booting: false,
-  } as never);
+  mockUseSession.mockReturnValue(buildSessionValue({ login, error }));
 }
 
 function renderLogin() {
@@ -74,16 +75,16 @@ describe("LoginScreen", () => {
     fireEvent.changeText(screen.getByTestId("login-email"), " me@example.com ");
     fireEvent.changeText(screen.getByTestId("login-password"), "secret");
     fireEvent.press(screen.getByTestId("login-submit"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(login).toHaveBeenCalledWith(
         "192.168.1.20:8000",
         " me@example.com ",
         "secret",
-      ),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("login-submit")).toBeEnabled(),
-    );
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("login-submit")).toBeEnabled();
+    });
   });
 
   it("reopens a hidden server field when its URL is rejected", () => {
@@ -118,7 +119,9 @@ describe("LoginScreen", () => {
     fireEvent.changeText(screen.getByTestId("login-email"), "me@example.com");
     fireEvent.changeText(screen.getByTestId("login-password"), "wrong");
     fireEvent.press(screen.getByTestId("login-submit"));
-    await waitFor(() => expect(login).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(login).toHaveBeenCalled();
+    });
     mockSession("Invalid email or password.");
     view.rerender(
       <ThemeProvider initialMode="light">

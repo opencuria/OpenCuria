@@ -15,7 +15,7 @@ data and draws the Android Apps widget.
 - **Sandbox:** each app has its own document, cache and SecureStore scope (own
   Keystore/Keychain namespace). Native code derives an app's directories from its
   id and never shows apps OpenCuria's own modules (`opencuria-*`, dev client,
-  widgets, notifications, expo-image; `src/apps/appRuntimeHostModules.test.ts`).
+  widgets, notifications, expo-image; `scripts/sync-app-runtime.hostModules.test.ts`).
   One file policy (`AppFileAccess`) gates Expo modules, their image loads by URL
   (`SandboxImageLoader`), React Native's networking and ImageStore, `expo/fetch`
   and WebViews (`AppWebViewPackage`, no popups; iOS `AppWebViewFiles`): an app

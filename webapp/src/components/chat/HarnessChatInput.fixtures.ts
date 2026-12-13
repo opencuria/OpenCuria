@@ -7,10 +7,17 @@ import HarnessChatInput from './HarnessChatInput.vue'
 import ComposerRichEditor from './ComposerRichEditor.vue'
 import * as harnessApi from '@/services/harness.api'
 import type { HarnessEngine, ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { resetProviderCatalogCache } from '@/lib/providerCatalog'
-import { resetRecentModelsCache } from '@/lib/recentModels'
-import { resetAgentConfigsCache } from '@/lib/agentConfigs'
+import { invalidateProviderCatalog } from '@/services/providerCatalog'
+import { clearRecentModels } from '@/services/recentModels'
+import { invalidateAgentConfigs } from '@/services/agentConfigs'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { FakeIntersectionObserver } from '@/components/observers.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
+import type { ComposerDraft } from './composerDraft'
+import type { ComposerSelection, ComposerSession } from './composerProps'
+import type { ComposerRunState } from '@/composables/composer/useComposerAvailability'
+import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
 
 /*
  * Shared setup for the HarnessChatInput tests. Every test file mocks
@@ -25,16 +32,24 @@ export const codexModelsMock = vi.fn<() => Promise<ProviderModel[]>>()
 export const listHarnessEnginesMock = vi.mocked(harnessApi.listHarnessEngines)
 export const listAgentConfigsMock = vi.mocked(harnessApi.listAgentConfigs)
 
-export const nativeEngine: HarnessEngine = {
-  id: 'native', name: 'OpenCuria', modes: ['build', 'plan'], connected: true,
-  default_model: null, default_effort: null,
+const nativeEngine: HarnessEngine = {
+  id: 'native',
+  name: 'OpenCuria',
+  modes: ['build', 'plan'],
+  connected: true,
+  default_model: null,
+  default_effort: null,
 }
-export const claudeEngine: HarnessEngine = {
-  id: 'claude', name: 'Claude Agent', modes: ['build', 'plan'], connected: true,
-  default_model: 'sonnet', default_effort: 'high',
+const claudeEngine: HarnessEngine = {
+  id: 'claude',
+  name: 'Claude Agent',
+  modes: ['build', 'plan'],
+  connected: true,
+  default_model: 'sonnet',
+  default_effort: 'high',
 }
 
-export const catalog: ProviderModel[] = [
+const catalog: ProviderModel[] = [
   {
     id: 'openrouter/model-big',
     name: 'Big',
@@ -57,14 +72,45 @@ export const catalog: ProviderModel[] = [
   },
 ]
 
-export const dropdownStubs = {
+const dropdownStubs = {
   ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
 
-export function mountInput(props: Record<string, unknown> = {}, attachTo?: Element) {
+/** The composer props a test sets, spelled flat; `composerProps` groups them. */
+export interface ComposerTestOptions extends ComposerSession, ComposerSelection, ComposerRunState {
+  skillOptions?: SelectableSkill[]
+  task?: ComposerTask
+}
+
+/** An empty scheduled-task editor; tests override what they check. */
+export function composerTask(overrides: Partial<ComposerTask> = {}): ComposerTask {
+  return { prompt: '', skillIds: [], filesAvailable: false, resetKey: 0, ...overrides }
+}
+
+/** Group flat test options into the composer's props (workspace `ws-1` by default). */
+function composerProps(options: ComposerTestOptions = {}) {
+  const {
+    workspaceId = 'ws-1',
+    sessionId,
+    sessionModel,
+    engineLocked,
+    restoreLastSelection,
+  } = options
+  const { model, effort, mode, harnessId } = options
+  const { disabled, sending, stoppable, stopping, busyMessage } = options
+  return {
+    session: { workspaceId, sessionId, sessionModel, engineLocked, restoreLastSelection },
+    selection: { model, effort, mode, harnessId },
+    run: { disabled, sending, stoppable, stopping, busyMessage },
+    ...(options.skillOptions ? { skillOptions: options.skillOptions } : {}),
+    ...(options.task ? { task: options.task } : {}),
+  }
+}
+
+export function mountInput(options: ComposerTestOptions = {}, attachTo?: Element) {
   return mount(HarnessChatInput, {
-    props: { workspaceId: 'ws-1', ...props },
+    props: composerProps(options),
     ...(attachTo ? { attachTo } : {}),
     global: { stubs: dropdownStubs },
   })
@@ -80,31 +126,28 @@ export async function setEditorText(wrapper: VueWrapper, text: string): Promise<
   const range = document.createRange()
   range.selectNodeContents(el)
   range.collapse(false)
-  const selection = window.getSelection()!
+  const selection = present(window.getSelection())
   selection.removeAllRanges()
   selection.addRange(range)
   await wrapper.get(selector).trigger('input')
 }
 export function editorText(wrapper: VueWrapper): string {
-  return (wrapper.findComponent(ComposerRichEditor).vm as unknown as { value(): string }).value()
+  return wrapper.findComponent(ComposerRichEditor).vm.value()
 }
 export function editorCursor(wrapper: VueWrapper, offset: number): void {
-  const editor = wrapper.findComponent(ComposerRichEditor).vm as unknown as {
-    setCursor(offset: number): void
-  }
-  editor.setCursor(offset)
+  wrapper.findComponent(ComposerRichEditor).vm.setCursor(offset)
 }
 
 export const codexModels: ProviderModel[] = [
   {
-    ...catalog[0]!,
+    ...nth(catalog, 0),
     id: 'chatgpt/gpt-6.1-sol',
     provider: 'chatgpt',
     name: 'Codex Sol',
     reasoning_efforts: ['low', 'medium', 'high', 'ultra'],
     default_effort: 'high',
   },
-  { ...catalog[0]!, id: 'openrouter/vendor/codex', name: 'Router Codex' },
+  { ...nth(catalog, 0), id: 'openrouter/vendor/codex', name: 'Router Codex' },
 ]
 
 export function enableCodex(defaultModel = 'chatgpt/gpt-6.1-sol'): void {
@@ -123,28 +166,16 @@ export function enableCodex(defaultModel = 'chatgpt/gpt-6.1-sol'): void {
   codexModelsMock.mockResolvedValue(codexModels)
 }
 
-class TestIntersectionObserver implements IntersectionObserver {
-  root: Element | Document | null = null
-  rootMargin = '0px'
-  thresholds: ReadonlyArray<number> = []
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-  takeRecords(): IntersectionObserverEntry[] {
-    return []
-  }
-}
-
 /** Fresh Pinia, caches and API mocks: native + Claude engines, two agent defaults. */
 export function setupComposer(): void {
   if (typeof IntersectionObserver === 'undefined') {
-    vi.stubGlobal('IntersectionObserver', TestIntersectionObserver)
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
   }
   setActivePinia(createPinia())
   vi.clearAllMocks()
-  resetProviderCatalogCache()
-  resetAgentConfigsCache()
-  resetRecentModelsCache()
+  invalidateProviderCatalog()
+  invalidateAgentConfigs()
+  clearRecentModels()
   vi.mocked(harnessApi.listRecentModels).mockResolvedValue([])
   listAgentConfigsMock.mockResolvedValue([
     {
@@ -185,4 +216,9 @@ export function setupComposer(): void {
       max_output_tokens: 16_000,
     },
   ])
+}
+
+/** The drafts the composer emitted with `send`, oldest first. */
+export function sentDrafts(wrapper: VueWrapper): ComposerDraft[] {
+  return (wrapper.emitted<[ComposerDraft]>('send') ?? []).map(([draft]) => draft)
 }

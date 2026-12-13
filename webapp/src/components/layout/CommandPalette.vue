@@ -4,14 +4,7 @@
  */
 import { computed, nextTick, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  CircleAlert,
-  Layers,
-  MessageSquare,
-  Plus,
-  Search,
-  Settings,
-} from '@lucide/vue'
+import { CircleAlert, Layers, MessageSquare, Plus, Search, Settings } from '@lucide/vue'
 import {
   Dialog,
   DialogContent,
@@ -30,7 +23,7 @@ import {
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = withDefaults(
   defineProps<{
@@ -118,7 +111,7 @@ function openWorkspace(workspace: Workspace): void {
 }
 
 function chatItem(conversation: HarnessConversation, group: string): PaletteItem {
-  const attention = Boolean(conversation.needs_attention)
+  const attention = conversation.needs_attention
   return {
     id: `chat-${conversation.session_id}`,
     group,
@@ -126,7 +119,9 @@ function chatItem(conversation: HarnessConversation, group: string): PaletteItem
     description: conversation.workspace_name,
     icon: attention ? CircleAlert : MessageSquare,
     attention,
-    run: () => openConversation(conversation),
+    run: () => {
+      openConversation(conversation)
+    },
   }
 }
 
@@ -136,7 +131,9 @@ function workspaceItem(workspace: Workspace): PaletteItem {
     group: 'Workspaces',
     label: workspace.name,
     icon: Layers,
-    run: () => openWorkspace(workspace),
+    run: () => {
+      openWorkspace(workspace)
+    },
   }
 }
 
@@ -149,13 +146,8 @@ const items = computed<PaletteItem[]>(() => {
     const actionRequired = extractActionRequired(conversations)
     const actionRequiredIds = new Set(actionRequired.map((row) => row.session_id))
     const active = extractActiveConversations(conversations)
-    const featuredIds = new Set([
-      ...actionRequiredIds,
-      ...active.map((row) => row.session_id),
-    ])
-    const recent = conversations
-      .filter((row) => !featuredIds.has(row.session_id))
-      .slice(0, 8)
+    const featuredIds = new Set([...actionRequiredIds, ...active.map((row) => row.session_id)])
+    const recent = conversations.filter((row) => !featuredIds.has(row.session_id)).slice(0, 8)
     const sidebarWorkspaces = selectSidebarWorkspaces(workspaces, conversations, 5)
     return [
       ...actionItems,
@@ -175,8 +167,7 @@ const items = computed<PaletteItem[]>(() => {
     workspace.name.toLowerCase().includes(q),
   )
   const matchedActions = actionItems.filter(
-    (item) =>
-      item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
+    (item) => item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
   )
   return [
     ...chats.map((row) => chatItem(row, 'Chats')),
@@ -189,7 +180,7 @@ const groups = computed(() => {
   const result: { heading: string; items: PaletteItem[] }[] = []
   for (const item of items.value) {
     const last = result[result.length - 1]
-    if (last && last.heading === item.group) {
+    if (last?.heading === item.group) {
       last.items.push(item)
     } else {
       result.push({ heading: item.group, items: [item] })
@@ -235,7 +226,7 @@ function moveSelection(delta: number): void {
   activeIndex.value = (next + items.value.length) % items.value.length
   void nextTick(() => {
     document
-      .querySelector(`[data-testid="command-palette-item-${activeIndex.value}"]`)
+      .querySelector(`[data-testid="command-palette-item-${String(activeIndex.value)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
   })
 }
@@ -320,10 +311,7 @@ function itemIndex(item: PaletteItem): number {
               <div class="truncate text-[13px] font-medium text-foreground">
                 {{ item.label }}
               </div>
-              <div
-                v-if="item.description"
-                class="truncate text-[11px] text-muted-foreground"
-              >
+              <div v-if="item.description" class="truncate text-[11px] text-muted-foreground">
                 {{ item.description }}
               </div>
             </div>

@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import {
+  desktopStatus,
+  screenNotice,
+  type ConnectionFacts,
+} from "./desktopStatus";
+
+function facts(change: Partial<ConnectionFacts> = {}): ConnectionFacts {
+  return {
+    stopped: false,
+    startupFailed: false,
+    startupError: null,
+    recoveryError: false,
+    connected: false,
+    computerUseActive: false,
+    viewerStatus: "connecting",
+    proxyUrl: null,
+    ...change,
+  };
+}
+
+describe("desktop status", () => {
+  it("names each stage of the connection", () => {
+    expect(desktopStatus(facts())).toEqual({
+      label: "Starting…",
+      tone: "muted",
+      busy: true,
+    });
+    expect(desktopStatus(facts({ proxyUrl: "/ws/" })).label).toBe(
+      "Connecting…",
+    );
+    expect(
+      desktopStatus(facts({ proxyUrl: "/ws/", viewerStatus: "disconnected" })),
+    ).toMatchObject({ label: "Reconnecting…", tone: "warning" });
+    expect(desktopStatus(facts({ connected: true }))).toMatchObject({
+      label: "Connected",
+      tone: "success",
+      busy: false,
+    });
+    expect(
+      desktopStatus(facts({ connected: true, computerUseActive: true })).label,
+    ).toBe("Computer Use is in control");
+    expect(desktopStatus(facts({ recoveryError: true })).tone).toBe("danger");
+    expect(desktopStatus(facts({ stopped: true })).label).toBe("Stopped");
+  });
+
+  it("covers the screen until it is connected", () => {
+    expect(screenNotice(facts({ connected: true }))).toBeNull();
+    expect(screenNotice(facts({ stopped: true }))?.kind).toBe("stopped");
+    expect(
+      screenNotice(facts({ startupFailed: true, startupError: "No runner" })),
+    ).toEqual({
+      kind: "failed",
+      title: "Desktop connection failed",
+      detail: "No runner",
+    });
+    expect(screenNotice(facts({ recoveryError: true }))).toMatchObject({
+      kind: "failed",
+      detail: undefined,
+    });
+    expect(screenNotice(facts({ viewerStatus: "disconnected" }))?.title).toBe(
+      "Desktop disconnected. Reconnecting…",
+    );
+  });
+});

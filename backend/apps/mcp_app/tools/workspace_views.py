@@ -2,29 +2,25 @@
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Mapping
 from typing import Any
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.sessions.conversations import ConversationService
-from apps.plugins.services import PluginService
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.results import compact, timestamp
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
+from apps.runners.domain.guest_os import distro_guest_os, image_minimums
 from apps.runners.enums import RunnerStatus
-from apps.runners.guest_os import (
-    WINDOWS,
-    distro_guest_os,
-    image_minimums,
-    normalize_guest_os,
-)
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
 from apps.runners.services.image_versions import ImageVersionService
-from apps.runners.services.workspace_reads import WorkspaceReadService
-from apps.scheduled_tasks.services import ScheduledTaskService
-
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..results import compact, timestamp
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from common.guest_os import WINDOWS, normalize_guest_os
 
 #: Image recipe states hidden from new workspaces (mirrors the webapp).
 _HIDDEN_DEFINITION_STATUSES = frozenset(
@@ -32,63 +28,79 @@ _HIDDEN_DEFINITION_STATUSES = frozenset(
 )
 
 
-def _image_ref(workspace: Any) -> dict[str, Any] | None:
-    """Image name, version and whether a newer version exists."""
-    ref = ImageVersionService().version_ref(workspace.base_image_instance)
-    if ref is None:
-        return None
-    return compact(
-        {
-            "name": ref["name"],
-            "version": ref["version"],
-            "guest_os": workspace.guest_os,
-            "update_available": ref["update_available"] or None,
-        }
-    )
-
-
-def workspace_summary(workspace: Any) -> dict[str, Any]:
-    """Compact list entry for a workspace."""
-    summary = WorkspaceReadService().summary(workspace)
+def workspace_summary(workspace: resolve.OwnedWorkspace) -> dict[str, Any]:
+    """Return the compact list entry for a workspace."""
+    summary = workspace.summary()
     return compact(
         {
             "workspace_id": workspace.id,
             "name": workspace.name,
-            "status": str(workspace.status),
-            "operation": workspace.active_operation or None,
-            "agent_running": bool(
-                getattr(workspace, "has_active_harness_session", False)
-            ),
+            "status": workspace.status,
+            "operation": workspace.active_operation,
+            "agent_running": workspace.agent_running,
             "runner_online": summary["runner_online"],
             "image": summary["base_image_name"],
-            "needs_intervention": workspace.intervention_required or None,
+            "needs_intervention": workspace.needs_intervention or None,
             "last_activity_at": workspace.last_activity_at,
         }
     )
 
 
-def workspace_details(ctx: ToolContext, workspace: Any) -> dict[str, Any]:
-    """Full workspace view with attachments, chats and schedules."""
+def _record_details(ctx: ToolContext, workspace_id: uuid.UUID) -> dict[str, Any]:
+    """Return the runner, image, resources and desktop of a workspace."""
+    record = get_runner_service().workspace_access.get_workspace_for_user(
+        workspace_id, user=ctx.user, organization_id=ctx.organization_id
+    )
+    runner = record.runner
+    ref = ImageVersionService().version_ref(record.base_image_instance)
+    image = None
+    if ref is not None:
+        image = compact(
+            {
+                "name": ref.name,
+                "version": ref.version,
+                "guest_os": record.guest_os,
+                "update_available": ref.update_available or None,
+            }
+        )
+    return {
+        "lifecycle_diagnostic": record.lifecycle_diagnostic or None,
+        "runner": compact({"runner_id": runner.id, "name": runner.name or None}),
+        "image": image,
+        "resources": compact(
+            {
+                "vcpus": record.qemu_vcpus,
+                "memory_mb": record.qemu_memory_mb,
+                "disk_gb": record.qemu_disk_size_gb,
+            }
+        ),
+        "desktop": f"{record.desktop_width}x{record.desktop_height}",
+        "repos": list(record.repos or []),
+        "created_at": record.created_at,
+    }
+
+
+def workspace_plugin_state(plugin: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a plugin's state in a workspace: enabled, ready, missing credentials."""
+    return {
+        "enabled": plugin["workspace_enabled"],
+        "ready": plugin["ready"],
+        "missing_credentials": [
+            gap.get("service_name") or gap.get("key")
+            for gap in plugin["missing_required_credentials"]
+        ],
+    }
+
+
+def workspace_details(
+    ctx: ToolContext, workspace: resolve.OwnedWorkspace
+) -> dict[str, Any]:
+    """Return the full workspace view with attachments, chats and schedules."""
     data = workspace_summary(workspace)
-    runner = workspace.runner
     data.update(
         compact(
             {
-                "lifecycle_diagnostic": workspace.lifecycle_diagnostic or None,
-                "runner": compact(
-                    {"runner_id": runner.id, "name": runner.name or None}
-                ),
-                "image": _image_ref(workspace),
-                "resources": compact(
-                    {
-                        "vcpus": workspace.qemu_vcpus,
-                        "memory_mb": workspace.qemu_memory_mb,
-                        "disk_gb": workspace.qemu_disk_size_gb,
-                    }
-                ),
-                "desktop": f"{workspace.desktop_width}x{workspace.desktop_height}",
-                "repos": list(getattr(workspace, "repos", None) or []),
-                "created_at": workspace.created_at,
+                **_record_details(ctx, workspace.id),
                 "credentials": [
                     {
                         "credential_id": credential.id,
@@ -108,21 +120,14 @@ def workspace_details(ctx: ToolContext, workspace: Any) -> dict[str, Any]:
             {
                 "plugin_id": plugin["id"],
                 "name": plugin["name"],
-                "enabled": plugin["workspace_enabled"],
-                "ready": plugin["ready"],
-                "missing_credentials": [
-                    gap.get("service_name") or gap.get("key")
-                    for gap in plugin["missing_required_credentials"]
-                ],
+                **workspace_plugin_state(plugin),
             }
         )
         for plugin in WorkspacePluginService().list_workspace_plugins(
-            workspace=workspace, org_id=ctx.organization_id
+            workspace=workspace.record, org_id=ctx.organization_id
         )
     ]
-    chats = ConversationService().list_conversations(
-        organization_id=ctx.organization_id, workspace_ids=[workspace.id]
-    )
+    chats = ConversationService().list_conversations(workspace_ids=[workspace.id])
     data["recent_chats"] = [
         compact(
             {
@@ -162,8 +167,10 @@ def workspace_details(ctx: ToolContext, workspace: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _guest_facts(guest_os: str | None, min_disk_gb: int | None = None) -> dict:
-    """Guest OS of an image and, for Windows, the resources it needs."""
+def _guest_facts(
+    guest_os: str | None, min_disk_gb: int | None = None
+) -> dict[str, Any]:
+    """Return the guest OS of an image and, for Windows, the resources it needs."""
     guest_os = normalize_guest_os(guest_os)
     if guest_os != WINDOWS:
         return {"guest_os": guest_os}
@@ -181,7 +188,7 @@ def _guest_facts(guest_os: str | None, min_disk_gb: int | None = None) -> dict:
 def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
     """Images a new workspace can start from right now, with their runners."""
     images: list[dict[str, Any]] = []
-    definitions = ImageDefinitionService(get_runner_service())
+    definitions = ImageDefinitionService(get_runner_service().image_lifecycle)
     for definition in definitions.list_visible(ctx.user, ctx.organization_id):
         if not definition.is_active or definition.status in _HIDDEN_DEFINITION_STATUSES:
             continue
@@ -193,7 +200,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
             if (
                 build.status != "active"
                 or instance is None
-                or build.runner.status != RunnerStatus.ONLINE
+                or build.runner.status != RunnerStatus.ONLINE.value
             ):
                 continue
             targets.append(
@@ -217,12 +224,12 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
     for view in ImageVersionService().list_captured_images(
         ctx.user, ctx.organization_id
     ):
-        line, latest = view["line"], view["latest"]
+        line, latest = view.line, view.latest
         if (
             line.status != "active"
             or latest is None
             or latest.status != "ready"
-            or line.runner.status != RunnerStatus.ONLINE
+            or line.runner.status != RunnerStatus.ONLINE.value
         ):
             continue
         images.append(
@@ -259,7 +266,23 @@ def _image_option(image: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def pick_image(ctx: ToolContext, ref: str | None, runner_ref: str | None):
+_IMAGE = resolve.Match[dict[str, Any]](
+    kind="image",
+    list_tool="workspace_options",
+    id_of=lambda i: i["image_id"],
+    names_of=lambda i: [i["name"]],
+)
+_RUNNER = resolve.Match[dict[str, Any]](
+    kind="runner",
+    list_tool="workspace_options",
+    id_of=lambda t: t["runner_id"],
+    names_of=lambda t: [t["runner"]],
+)
+
+
+def pick_image(
+    ctx: ToolContext, ref: str | None, runner_ref: str | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return ``(image, target)`` for workspace creation."""
     images = _selectable_images(ctx)
     if not images:
@@ -268,31 +291,14 @@ def pick_image(ctx: ToolContext, ref: str | None, runner_ref: str | None):
             "image or start a runner in OpenCuria."
         )
     if ref:
-        image = resolve.pick(
-            images,
-            ref,
-            kind="image",
-            list_tool="workspace_options",
-            id_of=lambda i: i["image_id"],
-            names_of=lambda i: [i["name"]],
-        )
+        image = resolve.pick(images, ref, _IMAGE)
     elif len(images) == 1:
         image = images[0]
     else:
         names = ", ".join(f"'{i['name']}'" for i in images[:10])
         raise ToolError(f"Several images are available; pass image as one of {names}.")
     targets = image["targets"]
-    if runner_ref:
-        target = resolve.pick(
-            targets,
-            runner_ref,
-            kind="runner",
-            list_tool="workspace_options",
-            id_of=lambda t: t["runner_id"],
-            names_of=lambda t: [t["runner"]],
-        )
-    else:
-        target = targets[0]
+    target = resolve.pick(targets, runner_ref, _RUNNER) if runner_ref else targets[0]
     return image, target
 
 
@@ -302,13 +308,14 @@ def pick_image(ctx: ToolContext, ref: str | None, runner_ref: str | None):
 
 
 def workspace_options_view(ctx: ToolContext) -> dict[str, Any]:
+    """Return the images, runners, credentials and plugins a workspace may use."""
     data: dict[str, Any] = {}
     data["images"] = [_image_option(image) for image in _selectable_images(ctx)]
     data["runners"] = [
         {
             "runner_id": runner.id,
             "name": runner.name or str(runner.id)[:8],
-            "online": runner.status == RunnerStatus.ONLINE,
+            "online": runner.status == RunnerStatus.ONLINE.value,
             "defaults": {
                 "vcpus": runner.qemu_default_vcpus,
                 "memory_mb": runner.qemu_default_memory_mb,

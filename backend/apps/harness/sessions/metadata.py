@@ -11,27 +11,52 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.agent_settings.service import ProviderConfigService
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.media.references import label_file_references
+from apps.harness.models.sessions import HarnessPart
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.native.small_model import build_small_model_runner
+from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.providers.base import ProviderAdapter
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from common.exceptions import NotFoundError
-
-from ..engines.base import RunOptions
-from ..media.references import label_file_references
-from ..models import HarnessPart
-from ..provider_turns.service import ProviderTurnService
-from ..providers.base import ProviderAdapter
-from ..services import ProviderConfigService
-from ..small_model_service import build_small_model_runner
-from .message_repository import HarnessMessageRepository
-from .session_repository import HarnessSessionRepository
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_SUMMARY = "harness.session_summary"
+FRONTEND_EVENT_SUMMARY = frontend_events.HARNESS_SESSION_SUMMARY
 TITLE_GENERATION_TIMEOUT_SECONDS = 60
+
+
+class TurnAuthority(TypedDict, total=False):
+    """The provider-turn hold and account scope a metadata job runs under."""
+
+    #: Provider turn whose hold the job uses; absent: None (none).
+    provider_turn_id: uuid.UUID | str | None
+    #: Provider accounts per provider; absent: None (current selection).
+    account_ids: dict[str, str] | None
+    #: User the job acts for; absent: None.
+    initiated_by_id: int | None
+
+
+class MetadataSeams(TypedDict, total=False):
+    """Collaborators a metadata service may be given (defaults otherwise)."""
+
+    #: Session repository; absent: HarnessSessionRepository.
+    sessions: type[HarnessSessionRepository]
+    #: Message repository; absent: HarnessMessageRepository.
+    messages: type[HarnessMessageRepository]
+    #: Provider turn service; absent: ProviderTurnService().
+    turns: ProviderTurnService
+    #: Builds a provider per organization; absent: None (the resolver).
+    provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
 
 
 class SessionMetadataService:
@@ -40,18 +65,17 @@ class SessionMetadataService:
     def __init__(
         self,
         *,
-        emit: Callable[[str, dict[str, Any], str], Awaitable[None]],
+        emit: Callable[
+            [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+        ],
         conversations_changed: Callable[[uuid.UUID], Awaitable[None]],
-        sessions: type[HarnessSessionRepository] | None = None,
-        messages: type[HarnessMessageRepository] | None = None,
-        turns: ProviderTurnService | None = None,
-        provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None = None,
+        **seams: Unpack[MetadataSeams],
     ) -> None:
         """Inject persistence, provider authority and change notifications."""
-        self.sessions = sessions or HarnessSessionRepository
-        self.messages = messages or HarnessMessageRepository
-        self.turns = turns or ProviderTurnService()
-        self._provider_factory = provider_factory
+        self.sessions = seams.get("sessions") or HarnessSessionRepository
+        self.messages = seams.get("messages") or HarnessMessageRepository
+        self.turns = seams.get("turns") or ProviderTurnService()
+        self._provider_factory = seams.get("provider_factory")
         self._emit = emit
         self._conversations_changed = conversations_changed
 
@@ -85,6 +109,28 @@ class SessionMetadataService:
                 sections.append(f"Agent's final reply:\n{answer}")
         return "\n\n".join(sections) if has_request else ""
 
+    async def _turn_cancelled(self, authority: TurnAuthority) -> bool:
+        """Return whether the frozen provider turn was revoked meanwhile."""
+        turn_id = authority.get("provider_turn_id")
+        if not turn_id:
+            return False
+        return bool(await sync_to_async(self.turns.cancellation_reason)(turn_id))
+
+    async def _small_runner(
+        self, organization_id: uuid.UUID, authority: TurnAuthority
+    ) -> tuple[HarnessRunner, str] | None:
+        """Build the organization's small-model runner under *authority*."""
+        turn_id = authority.get("provider_turn_id")
+        return await build_small_model_runner(
+            organization_id,
+            user_id=authority.get("initiated_by_id"),
+            account_ids=authority.get("account_ids"),
+            provider_factory=self._provider_factory,
+            on_account_used=(
+                partial(self.turns.register_use, turn_id) if turn_id else None
+            ),
+        )
+
     async def generate_summary(
         self,
         *,
@@ -92,9 +138,7 @@ class SessionMetadataService:
         assistant_id: uuid.UUID,
         workspace_id: uuid.UUID,
         organization_id: uuid.UUID,
-        provider_turn_id: uuid.UUID | str | None = None,
-        account_ids: dict[str, str] | None = None,
-        initiated_by_id: int | None = None,
+        **authority: Unpack[TurnAuthority],
     ) -> None:
         """Store a brief recap of the user's goal after a run settles.
 
@@ -102,41 +146,9 @@ class SessionMetadataService:
         config, not from the session's engine) and never raises.
         """
         try:
-            if provider_turn_id and await sync_to_async(self.turns.cancellation_reason)(
-                provider_turn_id
-            ):
-                return
-            small = await build_small_model_runner(
-                organization_id,
-                user_id=initiated_by_id,
-                account_ids=account_ids,
-                provider_factory=self._provider_factory,
-                on_account_used=(
-                    partial(self.turns.register_use, provider_turn_id)
-                    if provider_turn_id
-                    else None
-                ),
+            summary = await self._summarize(
+                session_id, assistant_id, organization_id, authority
             )
-            if small is None:
-                return
-            runner, small_model = small
-            material = await sync_to_async(self.summary_material)(
-                session_id, assistant_id
-            )
-            if not material:
-                return
-            result = await runner.run(
-                material,
-                "summary",
-                small_model,
-                "build",
-                RunOptions(auto_approve=True),
-            )
-            if provider_turn_id and await sync_to_async(self.turns.cancellation_reason)(
-                provider_turn_id
-            ):
-                return
-            summary = _normalize_generated_summary(result.output or "")
             if not summary:
                 return
             stored = await sync_to_async(self.sessions.set_summary_for_turn)(
@@ -152,8 +164,38 @@ class SessionMetadataService:
                     },
                     str(workspace_id),
                 )
-        except Exception:  # pragma: no cover - summary must never break runs
-            log.warning("harness_summary_generation_failed", session_id=str(session_id))
+        except Exception:  # summary must never break runs
+            # Provider errors may quote the prompt and conversation material.
+            log.warning(
+                "harness_summary_generation_failed",
+                session_id=str(session_id),
+                exc_info=True,
+                secret_safe=True,
+            )
+
+    async def _summarize(
+        self,
+        session_id: uuid.UUID,
+        assistant_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        authority: TurnAuthority,
+    ) -> str:
+        """Return the normalized recap, or "" when there is nothing to store."""
+        if await self._turn_cancelled(authority):
+            return ""
+        small = await self._small_runner(organization_id, authority)
+        if small is None:
+            return ""
+        runner, small_model = small
+        material = await sync_to_async(self.summary_material)(session_id, assistant_id)
+        if not material:
+            return ""
+        result = await runner.run(
+            material, "summary", small_model, "build", RunOptions(auto_approve=True)
+        )
+        if await self._turn_cancelled(authority):
+            return ""
+        return _normalize_generated_summary(result.output or "")
 
     async def generate_title(
         self,
@@ -161,9 +203,7 @@ class SessionMetadataService:
         session_id: uuid.UUID,
         prompt: str,
         organization_id: uuid.UUID,
-        provider_turn_id: uuid.UUID | str | None = None,
-        account_ids: dict[str, str] | None = None,
-        initiated_by_id: int | None = None,
+        **authority: Unpack[TurnAuthority],
     ) -> None:
         """Title any engine using the org's small model and frozen authority."""
         try:
@@ -171,39 +211,7 @@ class SessionMetadataService:
             auto_title = title_from_prompt(prompt)
             if session is None or session.title != auto_title:
                 return
-            if provider_turn_id and await sync_to_async(self.turns.cancellation_reason)(
-                provider_turn_id
-            ):
-                return
-            small = await build_small_model_runner(
-                organization_id,
-                user_id=initiated_by_id,
-                account_ids=account_ids,
-                provider_factory=self._provider_factory,
-                on_account_used=(
-                    partial(self.turns.register_use, provider_turn_id)
-                    if provider_turn_id
-                    else None
-                ),
-            )
-            if small is None:
-                return
-            runner, small_model = small
-            result = await asyncio.wait_for(
-                runner.run(
-                    prompt,
-                    "title",
-                    small_model,
-                    "build",
-                    RunOptions(auto_approve=True),
-                ),
-                timeout=TITLE_GENERATION_TIMEOUT_SECONDS,
-            )
-            if provider_turn_id and await sync_to_async(self.turns.cancellation_reason)(
-                provider_turn_id
-            ):
-                return
-            title = _normalize_generated_title(result.output or "")
+            title = await self._title(prompt, organization_id, authority)
             if not title:
                 return
             stored = await sync_to_async(self.sessions.set_generated_title)(
@@ -211,12 +219,34 @@ class SessionMetadataService:
             )
             if stored and session.parent_id is None:
                 await self._conversations_changed(session.workspace_id)
-        except Exception as exc:  # title must never break runs
+        except Exception:  # title must never break runs
+            # Provider errors may quote the prompt and conversation material.
             log.warning(
                 "harness_title_generation_failed",
                 session_id=str(session_id),
-                error_type=type(exc).__name__,
+                exc_info=True,
+                secret_safe=True,
             )
+
+    async def _title(
+        self, prompt: str, organization_id: uuid.UUID, authority: TurnAuthority
+    ) -> str:
+        """Return the normalized generated title, or "" when none applies."""
+        if await self._turn_cancelled(authority):
+            return ""
+        small = await self._small_runner(organization_id, authority)
+        if small is None:
+            return ""
+        runner, small_model = small
+        result = await asyncio.wait_for(
+            runner.run(
+                prompt, "title", small_model, "build", RunOptions(auto_approve=True)
+            ),
+            timeout=TITLE_GENERATION_TIMEOUT_SECONDS,
+        )
+        if await self._turn_cancelled(authority):
+            return ""
+        return _normalize_generated_title(result.output or "")
 
 
 def _normalize_generated_title(text: str) -> str:

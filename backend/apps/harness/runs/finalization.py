@@ -8,26 +8,79 @@ released and clients always see the idle status.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..engines.models import HarnessRunStatus
-from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
-from ..sessions.events import ConversationEvents
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.metadata import SessionMetadataService
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.computer_use.recordings import append_video_to_output
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import (
+    HarnessMessage,
+    HarnessSession,
+    HarnessSessionStatus,
+)
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.metadata import SessionMetadataService
+from common.generated import realtime_frontend as frontend_events
+
 from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
 from .state import RunRegistry
 from .timeline import RunTimeline, tail_remainder
 
 log = structlog.get_logger(__name__)
+
+
+class ProcessCleanup(Protocol):
+    """Stops a finished session's temp processes (sync or async)."""
+
+    def __call__(
+        self, workspace_id: uuid.UUID, session_id: uuid.UUID, *, reason: str
+    ) -> object:
+        """Stop the processes; an awaitable result is awaited."""
+        ...
+
+
+class RecordingRuntime(Protocol):
+    """A desktop runtime that finalizes its screen recordings."""
+
+    async def finish(self) -> list[str]:
+        """Finalize recordings and return their workspace paths."""
+        ...
+
+
+async def _run_cleanup(
+    cleanup: ProcessCleanup,
+    workspace_id: uuid.UUID,
+    session_id: uuid.UUID,
+    *,
+    reason: str,
+) -> None:
+    result = cleanup(workspace_id, session_id, reason=reason)
+    if inspect.isawaitable(result):
+        await result
+
+
+async def _join_shielded(task: asyncio.Future[None]) -> bool:
+    """Wait until *task* is done, even through cancellation of the waiter.
+
+    Returns whether the waiter itself was cancelled meanwhile.
+    """
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            cancelled = cancelled or bool(current and current.cancelling())
+    return cancelled
 
 
 @dataclass(frozen=True)
@@ -38,21 +91,23 @@ class RunFinalizationPorts:
     closing: Callable[[], bool]
     conversation_events: ConversationEvents
     drop_run_tracking: Callable[[str], None]
-    emit_frontend: Callable[[str, dict[str, Any], str], Awaitable[None]]
+    emit_frontend: Callable[
+        [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+    ]
     finish_provider_hold: Callable[..., Awaitable[None]]
     finish_provider_turn: Callable[[dict[str, Any]], Awaitable[None]]
     forget_run: Callable[[str], None]
     maybe_finish_provider_monitor: Callable[[dict[str, Any]], Awaitable[None]]
     messages: type[HarnessMessageRepository]
     metadata: SessionMetadataService
-    process_cleanup: Callable[..., Any] | None
+    process_cleanup: ProcessCleanup | None
     provider_turn_roots: dict[str, dict[str, Any]]
     provider_turn_service: Any
     run_registry: RunRegistry
     schedule_steer_followup: Callable[[HarnessSession, list[Any]], None]
     session_status_payload: Callable[..., dict[str, Any]]
     sessions: type[HarnessSessionRepository]
-    spawn_background: Callable[..., asyncio.Task]
+    spawn_background: Callable[..., asyncio.Task[object]]
     timeline: RunTimeline
     user_abort_requested: Callable[[HarnessSession], bool]
     watch_provider_followup: Callable[..., None]
@@ -64,6 +119,25 @@ class RunFinalization:
     def __init__(self, ports: RunFinalizationPorts) -> None:
         self.ports = ports
 
+    async def _publish_idle(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> bool:
+        """Publish the idle status; return whether *session* is a root chat.
+
+        Root chats also refresh the conversations feed.
+        """
+        await self.ports.emit_frontend(
+            FRONTEND_EVENT_STATUS,
+            self.ports.session_status_payload(
+                session, "idle", model=assistant.model or "", assistant=assistant
+            ),
+            str(session.workspace_id),
+        )
+        if session.parent_id is not None:
+            return False
+        await self.ports.conversation_events.emit(session.workspace_id)
+        return True
+
     async def finalize_owned_engine_error(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
@@ -72,18 +146,7 @@ class RunFinalization:
         try:
             with anyio.CancelScope(shield=True):
                 await publish_assistant_run_finished(assistant.id, session_id=key)
-                await self.ports.emit_frontend(
-                    FRONTEND_EVENT_STATUS,
-                    self.ports.session_status_payload(
-                        session,
-                        "idle",
-                        model=assistant.model or "",
-                        assistant=assistant,
-                    ),
-                    str(session.workspace_id),
-                )
-                if session.parent_id is None:
-                    await self.ports.conversation_events.emit(session.workspace_id)
+                if await self._publish_idle(session, assistant):
                     await self.schedule_summary(session, assistant)
         finally:
             context = self.ports.run_registry.get_context(key)
@@ -186,18 +249,7 @@ class RunFinalization:
                     if state is None or not state.active:
                         root = self.ports.provider_turn_roots.get(str(turn_id), context)
                         await self.ports.maybe_finish_provider_monitor(root)
-                await self.ports.emit_frontend(
-                    FRONTEND_EVENT_STATUS,
-                    self.ports.session_status_payload(
-                        session,
-                        "idle",
-                        model=assistant.model or "",
-                        assistant=assistant,
-                    ),
-                    str(session.workspace_id),
-                )
-                if session.parent_id is None:
-                    await self.ports.conversation_events.emit(session.workspace_id)
+                await self._publish_idle(session, assistant)
         finally:
             leftovers = self.ports.close_steering(key)
             followup = bool(leftovers) and not self.ports.user_abort_requested(session)
@@ -230,61 +282,26 @@ class RunFinalization:
         cleanup = self.ports.process_cleanup
         if cleanup is None:
             return
-        parsed_workspace: uuid.UUID | None = None
-        parsed_session: uuid.UUID | None = None
+        scope = {"workspace_id": workspace_id, "session_id": session_id}
         try:
-            parsed_workspace = uuid.UUID(str(workspace_id))
-            parsed_session = uuid.UUID(str(session_id))
+            ids = uuid.UUID(str(workspace_id)), uuid.UUID(str(session_id))
         except (ValueError, TypeError, AttributeError):
-            log.warning(
-                "harness_process_cleanup_skipped",
-                workspace_id=str(workspace_id),
-                session_id=str(session_id),
-                reason="invalid_id",
-            )
+            log.warning("harness_process_cleanup_skipped", **scope, reason="invalid_id")
             return
-
-        async def _run() -> Any:
-            result = cleanup(
-                parsed_workspace,
-                parsed_session,
-                reason=reason,
-            )
-            if asyncio.isfuture(result) or asyncio.iscoroutine(result):
-                return await result
-            return result
-
-        task: asyncio.Task[Any] = asyncio.ensure_future(_run())
-        cancelled = False
-        while True:
-            try:
-                await asyncio.shield(task)
-                break
-            except asyncio.CancelledError:
-                current = asyncio.current_task()
-                cancelled = cancelled or bool(current and current.cancelling())
-                if task.done():
-                    if task.cancelled():
-                        log.warning(
-                            "harness_process_cleanup_interrupted",
-                            workspace_id=str(workspace_id),
-                            session_id=str(session_id),
-                            reason=reason,
-                        )
-                    break
-                continue
-            except Exception:
-                break
-        if task.done() and not task.cancelled():
+        task = asyncio.ensure_future(_run_cleanup(cleanup, *ids, reason=reason))
+        cancelled = await _join_shielded(task)
+        if task.cancelled():
+            log.warning("harness_process_cleanup_interrupted", **scope, reason=reason)
+        elif task.exception() is not None:
             exc = task.exception()
-            if exc is not None:
-                log.exception(
-                    "harness_process_cleanup_failed",
-                    workspace_id=str(workspace_id),
-                    session_id=str(session_id),
-                    reason=reason,
-                    error=str(exc),
-                )
+            log.error(
+                "harness_process_cleanup_failed",
+                **scope,
+                reason=reason,
+                error_type=type(exc).__name__,
+                exc_info=exc,
+                secret_safe=True,
+            )
         if cancelled:
             raise asyncio.CancelledError()
 
@@ -321,11 +338,14 @@ class RunFinalization:
         holder = holder or f"summary:{uuid.uuid4()}"
 
         async def generate() -> None:
-            if turn_id and not reserved:
-                if not await sync_to_async(self.ports.provider_turn_service.add_hold)(
+            if (
+                turn_id
+                and not reserved
+                and not await sync_to_async(self.ports.provider_turn_service.add_hold)(
                     turn_id, holder
-                ):
-                    return
+                )
+            ):
+                return
             await self.ports.metadata.generate_summary(
                 session_id=session.id,
                 assistant_id=assistant.id,
@@ -346,11 +366,12 @@ class RunFinalization:
             )
 
     async def finish_recordings(
-        self, runtime: Any, session: Any, assistant: Any
+        self,
+        runtime: RecordingRuntime,
+        session: HarnessSession,
+        assistant: HarnessMessage,
     ) -> None:
         """Retain confirmed recordings after success, failure and interruption."""
-        from ..computer_use.recordings import append_video_to_output
-
         paths = await runtime.finish()
         if not paths:
             return

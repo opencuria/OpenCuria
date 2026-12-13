@@ -10,10 +10,8 @@ const props = withDefaults(
     listboxId?: string
     label?: string
   }>(),
-  { label: 'Mention suggestions' },
+  { label: 'Mention suggestions', listboxId: 'composer-mention-options' },
 )
-
-const listboxId = props.listboxId ?? 'composer-mention-options'
 
 const emit = defineEmits<{
   select: [candidate: MentionCandidate]
@@ -30,7 +28,7 @@ function onOptionMouseMove(event: MouseEvent, index: number): void {
 
 function scrollActiveIntoView(): void {
   const active = listRef.value?.querySelector<HTMLElement>(
-    `[data-mention-index="${props.activeIndex}"]`,
+    `[data-mention-index="${String(props.activeIndex)}"]`,
   )
   if (typeof active?.scrollIntoView === 'function') {
     active.scrollIntoView({ block: 'nearest' })
@@ -47,19 +45,19 @@ watch(
 
 <template>
   <div
+    :id="listboxId"
     class="px-2 pb-2 pt-1"
     role="listbox"
-    :id="listboxId"
     :aria-label="label"
     data-testid="composer-mention-sheet"
   >
     <div ref="listRef" class="max-h-48 overflow-y-auto py-1">
       <button
         v-for="(candidate, idx) in candidates"
+        :id="`${listboxId}-option-${idx}`"
         :key="`${candidate.kind}:${candidate.insert}`"
         type="button"
         role="option"
-        :id="`${listboxId}-option-${idx}`"
         :aria-selected="idx === activeIndex"
         :data-mention-index="idx"
         class="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-xs transition-colors"

@@ -49,7 +49,7 @@ DOCUMENT_FORMATS: dict[str, str] = {
 }
 
 
-def _remove_null_schemas(value: Any) -> Any:
+def _remove_null_schemas(value: object) -> object:
     """Recursively strip ``anyOf``/``null``-type schema variants.
 
     Mirrors ``removeNullSchemas`` in ``tool-schema.ts``: ``anyOf`` keys
@@ -127,8 +127,6 @@ def content_text(content: str | list[dict[str, Any]] | None) -> str:
         return content
     texts: list[str] = []
     for part in content:
-        if not isinstance(part, dict):
-            continue
         if part.get("type") in _TEXT_PART_TYPES:
             text = part.get("text")
             if isinstance(text, str):
@@ -175,7 +173,7 @@ def wrap_system_update(text: str) -> str:
 _TOOL_ERROR_PATTERNS = (
     re.compile(r"^Error:"),
     # Runner emits "Permission {reason}: {title}" for denied tool calls
-    # (runner.py ``_tool_error_outcome`` via ``_dispatch_tool_call``).
+    # (native/runner.py ``_tool_error_outcome`` via ``_dispatch_tool_call``).
     re.compile(r"^Permission\s+\S[^:]*:"),
     # Runner emits "Unknown tool 'x': ..." for unknown tools.
     re.compile(r"^Unknown tool\b"),
@@ -243,12 +241,10 @@ def bedrock_media_block(
     ``media``/``document``/``file`` parts with ``mediaType``/``mime``
     plus ``data``/``uri``/``url``.
     """
-    if not isinstance(part, dict):
-        return None
     part_type = part.get("type")
-    url: Any = None
-    explicit_mime: Any = None
-    filename: Any = None
+    url: object = None
+    explicit_mime: object = None
+    filename: object = None
     if part_type == "image_url":
         ref = part.get("image_url")
         url = ref.get("url") if isinstance(ref, dict) else ref

@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { buildLineDiff, exceedsDiffLimit } from "./lineDiff";
 
 const lines = (count: number, prefix = "line") =>
-  Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`).join(
-    "\n",
-  ) + "\n";
+  Array.from(
+    { length: count },
+    (_, index) => `${prefix} ${String(index + 1)}`,
+  ).join("\n") + "\n";
 
 describe("buildLineDiff", () => {
   it("reports identical files without rows", () => {
@@ -30,13 +31,13 @@ describe("buildLineDiff", () => {
     expect(diff.deletions).toBe(1);
     const kinds = diff.rows.map((row) => row.kind);
     expect(kinds[0]).toBe("gap");
-    expect(diff.rows[0]!.hidden).toBe(16);
+    expect(diff.rows[0]?.hidden).toBe(16);
     expect(kinds.at(-1)).toBe("gap");
-    expect(diff.rows.at(-1)!.hidden).toBe(17);
-    const deleted = diff.rows.find((row) => row.kind === "del")!;
-    const added = diff.rows.find((row) => row.kind === "add")!;
-    expect([deleted.oldNo, deleted.text]).toEqual([20, "line 20"]);
-    expect([added.newNo, added.text]).toEqual([20, "line twenty"]);
+    expect(diff.rows.at(-1)?.hidden).toBe(17);
+    const deleted = diff.rows.find((row) => row.kind === "del");
+    const added = diff.rows.find((row) => row.kind === "add");
+    expect([deleted?.oldNo, deleted?.text]).toEqual([20, "line 20"]);
+    expect([added?.newNo, added?.text]).toEqual([20, "line twenty"]);
   });
 
   it("counts deletions of a removed file", () => {

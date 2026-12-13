@@ -1,4 +1,7 @@
-import type { Credential, CredentialUpdateInput } from "@opencuria/client/types/credentials";
+import type {
+  Credential,
+  CredentialUpdateInput,
+} from "@opencuria/client/types/credentials";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 
@@ -65,7 +68,7 @@ export function canReconnect(credential: Credential): boolean {
 export function canDisconnect(credential: Credential): boolean {
   return (
     credential.credential_type === "mcp_oauth" &&
-    Boolean(credential.oauth_connected || credential.oauth_reconnect_required)
+    (credential.oauth_connected || credential.oauth_reconnect_required)
   );
 }
 

@@ -6,34 +6,31 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
+import { TextInput } from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { ChatComposer } from "./ChatComposer";
+import type { ComposerAttachment } from "../../platform/pickers";
+import { actAsync, prop } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
-jest.mock("expo-image", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  return {
-    Image: (props: Record<string, unknown>) =>
-      React.createElement(ReactNative.Image, props),
-  };
-});
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+type Fixtures = typeof import("../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconViews(),
+);
+jest.mock("expo-image", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").expoImage(),
+);
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").noSafeAreaInsets(),
+);
 
 function renderComposer(
   props: Partial<React.ComponentProps<typeof ChatComposer>> = {},
 ) {
   const {
     draft: initialDraft = "",
-    onDraftChange: _providedChange,
     onSend: providedSend,
     ...composerProps
   } = props;
@@ -44,8 +41,7 @@ function renderComposer(
   }: {
     overrides: Partial<React.ComponentProps<typeof ChatComposer>>;
   }): React.JSX.Element {
-    const { useState } = require("react");
-    const [draft, setDraft] = useState(initialDraft);
+    const [draft, setDraft] = React.useState(initialDraft);
     return (
       <ThemeProvider>
         <ChatComposer
@@ -67,7 +63,9 @@ function renderComposer(
     onSend,
     rerenderComposer: (
       overrides: Partial<React.ComponentProps<typeof ChatComposer>>,
-    ) => view.rerender(<ControlledComposer overrides={overrides} />),
+    ) => {
+      view.rerender(<ControlledComposer overrides={overrides} />);
+    },
   };
 }
 
@@ -86,7 +84,6 @@ function shownText(input: { props: { children?: unknown } }): string {
 }
 
 describe("ChatComposer", () => {
-
   it("names a new chat's workspace above the input and changes it from a menu", async () => {
     const onSelect = jest.fn();
     let finishSend: () => void = () => undefined;
@@ -115,7 +112,9 @@ describe("ChatComposer", () => {
     fireEvent.press(screen.getByTestId("chat-composer-send"));
     fireEvent.press(picker);
     expect(screen.getByRole("button", { name: "Docs" })).toBeDisabled();
-    await act(async () => finishSend());
+    await actAsync(() => {
+      finishSend();
+    });
 
     rerenderComposer({});
     expect(screen.queryByTestId("chat-composer-workspace")).toBeNull();
@@ -124,7 +123,7 @@ describe("ChatComposer", () => {
   it("keeps writing possible but sending and attaching closed when it cannot send", () => {
     const { onSend } = renderComposer({ canSend: false });
     const input = screen.getByTestId("chat-composer-input");
-    expect(input.props.editable).toBe(true);
+    expect(input).toHaveProp("editable", true);
     fireEvent.changeText(input, "Draft for later");
     expect(screen.getByTestId("chat-composer-send")).toBeDisabled();
     fireEvent.press(screen.getByTestId("chat-composer-send"));
@@ -139,7 +138,7 @@ describe("ChatComposer", () => {
     );
     const send = screen.getByTestId("chat-composer-send");
     expect(send).toBeDisabled();
-    expect(send.props.accessibilityHint).toBe("Choose a model first");
+    expect(send).toHaveProp("accessibilityHint", "Choose a model first");
     fireEvent.press(send);
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -153,13 +152,13 @@ describe("ChatComposer", () => {
     const { onSend } = renderComposer({ attachments: [attachment] });
     expect(screen.getByTestId("chat-composer-send")).toBeEnabled();
     fireEvent.press(screen.getByTestId("chat-composer-send"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith({
         text: "",
         skillIds: [],
         attachments: [attachment],
-      }),
-    );
+      });
+    });
   });
 
   it("lets attachments leave with the text and gives them back when sending fails", async () => {
@@ -175,7 +174,7 @@ describe("ChatComposer", () => {
     );
     function Host(): React.JSX.Element {
       const [draft, setDraft] = React.useState("What is this?");
-      const [files, setFiles] = React.useState([photo]);
+      const [files, setFiles] = React.useState<ComposerAttachment[]>([photo]);
       return (
         <ThemeProvider>
           <ChatComposer
@@ -200,7 +199,9 @@ describe("ChatComposer", () => {
     expect(screen.queryByText("photo.jpg")).toBeNull();
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe("");
 
-    await act(async () => fail(new Error("upload failed")));
+    await actAsync(() => {
+      fail(new Error("upload failed"));
+    });
     expect(screen.getByText("photo.jpg")).toBeTruthy();
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(
       "What is this?",
@@ -213,7 +214,9 @@ describe("ChatComposer", () => {
 
     fireEvent.press(screen.getByTestId("chat-composer-stop"));
 
-    await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("inserts an @ candidate without controlling native typing selection", async () => {
@@ -240,11 +243,11 @@ describe("ChatComposer", () => {
     );
     expect(screen.getByText("main.ts")).toBeTruthy();
     expect(
-      screen.getByTestId("chat-composer-input").props.selection,
+      prop(screen.getByTestId("chat-composer-input"), "selection"),
     ).toBeUndefined();
   });
 
-  it("edits around a mention by its name and deletes it whole", async () => {
+  it("edits around a mention by its name and deletes it whole", () => {
     const { onDraftChange } = renderComposer({
       draft: "Read @file:/workspace/src/main.ts now",
     });
@@ -273,11 +276,10 @@ describe("ChatComposer", () => {
   });
 
   it("edits a sent prompt in the field below a banner that cancels it", async () => {
-    const { TextInput } = require("react-native");
     // Both are shared mocks: an earlier test's frame may already have called
     // them, so clear them and wait for the caret this edit places.
-    const focus = TextInput.prototype.focus as jest.Mock;
-    const setSelection = TextInput.prototype.setSelection as jest.Mock;
+    const focus = jest.spyOn(TextInput.prototype, "focus");
+    const setSelection = jest.spyOn(TextInput.prototype, "setSelection");
     focus.mockClear();
     setSelection.mockClear();
     const onCancel = jest.fn();
@@ -292,14 +294,16 @@ describe("ChatComposer", () => {
       "Editing message",
     );
     // The keyboard opens with the caret after the prompt.
-    await waitFor(() => expect(setSelection).toHaveBeenLastCalledWith(15, 15));
+    await waitFor(() => {
+      expect(setSelection).toHaveBeenLastCalledWith(15, 15);
+    });
     expect(focus).toHaveBeenCalled();
 
     fireEvent.changeText(
       screen.getByTestId("chat-composer-input"),
       "Original prompt, updated",
     );
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(screen.getByTestId("chat-composer-send"));
     });
     expect(onSend).toHaveBeenCalledWith({
@@ -313,8 +317,7 @@ describe("ChatComposer", () => {
   });
 
   it("clears the draft at once and closes the keyboard while a message is sent", async () => {
-    const { KeyboardController } = require("react-native-keyboard-controller");
-    (KeyboardController.dismiss as jest.Mock).mockClear();
+    jest.mocked(KeyboardController.dismiss).mockClear();
     let finishSend: () => void = () => undefined;
     const onSend = jest.fn(
       () => new Promise<void>((resolve) => (finishSend = resolve)),
@@ -332,9 +335,9 @@ describe("ChatComposer", () => {
       attachments: [],
     });
     finishSend();
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-composer-send")).toBeTruthy(),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-composer-send")).toBeTruthy();
+    });
     expect(screen.queryByTestId("chat-composer-error")).toBeNull();
   });
 
@@ -349,9 +352,9 @@ describe("ChatComposer", () => {
     const cleared = screen.getByTestId("chat-composer-input");
     expect(cleared).not.toBe(input);
     expect(shownText(cleared)).toBe("");
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-composer-send")).toBeTruthy(),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-composer-send")).toBeTruthy();
+    });
     expect(screen.getByTestId("chat-composer-input")).toBe(cleared);
   });
 
@@ -389,7 +392,9 @@ describe("ChatComposer", () => {
       { id: "late", uri: "file:///late.png", name: "late.png", kind: "image" },
     ]);
 
-    await waitFor(() => expect(onChoosePhotos).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(onChoosePhotos).toHaveBeenCalledTimes(1);
+    });
     expect(onAttachmentsChange).not.toHaveBeenCalled();
   });
 });
@@ -399,14 +404,12 @@ describe("ChatComposer steering and send later", () => {
   const soon = new Date();
   soon.setDate(soon.getDate() + 3);
   soon.setHours(9, 0, 0, 0);
-  const scheduled = {
+  const scheduled = buildScheduledMessage({
     id: "later-1",
-    session_id: "session-1",
     content: "Check the deploy",
     send_at: soon.toISOString(),
-    status: "pending" as const,
     created_at: new Date().toISOString(),
-  };
+  });
 
   function queue(
     overrides: Partial<
@@ -440,11 +443,11 @@ describe("ChatComposer steering and send later", () => {
     fireEvent.press(screen.getByTestId("chat-composer-stop"));
     expect(onStop).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByTestId("chat-composer-send"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith(
         expect.objectContaining({ text: "Use pnpm" }),
-      ),
-    );
+      );
+    });
 
     // A send that is still on its way cannot be followed up yet.
     rerenderComposer({ busy: true, steering: false, onStop });
@@ -454,29 +457,29 @@ describe("ChatComposer steering and send later", () => {
   });
 
   it("schedules the draft from the send button's long-press menu", async () => {
-    const onSchedule = jest.fn(async () => undefined);
+    const onSchedule = jest.fn<Promise<void>, [unknown, Date]>(() =>
+      Promise.resolve(),
+    );
     const { onDraftChange, onSend } = renderComposer({ onSchedule });
     fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Check CI");
 
     fireEvent(screen.getByTestId("chat-composer-send"), "longPress");
     fireEvent.press(screen.getByRole("button", { name: /^Tomorrow, / }));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSchedule).toHaveBeenCalledWith(
         expect.objectContaining({ text: "Check CI" }),
         expect.any(Date),
-      ),
-    );
-    const sendAt = (onSchedule.mock.calls[0] as unknown[])[1] as Date;
-    expect([sendAt.getHours(), sendAt.getMinutes()]).toEqual([9, 0]);
+      );
+    });
+    const [, sendAt] = onSchedule.mock.calls[0] ?? [];
+    expect([sendAt?.getHours(), sendAt?.getMinutes()]).toEqual([9, 0]);
     expect(onSend).not.toHaveBeenCalled();
     expect(onDraftChange).toHaveBeenLastCalledWith("", { start: 0, end: 0 });
   });
 
   it("gives the draft back when scheduling fails", async () => {
-    const onSchedule = jest.fn(async () => {
-      throw new Error("offline");
-    });
+    const onSchedule = jest.fn(() => Promise.reject(new Error("offline")));
     renderComposer({ onSchedule });
     fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Ship it");
 
@@ -502,24 +505,19 @@ describe("ChatComposer steering and send later", () => {
   });
 
   it("reschedules a scheduled message from its menu", async () => {
-    const outgoing = queue({ scheduled: [scheduled] });
-    renderComposer({ queue: outgoing });
+    const onReschedule = jest.fn<undefined, [string, Date]>();
+    renderComposer({ queue: queue({ scheduled: [scheduled], onReschedule }) });
 
     fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
     fireEvent.press(screen.getByRole("button", { name: "Change time" }));
     fireEvent.changeText(screen.getByTestId("send-later-time"), "10:30");
     fireEvent.press(screen.getByTestId("send-later-confirm"));
 
-    await waitFor(() =>
-      expect(outgoing.onReschedule).toHaveBeenCalledWith(
-        "later-1",
-        expect.any(Date),
-      ),
-    );
-    const sendAt = (
-      outgoing.onReschedule.mock.calls[0] as unknown[]
-    )[1] as Date;
-    expect([sendAt.getHours(), sendAt.getMinutes()]).toEqual([10, 30]);
+    await waitFor(() => {
+      expect(onReschedule).toHaveBeenCalledWith("later-1", expect.any(Date));
+    });
+    const [, sendAt] = onReschedule.mock.calls[0] ?? [];
+    expect([sendAt?.getHours(), sendAt?.getMinutes()]).toEqual([10, 30]);
   });
 });
 
@@ -529,7 +527,7 @@ describe("ChatComposer dictation", () => {
       NonNullable<React.ComponentProps<typeof ChatComposer>["voice"]>
     > = {},
   ) {
-    const receivers: Array<(text: string, send: boolean) => void> = [];
+    const receivers: ((text: string, send: boolean) => void)[] = [];
     const value = {
       recording: null,
       clips: [],
@@ -569,20 +567,24 @@ describe("ChatComposer dictation", () => {
       draft: "Look at this:",
     });
     expect(receivers).toHaveLength(1);
-    act(() => receivers[0]!("The login fails.", false));
+    act(() => {
+      receivers[0]?.("The login fails.", false);
+    });
     expect(onDraftChange).toHaveBeenLastCalledWith(
       "Look at this:\nThe login fails.",
       { start: 30, end: 30 },
     );
     expect(onSend).not.toHaveBeenCalled();
 
-    act(() => receivers[0]!("Please fix it.", true));
-    await waitFor(() =>
+    act(() => {
+      receivers[0]?.("Please fix it.", true);
+    });
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith(
         expect.objectContaining({
           text: "Look at this:\nThe login fails.\nPlease fix it.",
         }),
-      ),
-    );
+      );
+    });
   });
 });

@@ -3,11 +3,11 @@ import type { OfflineAccount, SavedDraft } from "../offline/offlineStore";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Drafts kept per account at most; the least recently edited go first. */
-export const MAX_SAVED_DRAFTS = 100;
+const MAX_SAVED_DRAFTS = 100;
 /** A draft that was not edited for this long is deleted. */
-export const SAVED_DRAFT_MAX_AGE_MS = 30 * DAY_MS;
+const SAVED_DRAFT_MAX_AGE_MS = 30 * DAY_MS;
 /** Edits are written at most this often while typing. */
-export const DRAFT_SAVE_DELAY_MS = 500;
+const DRAFT_SAVE_DELAY_MS = 500;
 
 export type DraftAccount = Pick<OfflineAccount, "loadDrafts" | "saveDrafts">;
 
@@ -160,8 +160,7 @@ export function retainChatDraftStore(
   store: ChatDraftStore,
 ): () => void {
   const entry = account ? shared.get(account) : undefined;
-  if (!account || !entry || entry.store !== store)
-    return () => void store.flush();
+  if (!account || entry?.store !== store) return () => void store.flush();
   entry.users += 1;
   let released = false;
   return () => {

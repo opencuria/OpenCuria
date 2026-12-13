@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from typing import Literal
 
-logger = logging.getLogger(__name__)
+import structlog
+
+from common.generated.realtime_runner import JsonObject
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass
@@ -20,7 +23,7 @@ class PendingGitRequest:
     therefore pins the expected workspace UUID string and operation name.
     """
 
-    future: asyncio.Future
+    future: asyncio.Future[JsonObject]
     workspace_id: str
     operation: str
 
@@ -29,10 +32,37 @@ class PendingGitRequest:
 class PendingProcessRequest:
     """Pin each process reply to its original runner, workspace and operation."""
 
-    future: asyncio.Future
+    future: asyncio.Future[JsonObject]
     workspace_id: str
     result_event: str
     runner_id: str
+
+
+def _resolve_threadsafe(
+    future: asyncio.Future[JsonObject], payload: JsonObject
+) -> None:
+    """Set a waiter's result on its own event loop.
+
+    Socket.IO replies arrive via ``sync_to_async`` worker threads while
+    waiters live on the main event loop.
+    """
+
+    def _set() -> None:
+        if not future.done():
+            future.set_result(payload)
+
+    try:
+        loop = future.get_loop()
+    except RuntimeError:
+        loop = None
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if loop is not None and loop.is_running() and running is not loop:
+        loop.call_soon_threadsafe(_set)
+    else:
+        _set()
 
 
 class RpcRegistryService:
@@ -55,7 +85,7 @@ class RpcRegistryService:
             return pending is not None and not pending.future.done()
         return False
 
-    def resolve_process_future(self, request_id: str, payload: dict) -> bool:
+    def resolve_process_future(self, request_id: str, payload: JsonObject) -> bool:
         """Resolve the pending process RPC future for *request_id* (sync).
 
         Thread-safe: Socket.IO replies arrive via ``sync_to_async`` worker
@@ -63,29 +93,14 @@ class RpcRegistryService:
         """
         pending = self.process_pending.get(request_id)
         if pending is None or pending.future.done():
-            logger.warning("process reply for unknown request_id %s", request_id)
+            logger.warning("process_reply_unknown_request", request_id=request_id)
             return False
         future = pending.future
 
-        def _set() -> None:
-            if not future.done():
-                future.set_result(payload)
-
-        try:
-            loop = future.get_loop()
-        except RuntimeError:
-            loop = None
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if loop is not None and loop.is_running() and running is not loop:
-            loop.call_soon_threadsafe(_set)
-        else:
-            _set()
+        _resolve_threadsafe(future, payload)
         return True
 
-    def resolve_git_future(self, request_id: str, payload: dict) -> bool:
+    def resolve_git_future(self, request_id: str, payload: JsonObject) -> bool:
         """Resolve the pending git RPC future for *request_id* (sync).
 
         Thread-safe: Socket.IO replies arrive via ``sync_to_async``
@@ -100,27 +115,12 @@ class RpcRegistryService:
         """
         pending = self.git_pending.get(request_id)
         if pending is None:
-            logger.warning("git reply for unknown request_id %s", request_id)
+            logger.warning("git_reply_unknown_request", request_id=request_id)
             return False
         future = pending.future
         if future.done():
-            logger.warning("git reply for unknown request_id %s", request_id)
+            logger.warning("git_reply_unknown_request", request_id=request_id)
             return False
 
-        def _set() -> None:
-            if not future.done():
-                future.set_result(payload)
-
-        try:
-            loop = future.get_loop()
-        except RuntimeError:
-            loop = None
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if loop is not None and loop.is_running() and running is not loop:
-            loop.call_soon_threadsafe(_set)
-        else:
-            _set()
+        _resolve_threadsafe(future, payload)
         return True

@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledApp } from "../apps/appInstaller";
-import {
-  MAX_WIDGET_APPS,
-  appsWidgetSnapshot,
-  widgetApps,
-} from "./appsWidgetSnapshot";
+import { appsWidgetSnapshot, widgetApps } from "./appsWidgetSnapshot";
+
+/** Apps a widget snapshot keeps at most (appsWidgetSnapshot.ts). */
+const MAX_WIDGET_APPS = 40;
 
 const SCOPE = "https://curia|org|1";
 
@@ -98,7 +97,7 @@ describe("apps widget snapshot", () => {
 
   it("keeps no more apps than the largest widget shows", () => {
     const many = Array.from({ length: MAX_WIDGET_APPS + 5 }, (_, index) =>
-      app(`app${index}`, `App ${index}`),
+      app(`app${String(index)}`, `App ${String(index)}`),
     );
     expect(widgetApps(many, SCOPE)).toHaveLength(MAX_WIDGET_APPS);
   });

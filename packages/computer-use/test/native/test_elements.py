@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
-from support import BUS, driver_for, native
+from driver_fixtures import BUS, driver_for, native
 
 
 class ElementTests(unittest.IsolatedAsyncioTestCase):
     def test_gtk_screen_positions_off_by_the_window_frame_are_corrected(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Doc"},
             # LibreOffice: screen position from the frame's outer corner (y 28)
             # instead of its content (y 56); the window-relative one is right.
@@ -24,18 +25,18 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
         driver._geometry = lambda _window: (0, 56, 1920, 1024)
         driver._in_popup = lambda _bound, _x, _y: False
         ref = native.common.Ref(BUS, "/b", "toggle button", "")
-        self.assertEqual(driver._extents(ref, bound), (645, 125, 33, 35))
+        assert driver._extents(ref, bound) == (645, 125, 33, 35)
         # Elements of popup windows keep their screen position.
         driver._in_popup = lambda _bound, _x, _y: True
-        self.assertEqual(driver._extents(ref, bound), (645, 97, 33, 35))
+        assert driver._extents(ref, bound) == (645, 97, 33, 35)
         # Other toolkits are trusted.
         driver.toolkits[BUS] = "qt"
         driver._in_popup = lambda _bound, _x, _y: False
-        self.assertEqual(driver._extents(ref, bound), (645, 97, 33, 35))
+        assert driver._extents(ref, bound) == (645, 97, 33, 35)
 
     async def test_a_field_replaced_on_focus_is_followed_to_its_successor(self):
         editable = ["enabled", "visible", "focusable", "editable"]
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Wiki", "children": ["/search"]},
             "/search": {"role": "entry", "name": "Search", "states": editable},
             "/combo": {
@@ -48,21 +49,21 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
         bus = driver.atspi
         original = bus.call
 
-        def call(bus_name, path, interface, method, *rest, **options):
-            if method == "GrabFocus":
+        def call(request, timeout=3000):
+            if request.method == "GrabFocus":
                 # Chromium: the search box becomes a combo box object.
                 bus.focused[BUS] = "/combo"
                 return (True,)
-            return original(bus_name, path, interface, method, *rest, **options)
+            return original(request, timeout)
 
         bus.call = call
         ref = await driver._focus(
             bound, native.common.Ref(BUS, "/search", "entry", "Search")
         )
-        self.assertEqual((ref.path, ref.role), ("/combo", "combo box"))
+        assert (ref.path, ref.role) == ("/combo", "combo box")
 
     async def test_rows_without_scroll_to_are_wheeled_into_view(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Files", "children": ["/cell"]},
             # GTK tree views report rows below the view but cannot ScrollTo.
             "/cell": {
@@ -74,8 +75,8 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
         driver, bound = driver_for(objects)
         wheel = []
 
-        async def click(_bound, x, y, button):
-            wheel.append(button)
+        async def click(_bound, click):
+            wheel.append(click.button)
             cell = objects["/cell"]["extents"]
             objects["/cell"]["extents"] = (cell[0], cell[1] - 60, *cell[2:])
 
@@ -83,18 +84,18 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
         center = await driver._bring_into_view(
             bound, native.common.Ref(BUS, "/cell", "table cell", "")
         )
-        self.assertIsNotNone(center)
-        self.assertLess(center[1], 600)
-        self.assertEqual(set(wheel), {5})
+        assert center is not None
+        assert center[1] < 600
+        assert set(wheel) == {5}
 
     def test_password_masks_confirm_the_typed_length(self):
         same = native.driver.LinuxDriver._same
-        self.assertTrue(same("••••••", "secret"))
-        self.assertFalse(same("•••••", "secret"))
-        self.assertTrue(same("abc", "abc"))
+        assert same("••••••", "secret")
+        assert not same("•••••", "secret")
+        assert same("abc", "abc")
 
     def test_rich_text_roots_read_their_paragraphs(self):
-        objects = {
+        objects: dict[str, dict[str, Any]] = {
             "/editor": {
                 "role": "section",
                 "text": "\ufffc\ufffc",
@@ -104,7 +105,7 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
             "/p2": {"role": "paragraph", "text": "Zeile 2 🚀"},
         }
         driver, _ = driver_for(objects)
-        self.assertEqual(
-            driver._text(native.common.Ref(BUS, "/editor", "section", "")),
-            "Zeile 1\nZeile 2 🚀",
+        assert (
+            driver._text(native.common.Ref(BUS, "/editor", "section", ""))
+            == "Zeile 1\nZeile 2 🚀"
         )

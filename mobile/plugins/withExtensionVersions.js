@@ -17,7 +17,9 @@ function buildSettingsOf(project, target) {
 /** A shell path for an INFOPLIST_FILE value, which is relative to SRCROOT. */
 function shellPath(infoPlistFile) {
   const path = infoPlistFile.replace(/\$\((\w+)\)/g, "${$1}");
-  return path.startsWith("/") || path.startsWith("${") ? path : `\${SRCROOT}/${path}`;
+  return path.startsWith("/") || path.startsWith("${")
+    ? path
+    : `\${SRCROOT}/${path}`;
 }
 
 function script(appInfoPlist) {
@@ -45,7 +47,9 @@ function addExtensionVersionPhases(project, appTargetName) {
   const targets = project.pbxNativeTargetSection();
   const appTarget = targets[project.findTargetKey(appTargetName) ?? ""];
   const appInfoPlist = appTarget
-    ? buildSettingsOf(project, appTarget).map((s) => unquote(s.INFOPLIST_FILE)).find(Boolean)
+    ? buildSettingsOf(project, appTarget)
+        .map((s) => unquote(s.INFOPLIST_FILE))
+        .find(Boolean)
     : undefined;
   if (!appInfoPlist) {
     return [];
@@ -63,11 +67,19 @@ function addExtensionVersionPhases(project, appTargetName) {
     for (const settings of buildSettingsOf(project, target)) {
       settings.ENABLE_USER_SCRIPT_SANDBOXING = "NO";
     }
-    if (!(target.buildPhases ?? []).some((phase) => phase.comment === PHASE_NAME)) {
-      const { buildPhase } = project.addBuildPhase([], "PBXShellScriptBuildPhase", PHASE_NAME, key, {
-        shellPath: "/bin/sh",
-        shellScript: script(appInfoPlist),
-      });
+    if (
+      !(target.buildPhases ?? []).some((phase) => phase.comment === PHASE_NAME)
+    ) {
+      const { buildPhase } = project.addBuildPhase(
+        [],
+        "PBXShellScriptBuildPhase",
+        PHASE_NAME,
+        key,
+        {
+          shellPath: "/bin/sh",
+          shellScript: script(appInfoPlist),
+        },
+      );
       buildPhase.alwaysOutOfDate = 1;
     }
     extensions.push(unquote(target.name));

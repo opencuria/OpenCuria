@@ -58,6 +58,33 @@ def _parse(version: str) -> tuple[int, int, int] | None:
     return int(match[1]), int(match[2]), int(match[3])
 
 
+Version = tuple[int, int, int]
+
+
+def _wildcard_allows(parts: list[str], target: Version) -> bool | None:
+    """Return the verdict of an ``x``/``*`` range; None without a wildcard."""
+    wildcard = next(
+        (i for i, part in enumerate(parts) if part in {"x", "X", "*"}), None
+    )
+    if wildcard is None:
+        return None
+    fixed = [int(p) for p in parts[:wildcard] if p.isdigit()]
+    return list(target[: len(fixed)]) == fixed
+
+
+def _operator_allows(operator: str, base: Version, target: Version) -> bool:
+    """Whether ``<operator><base>`` (exact, ``~`` or ``^``) admits *target*."""
+    if not operator:
+        return target == base
+    if target < base:
+        return False
+    if operator == "~":
+        return target[:2] == base[:2]
+    # Caret: the left-most non-zero component is fixed.
+    fixed = 1 if base[0] else 2 if base[1] else 3
+    return target[:fixed] == base[:fixed]
+
+
 def range_allows(spec: str, version: str) -> bool | None:
     """Whether npm range *spec* admits *version*; ``None`` when undecidable.
 
@@ -75,29 +102,13 @@ def range_allows(spec: str, version: str) -> bool | None:
     operator = spec[0] if spec[0] in "^~" else ""
     body = spec[1:] if operator else spec
     parts = body.lstrip("v=").split(".")
-    if not parts or not parts[0].isdigit():
+    if not parts[0].isdigit():
         return None
-    wildcard = next(
-        (i for i, part in enumerate(parts) if part in {"x", "X", "*"}), None
-    )
+    wildcard = _wildcard_allows(parts, target)
     if wildcard is not None:
-        fixed = [int(p) for p in parts[:wildcard] if p.isdigit()]
-        return list(target[: len(fixed)]) == fixed
+        return wildcard
     base = _parse(body)
-    if base is None:
-        return None
-    if operator == "":
-        return target == base
-    if target < base:
-        return False
-    if operator == "~":
-        return target[:2] == base[:2]
-    # Caret: the left-most non-zero component is fixed.
-    if base[0]:
-        return target[0] == base[0]
-    if base[1]:
-        return target[:2] == base[:2]
-    return target == base
+    return None if base is None else _operator_allows(operator, base, target)
 
 
 def compatible(spec: str, provided: str) -> bool | None:
@@ -120,7 +131,7 @@ def dependency_warnings(dependencies: dict[str, str], runtime: AppRuntime) -> li
     warnings: list[str] = []
     for name, spec in sorted(dependencies.items()):
         # The Expo SDK itself is checked against ``sdk_version``.
-        if not isinstance(spec, str) or name == "expo":
+        if name == "expo":
             continue
         provided = runtime.packages.get(name)
         if provided is None:

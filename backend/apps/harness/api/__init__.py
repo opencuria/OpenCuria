@@ -12,5 +12,5 @@ API key permissions (see ``APIKeyPermission``):
 - ``harness:permissions`` — resolve permission and question requests
 
 Provider-account management and ChatGPT OAuth use ``harness:providers`` in
-:mod:`apps.harness.provider_accounts.api`.
+:mod:`apps.harness.api.provider_accounts`.
 """

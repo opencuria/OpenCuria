@@ -24,7 +24,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { RunnerStatus } from '@/types'
 import { type ImageInstance, type RunnerImageBuild } from '@opencuria/client/types/images'
 import { type Runner } from '@opencuria/client/types/runners'
 import ImageStatusBadge from './ImageStatusBadge.vue'
@@ -64,7 +63,7 @@ const ACTION_ICONS: Record<RunnerBuildActionId, Component> = {
 
 const showVersions = ref(false)
 const name = computed(() => props.runner.name || props.runner.id.slice(0, 8))
-const online = computed(() => props.runner.status === RunnerStatus.ONLINE)
+const online = computed(() => props.runner.status === 'online')
 const status = computed(() => getRunnerBuildStatus(props.build, online.value))
 const actions = computed(() =>
   getRunnerBuildActions(props.build, { definitionLocked: props.locked }).filter(
@@ -73,7 +72,10 @@ const actions = computed(() =>
 )
 const primary = computed(() => actions.value.find((action) => action.kind === 'primary') ?? null)
 const menu = computed(() => actions.value.filter((action) => action !== primary.value))
-const versions = computed(() => props.build?.versions ?? [])
+// Only listed builds carry their versions; create/update responses do not.
+const versions = computed(() =>
+  props.build && 'versions' in props.build ? props.build.versions : [],
+)
 </script>
 
 <template>

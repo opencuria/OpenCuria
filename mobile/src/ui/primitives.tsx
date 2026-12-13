@@ -9,20 +9,16 @@ import {
 import { X } from "lucide-react-native";
 import { useTheme } from "./theme";
 import { IconButton, NativeAction } from "./controls";
-export { Button, IconButton, NativeAction } from "./controls";
-export type { ButtonProps, IconButtonProps } from "./controls.types";
-export type { NativeModalProps } from "./NativeModal";
-export { NativeModal } from "./NativeModal";
 
 /** `neutral` (default) carries no status color, e.g. for notices in the transcript. */
-export type BannerTone = "neutral" | "success" | "warning" | "error";
+type BannerTone = "neutral" | "success" | "warning" | "error";
 export interface BannerProps {
   tone?: BannerTone;
   title?: string;
   message: string;
-  actionLabel?: string;
-  onAction?: () => void;
-  onDismiss?: () => void;
+  actionLabel?: string | undefined;
+  onAction?: (() => void) | undefined;
+  onDismiss?: (() => void) | undefined;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }

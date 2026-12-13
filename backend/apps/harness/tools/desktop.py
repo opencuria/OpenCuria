@@ -6,9 +6,11 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import override
 
-from ..access.guest import guest_of
-from ..computer_use.desktop import AgentDesktop
+from apps.harness.access.guest import guest_of
+from apps.harness.computer_use.desktop import AgentDesktop
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 _DESKTOP_CLAIM = (
@@ -44,7 +46,7 @@ class DesktopArgs(BaseModel):
     )
 
 
-class DesktopTool(Tool):
+class DesktopTool(Tool[DesktopArgs]):
     """Use the same run claim as managed Computer Use and headed Playwright."""
 
     name = "mcp_computer-use_cua_repl_desktop"
@@ -65,16 +67,16 @@ class DesktopTool(Tool):
         )
         self.description = _DESKTOP_CLAIM + shell_gui + _DESKTOP_LIFECYCLE
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: DesktopArgs) -> str:
         """Describe the concrete action for approvals and the timeline."""
         return f"Desktop: {getattr(args, 'action', 'status')}"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:
         """Operate on the bound run identity, never caller-supplied lease IDs."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, DesktopArgs)
         try:
             result = await self.desktop.action(validated.action)
         except Exception as exc:

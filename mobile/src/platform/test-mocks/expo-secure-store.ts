@@ -1,13 +1,12 @@
 const values = new Map<string, string>();
-export const getItemAsync = async (key: string): Promise<string | null> =>
-  values.get(key) ?? null;
-export const setItemAsync = async (
-  key: string,
-  value: string,
-): Promise<void> => {
+export const getItemAsync = (key: string): Promise<string | null> =>
+  Promise.resolve(values.get(key) ?? null);
+export const setItemAsync = (key: string, value: string): Promise<void> => {
   values.set(key, value);
+  return Promise.resolve();
 };
-export const deleteItemAsync = async (key: string): Promise<void> => {
+export const deleteItemAsync = (key: string): Promise<void> => {
   values.delete(key);
+  return Promise.resolve();
 };
 export const __values = values;

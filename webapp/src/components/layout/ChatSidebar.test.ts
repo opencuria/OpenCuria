@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatSidebar from './ChatSidebar.vue'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { WorkspaceStatus } from '@/types'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -25,13 +25,14 @@ const authStore = {
 const socketHandlers = new Map<string, (data: unknown) => void>()
 
 const workspaceStore = {
+  error: null as string | null,
   getWorkspaceTransitionLabel: vi.fn<(id: string) => string | null>(() => null),
   isWorkspaceTransitioning: vi.fn<(id: string) => boolean>(() => false),
   workspaces: [
     {
       id: 'ws-1',
       name: 'Alpha',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -40,7 +41,7 @@ const workspaceStore = {
     {
       id: 'ws-2',
       name: 'Beta',
-      status: WorkspaceStatus.STOPPED,
+      status: 'stopped',
       runner_online: false,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -48,13 +49,18 @@ const workspaceStore = {
     },
   ],
   fetchWorkspaces: vi.fn(),
-  updateWorkspaceStatus: vi.fn(),
-  updateWorkspaceOperation: vi.fn(),
+  handleStatusChanged: vi.fn(),
+  handleOperationChanged: vi.fn(),
   updateWorkspaceRunnerOnline: vi.fn(),
   handleWorkspaceError: vi.fn(),
 }
 
 const defaultConversation: HarnessConversation = {
+  harness_id: 'native',
+  reasoning_effort: '',
+  manual_unread: false,
+  needs_attention: false,
+  attention_kind: '',
   session_id: 's-1',
   workspace_id: 'ws-1',
   workspace_name: 'Alpha',
@@ -69,6 +75,7 @@ const defaultConversation: HarnessConversation = {
 }
 
 const conversationStore = {
+  error: null as string | null,
   conversations: [defaultConversation] as HarnessConversation[],
   uniqueWorkspaceIds: ['ws-1'],
   fetchConversations: vi.fn(),
@@ -88,8 +95,8 @@ const routerPush = vi.fn()
 const currentRoute = reactive({
   path: '/',
   name: 'home',
-  params: {} as Record<string, string>,
-  query: {} as Record<string, string>,
+  params: {},
+  query: {},
   meta: {},
 })
 
@@ -137,7 +144,7 @@ vi.mock('@/services/socket', () => ({
     socketHandlers.set(event, handler)
     return () => socketHandlers.delete(event)
   },
-  onReconnect: () => () => {},
+  onReconnect: () => () => undefined,
 }))
 
 const SidebarTestWrapper = defineComponent({
@@ -177,18 +184,19 @@ function makeConversation(overrides: Partial<HarnessConversation> = {}): Harness
 
 describe('ChatSidebar', () => {
   beforeEach(() => {
-    localStorage.clear()
     vi.clearAllMocks()
     Object.assign(currentRoute, { path: '/', name: 'home', params: {}, query: {} })
     workspaceStore.getWorkspaceTransitionLabel.mockReturnValue(null)
     workspaceStore.isWorkspaceTransitioning.mockReturnValue(false)
     conversationStore.conversations = [makeConversation({ unread: true })]
     conversationStore.uniqueWorkspaceIds = ['ws-1']
+    conversationStore.error = null
+    workspaceStore.error = null
     workspaceStore.workspaces = [
       {
         id: 'ws-1',
         name: 'Alpha',
-        status: WorkspaceStatus.RUNNING,
+        status: 'running',
         runner_online: true,
         last_activity_at: new Date().toISOString(),
         has_active_session: false,
@@ -197,7 +205,7 @@ describe('ChatSidebar', () => {
       {
         id: 'ws-2',
         name: 'Beta',
-        status: WorkspaceStatus.STOPPED,
+        status: 'stopped',
         runner_online: false,
         last_activity_at: new Date().toISOString(),
         has_active_session: false,
@@ -220,6 +228,30 @@ describe('ChatSidebar', () => {
     expect(wrapper.get('[data-testid="inbox-count"]').text()).toBe('1')
     expect(wrapper.findAll('[data-testid="inbox-result-icon"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="unread-dot"]')).toHaveLength(1)
+  })
+
+  it('shows why the workspaces or chats could not be loaded', () => {
+    const loadError = '[data-testid="workspaces-load-error"]'
+    expect(mountSidebar().find(loadError).exists()).toBe(false)
+    conversationStore.error = 'Failed to load conversations'
+    expect(mountSidebar().get(loadError).text()).toBe('Failed to load conversations')
+    workspaceStore.error = 'Failed to load workspaces'
+    expect(mountSidebar().get(loadError).text()).toBe('Failed to load workspaces')
+  })
+
+  it('passes workspace lifecycle events to the typed store handlers', () => {
+    mountSidebar()
+    workspaceStore.fetchWorkspaces.mockClear()
+    const status = { workspace_id: 'ws-1', status: 'stopped', credentials_present: false }
+    const operation = { workspace_id: 'ws-1', active_operation: 'stopping' }
+
+    socketHandlers.get('workspace:status_changed')?.(status)
+    socketHandlers.get('workspace:operation_changed')?.(operation)
+    socketHandlers.get('workspace:status_changed')?.({ workspace_id: 'ws-new', status: 'creating' })
+
+    expect(workspaceStore.handleStatusChanged).toHaveBeenCalledExactlyOnceWith(status)
+    expect(workspaceStore.handleOperationChanged).toHaveBeenCalledExactlyOnceWith(operation)
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
   })
 
   it('shows action-required chats at the top and in their workspace', () => {
@@ -349,7 +381,7 @@ describe('ChatSidebar', () => {
     const inbox = wrapper.get('[data-testid="inbox-section"]')
     expect(inbox.get('[data-testid="inbox-result-icon"]').attributes('data-kind')).toBe('build')
     for (const label of ['Rename', 'Delete']) {
-      const action = inbox.findAll('button').find((button) => button.text() === label)!
+      const action = present(inbox.findAll('button').find((button) => button.text() === label))
       expect(action.attributes('disabled')).toBeDefined()
       await action.trigger('click')
     }

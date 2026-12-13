@@ -6,6 +6,7 @@ import { workspaceAttachmentTokens } from '@/lib/harnessAttachments'
 import { isImageAttachment, toolAttachments } from '@opencuria/chat-core/harnessAttachments'
 import { parseToolArguments, stringArg, truncatePreview } from '@opencuria/chat-core/toolDisplay'
 import HarnessMentionImages from '../HarnessMentionImages.vue'
+import { parseOutputRecord } from './toolOutput'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 
 const props = defineProps<{
@@ -15,29 +16,20 @@ const workspaceId = inject(harnessWorkspaceIdKey, ref(''))
 
 const args = computed(() => parseToolArguments(props.part))
 const prompt = computed(() => stringArg(args.value, 'prompt'))
-const transparentBackground = computed(() => args.value.transparent_background === true)
-const result = computed<Record<string, unknown> | null>(() => {
-  try {
-    const parsed: unknown = JSON.parse(props.part.output || '')
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-})
+const transparentBackground = computed(() => args.value['transparent_background'] === true)
+const result = computed(() => parseOutputRecord(props.part.output))
 const savedPath = computed(() => {
-  const value = result.value?.savedPath ?? result.value?.saved_path
+  const value = result.value?.['savedPath'] ?? result.value?.['saved_path']
   return typeof value === 'string' ? value : ''
 })
 const status = computed(() => {
-  const value = result.value?.status
+  const value = result.value?.['status']
   return typeof value === 'string' ? value : ''
 })
 const preview = computed(() => {
   if (
     result.value &&
-    !result.value.failure &&
+    !result.value['failure'] &&
     Object.keys(result.value).every((key) =>
       ['savedPath', 'saved_path', 'status', 'failure'].includes(key),
     )
@@ -48,7 +40,7 @@ const preview = computed(() => {
 const workspaceImages = computed(() =>
   workspaceAttachmentTokens(
     toolAttachments(props.part).filter(isImageAttachment),
-    (_attachment, index) => `Generated image ${index + 1}`,
+    (_attachment, index) => `Generated image ${String(index + 1)}`,
   ),
 )
 </script>

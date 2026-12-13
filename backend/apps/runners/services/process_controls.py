@@ -8,18 +8,17 @@ RPCs and persistence remain with RunnerService; this service owns user policy.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import NotFoundError, ServiceError
-
-from . import RunnerService, get_runner_service
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
-
-    from ..models.workspaces import WorkspaceProcess
+    from apps.runners.models.workspaces import WorkspaceProcess
 
 
 class TemporaryProcessControlError(ServiceError):
@@ -27,6 +26,14 @@ class TemporaryProcessControlError(ServiceError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message=message, code="validation_error")
+
+
+@dataclass(frozen=True)
+class _Owner:
+    """The authenticated user acting in their active organization."""
+
+    user: User
+    organization_id: uuid.UUID
 
 
 class ProcessControlService:
@@ -45,7 +52,25 @@ class ProcessControlService:
                 workspace_id, user=user, organization_id=organization_id
             )
         except NotFoundError:
-            raise NotFoundError("Workspace", str(workspace_id))
+            raise NotFoundError("Workspace", str(workspace_id)) from None
+
+    async def _require_persistent(
+        self,
+        workspace_id: uuid.UUID,
+        id_or_name: uuid.UUID | str,
+        owner: _Owner,
+        *,
+        refusal: str,
+    ) -> None:
+        """Require the workspace owner and a persistent (non-temp) process."""
+        await self._require_workspace(
+            workspace_id, user=owner.user, organization_id=owner.organization_id
+        )
+        existing = await self.runners.process_manager.get_process(
+            workspace_id, id_or_name
+        )
+        if str(getattr(existing, "kind", "") or "") == "temp":
+            raise TemporaryProcessControlError(refusal)
 
     async def list_processes(
         self,
@@ -92,17 +117,13 @@ class ProcessControlService:
         organization_id: uuid.UUID,
     ) -> WorkspaceProcess:
         """Restart a persistent process using its stored command and workdir."""
-        await self._require_workspace(
-            workspace_id, user=user, organization_id=organization_id
+        await self._require_persistent(
+            workspace_id,
+            id_or_name,
+            _Owner(user, organization_id),
+            refusal="Temporary processes cannot be restarted by users; "
+            "they live only for their agent session.",
         )
-        existing = await self.runners.process_manager.get_process(
-            workspace_id, id_or_name
-        )
-        if str(getattr(existing, "kind", "") or "") == "temp":
-            raise TemporaryProcessControlError(
-                "Temporary processes cannot be restarted by users; "
-                "they live only for their agent session."
-            )
         return await self.runners.process_manager.restart_process(
             workspace_id, id_or_name, user=user
         )
@@ -116,16 +137,13 @@ class ProcessControlService:
         organization_id: uuid.UUID,
     ) -> uuid.UUID:
         """Delete a persistent process, stopping it first when necessary."""
-        await self._require_workspace(
-            workspace_id, user=user, organization_id=organization_id
+        await self._require_persistent(
+            workspace_id,
+            id_or_name,
+            _Owner(user, organization_id),
+            refusal="Temporary processes cannot be deleted by users; "
+            "stop them instead.",
         )
-        existing = await self.runners.process_manager.get_process(
-            workspace_id, id_or_name
-        )
-        if str(getattr(existing, "kind", "") or "") == "temp":
-            raise TemporaryProcessControlError(
-                "Temporary processes cannot be deleted by users; stop them instead."
-            )
         return await self.runners.process_manager.delete_process(
             workspace_id, id_or_name
         )

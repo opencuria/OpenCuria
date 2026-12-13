@@ -216,7 +216,7 @@ export const HIGHLIGHTS_LANGUAGE_IDS: Readonly<Record<string, number>> = {
 
 /** `[color, fontStyle]` by token ID. fontStyle bits: italic 1, bold 2. */
 export const HIGHLIGHTS_THEME_STYLES: Readonly<
-  Record<"light" | "dark", ReadonlyArray<readonly [string, number]>>
+  Record<"light" | "dark", readonly (readonly [string, number])[]>
 > = {
   light: [
     ["#0a0a0a", 0],

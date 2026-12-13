@@ -24,12 +24,13 @@ import {
   prefersReducedMotion,
 } from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
+import { STORED, readStored, removeStored, writeStored } from '@/lib/browserStorage'
 import { buildComposerSheets } from '@opencuria/chat-core/composerSheets'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
-import { scheduleNewChat } from '@/lib/scheduledChat'
+import { scheduleNewChat } from '@/stores/scheduledChat'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
-import { WorkspaceStatus } from '@/types'
+import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
@@ -37,12 +38,11 @@ import { useSidePanelStore } from '@/stores/sidePanel'
 import { useSkillStore } from '@/stores/skills'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { subscribeToWorkspace } from '@/services/socket'
+import { newChatDraft, type ComposerDraft } from '@/components/chat/composerDraft'
 
 const WorkspaceToolsSplit = defineAsyncComponent(
   () => import('@/components/workspaces/WorkspaceToolsSplit.vue'),
 )
-
-const LAST_WORKSPACE_KEY = 'opencuria:last-workspace'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -103,7 +103,7 @@ function setupHomeFileSearch(workspaceId: string | null): void {
   releaseHomeWorkspace = subscribeToWorkspace(workspaceId)
   // The split side-panel (when open) and composer share the root listing.
   // Avoid overlapping socket requests while retaining an initial root load.
-  if (!fileExplorer.loadingPaths?.has('/workspace')) {
+  if (!fileExplorer.loadingPaths.has('/workspace')) {
     void fileExplorer.fetchDirectory(workspaceId, '/workspace')
   }
 }
@@ -159,7 +159,7 @@ const busyMessage = computed(() => {
   if (!workspace) return 'Select a running workspace'
   if (workspaceStore.isWorkspaceTransitioning(workspace.id))
     return workspaceStore.getWorkspaceTransitionLabel(workspace.id) ?? 'Workspace is busy…'
-  if (workspace.status !== WorkspaceStatus.RUNNING || !workspace.runner_online) {
+  if (workspace.status !== 'running' || !workspace.runner_online) {
     return 'Workspace is not ready — runner offline or stopped'
   }
   if (workspace.active_operation) {
@@ -182,7 +182,7 @@ function pickInitialWorkspace(): void {
     selectedWorkspaceId.value = null
     return
   }
-  const stored = localStorage.getItem(LAST_WORKSPACE_KEY)
+  const stored = readStored(STORED.lastWorkspace)
   if (stored) {
     const storedWorkspace = workspaces.find((entry) => entry.id === stored)
     if (storedWorkspace && isWorkspaceAvailable(storedWorkspace)) {
@@ -195,17 +195,15 @@ function pickInitialWorkspace(): void {
     selectedWorkspaceId.value = firstAvailable.id
     return
   }
-  const firstReady = workspaces.find(
-    (entry) => entry.status === WorkspaceStatus.RUNNING && entry.runner_online,
-  )
+  const firstReady = workspaces.find((entry) => entry.status === 'running' && entry.runner_online)
   selectedWorkspaceId.value = firstReady?.id ?? workspaces[0]?.id ?? null
 }
 
 function persistSelection(id: string | null): void {
   if (id) {
-    localStorage.setItem(LAST_WORKSPACE_KEY, id)
+    writeStored(STORED.lastWorkspace, id)
   } else {
-    localStorage.removeItem(LAST_WORKSPACE_KEY)
+    removeStored(STORED.lastWorkspace)
   }
 }
 
@@ -222,104 +220,87 @@ function handleCreatedWorkspace(id: string | null): void {
   })
 }
 
-async function handleSend(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId = 'native',
+/** Where the prompt text sits now: the chat's first bubble flies up from here. */
+function composerPromptRect(): DOMRect | undefined {
+  return composerWrapRef.value
+    ?.querySelector('[data-testid="composer-textarea"]')
+    ?.getBoundingClientRect()
+}
+
+/**
+ * Hand the composer rect to the chat view so it can FLIP-morph the composer
+ * from this centered position to the bottom of the chat, then let the exit
+ * animation finish before unmounting (the network wait usually covers it).
+ */
+async function handOffComposer(
+  promptRect: DOMRect | undefined,
+  sendStartedAt: number,
 ): Promise<void> {
+  const card =
+    composerWrapRef.value?.querySelector('[data-testid="composer-card"]') ?? composerWrapRef.value
+  const rect = card?.getBoundingClientRect()
+  if (rect) armComposerTransition(rect)
+  armPromptTransition(promptRect)
+  const remaining = HOME_EXIT_MS - (performance.now() - sendStartedAt)
+  if (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining))
+  }
+}
+
+/** Open the new chat; an aborted navigation drops the composer handoff. */
+async function openChat(workspace: Workspace, sessionId: string): Promise<void> {
+  // Seed the detail view so it renders immediately (no loading spinner);
+  // the polling refresh merges fresh fields into it.
+  workspaceStore.activeWorkspace = workspace
+  const failure = await router.push({
+    name: 'workspace-detail',
+    params: { id: workspace.id },
+    query: { session: sessionId },
+  })
+  if (failure) {
+    // An aborted or cancelled navigation never mounts the chat: drop the
+    // handoff so a later chat does not morph from this stale rect.
+    clearComposerTransition()
+    leaving.value = false
+  }
+}
+
+/** The composer already cleared itself; give the draft back. */
+function giveDraftBack(draft: ComposerDraft): void {
+  homeChatInputRef.value?.setPrompt(draft.prompt, { append: true, skillIds: draft.skillIds })
+}
+
+async function handleSend(draft: ComposerDraft): Promise<void> {
   const workspace = readyWorkspace.value
   if (!workspace || sending.value) return
   sending.value = true
   const animate = !prefersReducedMotion()
   const sendStartedAt = performance.now()
-  // Where the text sits now: the chat's first bubble flies up from here.
-  const promptRect = composerWrapRef.value
-    ?.querySelector('[data-testid="composer-textarea"]')
-    ?.getBoundingClientRect()
+  const promptRect = composerPromptRect()
   if (animate) leaving.value = true
   try {
-    const session = await harnessStore.createSession(
-      workspace.id,
-      prompt,
-      mode,
-      model,
-      skillIds,
-      effort,
-      harnessId,
-    )
+    const session = await harnessStore.createSession(newChatDraft(workspace.id, draft))
     const sessionId = session?.id ?? harnessStore.activeSessionId
     if (!sessionId) {
       leaving.value = false
-      // The composer already cleared itself; give the draft back.
-      homeChatInputRef.value?.setPrompt(prompt, { append: true, skillIds })
+      giveDraftBack(draft)
       return
     }
-    if (animate) {
-      // Hand the composer rect to the chat view so it can FLIP-morph the
-      // composer from this centered position to the bottom of the chat.
-      const card =
-        composerWrapRef.value?.querySelector('[data-testid="composer-card"]') ??
-        composerWrapRef.value
-      const rect = card?.getBoundingClientRect()
-      if (rect) armComposerTransition(rect)
-      armPromptTransition(promptRect)
-      // Let the exit animation finish before unmounting (the network wait
-      // usually covers it already).
-      const remaining = HOME_EXIT_MS - (performance.now() - sendStartedAt)
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining))
-      }
-    }
-    // Seed the detail view so it renders immediately (no loading spinner);
-    // the polling refresh merges fresh fields into it.
-    workspaceStore.activeWorkspace = workspace
-    const failure = await router.push({
-      name: 'workspace-detail',
-      params: { id: workspace.id },
-      query: { session: sessionId },
-    })
-    if (failure) {
-      // An aborted or cancelled navigation never mounts the chat: drop the
-      // handoff so a later chat does not morph from this stale rect.
-      clearComposerTransition()
-      leaving.value = false
-    }
+    if (animate) await handOffComposer(promptRect, sendStartedAt)
+    await openChat(workspace, sessionId)
   } finally {
     sending.value = false
   }
 }
 
 /** "Send later" from home: a one-time scheduled task starts the chat. */
-async function handleSchedule(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId,
-  at: Date,
-): Promise<void> {
+async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   const workspace = readyWorkspace.value
   if (!workspace || sending.value) return
   sending.value = true
   try {
-    const scheduled = await scheduleNewChat(
-      {
-        workspaceId: workspace.id,
-        prompt,
-        mode,
-        model,
-        skillIds,
-        reasoningEffort: effort,
-        harnessId,
-      },
-      at,
-    )
-    // The composer already cleared itself; give the draft back.
-    if (!scheduled) homeChatInputRef.value?.setPrompt(prompt, { append: true, skillIds })
+    const scheduled = await scheduleNewChat(newChatDraft(workspace.id, draft), at)
+    if (!scheduled) giveDraftBack(draft)
   } finally {
     sending.value = false
   }
@@ -427,22 +408,23 @@ watch(
             />
             <HarnessChatInput
               ref="homeChatInputRef"
-              :workspace-id="selectedWorkspaceId ?? undefined"
-              :session-id="null"
-              restore-last-selection
-              :mode="composerMode"
-              :harness-id="composerHarnessId"
-              :model="harnessStore.modelInput"
-              :effort="harnessStore.effortInput"
+              :session="{
+                workspaceId: selectedWorkspaceId ?? undefined,
+                sessionId: null,
+                restoreLastSelection: true,
+              }"
+              :selection="{
+                mode: composerMode,
+                harnessId: composerHarnessId,
+                model: harnessStore.modelInput,
+                effort: harnessStore.effortInput,
+              }"
               :files="fileExplorer.tree"
               :skill-options="skillStore.skills"
-              :disabled="inputDisabled"
-              :sending="sending"
-              :busy-message="busyMessage"
+              :run="{ disabled: inputDisabled, sending, busyMessage }"
               :upload-drag="homeUploadDragState"
               :attached="composerSheets.length > 0"
-              mention-controlled
-              :mention-active-index="mentionActiveIndex"
+              :mention-control="{ activeIndex: mentionActiveIndex }"
               class="text-left"
               data-testid="chat-home-composer"
               @update:mode="composerMode = $event"

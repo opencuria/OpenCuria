@@ -47,6 +47,8 @@ export const useWorkspaceStore = defineStore('workspaces', () => {
     // Real-time
     updateWorkspaceStatus: sync.updateWorkspaceStatus,
     updateWorkspaceOperation: sync.updateWorkspaceOperation,
+    handleStatusChanged: sync.handleStatusChanged,
+    handleOperationChanged: sync.handleOperationChanged,
     updateWorkspaceRunnerOnline: sync.updateWorkspaceRunnerOnline,
     updateWorkspaceDiskUsage: sync.updateWorkspaceDiskUsage,
     handleWorkspaceError: sync.handleWorkspaceError,

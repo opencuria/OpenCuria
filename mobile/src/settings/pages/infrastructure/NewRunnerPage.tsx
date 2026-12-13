@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { useStoredText } from "../../resources";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { TextPage } from "../TextPage";
-import { RUNNERS } from "./ImageDefinitionsPage";
+import { useRunners } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 const runnerToken = (id: string) => `runner-token:${id}`;
 
@@ -14,7 +13,7 @@ const runnerToken = (id: string) => `runner-token:${id}`;
 export function NewRunnerPage(): React.JSX.Element {
   const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const runners = useResource(resources, RUNNERS, () => client.runners.list());
+  const runners = useRunners();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const register = async () => {
@@ -23,18 +22,13 @@ export function NewRunnerPage(): React.JSX.Element {
       const created = await client.runners.create({ name: name.trim() });
       resources.set(runnerToken(created.id), created.api_token);
       void runners.reload();
-      showToast({
-        title: "Runner registered",
-        message: `Runner "${created.name || created.id}" created successfully.`,
-        tone: "success",
-      });
+      showSuccess(
+        "Runner registered",
+        `Runner "${created.name || created.id}" created successfully.`,
+      );
       navigation.replace(route("runner-token", created.id));
     } catch (cause) {
-      showToast({
-        title: "Registration failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Registration failed", cause);
     } finally {
       setBusy(false);
     }
@@ -81,19 +75,12 @@ export function RunnerTokenPage({
 }): React.JSX.Element {
   const { resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const token = useResource<string>(
-    resources,
-    runnerToken(runnerId),
-    async () => "",
-    {
-      enabled: false,
-    },
-  );
+  const token = useStoredText(resources, runnerToken(runnerId));
   return (
     <TextPage
       title="Runner token"
       label="API token"
-      text={token.data ?? ""}
+      text={token ?? ""}
       emptyText="The token is no longer shown. Register the runner again if you did not save it."
       notice="Save this API token now. It will not be shown again."
       copyTitle="Copy token"

@@ -1,9 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { File, __directories, __files } from "expo-file-system";
-import { chatInputCacheKey } from "@opencuria/chat-core/chatInputCache";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { File } from "expo-file-system";
+import {
+  __directories,
+  __files,
+} from "../platform/test-mocks/expo-file-system";
+import {
+  chatInputCacheKey,
+  type ChatInputScope,
+} from "@opencuria/chat-core/chatInputCache";
+import type { VoiceTranscriptText } from "@opencuria/chat-core/voiceTranscriptions";
+import type { ComposerVoiceReceiver } from "./composerVoice";
+import { buildVoiceTranscript } from "@opencuria/client/types/voice.fixtures";
+import { nth } from "../platform/expectations.fixtures";
+import type { VisualClipSource } from "./visualClips";
 import type { ChatVoiceClip } from "./voiceClipStore";
-import { sharedVoiceQueue, type VoiceQueuePort } from "./voiceQueue";
+import {
+  sharedVoiceQueue,
+  type VoiceQueueClient,
+  type VoiceQueuePort,
+} from "./voiceQueue";
 
 vi.mock("./voiceConnectivity", () => ({
   AppVoiceConnectivity: class {
@@ -13,40 +28,57 @@ vi.mock("./voiceConnectivity", () => ({
     dispose = () => undefined;
   },
 }));
-const attach = vi.hoisted(() => vi.fn());
+const attach = vi.hoisted(() =>
+  vi.fn<
+    (
+      source: VisualClipSource,
+      transcript: VoiceTranscriptText,
+    ) => Promise<VoiceTranscriptText>
+  >(),
+);
 vi.mock("./visualClips", () => ({ attachVisualClip: attach }));
 
 const ACCOUNT = "https://curia.test/api/v1|org-a|7";
-const CHAT = { workspaceId: "ws-1", sessionId: "chat-1", harnessId: "native" };
-const OTHER = { workspaceId: "ws-1", sessionId: "chat-2", harnessId: "native" };
+const CHAT: ChatInputScope = {
+  workspaceId: "ws-1",
+  sessionId: "chat-1",
+  harnessId: "native",
+};
+const OTHER: ChatInputScope = {
+  workspaceId: "ws-1",
+  sessionId: "chat-2",
+  harnessId: "native",
+};
 
 function client(text = "Make it green.") {
   return {
+    files: { createUpload: vi.fn<VoiceQueueClient["files"]["createUpload"]>() },
     voice: {
-      transcribe: vi.fn(async () => ({
-        text,
-        segments: [{ start_ms: 0, end_ms: 900, text }],
-        timing: "provider",
-      })),
+      transcribe: vi.fn<VoiceQueueClient["voice"]["transcribe"]>(() =>
+        Promise.resolve(
+          buildVoiceTranscript({
+            text,
+            segments: [{ start_ms: 0, end_ms: 900, text, raw_text: text }],
+          }),
+        ),
+      ),
+      saveRecording: vi.fn<VoiceQueueClient["voice"]["saveRecording"]>(),
     },
-  } as unknown as OpenCuriaClient;
+  };
 }
 
 function port(
-  shown: typeof CHAT | null,
-  connection: OpenCuriaClient | null,
-  receive?: VoiceQueuePort["receiver"] extends () => infer R ? R : never,
-): VoiceQueuePort & {
-  editDraft: ReturnType<typeof vi.fn>;
-  notify: ReturnType<typeof vi.fn>;
-} {
+  shown: ChatInputScope | null,
+  connection: VoiceQueueClient | null,
+  receive: ComposerVoiceReceiver | null = null,
+) {
   return {
     client: () => connection,
     shownKey: () => (shown ? chatInputCacheKey(shown) : null),
-    receiver: () => receive ?? null,
-    editDraft: vi.fn(async () => undefined),
-    flushDrafts: async () => undefined,
-    notify: vi.fn(),
+    receiver: () => receive,
+    editDraft: vi.fn<VoiceQueuePort["editDraft"]>(() => Promise.resolve()),
+    flushDrafts: () => Promise.resolve(),
+    notify: vi.fn<VoiceQueuePort["notify"]>(),
   };
 }
 
@@ -105,10 +137,12 @@ describe("sharedVoiceQueue", () => {
   });
 
   it("references an app recording's timeline in the draft of its chat", async () => {
-    attach.mockImplementation(async (_client, _files, _clip, transcript) => ({
-      ...transcript,
-      recording_path: "/workspace/.opencuria/recordings/r/timeline.md",
-    }));
+    attach.mockImplementation((_source, transcript) =>
+      Promise.resolve({
+        ...transcript,
+        recording_path: "/workspace/.opencuria/recordings/r/timeline.md",
+      }),
+    );
     const shared = sharedVoiceQueue(ACCOUNT);
     // No composer shows the chat: the text goes into its saved draft.
     const main = port(OTHER, client("Tap here."));
@@ -124,9 +158,7 @@ describe("sharedVoiceQueue", () => {
     await settle();
     expect(attach).toHaveBeenCalledTimes(1);
     expect(main.editDraft).toHaveBeenCalledWith(CHAT, expect.any(Function));
-    const update = main.editDraft.mock.calls[0]![1] as (
-      draft: string,
-    ) => string;
+    const update = nth(main.editDraft.mock.calls, 0)[1];
     expect(update("Draft")).toBe(
       "Draft\nTap here.\n\nApp recording (timeline of the transcript with timestamps, taps, screens and app logs): @file:/workspace/.opencuria/recordings/r/timeline.md",
     );

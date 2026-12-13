@@ -3,7 +3,7 @@
  *
  * The side panel docks to the right of the workspace chat and hosts the
  * Git, Desktop, Terminal and Files tabs. Visibility, active tab and width
- * are persisted to localStorage.
+ * are persisted to browser storage.
  */
 
 import { defineStore } from 'pinia'

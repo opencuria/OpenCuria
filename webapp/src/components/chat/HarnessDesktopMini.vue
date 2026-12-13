@@ -25,8 +25,8 @@ const workspaceStore = useWorkspaceStore()
 
 const desktopSize = computed(() => {
   const workspace =
-    workspaceStore.workspaces.find((entry) => entry.id === workspaceId.value)
-    ?? (workspaceStore.activeWorkspace?.id === workspaceId.value
+    workspaceStore.workspaces.find((entry) => entry.id === workspaceId.value) ??
+    (workspaceStore.activeWorkspace?.id === workspaceId.value
       ? workspaceStore.activeWorkspace
       : null)
   return workspaceDesktopSize(workspace)
@@ -36,13 +36,9 @@ const fullDesktopOpen = computed(() => desktopStore.isOpen)
 
 // Only reflect sessions for this card's workspace; never another
 // workspace's persistent surface.
-const isOwnWorkspace = computed(
-  () => desktopStore.workspaceId === workspaceId.value,
-)
+const isOwnWorkspace = computed(() => desktopStore.workspaceId === workspaceId.value)
 const isLive = computed(() => isOwnWorkspace.value && desktopStore.isConnected)
-const isConnecting = computed(
-  () => isOwnWorkspace.value && desktopStore.isConnecting,
-)
+const isConnecting = computed(() => isOwnWorkspace.value && desktopStore.isConnecting)
 
 function openFullDesktop(): void {
   desktopStore.open()

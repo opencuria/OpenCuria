@@ -6,7 +6,6 @@ import { useHarnessStore } from '@/stores/harness'
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useProcessesStore } from '@/stores/processes'
 import { subscribeToWorkspace, onEvent, onReconnect } from '@/services/socket'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
 import { formatRelativeTime } from '@/lib/utils'
 import { isComposerTransitionPending } from '@/lib/composerTransition'
 import { resolveActiveChatTitle } from '@/lib/activeChatTitle'
@@ -17,6 +16,7 @@ import WorkspaceImageInstanceDialog from '@/components/workspaces/WorkspaceImage
 import WorkspaceRecreateDialog from '@/components/workspaces/WorkspaceRecreateDialog.vue'
 import WorkspaceToolsSplit from '@/components/workspaces/WorkspaceToolsSplit.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { Button } from '@/components/ui/button'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useRunnerStore } from '@/stores/runners'
@@ -29,19 +29,23 @@ const processesStore = useProcessesStore()
 const sidePanelStore = useSidePanelStore()
 const runnerStore = useRunnerStore()
 
-const workspaceId = computed(() => route.params.id as string)
+const workspaceId = computed(() => {
+  const id = route.params['id']
+  return typeof id === 'string' ? id : ''
+})
 const workspace = computed(() => workspaceStore.activeWorkspace)
 const renamingWorkspace = ref(false)
 const processesOpen = ref(false)
 const imageInstanceDialogOpen = ref(false)
 const recreateDialogOpen = ref(false)
 const editDialogOpen = ref(false)
+const confirmingRemove = ref(false)
 /** Header entrance animation only when arriving from the home composer send. */
 const animateEntrance = ref(isComposerTransitionPending())
 
 const canPrompt = computed(() => workspaceStore.canUseWorkspace(workspaceId.value))
 const isRunnerOfflineState = computed(
-  () => !workspace.value?.runner_online && workspace.value?.status !== WorkspaceStatus.DELETED,
+  () => !workspace.value?.runner_online && workspace.value?.status !== 'deleted',
 )
 const workspaceTransitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(workspaceId.value),
@@ -56,7 +60,7 @@ const navbarStatusLabel = computed(() => {
   return autoStopCountdownLabel.value
 })
 const showImminentAutoStop = computed(() => {
-  if (!workspace.value?.auto_stop_at || workspace.value.status !== WorkspaceStatus.RUNNING) {
+  if (!workspace.value?.auto_stop_at || workspace.value.status !== 'running') {
     return false
   }
   const remainingMs = new Date(workspace.value.auto_stop_at).getTime() - Date.now()
@@ -81,7 +85,7 @@ const parentChatId = computed(
   () => parentChat.value?.id ?? harnessStore.activeSession?.parent_id ?? null,
 )
 const backToParentTitle = computed(() => {
-  const title = parentChat.value?.title?.trim()
+  const title = parentChat.value?.title.trim()
   return title ? `Back to ${title}` : 'Back to parent chat'
 })
 
@@ -100,10 +104,11 @@ async function handleIncreaseDisk(): Promise<void> {
 }
 
 function handleDeleteWorkspace(): void {
-  if (!workspace.value) return
-  if (confirm('Are you sure you want to remove this workspace? This action cannot be undone.')) {
-    void workspaceStore.removeWorkspace(workspace.value.id)
-  }
+  if (workspace.value) confirmingRemove.value = true
+}
+
+function confirmRemoveWorkspace(): void {
+  if (workspace.value) void workspaceStore.removeWorkspace(workspace.value.id)
 }
 
 function handleStartWorkspace(): void {
@@ -136,26 +141,13 @@ function setupSocketListeners(): void {
 
   cleanupFns.push(
     onEvent('workspace:status_changed', (data) => {
-      if (data.workspace_id === workspaceId.value) {
-        workspaceStore.updateWorkspaceStatus(
-          data.workspace_id,
-          data.status as WorkspaceStatus,
-          data.credentials_present,
-        )
-      }
+      if (data.workspace_id === workspaceId.value) workspaceStore.handleStatusChanged(data)
     }),
   )
 
   cleanupFns.push(
     onEvent('workspace:operation_changed', (data) => {
-      if (data.workspace_id === workspaceId.value) {
-        workspaceStore.updateWorkspaceOperation(
-          data.workspace_id,
-          data.active_operation as WorkspaceOperation | null,
-          data.intervention_required,
-          data.lifecycle_diagnostic,
-        )
-      }
+      if (data.workspace_id === workspaceId.value) workspaceStore.handleOperationChanged(data)
     }),
   )
 
@@ -207,7 +199,9 @@ function setupSocketListeners(): void {
 }
 
 function cleanupSocket(): void {
-  cleanupFns.forEach((fn) => fn())
+  cleanupFns.forEach((fn) => {
+    fn()
+  })
   cleanupFns.length = 0
 }
 
@@ -246,7 +240,7 @@ function goBack(): void {
   if (window.history.state?.back) {
     router.back()
   } else {
-    router.push('/workspaces')
+    void router.push('/workspaces')
   }
 }
 
@@ -363,5 +357,13 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
     :workspace="workspace"
     hide-trigger
     focus-disk
+  />
+  <ConfirmDialog
+    v-model:open="confirmingRemove"
+    title="Remove workspace?"
+    description="Are you sure you want to remove this workspace? This action cannot be undone."
+    confirm-label="Remove"
+    test-id="remove-workspace"
+    @confirm="confirmRemoveWorkspace"
   />
 </template>

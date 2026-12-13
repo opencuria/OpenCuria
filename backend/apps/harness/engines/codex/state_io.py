@@ -22,7 +22,7 @@ CHUNK_SIZE={SNAPSHOT_CHUNK_SIZE}
 MAX_CHUNKS={MAX_SNAPSHOT_CHUNKS}
 MAX_FILES={MAX_STATE_FILES}
 """
-    + r"""
+    r"""
 import base64,hashlib,json,os,pathlib,re,shutil,sqlite3,stat,sys,tempfile
 root=pathlib.Path(sys.argv[2])
 pattern=r'/workspace/\.opencuria/harness/codex/[0-9a-f-]{36}/config'

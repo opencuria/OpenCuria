@@ -8,7 +8,8 @@ import {
   questionInputCacheKey,
   saveQuestionInputCache,
 } from '@/lib/questionInputCache'
-import type { User, UserOrg, UserWithOrgs } from '@/types'
+import type { AuthUser, Organization, User } from '@opencuria/client/types/account'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 
 vi.mock('@/services/auth.api', async () => {
   const actual = await vi.importActual<typeof import('@/services/auth.api')>('@/services/auth.api')
@@ -23,14 +24,14 @@ const user: User = {
   last_name: 'User',
 }
 const nextUser: User = { ...user, id: 18, email: 'new@example.com' }
-const orgA: UserOrg = {
+const orgA: Organization = {
   id: 'org-a',
   name: 'Organization A',
   slug: 'org-a',
   role: 'admin',
   created_at: '2025-01-01T00:00:00Z',
 }
-const orgB: UserOrg = { ...orgA, id: 'org-b', name: 'Organization B', slug: 'org-b' }
+const orgB: Organization = { ...orgA, id: 'org-b', name: 'Organization B', slug: 'org-b' }
 const draft = { answers: ['blue'], custom: ['manual'] }
 
 function cacheKey(owner: User, organizationId: string): string {
@@ -51,11 +52,9 @@ function seedQuestionDraft(key = cacheKey(user, orgA.id)): string {
 
 describe('auth question input cache lifecycle', () => {
   beforeEach(() => {
-    localStorage.clear()
-    window.sessionStorage.clear()
     vi.clearAllMocks()
     setActivePinia(createPinia())
-    getMeMock.mockResolvedValue({ ...user, organizations: [orgA, orgB] } satisfies UserWithOrgs)
+    getMeMock.mockResolvedValue({ ...user, organizations: [orgA, orgB] } satisfies AuthUser)
   })
 
   it('clears question drafts on logout but leaves unrelated chat state intact', () => {
@@ -63,12 +62,13 @@ describe('auth question input cache lifecycle', () => {
     auth.user = user
     auth.activeOrganizationId = orgA.id
     const key = seedQuestionDraft()
-    window.sessionStorage.setItem('harness-chat:session-a', 'chat state')
+    const chatDraft = storedFamilyKey(STORED_FAMILIES.chatInput, 'workspace-a-session-a-native')
+    writeStored(chatDraft, 'chat state')
 
     auth.logout()
 
     expect(loadQuestionInputCache(key, 1)).toBeNull()
-    expect(window.sessionStorage.getItem('harness-chat:session-a')).toBe('chat state')
+    expect(readStored(chatDraft)).toBe('chat state')
   })
 
   it('clears question drafts when the authenticated user changes', async () => {
@@ -81,7 +81,7 @@ describe('auth question input cache lifecycle', () => {
 
     await auth.fetchMe()
 
-    expect(auth.user?.id).toBe(nextUser.id)
+    expect(auth.user.id).toBe(nextUser.id)
     expect(loadQuestionInputCache(ownDraft, 1)).toBeNull()
     expect(loadQuestionInputCache(otherUserDraft, 1)).toBeNull()
   })

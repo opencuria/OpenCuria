@@ -3,11 +3,11 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import Constants from "expo-constants";
-import { useSession } from "../screens/SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import { NotificationController, type NotificationState } from "./controller";
 import { nativeNotifications } from "./native";
 import { liveActivities } from "./liveActivity";
@@ -15,8 +15,10 @@ import { createPushProxy } from "./pushProxy";
 import { NotificationStorage } from "./storage";
 
 /** Fixed at build time in app.config.ts; must match the server's PUSH_PROXY_URL. */
+const configuredProxyUrl: unknown =
+  Constants.expoConfig?.extra?.["pushProxyUrl"];
 const pushProxy = createPushProxy(
-  String(Constants.expoConfig?.extra?.pushProxyUrl ?? ""),
+  typeof configuredProxyUrl === "string" ? configuredProxyUrl : "",
 );
 
 const empty: NotificationState = {
@@ -35,57 +37,73 @@ const Context = createContext<{
   state: NotificationState;
 }>({ controller: null, state: empty });
 
-/** Keep the native lifecycle above screens so cold-start notification taps survive hydration. */
-export function NotificationProvider({
-  children,
-}: React.PropsWithChildren): React.JSX.Element {
-  const {
-    client,
-    session,
-    user,
-    offline,
-    registerResource,
-    registerSignOutCleanup,
-  } = useSession();
-  const scope = `${session?.serverUrl ?? ""}:${user?.id ?? ""}:${session?.organizationId ?? ""}`;
-  const controller = useMemo(() => {
-    // Offline there is no server to register this device with.
-    if (!client || !user || !session?.organizationId || offline) return null;
-    return new NotificationController(
+/**
+ * The notification controller of the signed-in account and organization, or
+ * null offline (there is no server to register this device with).
+ */
+function useNotificationController(): NotificationController | null {
+  const { client, session, user, offline } = useSession();
+  const userId = user?.id;
+  const organizationId = session?.organizationId;
+  const serverUrl = session?.serverUrl ?? "";
+  return useMemo(() => {
+    if (!client || userId === undefined || !organizationId || offline)
+      return null;
+    return new NotificationController({
       client,
-      session.organizationId,
-      new NotificationStorage(scope),
-      nativeNotifications,
-      liveActivities,
+      organizationId,
+      storage: new NotificationStorage(
+        `${serverUrl}:${String(userId)}:${organizationId}`,
+      ),
+      native: nativeNotifications,
+      activities: liveActivities,
       pushProxy,
-    );
-  }, [client, user?.id, session?.organizationId, scope, offline]);
-  const state = useSyncExternalStore(
-    controller?.subscribe ?? (() => () => undefined),
-    controller?.getSnapshot ?? (() => empty),
-    () => empty,
+    });
+  }, [client, userId, organizationId, serverUrl, offline]);
+}
+
+/**
+ * Runs a controller while it is mounted. A controller remounted in the same
+ * tick (React strict mode, provider moves) is kept; the last unmount
+ * disposes it.
+ */
+function useControllerLifecycle(controller: NotificationController | null) {
+  const { registerResource, registerSignOutCleanup } = useSession();
+  const [mounts] = useState(
+    () => new WeakMap<NotificationController, number>(),
   );
-  const mounts = useRef(new WeakMap<NotificationController, number>());
   useEffect(() => {
     if (!controller) return;
-    mounts.current.set(controller, (mounts.current.get(controller) ?? 0) + 1);
-    const unregisterResource = registerResource(() => controller.dispose());
+    mounts.set(controller, (mounts.get(controller) ?? 0) + 1);
+    const unregisterResource = registerResource(() => {
+      controller.dispose();
+    });
     const unregisterCleanup = registerSignOutCleanup(() => controller.revoke());
     void controller.start();
     return () => {
       unregisterCleanup();
       unregisterResource();
-      mounts.current.set(controller, (mounts.current.get(controller) ?? 1) - 1);
+      mounts.set(controller, (mounts.get(controller) ?? 1) - 1);
       queueMicrotask(() => {
-        if (!mounts.current.get(controller)) controller.dispose();
+        if (!mounts.get(controller)) controller.dispose();
       });
     };
-  }, [controller, registerResource, registerSignOutCleanup]);
-  return (
-    <Context.Provider value={{ controller, state }}>
-      {children}
-    </Context.Provider>
+  }, [controller, mounts, registerResource, registerSignOutCleanup]);
+}
+
+/** Keep the native lifecycle above screens so cold-start notification taps survive hydration. */
+export function NotificationProvider({
+  children,
+}: React.PropsWithChildren): React.JSX.Element {
+  const controller = useNotificationController();
+  const state = useSyncExternalStore(
+    controller?.subscribe ?? (() => () => undefined),
+    controller?.getSnapshot ?? (() => empty),
+    () => empty,
   );
+  useControllerLifecycle(controller);
+  const value = useMemo(() => ({ controller, state }), [controller, state]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function useNotifications() {

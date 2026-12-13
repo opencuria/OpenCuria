@@ -57,14 +57,13 @@ export function formatRunClock(date: Date): string {
  */
 export function clockParts(date: Date): { time: string; period: string } {
   const text = formatRunClock(date);
-  const match = /^(.*\d)[\s\u00a0\u202f]+([^\d\s]+)$/u.exec(text);
-  return match
-    ? { time: match[1]!, period: match[2]! }
-    : { time: text, period: "" };
+  const [, time, period] =
+    /^(.*\d)[\s\u00a0\u202f]+([^\d\s]+)$/u.exec(text) ?? [];
+  return time && period ? { time, period } : { time: text, period: "" };
 }
 
 /** "Today", "Tomorrow" or a date such as "Thursday, Nov 6". */
-export function agendaDayTitle(date: Date, now = new Date()): string {
+function agendaDayTitle(date: Date, now = new Date()): string {
   const offset = dayOffset(date, now);
   if (offset <= 0) return "Today";
   if (offset === 1) return "Tomorrow";
@@ -115,60 +114,66 @@ export function scheduleAgenda(
   tasks: ScheduledTask[],
   { now = new Date(), showEnded = false }: { now?: Date; showEnded?: boolean },
 ): AgendaGroup[] {
-  const running: ScheduledTask[] = [];
-  const paused: ScheduledTask[] = [];
-  const ended: ScheduledTask[] = [];
-  const days = new Map<number, { date: Date; tasks: ScheduledTask[] }>();
-  for (const task of tasks) {
-    const state = taskState(task, now);
-    if (state === "running") running.push(task);
-    else if (state === "paused") paused.push(task);
-    else if (state === "ended") ended.push(task);
-    else {
-      const at = nextRun(task) ?? now;
-      const date = at < now ? now : at;
-      const key = startOfDay(date);
-      const day = days.get(key) ?? { date, tasks: [] };
-      day.tasks.push(task);
-      days.set(key, day);
-    }
-  }
+  const sorted = sortTasks(tasks, now);
   const byNextRun = (a: ScheduledTask, b: ScheduledTask) =>
     a.next_run_at.localeCompare(b.next_run_at);
   const byName = (a: ScheduledTask, b: ScheduledTask) =>
     a.name.localeCompare(b.name);
-  return [
-    ...(running.length
-      ? [
-          {
-            id: "running",
-            title: "Running now",
-            tasks: running.sort(byName),
-          },
-        ]
-      : []),
-    ...[...days]
-      .sort(([a], [b]) => a - b)
-      .map(([key, day]) => ({
-        id: `day-${key}`,
-        title: agendaDayTitle(day.date, now),
-        tasks: day.tasks.sort(byNextRun),
-      })),
-    ...(paused.length
-      ? [{ id: "paused", title: "Paused", tasks: paused.sort(byName) }]
-      : []),
-    ...(showEnded && ended.length
-      ? [
-          {
-            id: "ended",
-            title: "Ended",
-            tasks: ended.sort((a, b) =>
-              b.updated_at.localeCompare(a.updated_at),
-            ),
-          },
-        ]
-      : []),
-  ];
+  const groups: AgendaGroup[] = [];
+  if (sorted.running.length)
+    groups.push({
+      id: "running",
+      title: "Running now",
+      tasks: sorted.running.sort(byName),
+    });
+  for (const [key, day] of [...sorted.days].sort(([a], [b]) => a - b))
+    groups.push({
+      id: `day-${String(key)}`,
+      title: agendaDayTitle(day.date, now),
+      tasks: day.tasks.sort(byNextRun),
+    });
+  if (sorted.paused.length)
+    groups.push({
+      id: "paused",
+      title: "Paused",
+      tasks: sorted.paused.sort(byName),
+    });
+  if (showEnded && sorted.ended.length)
+    groups.push({
+      id: "ended",
+      title: "Ended",
+      tasks: sorted.ended.sort((a, b) =>
+        b.updated_at.localeCompare(a.updated_at),
+      ),
+    });
+  return groups;
+}
+
+/** Tasks by state; scheduled ones by the day of their next run. */
+function sortTasks(tasks: ScheduledTask[], now: Date) {
+  const running: ScheduledTask[] = [];
+  const paused: ScheduledTask[] = [];
+  const ended: ScheduledTask[] = [];
+  const days = new Map<number, { date: Date; tasks: ScheduledTask[] }>();
+  const byState: Partial<Record<TaskState, ScheduledTask[]>> = {
+    running,
+    paused,
+    ended,
+  };
+  for (const task of tasks) {
+    const list = byState[taskState(task, now)];
+    if (list) {
+      list.push(task);
+      continue;
+    }
+    const at = nextRun(task) ?? now;
+    const date = at < now ? now : at;
+    const key = startOfDay(date);
+    const day = days.get(key) ?? { date, tasks: [] };
+    day.tasks.push(task);
+    days.set(key, day);
+  }
+  return { running, paused, ended, days };
 }
 
 /** Visible in the sidebar count: everything except ended one-time tasks. */
@@ -215,7 +220,7 @@ export function taskStatus(
 }
 
 /** "Berlin" for "Europe/Berlin", "New York" for "America/New_York". */
-export function zoneCity(zone: string): string {
+function zoneCity(zone: string): string {
   return (zone.split("/").pop() ?? zone).replaceAll("_", " ");
 }
 
@@ -266,33 +271,37 @@ export function runPresentation(
   run: ScheduledTaskRun,
   now = new Date(),
 ): RunPresentation {
-  const at = new Date(run.started_at ?? run.scheduled_for);
-  const when = Number.isNaN(at.getTime())
-    ? ""
-    : dayOffset(at, now) === 0
-      ? `Today, ${formatRunClock(at)}`
-      : format(at, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        });
-  const problem = run.assistant_error || run.error;
-  const reason = run.reason ? run.reason.replaceAll("_", " ") : "";
-  const detail =
-    run.status === "error" || run.status === "interrupted"
-      ? problem
-      : run.status === "skipped"
-        ? reason || problem
-        : "";
   const manual = run.trigger === "manual" ? "Run now" : "";
   return {
     title: scheduleRunStatusLabel(run.status),
-    subtitle: [when, detail || manual].filter(Boolean).join(" · "),
+    subtitle: [runTime(run, now), runDetail(run) || manual]
+      .filter(Boolean)
+      .join(" · "),
     subtitleTone: run.status === "error" ? "danger" : "muted",
     ...runSymbol(run),
     busy: isScheduleRunActive(run),
   };
+}
+
+/** When the run started (or was due): today's clock time or a date. */
+function runTime(run: ScheduledTaskRun, now: Date): string {
+  const at = new Date(run.started_at ?? run.scheduled_for);
+  if (Number.isNaN(at.getTime())) return "";
+  if (dayOffset(at, now) === 0) return `Today, ${formatRunClock(at)}`;
+  return format(at, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** Why a run failed or was skipped; empty for other runs. */
+function runDetail(run: ScheduledTaskRun): string {
+  const problem = run.assistant_error || run.error;
+  if (run.status === "error" || run.status === "interrupted") return problem;
+  if (run.status !== "skipped") return "";
+  return (run.reason ? run.reason.replaceAll("_", " ") : "") || problem;
 }
 
 function runSymbol(run: ScheduledTaskRun): TaskSymbol {

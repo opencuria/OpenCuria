@@ -1,6 +1,4 @@
-"""
-Pydantic schemas for the organizations REST API.
-"""
+"""Pydantic schemas for the organizations REST API."""
 
 from __future__ import annotations
 

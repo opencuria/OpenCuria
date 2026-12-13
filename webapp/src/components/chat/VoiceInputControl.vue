@@ -6,7 +6,7 @@ import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
 import { getVoiceConfig } from '@/services/voice.api'
 import { useVoiceInput, voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 
 const props = defineProps<{ workspaceId: string; contextKey?: string; disabled?: boolean }>()
 const emit = defineEmits<{
@@ -51,6 +51,27 @@ function finish(send: boolean): void {
 function openSettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'provider' } }))
 }
+/** Record with the workspace's voice settings unless a newer start or a lock superseded it. */
+async function startWithConfig(generation: number, signal: AbortSignal): Promise<void> {
+  const config = await getVoiceConfig(props.workspaceId, signal)
+  if (generation !== configGeneration || props.disabled) return
+  if (!config.available || !config.default_model) {
+    setupMissing.value = true
+    configError.value = 'Set up voice input in Settings.'
+    return
+  }
+  await voice.start({
+    workspaceId: props.workspaceId,
+    maxDurationMs: config.max_duration_ms,
+    maxAudioBytes: config.max_audio_bytes,
+  })
+}
+
+function startFailure(cause: unknown, settingsTimedOut: boolean): string {
+  if (settingsTimedOut) return 'Voice settings could not be loaded. Please try again.'
+  return cause instanceof Error ? cause.message : 'Voice input could not be started.'
+}
+
 async function start(): Promise<void> {
   if (props.disabled || busy.value) return
   if (!voiceSupported()) {
@@ -61,31 +82,19 @@ async function start(): Promise<void> {
   configAbort?.abort()
   const request = new AbortController()
   configAbort = request
-  const timeout = setTimeout(() => request.abort(), 20_000)
+  const timeout = setTimeout(() => {
+    request.abort()
+  }, 20_000)
   loading.value = true
   configError.value = ''
   setupMissing.value = false
   sendOnResult = false
   try {
-    const config = await getVoiceConfig(props.workspaceId, request.signal)
-    if (generation !== configGeneration || props.disabled) return
-    if (!config.available || !config.default_model) {
-      setupMissing.value = true
-      configError.value = 'Set up voice input in Settings.'
-      return
-    }
-    await voice.start({
-      workspaceId: props.workspaceId,
-      maxDurationMs: config.max_duration_ms,
-      maxAudioBytes: config.max_audio_bytes,
-    })
+    await startWithConfig(generation, request.signal)
   } catch (cause) {
-    if (generation !== configGeneration) return
-    configError.value = request.signal.aborted
-      ? 'Voice settings could not be loaded. Please try again.'
-      : cause instanceof Error
-        ? cause.message
-        : 'Voice input could not be started.'
+    if (generation === configGeneration) {
+      configError.value = startFailure(cause, request.signal.aborted)
+    }
   } finally {
     clearTimeout(timeout)
     if (generation === configGeneration) {
@@ -112,8 +121,12 @@ watch([busy, state, audioLevels, waiting], () => {
         : 'requesting',
       levels: audioLevels.value,
       waiting: waiting.value,
-      stop: () => finish(false),
-      send: () => finish(true),
+      stop: () => {
+        finish(false)
+      },
+      send: () => {
+        finish(true)
+      },
       cancel: dismiss,
     }
   else if (voiceCaptureControls.value?.cancel === dismiss) voiceCaptureControls.value = null

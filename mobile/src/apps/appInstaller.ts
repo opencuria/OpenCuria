@@ -1,10 +1,8 @@
 import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
-import {
-  joinUri,
-  temporaryUri,
-  type AppFileSystem,
-} from "./appStorage";
+import type { AppFileSystem } from "./appStorage";
+import { joinUri, temporaryUri } from "../platform/localFiles";
+import { SerialQueue } from "../platform/serialQueue";
 
 /**
  * An app installed on this device. Installed apps stay usable offline; the
@@ -33,7 +31,7 @@ export interface InstalledApp {
 }
 
 /** Progress of an install, in bytes of files still to download. */
-export interface InstallProgress {
+interface InstallProgress {
   done: number;
   total: number;
 }
@@ -58,14 +56,21 @@ const BUNDLE = "index.bundle";
 const MANIFEST = "manifest.json";
 const ICON = "icon.png";
 const PARALLEL_DOWNLOADS = 4;
-const ORIENTATIONS = new Set(["portrait", "landscape"]);
+
+/** The orientation an app's Expo config asks for; anything else rotates. */
+function launchOrientation(
+  value: unknown,
+): "portrait" | "landscape" | "default" {
+  return value === "portrait" || value === "landscape" ? value : "default";
+}
 
 /**
  * Where an app's files live below the installer root. The native runtime
  * (`modules/opencuria-app-runtime`, `AppSandbox`) derives the same paths
- * from the app id: keep both in step.
+ * from the app id: keep both in step. The tests spell the layout out in
+ * `appPaths` (appInstaller.fixtures.ts).
  */
-export function appLayout(root: string, appId: string) {
+function appLayout(root: string, appId: string) {
   const app = joinUri(root, appId);
   return {
     app,
@@ -122,7 +127,7 @@ interface Download {
  * The manifest `expo-updates` would have launched: `expo-constants` reads the
  * app's Expo config from `extra.expoClient`.
  */
-export function updatesManifest(
+function updatesManifest(
   manifest: AppManifest,
   bundleUri: string,
 ): Record<string, unknown> {
@@ -152,7 +157,7 @@ export function updatesManifest(
  */
 export class AppInstaller {
   private registryCache: Promise<Registry> | null = null;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new SerialQueue();
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -178,11 +183,11 @@ export class AppInstaller {
 
   /** Remember that an app was opened; unknown apps are ignored. */
   markOpened(appId: string): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       const registry = await this.registry();
       if (!registry.apps.some((app) => app.appId === appId)) return;
       const openedAt = this.now().toISOString();
-      await this.saveRegistry({
+      this.saveRegistry({
         ...registry,
         apps: registry.apps.map((app) =>
           app.appId === appId ? { ...app, openedAt } : app,
@@ -196,16 +201,16 @@ export class AppInstaller {
     manifest: AppManifest,
     options: InstallOptions,
   ): Promise<InstalledApp> {
-    return this.serialized(() => this.installNow(manifest, options));
+    return this.queue.run(() => this.installNow(manifest, options));
   }
 
   /** Remove an app with its data from this device. */
   uninstall(appId: string): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       assertSegment(appId, "app id");
       const registry = await this.registry();
       this.fs.remove(appLayout(this.fs.root, appId).app);
-      await this.saveRegistry({
+      this.saveRegistry({
         ...registry,
         apps: registry.apps.filter((app) => app.appId !== appId),
       });
@@ -228,8 +233,7 @@ export class AppInstaller {
       throw new Error(`${app.name} is incomplete; install it again.`);
     this.fs.makeDirectory(layout.data);
     const config = manifest.expo_config;
-    const orientation = String(config.orientation ?? "");
-    const background = config.backgroundColor;
+    const background = config["backgroundColor"];
     return {
       appId: app.appId,
       versionId: app.versionId,
@@ -241,9 +245,7 @@ export class AppInstaller {
           layout.asset(asset.key, asset.extension),
         ]),
       ),
-      orientation: ORIENTATIONS.has(orientation)
-        ? (orientation as "portrait" | "landscape")
-        : "default",
+      orientation: launchOrientation(config["orientation"]),
       ...(typeof background === "string" && background
         ? { backgroundColor: background }
         : {}),
@@ -253,12 +255,6 @@ export class AppInstaller {
         versionName: app.versionName,
       },
     };
-  }
-
-  private serialized<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(task, task);
-    this.queue = next.catch(() => undefined);
-    return next;
   }
 
   private registry(): Promise<Registry> {
@@ -282,9 +278,12 @@ export class AppInstaller {
     return { version: 2, apps: [] };
   }
 
-  private async saveRegistry(registry: Registry): Promise<void> {
+  private saveRegistry(registry: Registry): void {
     this.fs.makeDirectory(this.fs.root);
-    this.fs.writeText(joinUri(this.fs.root, REGISTRY), JSON.stringify(registry));
+    this.fs.writeText(
+      joinUri(this.fs.root, REGISTRY),
+      JSON.stringify(registry),
+    );
     this.registryCache = Promise.resolve(registry);
     for (const listener of [...this.listeners]) {
       try {
@@ -301,27 +300,7 @@ export class AppInstaller {
   ): Promise<InstalledApp> {
     assertManifest(manifest);
     const layout = appLayout(this.fs.root, manifest.app_id);
-    const versionDir = layout.version(manifest.version_id);
-    for (const dir of [layout.app, layout.assets, layout.versions, versionDir])
-      this.fs.makeDirectory(dir);
-
-    const downloads: Download[] = [
-      { ...manifest.bundle, target: layout.bundle(manifest.version_id) },
-      ...manifest.assets.map((asset) => ({
-        ...asset,
-        target: layout.asset(asset.key, asset.extension),
-      })),
-      ...(manifest.icon ? [{ ...manifest.icon, target: layout.icon }] : []),
-    ].filter((file) => !this.isComplete(file));
-    const total = downloads.reduce((sum, file) => sum + file.size, 0);
-    let done = 0;
-    options.onProgress?.({ done, total });
-    await this.downloadAll(downloads, options, (bytes) => {
-      done += bytes;
-      options.onProgress?.({ done, total });
-    });
-    this.fs.writeText(layout.manifest(manifest.version_id), JSON.stringify(manifest));
-
+    await this.downloadVersion(manifest, options);
     const registry = await this.registry();
     const previous = registry.apps.find((app) => app.appId === manifest.app_id);
     const now = this.now().toISOString();
@@ -341,7 +320,7 @@ export class AppInstaller {
       hasIcon: Boolean(manifest.icon) && this.fs.exists(layout.icon),
       workspaceId: options.workspaceId ?? previous?.workspaceId ?? null,
     };
-    await this.saveRegistry({
+    this.saveRegistry({
       ...registry,
       apps: [
         installed,
@@ -350,6 +329,36 @@ export class AppInstaller {
     });
     this.removeStaleFiles(manifest);
     return installed;
+  }
+
+  /** Downloads the version's missing files, then writes its manifest. */
+  private async downloadVersion(
+    manifest: AppManifest,
+    options: InstallOptions,
+  ): Promise<void> {
+    const layout = appLayout(this.fs.root, manifest.app_id);
+    const versionDir = layout.version(manifest.version_id);
+    for (const dir of [layout.app, layout.assets, layout.versions, versionDir])
+      this.fs.makeDirectory(dir);
+    const downloads: Download[] = [
+      { ...manifest.bundle, target: layout.bundle(manifest.version_id) },
+      ...manifest.assets.map((asset) => ({
+        ...asset,
+        target: layout.asset(asset.key, asset.extension),
+      })),
+      ...(manifest.icon ? [{ ...manifest.icon, target: layout.icon }] : []),
+    ].filter((file) => !this.isComplete(file));
+    const total = downloads.reduce((sum, file) => sum + file.size, 0);
+    let done = 0;
+    options.onProgress?.({ done, total });
+    await this.downloadAll(downloads, options, (bytes) => {
+      done += bytes;
+      options.onProgress?.({ done, total });
+    });
+    this.fs.writeText(
+      layout.manifest(manifest.version_id),
+      JSON.stringify(manifest),
+    );
   }
 
   /** A file already in place with the expected size and hash. */
@@ -387,7 +396,10 @@ export class AppInstaller {
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(PARALLEL_DOWNLOADS, files.length) }, worker),
+      Array.from(
+        { length: Math.min(PARALLEL_DOWNLOADS, files.length) },
+        worker,
+      ),
     );
     if (failures.length) throw failures[0];
   }

@@ -1,9 +1,9 @@
-"""Guest operating system descriptor of a harness workspace.
+r"""Guest operating system descriptor of a harness workspace.
 
 Linux and Windows guests differ for the harness only through this descriptor.
 Shell commands, runner file RPCs and guest-side helpers see POSIX paths on
 both guests (MSYS2 on Windows). Native Windows programs such as Claude Code
-and Codex see the workspace as ``C:\\workspace`` and report Windows paths in
+and Codex see the workspace as ``C:\workspace`` and report Windows paths in
 their stdio payloads, which MSYS2 never converts. Paths cross that boundary
 only through :meth:`GuestPlatform.to_native_path` and
 :meth:`GuestPlatform.to_workspace_path`.
@@ -24,6 +24,42 @@ HARNESS_WORKSPACE_ROOT = "/workspace"
 _DRIVE_PATH = re.compile(r"(?P<drive>[A-Za-z]):(?P<rest>.*)", re.DOTALL)
 _MSYS_DRIVE_PATH = re.compile(r"/(?P<drive>[A-Za-z])(?P<rest>/.*)?", re.DOTALL)
 _SEPARATORS = re.compile(r"/+")
+
+
+def _never_workspace(text: str) -> bool:
+    r"""Whether a slash-separated guest path can never name the workspace.
+
+    UNC and ``\\?\`` device paths start with ``//``; drive-relative paths
+    (``C:name``) depend on hidden per-drive state.
+    """
+    if text.startswith("//"):
+        return True
+    drive_path = _DRIVE_PATH.fullmatch(text)
+    return drive_path is not None and not drive_path["rest"].startswith("/")
+
+
+def _drive_parts(text: str) -> tuple[str, str] | None:
+    """Return the drive letter and rest of a drive or MSYS drive path."""
+    drive_path = _DRIVE_PATH.fullmatch(text)
+    if drive_path is not None:
+        return drive_path["drive"], drive_path["rest"]
+    msys_path = _MSYS_DRIVE_PATH.fullmatch(text)
+    if msys_path is not None:
+        return msys_path["drive"], msys_path["rest"] or "/"
+    return None
+
+
+def _below_workspace_root(rest: str, root: str) -> str | None:
+    """Return the workspace path of *rest* on the workspace drive, if inside."""
+    normalized = posixpath.normpath(_SEPARATORS.sub("/", rest))
+    # NTFS folds ASCII case only here; Unicode folding (e.g. the Kelvin
+    # sign) would alias directories outside the workspace.
+    prefix, remainder = normalized[: len(root)], normalized[len(root) :]
+    if not prefix.isascii() or prefix.lower() != root.lower():
+        return None
+    if remainder and not remainder.startswith("/"):
+        return None
+    return HARNESS_WORKSPACE_ROOT + remainder
 
 
 @dataclass(frozen=True)
@@ -63,9 +99,9 @@ class GuestPlatform:
         return match["drive"].upper(), match["rest"].strip("\\/").replace("\\", "/")
 
     def to_workspace_path(self, raw: str) -> str | None:
-        """Return the POSIX spelling of a path a guest program may report.
+        r"""Return the POSIX spelling of a path a guest program may report.
 
-        On Windows guests ``C:\\workspace\\a``, ``c:/Workspace/a`` and
+        On Windows guests ``C:\workspace\a``, ``c:/Workspace/a`` and
         ``/c/workspace/a`` become ``/workspace/a``; other drive, MSYS drive and
         UNC paths (and spellings escaping the workspace) return ``None``.
         Backslashes are separators there, so remaining input comes back with
@@ -76,30 +112,15 @@ class GuestPlatform:
         if native is None:
             return raw
         text = raw.replace("\\", "/")
-        if text.startswith("//"):
-            return None  # UNC and \\?\ device paths never name the workspace.
-        drive_path = _DRIVE_PATH.fullmatch(text)
-        if drive_path is not None:
-            drive, rest = drive_path["drive"], drive_path["rest"]
-            if not rest.startswith("/"):
-                return None  # Drive-relative (``C:name``) depends on hidden state.
-        else:
-            msys_path = _MSYS_DRIVE_PATH.fullmatch(text)
-            if msys_path is None:
-                return text
-            drive, rest = msys_path["drive"], msys_path["rest"] or "/"
+        if _never_workspace(text):
+            return None
+        parts = _drive_parts(text)
+        if parts is None:
+            return text
+        drive, rest = parts
         if drive.upper() != native[0]:
             return None
-        normalized = posixpath.normpath(_SEPARATORS.sub("/", rest))
-        root = f"/{native[1]}"
-        # NTFS folds ASCII case only here; Unicode folding (e.g. the Kelvin
-        # sign) would alias directories outside the workspace.
-        prefix, remainder = normalized[: len(root)], normalized[len(root) :]
-        if not prefix.isascii() or prefix.lower() != root.lower():
-            return None
-        if remainder and not remainder.startswith("/"):
-            return None
-        return HARNESS_WORKSPACE_ROOT + remainder
+        return _below_workspace_root(rest, f"/{native[1]}")
 
     def to_native_path(self, path: str) -> str:
         """Return how native guest programs spell a POSIX workspace path.

@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 
-from apps.runners.services import RunnerService, get_runner_service
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.json_types import dict_items
+from apps.harness.native.small_model import build_small_model_runner
+from apps.harness.providers.base import ProviderAdapter
+from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import ConflictError
 
-from ..engines.base import RunOptions
-from ..providers.base import ProviderAdapter
-from ..small_model_service import build_small_model_runner
 from .prompt import (
     STYLE_SUBJECTS,
     build_commit_message_prompt,
@@ -69,11 +70,8 @@ class CommitMessageService:
             repo_path=repo_path,
             args={"history_limit": STYLE_SUBJECTS},
         )
-        subjects = [
-            str(commit.get("message") or "")
-            for commit in (history.get("commits") or [] if history.get("ok") else [])
-            if isinstance(commit, dict)
-        ]
+        commits = dict_items(history.get("commits")) if history.get("ok") else []
+        subjects = [str(commit.get("message") or "") for commit in commits]
         prompt = build_commit_message_prompt(diff.get("diff"), subjects)
         if not prompt:
             raise ConflictError("There are no changes to describe", code="no_changes")

@@ -10,15 +10,16 @@ import binascii
 import re
 import shlex
 import uuid
-from collections.abc import Callable
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import RuntimeBackend, base64_output_limit
-from .capture_fence import CaptureFence, live_interaction
+from src.runtime.base import base64_output_limit
+from src.runtime.fencing import live_interaction
+
+from .capture_fence import CaptureFence
 from .credentials import WORKSPACE_CREDENTIAL_ENV_FILE
-from .workspace_helpers import sanitize_exec_workdir as _sanitize_exec_workdir
+from .workspace_helpers import sanitize_exec_workdir
+from .workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -37,33 +38,18 @@ _SIZES_RE = re.compile(r"\nSIZES:\s*(\d+)\s+(\d+)\s*$")
 class HarnessExecService:
     """Owns structured harness command execution.
 
-    Runtime backends and workspace lookup functions are injected by the
-    runner composition root. The workdir sanitizer and credential env-file
-    path default to their canonical runner values.
+    The runner composition root injects the workspace lookups; the credential
+    env-file path defaults to the canonical guest path.
     """
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-        sanitize_exec_workdir: Callable[[str], str] | None = None,
-        credential_env_file: str | None = None,
+        targets: WorkspaceTargets,
+        credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
-        self._get_cached = get_cached
-        self._get_runtime = get_runtime
-        self._sanitize_exec_workdir = (
-            sanitize_exec_workdir
-            if sanitize_exec_workdir is not None
-            else _sanitize_exec_workdir
-        )
-        self._credential_env_file = (
-            WORKSPACE_CREDENTIAL_ENV_FILE
-            if credential_env_file is None
-            else credential_env_file
-        )
+        self._targets = targets
+        self._credential_env_file = credential_env_file
 
     @live_interaction
     async def exec_harness_command(
@@ -81,12 +67,8 @@ class HarnessExecService:
         bytes; a cut stream starts with a note on the omitted bytes. Returns
         ``(exit_code, stdout, stderr)``.
         """
-        safe_workdir = self._sanitize_exec_workdir(workdir)
-        assert self._get_cached is not None and self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        safe_workdir = sanitize_exec_workdir(workdir)
+        info, runtime = self._targets.running(workspace_id)
         if isinstance(command, str):
             argv: list[str] = ["bash", "-lc", command]
         else:

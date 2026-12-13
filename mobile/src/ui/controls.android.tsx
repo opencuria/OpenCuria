@@ -30,8 +30,25 @@ import {
   hugsContent,
 } from "./controlLayout";
 import { useTheme, type OpenCuriaTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 const TRANSPARENT = "#00000000";
+
+const BUTTON_COMPONENTS: Record<
+  NonNullable<ButtonProps["variant"]>,
+  typeof ComposeButton
+> = {
+  primary: ComposeButton,
+  danger: ComposeButton,
+  secondary: FilledTonalButton,
+  ghost: TextButton,
+  outline: TextButton,
+};
+
+/** A taller hero action (e.g. sign in) passes its height as `minHeight`. */
+function buttonMinHeight(minHeight: unknown): number {
+  return typeof minHeight === "number" ? Math.max(48, minHeight) : 48;
+}
 
 /**
  * Material buttons keep their native sizing, shape and ripple; every variant
@@ -48,17 +65,10 @@ export function Button({
   testID,
 }: ButtonProps): React.JSX.Element {
   const { theme } = useTheme();
-  const Component =
-    variant === "ghost" || variant === "outline"
-      ? TextButton
-      : variant === "secondary"
-        ? FilledTonalButton
-        : ComposeButton;
+  const Component = BUTTON_COMPONENTS[variant];
   const layout = controlLayout(style);
   const hug = hugsContent(layout);
-  // A taller hero action (e.g. sign in) passes its height as `minHeight`.
-  const minHeight =
-    typeof layout.minHeight === "number" ? Math.max(48, layout.minHeight) : 48;
+  const minHeight = buttonMinHeight(layout.minHeight);
   return (
     <View
       testID={testID}
@@ -231,17 +241,21 @@ export function NativeAction({
         ignoreSafeAreaKeyboardInsets
       >
         <Surface
-          onClick={onLongPress ? undefined : () => onPress?.()}
+          {...definedProps({
+            onClick: onLongPress ? undefined : () => onPress?.(),
+          })}
           enabled={!disabled}
           color="transparent"
           modifiers={[
             fillMaxSize(),
             ...(onLongPress
               ? [
-                  combinedClickable({
-                    onClick: disabled ? undefined : onPress,
-                    onLongClick: disabled ? undefined : onLongPress,
-                  }),
+                  combinedClickable(
+                    definedProps({
+                      onClick: disabled ? undefined : onPress,
+                      onLongClick: disabled ? undefined : onLongPress,
+                    }),
+                  ),
                 ]
               : []),
             ...(accessibilityLabel

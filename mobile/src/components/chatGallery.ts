@@ -14,7 +14,7 @@ export function imageMentionMarkdown(path: string, name: string): string {
 }
 
 /** Pictures of a Markdown text in reading order; videos stay inline. */
-export function markdownImages(markdown: string): MarkdownMedia[] {
+function markdownImages(markdown: string): MarkdownMedia[] {
   return splitMarkdownMedia(markdown).flatMap((piece) =>
     piece.kind === "media" && piece.media.kind === "image" ? [piece.media] : [],
   );
@@ -46,9 +46,9 @@ function messageImages(message: HarnessMessage): MarkdownMedia[] {
           .sort((left, right) => (left.position ?? 0) - (right.position ?? 0))
           .flatMap((part) =>
             part.type === "text"
-              ? markdownImages(part.output ?? "")
+              ? markdownImages(part.output)
               : part.type === "steer"
-                ? promptImages(part.output ?? "")
+                ? promptImages(part.output)
                 : [],
           );
   messageCache.set(message, images);

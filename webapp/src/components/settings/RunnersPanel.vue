@@ -12,7 +12,7 @@ import SettingsSection from './SettingsSection.vue'
 
 import RunnerStorageDetail from '@/components/runners/RunnerStorageDetail.vue'
 const props = defineProps<{
-  runnerId?: string
+  runnerId?: string | undefined
   contextVersion?: number
   runnerActivity?: boolean
 }>()
@@ -31,10 +31,14 @@ watch(
 )
 watch(
   () => Boolean(selected.value),
-  (open) => emit('detail-change', open),
+  (open) => {
+    emit('detail-change', open)
+  },
   { immediate: true },
 )
-onUnmounted(() => emit('detail-change', false))
+onUnmounted(() => {
+  emit('detail-change', false)
+})
 
 const { start } = usePolling(() => runnerStore.fetchRunners(), 10000)
 

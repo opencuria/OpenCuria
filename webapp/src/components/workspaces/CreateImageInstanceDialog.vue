@@ -9,10 +9,7 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
 import {
@@ -22,10 +19,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import CaptureImageHeader from '@/components/images/CaptureImageHeader.vue'
 import CaptureTargetFields from '@/components/images/CaptureTargetFields.vue'
+import type { CaptureTargetFieldsApi } from '@/components/images/captureTargetFields'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
-import { WorkspaceStatus } from '@/types'
 import { NEW_IMAGE } from '@opencuria/chat-core/imageVersions'
 
 const workspaceStore = useWorkspaceStore()
@@ -37,24 +35,22 @@ const name = ref('')
 const message = ref('')
 const selectedWorkspaceId = ref('')
 const submitting = ref(false)
-const fields = ref<InstanceType<typeof CaptureTargetFields> | null>(null)
+const fields = ref<CaptureTargetFieldsApi | null>(null)
 
 const snappableWorkspaces = computed(() =>
   workspaceStore.workspaces.filter((w) => {
     return (
       !w.intervention_required &&
       !workspaceStore.isWorkspaceTransitioning(w.id) &&
-      (w.status === WorkspaceStatus.RUNNING || !w.credentials_present) &&
-      (w.status === WorkspaceStatus.RUNNING || w.status === WorkspaceStatus.STOPPED)
+      (w.status === 'running' || !w.credentials_present) &&
+      (w.status === 'running' || w.status === 'stopped')
     )
   }),
 )
 
 const blockedByCredentials = computed(() =>
   workspaceStore.workspaces.some(
-    (w) =>
-      w.credentials_present &&
-      (w.status === WorkspaceStatus.RUNNING || w.status === WorkspaceStatus.STOPPED),
+    (w) => w.credentials_present && (w.status === 'running' || w.status === 'stopped'),
   ),
 )
 
@@ -120,14 +116,7 @@ function handleClose(): void {
     </DialogTrigger>
 
     <DialogContent>
-      <DialogHeader>
-        <DialogTitle>Capture Image</DialogTitle>
-        <DialogDescription>
-          The workspace briefly stops and continues on the captured version. Files, chats and
-          settings are kept; running processes stop. Persistent process definitions are included;
-          start them manually in new workspaces.
-        </DialogDescription>
-      </DialogHeader>
+      <CaptureImageHeader />
 
       <DialogBody>
         <form

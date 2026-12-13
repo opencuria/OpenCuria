@@ -58,7 +58,11 @@ async function remove(): Promise<void> {
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger as-child
-      ><Button variant="outline" size="icon-sm" aria-label="Runner actions" data-testid="runner-actions"
+      ><Button
+        variant="outline"
+        size="icon-sm"
+        aria-label="Runner actions"
+        data-testid="runner-actions"
         ><MoreHorizontal /></Button
     ></DropdownMenuTrigger>
     <DropdownMenuContent align="end">
@@ -103,9 +107,9 @@ async function remove(): Promise<void> {
       <DialogHeader>
         <DialogTitle>Delete this runner?</DialogTitle>
         <DialogDescription>
-          <strong>{{ runner.name || runner.id.slice(0, 8) }}</strong> and its images are removed
-          and its token stops working. Runners that hosted workspaces cannot be deleted; rotate
-          their token instead.
+          <strong>{{ runner.name || runner.id.slice(0, 8) }}</strong> and its images are removed and
+          its token stops working. Runners that hosted workspaces cannot be deleted; rotate their
+          token instead.
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>

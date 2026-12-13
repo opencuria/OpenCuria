@@ -9,7 +9,8 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ..repositories import HarnessEngineRepository
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+
 from .transcript_media import strip_transcript_media
 
 _PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,255}$")
@@ -30,6 +31,18 @@ def is_safe_subpath(value: str) -> bool:
         and all(part not in {"", ".", ".."} for part in parts)
         and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", part) for part in parts)
     )
+
+
+def _entry_rows(entries: object) -> list[dict[str, Any]]:
+    """Return SDK transcript entries checked to be a list of JSON objects."""
+    if not isinstance(entries, list):
+        raise TypeError("Claude session store entries must be a list")
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise TypeError("Claude session store entries must be objects")
+        rows.append(entry)
+    return rows
 
 
 class HarnessClaudeSessionStore:
@@ -56,7 +69,7 @@ class HarnessClaudeSessionStore:
             raise ValueError("Claude session store project_key is invalid")
         self.repository = repository or HarnessEngineRepository
 
-    def bind_project_key(self, project_key: str) -> str:
+    def bind_project_key(self, project_key: object) -> str:
         """Bind this one-session adapter to the first validated SDK project key."""
         if not isinstance(project_key, str) or not _PROJECT_KEY_PATTERN.fullmatch(
             project_key
@@ -88,22 +101,19 @@ class HarnessClaudeSessionStore:
             normalized_id != self.external_session_id.lower()
         ):
             raise ValueError("Claude session store session_id does not match harness")
-        if not isinstance(subpath, str) or subpath and not is_safe_subpath(subpath):
+        if not isinstance(subpath, str) or (subpath and not is_safe_subpath(subpath)):
             raise ValueError("Claude session store subpath is invalid")
         self.bind_project_key(project_key)
         return project_key, normalized_id, subpath
 
-    async def append(
-        self, key: Mapping[str, Any], entries: list[dict[str, Any]]
-    ) -> None:
+    async def append(self, key: Mapping[str, Any], entries: object) -> None:
         """Encrypt and append one SDK batch without blocking the event loop.
 
         Inline media is replaced by a notice first: images stay in the
         workspace and never reach the encrypted transcript rows.
         """
         _, external_id, subpath = self._validate_key(key)
-        if not isinstance(entries, list):
-            raise ValueError("Claude session store entries must be a list")
+        rows = _entry_rows(entries)
         self.external_session_id = external_id
         await sync_to_async(
             self.repository.append_transcript_entries, thread_sensitive=True
@@ -111,7 +121,7 @@ class HarnessClaudeSessionStore:
             self.session_id,
             external_session_id=external_id,
             subpath=subpath,
-            entries=[strip_transcript_media(entry) for entry in entries],
+            entries=[strip_transcript_media(row) for row in rows],
         )
 
     async def load(self, key: Mapping[str, Any]) -> list[dict[str, Any]] | None:
@@ -135,7 +145,7 @@ class HarnessClaudeSessionStore:
             self.repository.list_transcript_subpaths, thread_sensitive=True
         )(self.session_id, external_session_id=external_id)
 
-    async def list_sessions(self, project_key: str) -> list[dict[str, Any]]:
+    async def list_sessions(self, project_key: object) -> list[dict[str, Any]]:
         """Return this harness's one external session for SDK continue APIs."""
         if not isinstance(project_key, str) or not _PROJECT_KEY_PATTERN.fullmatch(
             project_key

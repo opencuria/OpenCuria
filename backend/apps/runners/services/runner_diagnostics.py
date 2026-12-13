@@ -37,8 +37,10 @@ DIAGNOSTICS: dict[str, tuple[str, str]] = {
         "Rebuild the image or choose another one.",
     ),
     "credential_scrub_unverified": (
-        "The workspace was stopped outside OpenCuria, so credential removal "
-        "is unverified.",
+        (
+            "The workspace was stopped outside OpenCuria, so credential removal "
+            "is unverified."
+        ),
         "Start it, then stop it again.",
     ),
     "build_queue_timeout": (
@@ -66,8 +68,10 @@ DIAGNOSTICS: dict[str, tuple[str, str]] = {
         "Set RUNNER_WINDOWS_ISO on the runner, then build again.",
     ),
     "windows_host_unsupported": (
-        "The runner host cannot run Windows guests "
-        "(Secure Boot firmware or TPM missing).",
+        (
+            "The runner host cannot run Windows guests "
+            "(Secure Boot firmware or TPM missing)."
+        ),
         "Install ovmf and swtpm on the runner host, then build again.",
     ),
 }

@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Copy } from '@lucide/vue'
 import { Button, type ButtonVariants } from '@/components/ui/button'
-import { copyToClipboard, type ClipboardText } from '@/lib/clipboard'
+import { copyToClipboard, type ClipboardText } from '@/stores/clipboard'
 
 const props = withDefaults(
   defineProps<{

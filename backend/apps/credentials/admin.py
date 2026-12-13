@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from .models import Credential, CredentialService, OrgCredentialServiceActivation
+from apps.credentials.models import (
+    Credential,
+    CredentialService,
+    OrgCredentialServiceActivation,
+)
 
 
 @admin.register(CredentialService)
-class CredentialServiceAdmin(admin.ModelAdmin):
+class CredentialServiceAdmin(admin.ModelAdmin[CredentialService]):
+    """Global and organization services; staff edit the global catalog here."""
+
     list_display = [
         "name",
         "slug",
@@ -36,7 +42,9 @@ class CredentialServiceAdmin(admin.ModelAdmin):
 
 
 @admin.register(Credential)
-class CredentialAdmin(admin.ModelAdmin):
+class CredentialAdmin(admin.ModelAdmin[Credential]):
+    """Credentials by owner and service; the encrypted value stays read-only."""
+
     list_display = ["name", "organization", "service", "created_by", "created_at"]
     list_filter = ["service", "organization"]
     readonly_fields = [
@@ -49,7 +57,11 @@ class CredentialAdmin(admin.ModelAdmin):
 
 
 @admin.register(OrgCredentialServiceActivation)
-class OrgCredentialServiceActivationAdmin(admin.ModelAdmin):
+class OrgCredentialServiceActivationAdmin(
+    admin.ModelAdmin[OrgCredentialServiceActivation]
+):
+    """Which services each organization has activated."""
+
     list_display = ["id", "organization", "credential_service", "created_at"]
     list_filter = ["organization", "credential_service"]
     search_fields = [

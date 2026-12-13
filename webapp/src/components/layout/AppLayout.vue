@@ -22,19 +22,23 @@ const { attentionCount } = storeToRefs(conversationStore)
 useAttentionTabTitle(attentionCount)
 
 const showMobileTopBar = computed(() => !route.meta.hideTopBar)
-// Chat-Home ("/", meta.fullBleed) und Thread (workspace-detail) sind FullBleed;
-// weitere Routen können sich zusätzlich über meta.fullBleed einklinken.
+// Chat home ("/", meta.fullBleed) and the thread (workspace-detail) are full
+// bleed; other routes opt in with meta.fullBleed.
 const isFullBleed = computed(
   () => Boolean(route.meta.fullBleed) || route.name === 'workspace-detail',
 )
 
 function protectUnsavedFiles(event: BeforeUnloadEvent): void {
   if (!editorStore.hasUnsavedChanges) return
+  // Every current browser asks before leaving once the event is cancelled.
   event.preventDefault()
-  event.returnValue = ''
 }
-onMounted(() => window.addEventListener('beforeunload', protectUnsavedFiles))
-onUnmounted(() => window.removeEventListener('beforeunload', protectUnsavedFiles))
+onMounted(() => {
+  window.addEventListener('beforeunload', protectUnsavedFiles)
+})
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', protectUnsavedFiles)
+})
 </script>
 
 <template>

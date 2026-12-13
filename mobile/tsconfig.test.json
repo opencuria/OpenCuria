@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["react", "react-native", "jest", "node"]
+  },
+  "include": [
+    "*.test.ts",
+    "scripts/**/*.test.ts",
+    "test/project/**/*.test.ts",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.fixtures.ts",
+    "src/**/*.fixtures.tsx",
+    "src/platform/test-mocks/**/*.ts",
+    "src/settings/testUtils.tsx",
+    "src/**/*.d.ts",
+    "plugins/**/*.test.ts",
+    "plugins/**/*.fixtures.ts",
+    "plugins/**/*.d.ts",
+    "expo-env.d.ts",
+    ".expo/types/**/*.ts"
+  ],
+  "exclude": []
+}

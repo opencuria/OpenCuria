@@ -26,12 +26,12 @@ import {
 } from '@/components/ui/dialog'
 import type { Credential } from '@opencuria/client/types/credentials'
 import { readWorkspaceDraft, removeWorkspaceDraft } from '@/lib/workspaceDraft'
-import { CLOSE_SETTINGS_EVENT } from './settingsTabs'
+import { CLOSE_SETTINGS_EVENT } from '../../lib/settingsTabs'
 
 const props = defineProps<{
-  initialServiceId?: string
-  initialCredentialId?: string
-  workspaceDraftId?: string
+  initialServiceId?: string | undefined
+  initialCredentialId?: string | undefined
+  workspaceDraftId?: string | undefined
   contextVersion?: number
 }>()
 const emit = defineEmits<{ contextConsumed: [kind: 'service' | 'credential' | 'finished'] }>()
@@ -63,7 +63,7 @@ const draftResult = computed(() => {
   )
     return null
   return readWorkspaceDraft(props.workspaceDraftId, {
-    userId: authStore.user?.id,
+    userId: authStore.user.id,
     organizationId: authStore.activeOrganizationId,
   })
 })
@@ -146,7 +146,7 @@ watch(
 )
 
 watch(
-  () => route.query.oauth_result,
+  () => route.query['oauth_result'],
   async (result) => {
     if (result !== 'connected' && result !== 'error') return
     if (result === 'connected') {
@@ -159,8 +159,8 @@ watch(
     }
     await Promise.all([credentialStore.fetchCredentials(), credentialStore.fetchServices()])
     const query = { ...route.query }
-    delete query.oauth_result
-    delete query.credential_id
+    delete query['oauth_result']
+    delete query['credential_id']
     void router.replace({ path: route.path, query }).catch(() => undefined)
   },
   { immediate: true },
@@ -192,7 +192,7 @@ async function reconnect(credentialId: string): Promise<void> {
   if (reconnectingCredential.value === credentialId) return
   if (pendingReconnectId.value === credentialId) pendingReconnectId.value = undefined
   const credential = credentialStore.credentials.find((item) => item.id === credentialId)
-  if (!credential || credential.credential_type !== 'mcp_oauth' || !canManage(credential)) {
+  if (credential?.credential_type !== 'mcp_oauth' || !canManage(credential)) {
     oauthError.value =
       'This OAuth credential is unavailable or you do not have permission to reconnect it.'
     return

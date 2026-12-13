@@ -5,14 +5,18 @@ import type {
 } from "@opencuria/chat-core/scheduledTasks";
 import {
   activeTaskCount,
-  agendaDayTitle,
   formatRunClock,
   relativeRunTime,
   runPresentation,
   scheduleAgenda,
   taskState,
   taskStatusLine,
+  type AgendaGroup,
 } from "./scheduledTaskPresentation";
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from "@opencuria/chat-core/scheduledTasks.fixtures";
 
 /** Tuesday, 3 November 2026, 11:00 on the test machine's clock. */
 const NOW = new Date(2026, 10, 3, 11, 0);
@@ -20,46 +24,37 @@ const at = (day: number, hour: number, minute = 0) =>
   new Date(2026, 10, day, hour, minute).toISOString();
 
 function task(overrides: Partial<ScheduledTask>): ScheduledTask {
-  return {
+  return buildScheduledTask({
     id: "task",
-    name: "Task",
     workspace_id: "ws-1",
     prompt: "Do it",
-    mode: "build",
-    harness_id: "native",
-    model: "",
-    reasoning_effort: "",
-    skill_ids: [],
-    recurrence: "daily",
-    weekdays: [],
-    cron_expression: "",
-    run_date: null,
-    local_time: "09:00",
-    timezone_name: "UTC",
-    enabled: true,
-    is_running: false,
     next_run_at: at(4, 9),
     created_at: at(1, 9),
     updated_at: at(1, 9),
     ...overrides,
-  };
+  });
 }
 
 function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
-  return {
+  return buildScheduledTaskRun({
     id: "run",
     scheduled_for: at(2, 9),
-    trigger: "scheduled",
-    status: "succeeded",
     session_id: "session",
     started_at: at(2, 9),
     finished_at: at(2, 9, 6),
-    error: "",
-    reason: "",
-    assistant_finish: "",
-    assistant_error: "",
     ...overrides,
-  };
+  });
+}
+
+/** The agenda title of the day a task next runs at `nextRunAt`. */
+function dayTitle(nextRunAt: string): string | undefined {
+  return scheduleAgenda([task({ next_run_at: nextRunAt })], { now: NOW })[0]
+    ?.title;
+}
+
+/** A group's title and the ids of its tasks. */
+function groupSummary(group: AgendaGroup): [string, string[]] {
+  return [group.title, group.tasks.map((item) => item.id)];
 }
 
 describe("scheduled task agenda", () => {
@@ -80,13 +75,11 @@ describe("scheduled task agenda", () => {
       }),
     ];
     const groups = scheduleAgenda(tasks, { now: NOW });
-    expect(
-      groups.map((group) => [group.title, group.tasks.map((item) => item.id)]),
-    ).toEqual([
+    expect(groups.map(groupSummary)).toEqual([
       ["Running now", ["running"]],
       ["Today", ["overdue", "evening"]],
       ["Tomorrow", ["tomorrow"]],
-      [agendaDayTitle(new Date(at(9, 9)), NOW), ["later"]],
+      [expect.stringMatching(/Monday/), ["later"]],
       ["Paused", ["paused"]],
     ]);
     expect(
@@ -96,9 +89,11 @@ describe("scheduled task agenda", () => {
   });
 
   it("names days relative to today and runs by their clock time", () => {
-    expect(agendaDayTitle(new Date(at(3, 23)), NOW)).toBe("Today");
-    expect(agendaDayTitle(new Date(at(4, 1)), NOW)).toBe("Tomorrow");
-    expect(agendaDayTitle(new Date(at(6, 9)), NOW)).toMatch(/Friday/);
+    expect(dayTitle(at(3, 23))).toBe("Today");
+    expect(dayTitle(at(4, 1))).toBe("Tomorrow");
+    expect(dayTitle(at(6, 9))).toMatch(/Friday/);
+    expect(dayTitle(at(6, 9))).not.toMatch(/2026/);
+    expect(dayTitle(new Date(2027, 0, 5, 9).toISOString())).toMatch(/2027/);
     const clock = formatRunClock(new Date(at(4, 9)));
     expect(relativeRunTime(new Date(at(3, 14)), NOW)).toBe(
       `today at ${formatRunClock(new Date(at(3, 14)))}`,

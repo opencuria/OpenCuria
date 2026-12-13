@@ -1,20 +1,154 @@
-[project]
-name = "opencuria-push-proxy"
-version = "0.1.0"
-description = "End-to-end encrypted APNs/FCM relay for OpenCuria installations"
-requires-python = ">=3.10"
-license = { text = "AGPL-3.0-only" }
-
-# Same rules as the backend; CI pins the Ruff version (.github/workflows/ci.yml).
 [tool.ruff]
-line-length = 88
+extend = "../ruff.toml"
 target-version = "py310"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["push_proxy"]
 
+[tool.importlinter]
+# Architecture contracts, checked with `lint-imports` (import-linter).
+root_packages = ["push_proxy", "tests"]
+
+[[tool.importlinter.contracts]]
+# The relay's layers: the process entry point serves the Starlette app (the
+# contract document generator reads the same models), the app validates and
+# admits requests, then seals handles and delivers through the providers.
+# Lower layers never reach up into request handling.
+name = "push-proxy layers"
+type = "layers"
+containers = ["push_proxy"]
+exhaustive = true
+layers = [
+  "__main__ | contract",
+  "app",
+  "schemas | ratelimit",
+  "handles | vapid | providers",
+  "config | encoding | logs",
+]
+
+[[tool.importlinter.contracts]]
+# The relay never imports its tests.
+name = "push-proxy never imports tests"
+type = "forbidden"
+source_modules = ["push_proxy"]
+forbidden_modules = ["tests"]
+
+[[tool.importlinter.contracts]]
+# No import cycles between sibling modules at any depth.
+name = "push-proxy is acyclic"
+type = "acyclic_siblings"
+ancestors = ["push_proxy", "tests"]
+
+[tool.vulture]
+# Dead code in production modules (tests excluded, so code only tests use is
+# reported). Framework entry points: pydantic validators and model settings;
+# `cls` is the required first parameter of classmethod validators.
+paths = ["push_proxy"]
+min_confidence = 60
+ignore_decorators = ["@field_validator", "@model_validator"]
+ignore_names = ["model_config", "cls"]
+
+[tool.deptry]
+# Runtime dependencies are requirements.txt, test and lint tools
+# requirements-dev.txt (which includes requirements.txt first).
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["requirements-dev.txt"]
+known_first_party = ["push_proxy"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Unknown markers and settings fail, and so does an xfail test that passes.
+# pytest-randomly shuffles the order with a printed seed (--randomly-seed=<seed>
+# repeats a run); "-p randomly" fails the run where the plugin is missing.
+addopts = ["--strict-markers", "--strict-config", "-p", "randomly"]
+xfail_strict = true
+# Every warning fails its test.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+# Branch coverage of the relay (pytest --cov); floors:
+# scripts/repo_rules/coverage/push-proxy.json.
+branch = true
+source = ["push_proxy"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines only the type checker reads.
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+
+[tool.coverage.json]
+output = "coverage.json"
+
+[tool.mutmut]
+# Mutation testing of the security-critical modules (nightly workflow
+# .github/workflows/mutation.yml): handle sealing, VAPID verification, rate
+# limits, the base64url/key helpers they share and the app that applies them
+# (admission, sender and handle checks, provider templates), each with its own
+# tests. Run mutmut through ../scripts/repo_rules/mutmut_launcher.py (README).
+# Equivalent mutants: mutation-equivalents.json; score floors:
+# scripts/repo_rules/mutation/push-proxy.json. mutants/ stands in for the
+# repository root (the copy is mutants/push-proxy), so the contract tests find
+# ../contracts as usual.
+mutants_dir = "mutants/push-proxy"
+source_paths = ["push_proxy"]
+also_copy = ["../contracts"]
+only_mutate = [
+  "push_proxy/app.py",
+  "push_proxy/encoding.py",
+  "push_proxy/handles.py",
+  "push_proxy/ratelimit.py",
+  "push_proxy/vapid.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/test_app.py",
+  "tests/test_app_bodies.py",
+  "tests/test_app_delivery.py",
+  "tests/test_app_limits.py",
+  "tests/test_contract.py",
+  "tests/test_encoding.py",
+  "tests/test_handles.py",
+  "tests/test_ratelimit.py",
+  "tests/test_vapid.py",
+]
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass the one whose
+# environment has requirements-dev.txt installed, e.g.
+#   .venv/bin/pyright --pythonpath .venv/bin/python
+include = ["push_proxy", "tests"]
+exclude = ["**/__pycache__", "**/.*"]
+pythonVersion = "3.10"
+# Ratchet: packages checked in strict mode; only ever add.
+strict = ["push_proxy"]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]

@@ -45,4 +45,6 @@ dependencies {
   compileOnly expoModule('expo-constants', 'expo.modules.constants')
   // Installed apps get a WebView confined to their files (`AppWebViewPackage`).
   compileOnly project(':react-native-webview')
+  // JVM unit tests of the plain classes (AppPathPolicy).
+  testImplementation 'junit:junit:4.13.2'
 }

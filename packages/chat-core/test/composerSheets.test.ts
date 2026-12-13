@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildComposerSheets, runNotice, type RunNoticeMessage } from "../src/composerSheets";
+import {
+  buildComposerSheets,
+  runNotice,
+  type RunNoticeMessage,
+} from "../src/composerSheets";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,
@@ -8,6 +12,7 @@ import type {
   HarnessSteer,
   HarnessTodo,
 } from "../src/harness";
+import { buildScheduledMessage } from "../src/harness.fixtures";
 
 function makeQuestion(id: string): HarnessQuestionRequest {
   return {
@@ -38,14 +43,12 @@ function makeSteer(id: string): HarnessSteer {
 }
 
 function makeScheduled(id: string, sendAt: string): HarnessScheduledMessage {
-  return {
+  return buildScheduledMessage({
     id,
-    session_id: "session-1",
     content: `Later ${id}`,
     send_at: sendAt,
-    status: "pending",
     created_at: "2026-10-16T10:00:00Z",
-  };
+  });
 }
 
 describe("buildComposerSheets", () => {

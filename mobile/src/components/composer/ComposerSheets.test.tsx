@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { Text } from "react-native";
 import {
   fireEvent,
@@ -6,373 +6,241 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
+import {
+  buildComposerSheets,
+  type ComposerSheetInput,
+} from "@opencuria/chat-core/composerSheets";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,
 } from "@opencuria/chat-core/harness";
 import type { MentionCandidate } from "@opencuria/chat-core/harnessMentions";
-import { QUESTION_MULTI_SELECT_SEPARATOR as NUL } from "@opencuria/chat-core/harnessQuestion";
-import { ChatComposer } from "./ChatComposer";
-import { ChatLayout, useChatLayout } from "../ChatLayout";
-import type { ComposerGates } from "./ComposerSheets";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 import { ThemeProvider } from "../../ui/theme";
+import { ChatLayout, useChatLayout } from "../ChatLayout";
+import { ComposerSheetStack } from "./ComposerSheets";
+import type {
+  ComposerGates,
+  ComposerSheetStackProps,
+} from "./ComposerSheets.types";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
+jest.mock(
+  "lucide-react-native",
+  () => new Proxy({}, { get: () => () => null }),
+);
+
+const question = (id: string): HarnessQuestionRequest => ({
+  request_id: id,
+  session_id: "s1",
+  workspace_id: "w1",
+  questions: [{ question: `Pick for ${id}`, options: [{ label: "Yes" }] }],
 });
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
-
 const permission: HarnessPermissionRequest = {
-  request_id: "permission-1",
-  session_id: "session-1",
-  workspace_id: "workspace-1",
+  request_id: "p1",
+  session_id: "s1",
+  workspace_id: "w1",
   tool: "bash",
   pattern: "pwd",
   title: "Run command",
 };
-const question: HarnessQuestionRequest = {
-  request_id: "question-1",
-  session_id: "session-1",
-  workspace_id: "workspace-1",
-  questions: [
-    {
-      question: "Choose outputs",
-      multiple: true,
-      options: [{ label: "Text" }, { label: "Images" }],
-    },
-  ],
-};
+const files = (count: number): MentionCandidate[] =>
+  Array.from({ length: count }, (_, index) => ({
+    kind: "file",
+    label: `file-${String(index)}.ts`,
+    insert: `file-${String(index)}.ts`,
+  }));
 
-function gates(overrides: Partial<ComposerGates> = {}): ComposerGates {
+function gatesFor(input: ComposerSheetInput): ComposerGates {
   return {
-    questions: [],
-    permissions: [],
+    questions: input.questions ?? [],
+    permissions: input.permissions ?? [],
     onSubmitQuestion: jest.fn(),
     onSkipQuestion: jest.fn(),
     onResolvePermission: jest.fn(),
-    ...overrides,
   };
 }
 
-function Composer({
-  gates: pending,
-  proposals,
-}: {
-  gates: ComposerGates;
-  proposals?: MentionCandidate[];
-}): React.JSX.Element {
-  const [draft, setDraft] = useState("");
-  return (
-    <ChatComposer
-      draft={draft}
-      onDraftChange={(value) => setDraft(value)}
-      onSend={jest.fn()}
-      proposals={proposals}
-      gates={pending}
-    />
-  );
-}
-
-function renderComposer(
-  pending: ComposerGates,
-  proposals?: MentionCandidate[],
-) {
-  const view = render(
-    <ThemeProvider>
-      <Composer gates={pending} proposals={proposals} />
-    </ThemeProvider>,
-  );
-  return {
-    ...view,
-    rerenderGates: (next: ComposerGates) =>
-      view.rerender(
-        <ThemeProvider>
-          <Composer gates={next} proposals={proposals} />
-        </ThemeProvider>,
-      ),
-  };
-}
-
-describe("ComposerSheetStack", () => {
-  it("puts the question on top and lets the permission peek beneath it", () => {
-    renderComposer(gates({ questions: [question], permissions: [permission] }));
-
-    expect(screen.getByTestId("composer-question-sheet")).toBeTruthy();
-    expect(screen.queryByTestId("composer-permission-sheet")).toBeNull();
-    expect(screen.getAllByTestId("composer-sheet-peek")).toHaveLength(1);
-  });
-
-  it("submits multi-select choices and an own answer NUL-joined", async () => {
-    const onSubmitQuestion = jest.fn().mockResolvedValue(undefined);
-    renderComposer(gates({ questions: [question], onSubmitQuestion }));
-
-    expect(screen.getByText("Select all that apply")).toBeTruthy();
-    fireEvent.press(screen.getByRole("checkbox", { name: "Text" }));
-    fireEvent.press(screen.getByRole("checkbox", { name: "Images" }));
-    fireEvent.changeText(
-      screen.getByLabelText("Your answer for Choose outputs"),
-      "Audio",
-    );
-    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() =>
-      expect(onSubmitQuestion).toHaveBeenCalledWith("question-1", [
-        `Text${NUL}Images${NUL}Audio`,
-      ]),
-    );
-  });
-
-  it("continues only with an answer; own text replaces a single choice", async () => {
-    const onSubmitQuestion = jest.fn().mockResolvedValue(undefined);
-    const single: HarnessQuestionRequest = {
-      ...question,
-      questions: [
-        {
-          header: "Next step",
-          question: "What next?",
-          options: [
-            { label: "Change code", description: "Fix a bug." },
-            { label: "Explain code" },
-          ],
-        },
-      ],
-    };
-    renderComposer(gates({ questions: [single], onSubmitQuestion }));
-
-    expect(screen.getByText("Next step")).toBeTruthy();
-    // Radio circles say "one"; only multi-select spells out its rule.
-    expect(screen.queryByText(/Select/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-
-    fireEvent.press(screen.getByRole("radio", { name: "Explain code" }));
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
-
-    fireEvent.changeText(
-      screen.getByLabelText("Your answer for What next?"),
-      "Write tests",
-    );
-    expect(
-      screen.getByRole("radio", { name: "Explain code" }).props
-        .accessibilityState,
-    ).toMatchObject({ checked: false });
-    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() =>
-      expect(onSubmitQuestion).toHaveBeenCalledWith("question-1", [
-        "Write tests",
-      ]),
-    );
-  });
-
-  it("resolves permissions and stays open after a failed decision", async () => {
-    const onResolvePermission = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValue(undefined);
-    renderComposer(gates({ permissions: [permission], onResolvePermission }));
-
-    expect(screen.getByText("pwd")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Approve once" }));
-    await waitFor(() =>
-      expect(onResolvePermission).toHaveBeenCalledWith("permission-1", "once"),
-    );
-
-    fireEvent.press(screen.getByRole("button", { name: "Always allow" }));
-    await waitFor(() =>
-      expect(onResolvePermission).toHaveBeenLastCalledWith(
-        "permission-1",
-        "always",
-      ),
-    );
-  });
-});
+type StackOptions = Partial<Omit<ComposerSheetStackProps, "sheets">>;
 
 function DockOffset(): React.JSX.Element {
   return <Text testID="dock-offset">{useChatLayout().dockOffset}</Text>;
 }
 
-describe("ComposerSheetStack in the chat layout", () => {
-  function renderLayout(pending: ComposerGates) {
-    const tree = (next: ComposerGates) => (
+function renderStack(input: ComposerSheetInput, options: StackOptions = {}) {
+  const onSelectCandidate = jest.fn();
+  const tree = (next: ComposerSheetInput, changed: StackOptions) => (
+    <ThemeProvider>
+      <ChatLayout
+        composer={
+          <ComposerSheetStack
+            sheets={buildComposerSheets(next)}
+            gates={gatesFor(next)}
+            onSelectCandidate={onSelectCandidate}
+            {...options}
+            {...changed}
+          />
+        }
+      >
+        <DockOffset />
+      </ChatLayout>
+    </ThemeProvider>
+  );
+  const view = render(tree(input, {}));
+  return {
+    onSelectCandidate,
+    rerender: (next: ComposerSheetInput, changed: StackOptions = {}) => {
+      view.rerender(tree(next, changed));
+    },
+    unmount: view.unmount,
+  };
+}
+
+const layout = (height: number) => ({
+  nativeEvent: { layout: { x: 0, y: 0, width: 360, height } },
+});
+// Estimated composer (104) and resting inset (12), without sheets.
+const BARE_OFFSET = "116";
+
+describe("ComposerSheetStack", () => {
+  it("shows the top sheet and at most two peeks of the sheets beneath", () => {
+    renderStack(
+      {
+        questions: [question("q1")],
+        permissions: [permission],
+        notice: { messageId: "m1", text: "Rate limited", tone: "error" },
+        scheduled: [buildScheduledMessage({ content: "Later" })],
+      },
+      { queue: queueHandlers() },
+    );
+    expect(screen.getByText("Pick for q1")).toBeTruthy();
+    expect(screen.queryByText("Run command")).toBeNull();
+    expect(screen.getAllByTestId("composer-sheet-peek")).toHaveLength(2);
+  });
+
+  it("lists at most ten context suggestions and adds the chosen one", () => {
+    const candidates = files(12);
+    const { onSelectCandidate } = renderStack({
+      mention: { candidates, activeIndex: -1 },
+    });
+    expect(screen.getByLabelText("Context suggestions")).toBeTruthy();
+    expect(screen.getByText("Add context")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Add file-/ })).toHaveLength(
+      10,
+    );
+    fireEvent.press(screen.getByRole("button", { name: "Add file-3.ts" }));
+    expect(onSelectCandidate).toHaveBeenCalledWith(candidates[3]);
+  });
+
+  it("titles skill suggestions as skills", () => {
+    renderStack({
+      mention: {
+        candidates: [{ kind: "skill", label: "Review", insert: "review" }],
+        activeIndex: -1,
+      },
+    });
+    expect(screen.getByLabelText("Skill suggestions")).toBeTruthy();
+    expect(screen.getByText("Skills")).toBeTruthy();
+  });
+
+  it("shows nothing and adds no height for a sheet without its host", () => {
+    renderStack({ questions: [question("q1")] }, { gates: undefined });
+    expect(screen.queryByTestId("composer-sheet-top")).toBeNull();
+    // The empty stack lays out without height.
+    fireEvent(screen.getByTestId("composer-sheet-stack"), "layout", layout(0));
+    expect(screen.getByTestId("dock-offset")).toHaveTextContent(BARE_OFFSET);
+  });
+
+  it("shows no queue without the host's queue actions", () => {
+    renderStack({ scheduled: [buildScheduledMessage({ content: "Later" })] });
+    expect(screen.queryByTestId("composer-queue-sheet")).toBeNull();
+    expect(screen.queryByTestId("composer-sheet-top")).toBeNull();
+  });
+
+  it("reports its height above the composer until it unmounts", () => {
+    const stack = (
+      <ComposerSheetStack
+        sheets={buildComposerSheets({ permissions: [permission] })}
+        gates={gatesFor({ permissions: [permission] })}
+        onSelectCandidate={jest.fn()}
+      />
+    );
+    const tree = (composer: React.JSX.Element) => (
       <ThemeProvider>
-        <ChatLayout composer={<Composer gates={next} />}>
+        <ChatLayout composer={composer}>
           <DockOffset />
         </ChatLayout>
       </ThemeProvider>
     );
-    const view = render(tree(pending));
-    return {
-      rerenderGates: (next: ComposerGates) => view.rerender(tree(next)),
-    };
-  }
-
-  it("keeps the transcript clear of the sheets until they resolve", () => {
-    const { rerenderGates } = renderLayout(gates({ questions: [question] }));
-    // Estimated composer (104) and resting inset (12).
-    expect(screen.getByTestId("dock-offset")).toHaveTextContent("116");
-
-    fireEvent(screen.getByTestId("composer-sheet-stack"), "layout", {
-      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 224 } },
-    });
+    const view = render(tree(stack));
+    fireEvent(
+      screen.getByTestId("composer-sheet-stack"),
+      "layout",
+      layout(224),
+    );
     // The sheet's lower 14 points run under the composer.
     expect(screen.getByTestId("dock-offset")).toHaveTextContent("326");
 
-    rerenderGates(gates());
-    expect(screen.getByTestId("dock-offset")).toHaveTextContent("116");
-  });
-});
-
-describe("ComposerSheetStack outgoing messages", () => {
-  function outgoing(
-    overrides: Partial<React.ComponentProps<typeof ChatComposer>["queue"]> = {},
-  ) {
-    return {
-      steers: [
-        {
-          id: "steer-1",
-          content: "Use\npnpm",
-          created_at: "2099-01-01T00:00:00Z",
-        },
-      ],
-      scheduled: [
-        {
-          id: "later-1",
-          session_id: "session-1",
-          content: "Check the deploy",
-          send_at: "2099-01-05T09:00:00.000Z",
-          status: "pending" as const,
-          created_at: "2099-01-01T00:00:00.000Z",
-        },
-        {
-          id: "failed-1",
-          session_id: "session-1",
-          content: "Run the migration",
-          send_at: "2099-01-04T09:00:00.000Z",
-          status: "failed" as const,
-          error: "Workspace is no longer available",
-          created_at: "2099-01-01T00:00:00.000Z",
-        },
-        {
-          id: "sending-1",
-          session_id: "session-1",
-          content: "Summarize",
-          send_at: "2099-01-03T09:00:00.000Z",
-          status: "sending" as const,
-          created_at: "2099-01-01T00:00:00.000Z",
-        },
-      ],
-      onWithdrawSteer: jest.fn(),
-      onSendNow: jest.fn(),
-      onReschedule: jest.fn(),
-      onEdit: jest.fn(),
-      onDelete: jest.fn(),
-      ...overrides,
-    };
-  }
-
-  function renderQueue(queue: ReturnType<typeof outgoing>) {
-    return render(
-      <ThemeProvider>
-        <ChatComposer
-          draft=""
-          onDraftChange={jest.fn()}
-          onSend={jest.fn()}
-          queue={queue}
-        />
-      </ThemeProvider>,
-    );
-  }
-
-  it("lists queued steers before scheduled messages with their state", () => {
-    renderQueue(outgoing());
-    expect(screen.getByTestId("composer-queue-sheet")).toBeTruthy();
-    expect(screen.getByText("Use pnpm")).toBeTruthy();
-    expect(screen.getByText("Queued for the next step")).toBeTruthy();
-    expect(screen.getAllByTestId("composer-scheduled-row")).toHaveLength(3);
-    expect(screen.getByText("Sending…")).toBeTruthy();
-    expect(
-      screen.getByText("Not sent · Workspace is no longer available"),
-    ).toBeTruthy();
-    // A message on its way has no actions.
-    expect(
-      screen.queryByTestId("composer-scheduled-menu-sending-1"),
-    ).toBeNull();
+    view.rerender(tree(<Text>Composer</Text>));
+    expect(screen.getByTestId("dock-offset")).toHaveTextContent(BARE_OFFSET);
   });
 
-  it("withdraws steers and runs scheduled message actions", async () => {
-    const queue = outgoing({ canSendNow: false });
-    renderQueue(queue);
-
-    fireEvent.press(screen.getByTestId("composer-queue-withdraw"));
-    await waitFor(() =>
-      expect(queue.onWithdrawSteer).toHaveBeenCalledWith("steer-1"),
+  it("adds nothing once the last sheet is gone", () => {
+    const { rerender } = renderStack({ permissions: [permission] });
+    fireEvent(
+      screen.getByTestId("composer-sheet-stack"),
+      "layout",
+      layout(224),
     );
-
-    fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
-    expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
-    fireEvent.press(screen.getByRole("button", { name: "Edit" }));
-    await waitFor(() => expect(queue.onEdit).toHaveBeenCalledWith("later-1"));
-
-    fireEvent.press(screen.getByTestId("composer-scheduled-menu-failed-1"));
-    fireEvent.press(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() =>
-      expect(queue.onDelete).toHaveBeenCalledWith("failed-1"),
-    );
+    rerender({});
+    expect(screen.getByTestId("dock-offset")).toHaveTextContent(BARE_OFFSET);
+    // A late layout pass of the empty stack adds nothing either.
+    fireEvent(screen.getByTestId("composer-sheet-stack"), "layout", layout(30));
+    expect(screen.getByTestId("dock-offset")).toHaveTextContent(BARE_OFFSET);
   });
 
-  it("retries a failed message now when the chat can take it", async () => {
-    const queue = outgoing({ canSendNow: true });
-    renderQueue(queue);
-    fireEvent.press(screen.getByTestId("composer-scheduled-menu-failed-1"));
-    fireEvent.press(screen.getByRole("button", { name: "Try again now" }));
-    await waitFor(() =>
-      expect(queue.onSendNow).toHaveBeenCalledWith("failed-1"),
-    );
+  it("folds a request into its header until a new request comes", () => {
+    const { rerender } = renderStack({ questions: [question("q1")] });
+    fireEvent.press(screen.getByRole("button", { name: "Hide questions" }));
+    expect(screen.queryByText("Pick for q1")).toBeNull();
+
+    // The same request stays folded.
+    rerender({ questions: [question("q1")] });
+    expect(screen.queryByText("Pick for q1")).toBeNull();
+    // A new request unfolds the sheet.
+    rerender({ questions: [question("q2")] });
+    expect(screen.getByText("Pick for q2")).toBeTruthy();
+
+    fireEvent.press(screen.getByRole("button", { name: "Hide questions" }));
+    fireEvent.press(screen.getByRole("button", { name: "Show questions" }));
+    expect(screen.getByText("Pick for q2")).toBeTruthy();
   });
-});
 
-describe("ComposerSheetStack run notice", () => {
-  function renderNotice(
-    notice: React.ComponentProps<typeof ChatComposer>["notice"],
-    pending?: ComposerGates,
-  ) {
-    return render(
-      <ThemeProvider>
-        <ChatComposer
-          draft=""
-          onDraftChange={jest.fn()}
-          onSend={jest.fn()}
-          gates={pending}
-          notice={notice}
-        />
-      </ThemeProvider>,
-    );
-  }
+  it("keeps a question's draft while a mention sheet covers it", async () => {
+    const onSubmitQuestion = jest.fn(() => Promise.resolve());
+    const asked = { questions: [question("q1")] };
+    const gates = { ...gatesFor(asked), onSubmitQuestion };
+    const { rerender } = renderStack(asked, { gates });
+    fireEvent.press(screen.getByRole("radio", { name: "Yes" }));
 
-  it("reports a failed run above the composer and dismisses it", async () => {
-    const onDismiss = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValue(undefined);
-    renderNotice({
-      notice: { messageId: "msg-1", text: "Rate limited", tone: "error" },
-      onDismiss,
+    rerender({ ...asked, mention: { candidates: files(1), activeIndex: -1 } });
+    expect(screen.queryByText("Pick for q1")).toBeNull();
+    rerender(asked);
+    expect(screen.getByRole("radio", { name: "Yes" })).toBeChecked();
+    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => {
+      expect(onSubmitQuestion).toHaveBeenCalledWith("q1", ["Yes"]);
     });
-
-    expect(screen.getByTestId("composer-notice-sheet")).toBeTruthy();
-    expect(screen.getByText("Run failed")).toBeTruthy();
-    expect(screen.getByText("Rate limited")).toBeTruthy();
-
-    // A failed dismissal leaves the notice for another try.
-    fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("msg-1"));
-    fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(2));
   });
 });
+
+function queueHandlers() {
+  return {
+    steers: [],
+    scheduled: [],
+    onWithdrawSteer: jest.fn(),
+    onSendNow: jest.fn(),
+    onReschedule: jest.fn(),
+    onEdit: jest.fn(),
+    onDelete: jest.fn(),
+  };
+}

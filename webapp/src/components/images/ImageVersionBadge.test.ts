@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import ImageVersionBadge from './ImageVersionBadge.vue'
 import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 function base(patch: Partial<ImageVersionRef> = {}): ImageVersionRef {
   return {
@@ -24,7 +24,6 @@ const render = (patch: Partial<Workspace>) =>
   mount(ImageVersionBadge, { props: { workspace: { id: 'ws', ...patch } as Workspace } })
 
 describe('ImageVersionBadge', () => {
-
   it('offers an update when a newer version exists', async () => {
     const w = render({
       base_image: base({ update_available: true, latest_id: 'v4', latest_version: 4 }),

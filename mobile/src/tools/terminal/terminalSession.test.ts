@@ -1,50 +1,63 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   TerminalSession,
   getTerminalSession,
   releaseTerminalSessions,
+  type TerminalClient,
 } from "./terminalSession";
 import { encodeTerminalInput } from "../utf8";
 
+/** A realtime listener; any payload the test emits reaches it as it is. */
+interface Listener {
+  deliver(payload: unknown): void;
+}
+
 function fakeClient() {
-  const handlers = new Map<string, Set<(data: any) => void>>();
+  const handlers = new Map<string, Set<Listener>>();
   const reconnect = new Set<() => void>();
   let resolveStart: (value: { task_id: string }) => void = () => undefined;
   const terminal = {
-    start: vi.fn(
+    start: vi.fn<TerminalClient["terminal"]["start"]>(
       () =>
         new Promise<{ task_id: string }>((resolve) => {
           resolveStart = resolve;
         }),
     ),
-    input: vi.fn(() => true),
-    resize: vi.fn(() => true),
-    close: vi.fn(() => true),
+    input: vi.fn<TerminalClient["terminal"]["input"]>(() => true),
+    resize: vi.fn<TerminalClient["terminal"]["resize"]>(() => true),
+    close: vi.fn<TerminalClient["terminal"]["close"]>(() => true),
   };
-  const client = {
+  const client: TerminalClient = {
     terminal,
     realtime: {
       subscribeWorkspace: vi.fn(() => () => undefined),
-      on: (event: string, handler: (data: any) => void) => {
-        const set = handlers.get(event) ?? new Set();
-        set.add(handler);
+      on: (event: string, handler: (payload: never) => void) => {
+        const set = handlers.get(event) ?? new Set<Listener>();
+        const listener: Listener = { deliver: handler };
+        set.add(listener);
         handlers.set(event, set);
-        return () => set.delete(handler);
+        return () => set.delete(listener);
       },
       onReconnect: (callback: () => void) => {
         reconnect.add(callback);
         return () => reconnect.delete(callback);
       },
     },
-  } as unknown as OpenCuriaClient;
+  };
   return {
     client,
     terminal,
-    emit: (event: string, data: unknown) =>
-      handlers.get(event)?.forEach((handler) => handler(data)),
-    reconnect: () => reconnect.forEach((callback) => callback()),
-    resolveStart: (taskId: string) => resolveStart({ task_id: taskId }),
+    emit: (event: string, data: unknown) => {
+      for (const listener of handlers.get(event) ?? []) listener.deliver(data);
+    },
+    reconnect: () => {
+      reconnect.forEach((callback) => {
+        callback();
+      });
+    },
+    resolveStart: (taskId: string) => {
+      resolveStart({ task_id: taskId });
+    },
   };
 }
 
@@ -114,6 +127,44 @@ describe("TerminalSession", () => {
       "mine",
       encodeTerminalInput("ls\r"),
     );
+  });
+
+  it("prints a refused command of its own shell and keeps the shell", async () => {
+    const fake = fakeClient();
+    const session = new TerminalSession(fake.client, "ws");
+    const output: string[] = [];
+    session.onOutput((data) => output.push(data));
+    session.start();
+    fake.resolveStart("t1");
+    await flush();
+    fake.emit("terminal:started", {
+      workspace_id: "ws",
+      terminal_id: "mine",
+      task_id: "t1",
+    });
+    const refusal = { error: "The workspace is busy.", code: "busy" };
+    fake.emit("terminal:error", {
+      workspace_id: "ws",
+      terminal_id: "other",
+      ...refusal,
+    });
+    fake.emit("terminal:error", {
+      workspace_id: "ws-2",
+      terminal_id: "mine",
+      ...refusal,
+    });
+    fake.emit("terminal:error", {
+      workspace_id: "ws",
+      terminal_id: "mine",
+      ...refusal,
+    });
+    expect(output).toEqual([
+      "\r\n\u001b[31m[The workspace is busy.]\u001b[0m\r\n",
+    ]);
+    expect(session.getSnapshot()).toMatchObject({
+      status: "running",
+      terminalId: "mine",
+    });
   });
 
   it("reports a failed start and restarts after a reconnect", async () => {

@@ -8,7 +8,7 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from ..git_validation import (
+from apps.runners.domain.git_validation import (
     validate_branch,
     validate_git_args,
     validate_repo_path,
@@ -82,6 +82,14 @@ class EditorFileWriteIn(Schema):
         if len(json.dumps(value)) > EDITOR_MAX_ENCODED_BYTES:
             raise ValueError("File content is too large to save")
         return value
+
+
+class GitHistoryPage(Schema):
+    """Raw paging query params of the commit history; GitHistoryQuery checks them."""
+
+    history_limit: int = 50
+    history_skip: int = 0
+    branch: str | None = None
 
 
 class GitHistoryQuery(GitRepoQuery):

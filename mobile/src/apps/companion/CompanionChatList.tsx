@@ -58,8 +58,12 @@ export function CompanionChatList({
               selected={row.session_id === activeSessionId}
               actionsDisabled={actionsDisabled}
               offline={offline}
-              onPress={() => onSelect(row)}
-              onAction={(action) => onAction(row, action)}
+              onPress={() => {
+                onSelect(row);
+              }}
+              onAction={(action) => {
+                onAction(row, action);
+              }}
             />
           ))
         ) : (

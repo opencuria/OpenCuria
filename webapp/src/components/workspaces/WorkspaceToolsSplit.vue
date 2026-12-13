@@ -54,7 +54,9 @@ const sidebarChatOpen = ref(false)
 const sidebarChatTarget = ref<HTMLElement | null>(null)
 watch(
   () => props.workspaceId,
-  (id) => editorStore.setWorkspace(id),
+  (id) => {
+    editorStore.setWorkspace(id)
+  },
   { immediate: true },
 )
 
@@ -92,7 +94,9 @@ function refreshActiveFile(): void {
   if (tab && !tab.dirty && !tab.loading && !tab.saving && !tab.busy)
     void editorStore.reloadTab(tab.id)
 }
-onMounted(() => window.addEventListener('focus', refreshActiveFile))
+onMounted(() => {
+  window.addEventListener('focus', refreshActiveFile)
+})
 
 const showingEditor = computed(() => props.canPrompt && editorStore.isOpen)
 const showingSidebarChat = computed(() => showingEditor.value && sidebarChatOpen.value)

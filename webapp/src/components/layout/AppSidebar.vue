@@ -1,41 +1,45 @@
 <script setup lang="ts">
 import { inject, ref, watchEffect } from 'vue'
+import type { ComponentPublicInstance } from 'vue'
 import ChatSidebar from './ChatSidebar.vue'
+import { usePointerDrag } from '@/composables/usePointerDrag'
 import { SidebarRail, useSidebar } from '@/components/ui/sidebar'
 import { sidebarChatTargetKey, useWorkspaceLayoutStore } from '@/stores/workspaceLayout'
 
 const layout = useWorkspaceLayoutStore()
 const { open } = useSidebar()
-const chatTarget = inject(sidebarChatTargetKey)!
-const isResizing = ref(false)
-let startX = 0
-let startWidth = 0
+const chatTarget = inject(sidebarChatTargetKey, ref<HTMLElement | null>(null))
+
+/** The docked chat container is the target the workspace chat teleports into. */
+function setChatTarget(element: Element | ComponentPublicInstance | null): void {
+  chatTarget.value = element instanceof HTMLElement ? element : null
+}
 
 watchEffect(() => {
   layout.navigationOpen = open.value
 })
 
-function startResize(event: PointerEvent): void {
-  if (event.button !== 0) return
-  event.preventDefault()
-  startX = event.clientX
-  startWidth = layout.leftWidth
-  isResizing.value = true
-  const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture?.(event.pointerId)
-}
+let startX = 0
+let startWidth = 0
 
-function resize(event: PointerEvent): void {
-  if (isResizing.value) layout.setLeftWidth(startWidth + event.clientX - startX)
-}
-
-function stopResize(event: PointerEvent): void {
-  if (!isResizing.value) return
-  isResizing.value = false
-  const handle = event.currentTarget as HTMLElement
-  if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture(event.pointerId)
-  layout.persistLeftWidth()
-}
+const {
+  dragging: isResizing,
+  onPointerDown: startResize,
+  onPointerMove: resize,
+  onPointerUp: stopResize,
+} = usePointerDrag({
+  accepts: (event) => event.button === 0,
+  start: (event) => {
+    startX = event.clientX
+    startWidth = layout.leftWidth
+  },
+  move: (event) => {
+    layout.setLeftWidth(startWidth + event.clientX - startX)
+  },
+  end: () => {
+    layout.persistLeftWidth()
+  },
+})
 
 function resizeWithKeyboard(event: KeyboardEvent): void {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -67,7 +71,7 @@ function resizeWithKeyboard(event: KeyboardEvent): void {
       data-testid="workspace-left-sidebar"
     >
       <div
-        ref="chatTarget"
+        :ref="setChatTarget"
         class="relative flex min-h-0 flex-1 flex-col"
         data-testid="workspace-left-chat-target"
       />

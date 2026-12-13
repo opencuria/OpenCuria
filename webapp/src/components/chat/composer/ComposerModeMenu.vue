@@ -33,12 +33,6 @@ const label = computed(
   () =>
     `${harnessEngineLabel(props.harnessId, props.engines)} ${props.mode === 'plan' ? 'Plan' : 'Build'}`,
 )
-
-function engineModes(engine: HarnessEngine): HarnessSessionMode[] {
-  return engine.modes.filter(
-    (mode): mode is HarnessSessionMode => mode === 'build' || mode === 'plan',
-  )
-}
 </script>
 
 <template>
@@ -62,7 +56,7 @@ function engineModes(engine: HarnessEngine): HarnessSessionMode[] {
         <DropdownMenuSeparator v-if="index" />
         <DropdownMenuLabel class="px-2 pb-1 pt-2">{{ engine.name }} Build/Plan</DropdownMenuLabel>
         <DropdownMenuItem
-          v-for="engineMode in engineModes(engine)"
+          v-for="engineMode in engine.modes"
           :key="engineMode"
           class="text-xs"
           :data-testid="`composer-mode-${engine.id}-${engineMode}`"

@@ -6,33 +6,33 @@ import WorkspaceSetupCard from './WorkspaceSetupCard.vue'
 
 const authStore = reactive({ isAdmin: true })
 const runnerStore = reactive({
-  runners: [] as Array<{ id: string; name: string; status: string }>,
+  runners: [] as { id: string; name: string; status: string }[],
   error: null as string | null,
-  fetchRunners: vi.fn(async () => undefined),
+  fetchRunners: vi.fn(() => Promise.resolve(undefined)),
 })
 const imageStore = reactive({
-  imageDefinitions: [] as Array<Record<string, unknown>>,
-  runnerBuildsByDefinition: {} as Record<string, Array<Record<string, unknown>>>,
+  imageDefinitions: [] as Record<string, unknown>[],
+  runnerBuildsByDefinition: {},
   capturedImages: [] as unknown[],
   error: null as string | null,
   definitionsError: null as string | null,
-  fetchCapturedImages: vi.fn(async () => undefined),
-  fetchImageDefinitionsWithBuilds: vi.fn(async () => undefined),
+  fetchCapturedImages: vi.fn(() => Promise.resolve(undefined)),
+  fetchImageDefinitionsWithBuilds: vi.fn(() => Promise.resolve(undefined)),
 })
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => authStore }))
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => runnerStore }))
 vi.mock('@/stores/images', () => ({ useImageStore: () => imageStore }))
 const providerCatalog = vi.hoisted(() => ({
-  models: [] as Array<{ id: string }>,
-  engines: [] as Array<{ id: string; connected: boolean }>,
+  models: [] as { id: string }[],
+  engines: [] as { id: string; connected: boolean }[],
 }))
-vi.mock('@/lib/providerCatalog', () => ({
-  loadEngineModelsCached: vi.fn(async () => providerCatalog.models),
+vi.mock('@/services/providerCatalog', () => ({
+  loadEngineModelsCached: vi.fn(() => Promise.resolve(providerCatalog.models)),
 }))
 vi.mock('@/services/harness.api', () => ({
   HARNESS_ENGINE_CONNECTION_CHANGED_EVENT: 'harness:engine-connection-changed',
-  listHarnessEngines: vi.fn(async () => providerCatalog.engines),
+  listHarnessEngines: vi.fn(() => Promise.resolve(providerCatalog.engines)),
 }))
 vi.mock('@/composables/usePolling', () => ({
   usePolling: (fetch: () => Promise<void>) => ({
@@ -47,7 +47,7 @@ const readyBuild = {
   'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_instance_id: 'a1' }],
 }
 
-const mounted: Array<ReturnType<typeof mount>> = []
+const mounted: ReturnType<typeof mount>[] = []
 function mountCard() {
   const wrapper = mount(WorkspaceSetupCard)
   mounted.push(wrapper)
@@ -73,7 +73,9 @@ describe('WorkspaceSetupCard', () => {
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.clearAllMocks()
   })
 

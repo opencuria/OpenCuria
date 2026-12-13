@@ -5,7 +5,7 @@
 
 import type { GuestOs } from "./workspaceCreation";
 
-export interface ImageDefinitionBuildSummary {
+interface ImageDefinitionBuildSummary {
   active: number;
   building: number;
   failed: number;
@@ -13,7 +13,7 @@ export interface ImageDefinitionBuildSummary {
   removing: number;
 }
 
-export const EMPTY_BUILD_SUMMARY: ImageDefinitionBuildSummary = {
+const EMPTY_BUILD_SUMMARY: ImageDefinitionBuildSummary = {
   active: 0,
   building: 0,
   failed: 0,
@@ -91,13 +91,9 @@ export type RunnerBuildActionId =
   | "view_log";
 
 /** `primary` is the one next step; the rest are secondary choices. */
-export type RunnerBuildActionKind =
-  | "primary"
-  | "secondary"
-  | "destructive"
-  | "ghost";
+type RunnerBuildActionKind = "primary" | "secondary" | "destructive" | "ghost";
 
-export type RunnerBuildConfirmKind = "rebuild" | "remove";
+type RunnerBuildConfirmKind = "rebuild" | "remove";
 
 export interface RunnerBuildAction {
   id: RunnerBuildActionId;
@@ -117,12 +113,12 @@ export interface DefinitionActions {
   canEnable: boolean;
 }
 
-export function isDefinitionHidden(status: string | undefined): boolean {
-  return HIDDEN_DEFINITION_STATUSES.has(status || "active");
+function isDefinitionHidden(status: string | undefined): boolean {
+  return HIDDEN_DEFINITION_STATUSES.has(status ?? "");
 }
 
 export function isDefinitionLocked(status: string | undefined): boolean {
-  return DEFINITION_LOCKED_STATUSES.has(status || "active");
+  return DEFINITION_LOCKED_STATUSES.has(status ?? "");
 }
 
 /** Whether a definition changes on its own: it is deleted, built or removed. */
@@ -140,19 +136,15 @@ export function buildNeedsPolling(
   build: RunnerBuildState | null | undefined,
 ): boolean {
   return (
-    BUILD_POLLING_STATUSES.has(build?.status || "") ||
+    BUILD_POLLING_STATUSES.has(build?.status ?? "") ||
     Boolean(build?.pending_generation_id)
   );
 }
 
 /** A ready build whose next version is being built. */
-export function isBuildUpdating(
-  build: RunnerBuildState | null | undefined,
-): boolean {
+function isBuildUpdating(build: RunnerBuildState | null | undefined): boolean {
   return build?.status === "active" && Boolean(build.pending_generation_id);
 }
-
-export { isDefinitionSelectableForWorkspace } from "./workspaceCreation";
 
 /**
  * The state of one runner build: "Ready" can start new workspaces,
@@ -178,23 +170,34 @@ export function getRunnerBuildStatus(
  * One status for a definition across all runners. The definition's own
  * deletion wins, then work in progress, then failures that need attention.
  */
-export function getDefinitionStatus(definition: DefinitionState): ImageStatus {
-  switch (definition.status) {
-    case "pending_deletion":
-    case "deleting":
-      return { label: "Deleting", tone: "progress" };
-    case "delete_failed":
-      return { label: "Delete failed", tone: "danger" };
-    case "deactivated":
-      return DISABLED;
-  }
-  const counts = definition.runner_build_summary ?? EMPTY_BUILD_SUMMARY;
+const DELETION_STATUSES = new Map<string, ImageStatus>([
+  ["pending_deletion", { label: "Deleting", tone: "progress" }],
+  ["deleting", { label: "Deleting", tone: "progress" }],
+  ["delete_failed", { label: "Delete failed", tone: "danger" }],
+  ["deactivated", DISABLED],
+]);
+
+/** The status of runner builds by precedence: work, failures, then readiness. */
+function buildSummaryStatus(
+  counts: NonNullable<DefinitionState["runner_build_summary"]>,
+): ImageStatus {
   if (counts.building) return BUILDING;
   if (counts.failed) return FAILED;
   if (counts.active) return READY;
   if (counts.removing) return REMOVING;
   if (counts.inactive) return DISABLED;
   return NOT_BUILT;
+}
+
+/**
+ * One status for a definition across all runners. The definition's own
+ * deletion wins, then work in progress, then failures that need attention.
+ */
+export function getDefinitionStatus(definition: DefinitionState): ImageStatus {
+  return (
+    DELETION_STATUSES.get(definition.status) ??
+    buildSummaryStatus(definition.runner_build_summary ?? EMPTY_BUILD_SUMMARY)
+  );
 }
 
 export function getDefinitionActions(definition: {
@@ -241,6 +244,42 @@ const REMOVE: RunnerBuildAction = {
   confirm: "remove",
 };
 
+type Rebuild = (kind: RunnerBuildActionKind) => RunnerBuildAction;
+
+const BUILD_ACTIONS = new Map<
+  string,
+  (rebuild: Rebuild) => RunnerBuildAction[]
+>([
+  ["pending", () => [BUILD_LOG]],
+  ["building", () => [BUILD_LOG]],
+  [
+    "active",
+    (rebuild) => [
+      rebuild("primary"),
+      { id: "deactivate", label: "Disable", kind: "secondary" },
+      REMOVE,
+    ],
+  ],
+  [
+    "deactivated",
+    (rebuild) => [
+      { id: "activate", label: "Enable", kind: "primary" },
+      rebuild("secondary"),
+      REMOVE,
+    ],
+  ],
+  [
+    "failed",
+    () => [{ id: "retry", label: "Retry", kind: "primary" }, BUILD_LOG, REMOVE],
+  ],
+  ["pending_deletion", () => []],
+  ["deleting", () => []],
+  [
+    "delete_failed",
+    () => [{ id: "retry_remove", label: "Retry removal", kind: "primary" }],
+  ],
+]);
+
 /**
  * Actions on one runner build. The first `primary` action is the next step;
  * while a new version builds, its log replaces Rebuild.
@@ -252,42 +291,11 @@ export function getRunnerBuildActions(
   if (options.definitionLocked) return [];
   const status = build?.status;
   if (!status || status === "deleted") return [BUILD];
-
-  const rebuild = (kind: RunnerBuildActionKind): RunnerBuildAction =>
-    build?.pending_generation_id
+  const rebuild: Rebuild = (kind) =>
+    build.pending_generation_id
       ? BUILD_LOG
       : { id: "rebuild", label: "Rebuild", kind, confirm: "rebuild" };
-
-  switch (status) {
-    case "pending":
-    case "building":
-      return [BUILD_LOG];
-    case "active":
-      return [
-        rebuild("primary"),
-        { id: "deactivate", label: "Disable", kind: "secondary" },
-        REMOVE,
-      ];
-    case "deactivated":
-      return [
-        { id: "activate", label: "Enable", kind: "primary" },
-        rebuild("secondary"),
-        REMOVE,
-      ];
-    case "failed":
-      return [
-        { id: "retry", label: "Retry", kind: "primary" },
-        BUILD_LOG,
-        REMOVE,
-      ];
-    case "pending_deletion":
-    case "deleting":
-      return [];
-    case "delete_failed":
-      return [{ id: "retry_remove", label: "Retry removal", kind: "primary" }];
-    default:
-      return [BUILD];
-  }
+  return BUILD_ACTIONS.get(status)?.(rebuild) ?? [BUILD];
 }
 
 export function visibleImageDefinitions<T extends { status: string }>(
@@ -323,14 +331,14 @@ function normalizedDistro(value: string | null | undefined): string {
 }
 
 /** The guest OS a recipe base distro builds; anything else counts as Linux. */
-export function guestOsForDistro(value: string | null | undefined): GuestOs {
+function guestOsForDistro(value: string | null | undefined): GuestOs {
   return WINDOWS_DISTRO_LABELS.has(normalizedDistro(value))
     ? "windows"
     : "linux";
 }
 
 /** "Windows" or "Linux". */
-export function guestOsLabel(guestOs: GuestOs | null | undefined): string {
+function guestOsLabel(guestOs: GuestOs | null | undefined): string {
   return guestOs === "windows" ? "Windows" : "Linux";
 }
 
@@ -399,29 +407,45 @@ export interface ImageDefinitionForm {
   customInitScript: string;
 }
 
+interface DefinitionFields {
+  name?: string;
+  description?: string;
+  base_distro?: string;
+  packages?: string[];
+  env_vars?: Record<string, string>;
+  custom_init_script?: string;
+}
+
+/** A definition's fields with the blank form's defaults. */
+function definitionFields(definition: DefinitionFields | null | undefined) {
+  const {
+    name = "",
+    description = "",
+    base_distro: baseDistro = "",
+    packages = [],
+    env_vars: envVars = {},
+    custom_init_script: customInitScript = "",
+  } = definition ?? {};
+  return { name, description, baseDistro, packages, envVars, customInitScript };
+}
+
 /** A blank form, or the fields of an existing definition. */
 export function imageDefinitionForm(
-  definition?: {
-    name?: string;
-    description?: string;
-    base_distro?: string;
-    packages?: string[];
-    env_vars?: Record<string, string>;
-    custom_init_script?: string;
-  } | null,
+  definition?: DefinitionFields | null,
 ): ImageDefinitionForm {
-  const base = definition?.base_distro || "ubuntu:22.04";
+  const fields = definitionFields(definition);
+  const base = fields.baseDistro || "ubuntu:22.04";
   const known = BASE_DISTRO_PRESETS.includes(base);
   return {
-    name: definition?.name || "",
-    description: definition?.description || "",
+    name: fields.name,
+    description: fields.description,
     baseDistroPreset: known ? base : "custom",
     customBaseDistro: known ? "" : base,
-    packages: (definition?.packages || []).join(", "),
-    envVars: Object.entries(definition?.env_vars || {})
+    packages: fields.packages.join(", "),
+    envVars: Object.entries(fields.envVars)
       .map(([key, value]) => `${key}=${value}`)
       .join("\n"),
-    customInitScript: definition?.custom_init_script || "",
+    customInitScript: fields.customInitScript,
   };
 }
 
@@ -449,7 +473,7 @@ export function isImageDefinitionFormValid(form: ImageDefinitionForm): boolean {
 }
 
 /** `KEY=VALUE` lines as an object, keys and values trimmed. */
-export function parseEnvVarsText(text: string): Record<string, string> {
+function parseEnvVarsText(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const trimmed = line.trim();

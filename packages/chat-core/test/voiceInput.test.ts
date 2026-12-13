@@ -3,12 +3,15 @@ import {
   VOICE_MAX_AUDIO_BYTES,
   VOICE_MAX_DURATION_MS,
   VOICE_OFFLINE_MESSAGE,
-  VOICE_TIMEOUT_MESSAGE,
   appendDictation,
   voiceFailure,
   voiceRecordingLimits,
   voiceRecordingProblem,
 } from "../src/voiceInput";
+
+/** What a timed-out transcription tells the user (voiceInput.ts). */
+const VOICE_TIMEOUT_MESSAGE =
+  "Voice input processing timed out. Retry or discard the recording.";
 
 describe("voice input rules", () => {
   it("lets the server lower but never raise the recording limits", () => {

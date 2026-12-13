@@ -1,0 +1,11 @@
+# Ranges for packages the runner only gets through its dependencies.
+# requirements.txt applies them with `-c`; they never install a package.
+
+# typer renders the CLI with rich; import-linter (requirements-dev.txt) needs
+# rich >= 14.2.
+rich>=14.2,<15.0
+
+# asyncssh 2.24 imports DSA, which cryptography 51 deprecates with a warning on
+# import; same range as the backend and push proxy (first release without
+# known advisories).
+cryptography>=50.0.2,<51.0

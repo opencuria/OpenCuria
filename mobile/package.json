@@ -9,14 +9,18 @@
     "android": "APP_VARIANT=development expo run:android",
     "ios": "APP_VARIANT=development expo run:ios",
     "prebuild": "APP_VARIANT=development expo prebuild",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
+    "lint": "eslint --max-warnings 0 .",
+    "lint:fix": "eslint --fix .",
     "test": "npm run test:logic && npm run test:ui",
     "test:logic": "vitest run --config vitest.config.ts",
     "test:ui": "jest --runInBand",
     "export": "expo export --platform android --platform ios",
-    "prebuild:production": "APP_VARIANT=production expo prebuild --clean"
+    "prebuild:production": "APP_VARIANT=production expo prebuild --clean",
+    "test:coverage": "vitest run --config vitest.config.ts --coverage && jest --maxWorkers=2 --coverage"
   },
   "dependencies": {
+    "@expo/plist": "^0.8.2",
     "@expo/ui": "~57.0.26",
     "@legendapp/list": "3.7.0",
     "@opencuria/chat-core": "0.0.0",
@@ -101,11 +105,21 @@
   "devDependencies": {
     "@testing-library/react-native": "^13.3.3",
     "@types/jest": "^29.5.14",
+    "@types/node": "^24.19.4",
     "@types/react": "~19.2.2",
+    "@vitest/coverage-v8": "^3.2.7",
+    "babel-preset-expo": "~57.0.16",
+    "eslint": "9.39.5",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
     "jest": "^29.7.0",
     "jest-expo": "~57.0.6",
+    "prettier": "3.8.1",
     "react-test-renderer": "19.2.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^3.2.7",
+    "xcode": "^4.0.0"
   },
   "enriched-markdown": {
     "enableVideo": false

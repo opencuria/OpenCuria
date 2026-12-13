@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Button } from '@/components/ui/button'
 import {
   Square,
@@ -25,6 +24,7 @@ import {
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 
 const props = defineProps<{
@@ -38,7 +38,7 @@ const emit = defineEmits<{
   recreate: []
 }>()
 
-const editDialog = ref<InstanceType<typeof EditWorkspaceDialog>>()
+const editDialog = ref<{ show: () => Promise<void> } | null>(null)
 
 function inspectRunner() {
   window.dispatchEvent(
@@ -55,44 +55,32 @@ const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.workspace.id),
 )
 const isRunnerOfflineState = computed(
-  () => !props.workspace.runner_online && props.workspace.status !== WorkspaceStatus.DELETED,
+  () => !props.workspace.runner_online && props.workspace.status !== 'deleted',
 )
 const actions = computed(() =>
   getWorkspaceActionAvailability(props.workspace, isTransitioning.value),
 )
 
-const canStop = computed(
-  () => !isRunnerOfflineState.value && props.workspace.status === WorkspaceStatus.RUNNING,
-)
-const canResume = computed(
-  () => isRunnerOfflineState.value || props.workspace.status === WorkspaceStatus.STOPPED,
-)
+const canStop = computed(() => !isRunnerOfflineState.value && props.workspace.status === 'running')
+const canResume = computed(() => isRunnerOfflineState.value || props.workspace.status === 'stopped')
 const canRemove = computed(() =>
-  [
-    WorkspaceStatus.RUNNING,
-    WorkspaceStatus.STOPPED,
-    WorkspaceStatus.FAILED,
-    WorkspaceStatus.DELETE_FAILED,
-  ].includes(props.workspace.status),
+  ['running', 'stopped', 'failed', 'delete_failed'].includes(props.workspace.status),
 )
 const canCaptureImage = computed(
   () =>
     !isRunnerOfflineState.value &&
-    (props.workspace.status === WorkspaceStatus.RUNNING ||
-      props.workspace.status === WorkspaceStatus.STOPPED),
+    (props.workspace.status === 'running' || props.workspace.status === 'stopped'),
 )
 const canRecreate = computed(
   () =>
     !isRunnerOfflineState.value &&
-    !!(props.workspace.base_image || props.workspace.pending_base_image) &&
-    [WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED, WorkspaceStatus.FAILED].includes(
-      props.workspace.status,
-    ),
+    Boolean(props.workspace.base_image ?? props.workspace.pending_base_image) &&
+    ['running', 'stopped', 'failed'].includes(props.workspace.status),
 )
 const captureBlockedByCredentials = computed(
   () =>
     canCaptureImage.value &&
-    props.workspace.status === WorkspaceStatus.STOPPED &&
+    props.workspace.status === 'stopped' &&
     props.workspace.credentials_present,
 )
 const captureTitle = computed(() =>
@@ -103,24 +91,29 @@ const captureTitle = computed(() =>
 
 function handleEdit(e: Event): void {
   e.stopPropagation()
-  editDialog.value?.show()
+  void editDialog.value?.show()
 }
 
 function handleStop(e: Event): void {
   e.stopPropagation()
-  workspaceStore.stopWorkspace(props.workspace.id)
+  void workspaceStore.stopWorkspace(props.workspace.id)
 }
 
 function handleResume(e: Event): void {
   e.stopPropagation()
-  workspaceStore.resumeWorkspace(props.workspace.id)
+  void workspaceStore.resumeWorkspace(props.workspace.id)
 }
+
+/** The remove confirmation is open. */
+const confirmingRemove = ref(false)
 
 function handleRemove(e: Event): void {
   e.stopPropagation()
-  if (confirm('Are you sure you want to remove this workspace? This action cannot be undone.')) {
-    workspaceStore.removeWorkspace(props.workspace.id)
-  }
+  confirmingRemove.value = true
+}
+
+function confirmRemove(): void {
+  void workspaceStore.removeWorkspace(props.workspace.id)
 }
 
 function handleCaptureImage(e: Event): void {
@@ -135,11 +128,7 @@ function handleRecreate(e: Event): void {
 </script>
 
 <template>
-  <div
-    v-if="workspace.status !== WorkspaceStatus.DELETED"
-    class="flex shrink-0 items-center gap-1"
-    @click.stop
-  >
+  <div v-if="workspace.status !== 'deleted'" class="flex shrink-0 items-center gap-1" @click.stop>
     <Button
       v-if="isTransitioning && !workspace.intervention_required"
       variant="ghost"
@@ -232,11 +221,7 @@ function handleRecreate(e: Event): void {
             @select="handleRemove"
           >
             <Trash2 />
-            {{
-              workspace.status === WorkspaceStatus.DELETE_FAILED
-                ? 'Retry removal'
-                : 'Remove workspace'
-            }}
+            {{ workspace.status === 'delete_failed' ? 'Retry removal' : 'Remove workspace' }}
           </DropdownMenuItem>
         </template>
       </DropdownMenuContent>
@@ -246,6 +231,14 @@ function handleRecreate(e: Event): void {
       :workspace="workspace"
       :disabled="!actions.edit"
       hide-trigger
+    />
+    <ConfirmDialog
+      v-model:open="confirmingRemove"
+      title="Remove workspace?"
+      description="Are you sure you want to remove this workspace? This action cannot be undone."
+      confirm-label="Remove"
+      test-id="remove-workspace"
+      @confirm="confirmRemove"
     />
   </div>
 </template>

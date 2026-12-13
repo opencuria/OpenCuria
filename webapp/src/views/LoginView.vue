@@ -6,9 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuthStore } from '@/stores/auth'
-import type { SsoProvider } from '@/types'
+import type { SsoProvider } from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
@@ -33,7 +33,7 @@ async function handleLogin() {
     return
   }
   connectSocket()
-  router.push(authStore.hasOrganizations ? '/' : '/create-organization')
+  void router.push(authStore.hasOrganizations ? '/' : '/create-organization')
 }
 
 async function loadProviders() {
@@ -45,8 +45,8 @@ function buildRandomState(length = 32): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
   let value = ''
   const random = crypto.getRandomValues(new Uint8Array(length))
-  for (let i = 0; i < random.length; i += 1) {
-    value += alphabet[random[i]! % alphabet.length]
+  for (const byte of random) {
+    value += alphabet.charAt(byte % alphabet.length)
   }
   return value
 }
@@ -59,7 +59,7 @@ function startSsoLogin() {
   }
 
   const state = buildRandomState()
-  sessionStorage.setItem(AUTH_KEYS.ssoState, state)
+  writeStored(STORED.ssoState, state)
 
   const redirectUri = `${window.location.origin}/sso/callback`
   const query = new URLSearchParams({
@@ -93,7 +93,7 @@ onMounted(async () => {
           <CardTitle class="text-xl">Sign in</CardTitle>
         </CardHeader>
 
-        <form @submit.prevent="handleLogin" class="space-y-4">
+        <form class="space-y-4" @submit.prevent="handleLogin">
           <div class="space-y-2">
             <Label for="email">Email</Label>
             <Input

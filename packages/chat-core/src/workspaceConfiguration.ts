@@ -2,6 +2,7 @@
  * Plugin and credential selection rules for creating or editing a workspace,
  * shared by the web and native clients.
  */
+import { nonEmpty } from "./text";
 
 export interface WorkspaceCredentialInput {
   id: string;
@@ -10,7 +11,7 @@ export interface WorkspaceCredentialInput {
   oauth_connected: boolean;
 }
 
-export interface PluginCredentialRequirementInput {
+interface PluginCredentialRequirementInput {
   id: string;
   key: string;
   required: boolean;
@@ -44,10 +45,10 @@ export interface WorkspacePluginSelection<
   /** Services with more than one selected credential; they block saving. */
   duplicateServiceIds: string[];
   /** Required plugin credentials without a connected selection. */
-  missingRequired: Array<{
+  missingRequired: {
     plugin: P;
     requirement: P["credential_requirements"][number];
-  }>;
+  }[];
   /** Whether the selection can be saved. */
   valid: boolean;
 }
@@ -68,7 +69,7 @@ export function isCredentialConnected(
 export function toggleWorkspaceCredentialSelection(
   selectedIds: string[],
   nextCredential: Pick<WorkspaceCredentialInput, "id" | "service_id">,
-  allCredentials: Array<Pick<WorkspaceCredentialInput, "id" | "service_id">>,
+  allCredentials: Pick<WorkspaceCredentialInput, "id" | "service_id">[],
 ): string[] {
   if (selectedIds.includes(nextCredential.id)) {
     return selectedIds.filter((id) => id !== nextCredential.id);
@@ -101,14 +102,14 @@ export function autoAttachCredentials(
       (credential) => credential.service_id === requirement.service_id,
     );
     if (ofService.some((credential) => next.includes(credential.id))) continue;
-    const connected = ofService.filter(isCredentialConnected);
-    if (connected.length === 1) next = [...next, connected[0]!.id];
+    const [only, ...others] = ofService.filter(isCredentialConnected);
+    if (only && others.length === 0) next = [...next, only.id];
   }
   return next;
 }
 
 /** Plugins offered for workspaces of the given organization. */
-export function workspacePluginCatalog<P extends WorkspacePluginInput>(
+function workspacePluginCatalog<P extends WorkspacePluginInput>(
   plugins: P[],
   organizationId: string | null,
 ): P[] {
@@ -209,7 +210,7 @@ export interface WorkspaceSelectionSummary {
 }
 
 function countLabel(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 /** One line for the plugins and credentials of a workspace and what blocks saving them. */
@@ -221,39 +222,55 @@ export function workspaceSelectionSummary<
   pluginIds: string[],
   credentialIds: string[],
 ): WorkspaceSelectionSummary {
-  const names = selection.catalog
-    .filter((plugin) => pluginIds.includes(plugin.id))
-    .map((plugin) => plugin.name || "Plugin");
-  const hidden =
-    Math.max(names.length - 2, 0) + selection.unavailablePluginIds.length;
-  const plugins = names.length
-    ? `${names.slice(0, 2).join(", ")}${hidden > 0 ? ` +${hidden}` : ""}`
-    : pluginIds.length
-      ? countLabel(pluginIds.length, "plugin")
-      : null;
+  const plugins = selectedPluginsText(selection, pluginIds);
   const credentials = credentialIds.length
     ? countLabel(credentialIds.length, "credential")
     : null;
+  return {
+    text: [plugins, credentials].filter(Boolean).join(" · ") || "None",
+    issue: selectionIssue(selection),
+  };
+}
+
+/** Up to two plugin names and how many more, or a count when none is known. */
+function selectedPluginsText<
+  P extends WorkspacePluginInput,
+  C extends WorkspaceCredentialInput,
+>(selection: WorkspacePluginSelection<P, C>, pluginIds: string[]) {
+  const names = selection.catalog
+    .filter((plugin) => pluginIds.includes(plugin.id))
+    .map((plugin) => nonEmpty(plugin.name) ?? "Plugin");
+  if (!names.length)
+    return pluginIds.length ? countLabel(pluginIds.length, "plugin") : null;
+  const hidden =
+    Math.max(names.length - 2, 0) + selection.unavailablePluginIds.length;
+  return `${names.slice(0, 2).join(", ")}${hidden > 0 ? ` +${String(hidden)}` : ""}`;
+}
+
+/** What blocks saving the selection, or null. */
+function selectionIssue<
+  P extends WorkspacePluginInput,
+  C extends WorkspaceCredentialInput,
+>(selection: WorkspacePluginSelection<P, C>): string | null {
   const services = [
     ...new Set(
       selection.missingRequired.map(
-        ({ requirement }) => requirement.service_name || requirement.key,
+        ({ requirement }) =>
+          nonEmpty(requirement.service_name) ?? requirement.key,
       ),
     ),
   ];
-  const issue =
-    services.length === 1
-      ? `Missing ${services[0]} credential`
-      : services.length > 1
-        ? `Missing ${services.length} credentials`
-        : selection.unavailablePluginIds.length ||
-            selection.unavailableCredentialIds.length
-          ? "Remove unavailable items"
-          : selection.duplicateServiceIds.length
-            ? "One credential per service"
-            : null;
-  return {
-    text: [plugins, credentials].filter(Boolean).join(" · ") || "None",
-    issue,
-  };
+  const [only] = services;
+  if (services.length === 1 && only !== undefined)
+    return `Missing ${only} credential`;
+  if (services.length > 1)
+    return `Missing ${String(services.length)} credentials`;
+  if (
+    selection.unavailablePluginIds.length ||
+    selection.unavailableCredentialIds.length
+  )
+    return "Remove unavailable items";
+  return selection.duplicateServiceIds.length
+    ? "One credential per service"
+    : null;
 }

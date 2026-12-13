@@ -3,33 +3,92 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
-from common.exceptions import ConflictError
-
-from ...exceptions import (
+from apps.runners.domain.git_validation import (
+    GIT_ALLOWED_ARGS,
+    validate_git_args,
+    validate_repo_path,
+)
+from apps.runners.domain.json_guards import is_object
+from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
     WorkspaceNotFoundError,
 )
-from ...git_validation import GIT_ALLOWED_ARGS, validate_git_args, validate_repo_path
-from ..infra.rpc_registry import PendingGitRequest
+from apps.runners.services.infra.rpc_registry import PendingGitRequest
+from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import JsonObject
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
+    from apps.accounts.models import User
+    from apps.runners.models.runners import Runner
 
 if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.workspace_lifecycle import WorkspaceLifecycleService
-    from ..infra.ownership import OwnershipService
-    from ..infra.rpc_registry import RpcRegistryService
-    from ..ports import RunnerTransport
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.workspace_lifecycle import (
+        WorkspaceLifecycleService,
+    )
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.rpc_registry import RpcRegistryService
+    from apps.runners.services.ports import RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class _GitReply:
+    """A runner reply that matches its pending request."""
+
+    request_id: str
+    workspace_uuid: uuid.UUID
+
+
+@dataclass(frozen=True)
+class _GitCall:
+    """One git:operation RPC and the time the backend waits for it."""
+
+    payload: runner_events.GitOperation
+    runner: Runner
+    budget_seconds: float
+
+
+def _reply_workspace(
+    data: Mapping[str, object], pending: PendingGitRequest, request_id: str
+) -> uuid.UUID | None:
+    """Return the reply's workspace when it is the pending request's one."""
+    workspace_id = str(data.get("workspace_id", "") or "")
+    if not workspace_id:
+        logger.warning(
+            "git_operation_result_rejected",
+            reason="missing workspace_id",
+            request_id=request_id,
+        )
+        return None
+    try:
+        workspace_uuid = uuid.UUID(workspace_id)
+    except (ValueError, TypeError, AttributeError):
+        logger.warning(
+            "git_operation_result_rejected",
+            reason="invalid workspace_id",
+            workspace_id=workspace_id,
+        )
+        return None
+    if workspace_id != pending.workspace_id:
+        logger.warning(
+            "git_operation_result_rejected",
+            reason="workspace_id mismatch",
+            request_id=request_id,
+        )
+        return None
+    return workspace_uuid
 
 
 class GitOperationsService:
@@ -120,7 +179,7 @@ class GitOperationsService:
     def handle_git_reply(
         self,
         event: str,
-        data: dict,
+        data: object,
         runner_id: str | None = None,
     ) -> bool:
         """Route a git:operation_result reply to its waiter (sync).
@@ -137,95 +196,83 @@ class GitOperationsService:
         pending future is resolved; unknown ``request_id`` values are
         logged once and dropped.
         """
-        if event != "git:operation_result":
+        if event != runner_events.GIT_OPERATION_RESULT:
             return False
-        if not isinstance(data, dict):
-            logger.warning("git:operation_result rejected: malformed payload")
+        if not is_object(data):
+            logger.warning("git_operation_result_rejected", reason="malformed payload")
             return False
-        raw_request_id = data.get("request_id", "")
-        request_id = str(raw_request_id or "")
+        reply = self._matching_reply(data)
+        if reply is None or not self._sender_owns(reply, runner_id):
+            return False
+        return self.rpc_registry.resolve_git_future(reply.request_id, data)
+
+    def _matching_reply(self, data: Mapping[str, object]) -> _GitReply | None:
+        """Return the reply when it matches a pending request exactly."""
+        request_id = str(data.get("request_id", "") or "")
         if not request_id:
-            logger.warning("git:operation_result rejected: missing request_id")
-            return False
+            logger.warning("git_operation_result_rejected", reason="missing request_id")
+            return None
         pending = self.rpc_registry.git_pending.get(request_id)
         if pending is None:
-            logger.warning("git reply for unknown request_id %s", request_id)
-            return False
-        raw_workspace_id = data.get("workspace_id", "")
-        workspace_id = str(raw_workspace_id or "")
-        if not workspace_id:
+            logger.warning("git_reply_unknown_request", request_id=request_id)
+            return None
+        workspace_uuid = _reply_workspace(data, pending, request_id)
+        if workspace_uuid is None:
+            return None
+        operation = data.get("operation")
+        if not isinstance(operation, str) or not operation:
             logger.warning(
-                "git:operation_result rejected: missing workspace_id (request %s)",
-                request_id,
+                "git_operation_result_rejected",
+                reason="missing operation",
+                request_id=request_id,
             )
-            return False
-        try:
-            workspace_uuid = uuid.UUID(workspace_id)
-        except (ValueError, TypeError, AttributeError):
+            return None
+        if operation != pending.operation:
             logger.warning(
-                "git:operation_result rejected: invalid workspace_id %s",
-                workspace_id,
+                "git_operation_result_rejected",
+                reason="operation mismatch",
+                request_id=request_id,
             )
-            return False
-        if workspace_id != pending.workspace_id:
-            logger.warning(
-                "git:operation_result rejected: workspace_id mismatch (request %s)",
-                request_id,
-            )
-            return False
-        raw_operation = data.get("operation")
-        if not isinstance(raw_operation, str) or not raw_operation:
-            logger.warning(
-                "git:operation_result rejected: missing operation (request %s)",
-                request_id,
-            )
-            return False
-        if raw_operation != pending.operation:
-            logger.warning(
-                "git:operation_result rejected: operation mismatch (request %s)",
-                request_id,
-            )
-            return False
-        if runner_id:
-            if not self.ownership.validate_harness_workspace_runner(
-                workspace_uuid, runner_id
-            ):
-                return False
-        else:
-            # No sender to check (unit/internal call): the reply workspace
-            # must still resolve to a known workspace so a forged reply
-            # for a garbage UUID can never resolve a waiter.
-            if self.workspaces.get_runner_id(workspace_uuid) is None:
-                logger.warning(
-                    "git:operation_result rejected: workspace %s not found",
-                    workspace_id,
-                )
-                return False
-        return self.rpc_registry.resolve_git_future(request_id, data)
+            return None
+        return _GitReply(request_id=request_id, workspace_uuid=workspace_uuid)
 
-    async def _await_git_result(
-        self,
-        *,
-        request_id: str,
-        workspace_id: uuid.UUID,
-        operation: str,
-        payload: dict,
-        runner: Runner,
-        timeout: float,
-    ) -> dict:
+    def _sender_owns(self, reply: _GitReply, runner_id: str | None) -> bool:
+        """Verify that the sending runner owns the reply's workspace.
+
+        Without a sender (unit/internal call) the reply workspace must still
+        resolve to a known workspace so a forged reply for a garbage UUID can
+        never resolve a waiter.
+        """
+        if runner_id:
+            return self.ownership.validate_harness_workspace_runner(
+                reply.workspace_uuid, runner_id
+            )
+        if self.workspaces.get_runner_id(reply.workspace_uuid) is None:
+            logger.warning(
+                "git_operation_result_rejected",
+                reason="workspace not found",
+                workspace_id=str(reply.workspace_uuid),
+            )
+            return False
+        return True
+
+    async def _await_git_result(self, call: _GitCall) -> JsonObject:
         """Emit a git:operation RPC and wait for its correlated result."""
         loop = asyncio.get_running_loop()
-        future: asyncio.Future = loop.create_future()
+        future: asyncio.Future[JsonObject] = loop.create_future()
+        request_id = call.payload["request_id"]
         self.rpc_registry.git_pending[request_id] = PendingGitRequest(
             future=future,
-            workspace_id=str(workspace_id),
-            operation=operation,
+            workspace_id=call.payload["workspace_id"],
+            operation=call.payload["operation"],
         )
         try:
-            await self.runner_transport.emit_to_runner(runner, "git:operation", payload)
-            return await asyncio.wait_for(future, timeout)
+            await self.runner_transport.emit_to_runner(
+                call.runner, runner_events.GIT_OPERATION, call.payload
+            )
+            return await asyncio.wait_for(future, call.budget_seconds)
         except TimeoutError as exc:
-            raise RunnerTimeoutError("git:operation", timeout) from exc
+            raise RunnerTimeoutError("git:operation", call.budget_seconds) from exc
         finally:
             self.rpc_registry.git_pending.pop(request_id, None)
             if not future.done():
@@ -237,9 +284,9 @@ class GitOperationsService:
         operation: str,
         *,
         repo_path: str | None = None,
-        args: dict | None = None,
-        user=None,
-    ) -> dict:
+        args: Mapping[str, object] | None = None,
+        user: User | None = None,
+    ) -> JsonObject:
         """Dispatch one whitelisted git operation to the owning runner.
 
         Args:
@@ -292,7 +339,7 @@ class GitOperationsService:
             repo_path = validate_repo_path(repo_path)
 
         request_id = uuid.uuid4().hex
-        payload: dict = {
+        payload: runner_events.GitOperation = {
             "request_id": request_id,
             "workspace_id": str(workspace_id),
             "operation": operation,
@@ -302,49 +349,33 @@ class GitOperationsService:
             payload["repo_path"] = repo_path
 
         lock = await self._git_lock(workspace_id, repo_path)
-        timeout = self.git_timeout_for(operation)
+        call = _GitCall(
+            payload=payload,
+            runner=runner,
+            budget_seconds=self.git_timeout_for(operation),
+        )
         async with lock:
             try:
-                result = await self._await_git_result(
-                    request_id=request_id,
-                    workspace_id=workspace_id,
-                    operation=operation,
-                    payload=payload,
-                    runner=runner,
-                    timeout=timeout,
-                )
+                result = await self._await_git_result(call)
             except (RunnerTimeoutError, RunnerOfflineError, RuntimeError):
                 raise
             except Exception as exc:
                 raise ConflictError(f"Git operation failed: {exc}") from exc
-        if not isinstance(result, dict):
-            raise ConflictError("Git operation returned no result")
         await self.workspace_lifecycle.touch_workspace_activity(workspace_id)
         return result
 
     @staticmethod
-    def commit_identity_for_user(user) -> tuple[str, str]:
+    def commit_identity_for_user(user: User) -> tuple[str, str]:
         """Return the (author_name, author_email) fallback for *user*.
 
         The runner only uses these when the repo has no git identity
         configured; they never come from the API client.
         """
-        email = str(getattr(user, "email", "") or "").strip()
-        full_name = ""
-        try:
-            full_name = str(user.get_full_name() or "").strip()
-        except Exception:
-            full_name = ""
-        if full_name:
-            name = full_name
-        else:
-            username = str(getattr(user, "username", "") or "").strip()
-            if username:
-                name = username
-            elif "@" in email:
-                name = email.split("@", 1)[0]
-            else:
-                name = "opencuria"
-        if not email:
-            email = "opencuria@localhost"
-        return name[:255], email[:320]
+        email = (user.email or "").strip()
+        name = (
+            (user.get_full_name() or "").strip()
+            or (user.username or "").strip()
+            or (email.split("@", 1)[0] if "@" in email else "")
+            or "opencuria"
+        )
+        return name[:255], (email or "opencuria@localhost")[:320]

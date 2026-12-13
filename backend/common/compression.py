@@ -12,8 +12,12 @@ import gzip
 import re
 
 from django.http import HttpRequest, HttpResponse
+from django.http.response import HttpResponseBase
 from django.utils.cache import patch_vary_headers
 from django.utils.deprecation import MiddlewareMixin
+
+# Django loads the middleware by its dotted path (MIDDLEWARE).
+__all__ = ["MIN_COMPRESSED_BYTES", "JsonGzipMiddleware"]
 
 #: Smaller bodies cost more to compress than they save on the wire.
 MIN_COMPRESSED_BYTES = 1024
@@ -27,11 +31,15 @@ class JsonGzipMiddleware(MiddlewareMixin):
     """Compress buffered ``application/json`` responses for gzip-capable clients."""
 
     def process_response(
-        self, request: HttpRequest, response: HttpResponse
-    ) -> HttpResponse:
-        """Return *response*, gzip-encoded when that is allowed and smaller."""
+        self, request: HttpRequest, response: HttpResponseBase
+    ) -> HttpResponseBase:
+        """Return *response*, gzip-encoded when that is allowed and smaller.
+
+        Streaming responses (``StreamingHttpResponse``, ``FileResponse``) pass
+        through unchanged.
+        """
         if (
-            response.streaming
+            not isinstance(response, HttpResponse)
             or response.has_header("Content-Encoding")
             or not response.get("Content-Type", "").startswith("application/json")
             or len(response.content) < MIN_COMPRESSED_BYTES

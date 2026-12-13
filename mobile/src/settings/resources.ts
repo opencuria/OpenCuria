@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { errorMessage } from "../ui/formStates";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useLatest } from "../ui/useLatest";
+import { errorMessage } from "../state/errors";
 
 export interface ResourceState<T> {
   data: T | undefined;
@@ -19,6 +20,11 @@ const IDLE: ResourceState<never> = {
   error: null,
   loading: false,
 };
+
+/** Loaded (or failed) and not changed on the server since. */
+function isSettled(entry: Entry<unknown>): boolean {
+  return !entry.stale && (entry.data !== undefined || Boolean(entry.error));
+}
 
 /**
  * Server data shared by the settings pages of one session, keyed by name:
@@ -44,13 +50,7 @@ export class ResourceStore {
   load<T>(key: string, loader: () => Promise<T>, force = false): Promise<void> {
     const current = this.entries.get(key) as Entry<T> | undefined;
     if (current?.flight) return current.flight;
-    if (
-      current &&
-      !force &&
-      !current.stale &&
-      (current.data !== undefined || current.error)
-    )
-      return Promise.resolve();
+    if (current && !force && isSettled(current)) return Promise.resolve();
     const generation = (current?.generation ?? 0) + 1;
     const entry: Entry<T> = {
       data: current?.data,
@@ -60,12 +60,15 @@ export class ResourceStore {
       generation,
     };
     entry.flight = loader().then(
-      (data) => this.settle(key, generation, { data, error: null }),
-      (cause: unknown) =>
+      (data) => {
+        this.settle(key, generation, { data, error: null });
+      },
+      (cause: unknown) => {
         this.settle(key, generation, {
           data: current?.data,
           error: errorMessage(cause, "Could not load these settings."),
-        }),
+        });
+      },
     );
     this.write(key, entry);
     return entry.flight;
@@ -97,13 +100,19 @@ export class ResourceStore {
     });
   }
 
-  private settle<T>(
+  /** Changes the data in place; nothing happens while there is none. */
+  update<T>(key: string, change: (previous: T) => T): void {
+    const current = this.entries.get(key) as Entry<T> | undefined;
+    if (current?.data !== undefined) this.set<T>(key, change(current.data));
+  }
+
+  private settle(
     key: string,
     generation: number,
-    result: { data: T | undefined; error: string | null },
+    result: { data: unknown; error: string | null },
   ) {
     const current = this.entries.get(key);
-    if (!current || current.generation !== generation) {
+    if (current?.generation !== generation) {
       if (current?.flight)
         this.write(key, { ...current, flight: null, loading: false });
       return;
@@ -113,13 +122,31 @@ export class ResourceStore {
 
   private write(key: string, entry: Entry<unknown>) {
     this.entries.set(key, entry);
-    this.listeners.get(key)?.forEach((listener) => listener());
+    this.listeners.get(key)?.forEach((listener) => {
+      listener();
+    });
   }
 }
 
 export interface Resource<T> extends ResourceState<T> {
   reload: () => Promise<void>;
   set: (update: T | ((previous: T | undefined) => T)) => void;
+}
+
+/**
+ * A value kept in the store only, set by the page that has it, e.g. a
+ * one-time secret shown on the next page; nothing loads it.
+ */
+export function useStoredText(
+  store: ResourceStore,
+  key: string,
+): string | undefined {
+  const subscribe = useCallback(
+    (listener: () => void) => store.subscribe(key, listener),
+    [store, key],
+  );
+  const snapshot = useCallback(() => store.get<string>(key).data, [store, key]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 /** Subscribes to a shared resource and loads it on first use. */
@@ -137,19 +164,19 @@ export function useResource<T>(
   const snapshot = useCallback(() => store.get<T>(key), [store, key]);
   const state = useSyncExternalStore(subscribe, snapshot, snapshot);
   // The loader changes every render; the key names the data it loads.
-  const latest = useRef(loader);
-  latest.current = loader;
+  const latest = useLatest(loader);
   useEffect(() => {
-    if (enabled) void store.load(key, () => latest.current());
-  }, [store, key, enabled, state.stale]);
+    if (enabled) void store.load(key, () => latest()());
+  }, [store, key, enabled, state.stale, latest]);
   const reload = useCallback(
-    () => store.load(key, () => latest.current(), true),
-    [store, key],
+    () => store.load(key, () => latest()(), true),
+    [store, key, latest],
   );
   const set = useCallback(
-    (update: T | ((previous: T | undefined) => T)) => store.set(key, update),
+    (update: T | ((previous: T | undefined) => T)) => {
+      store.set(key, update);
+    },
     [store, key],
   );
   return { ...state, reload, set };
 }
-

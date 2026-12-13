@@ -101,12 +101,24 @@ describe('usePolling', () => {
 
   it('continues polling after a rejected fetch', async () => {
     const fetchFn = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     const { controls, wrapper } = createPoller(fetchFn)
     controls.start()
     await flushPromises()
     await vi.advanceTimersByTimeAsync(1000)
     expect(fetchFn).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('leaves presenting a failed poll to the fetch: nothing goes to the console', async () => {
+    const errors = vi.spyOn(console, 'error')
+    const warnings = vi.spyOn(console, 'warn')
+    const fetchFn = vi.fn().mockRejectedValue(new Error('offline'))
+    const { controls, wrapper } = createPoller(fetchFn)
+    controls.start()
+    await flushPromises()
+    expect(fetchFn).toHaveBeenCalledOnce()
+    expect(errors).not.toHaveBeenCalled()
+    expect(warnings).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

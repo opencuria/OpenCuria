@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { filterMentionCandidates, MENTION_FILE_LIMIT } from "../src/harnessMentions";
+import { filterMentionCandidates } from "../src/harnessMentions";
+
+/** File rows the `@` picker shows (harnessMentions.ts). */
+const MENTION_FILE_LIMIT = 8;
 
 describe("file mention ranking", () => {
   it("retains the best matches even when they arrive after the file cap", () => {
     const paths = [
-      ...Array.from({ length: 20 }, (_, i) => `/workspace/util/z-${i}.ts`),
+      ...Array.from(
+        { length: 20 },
+        (_, i) => `/workspace/util/z-${String(i)}.ts`,
+      ),
       "/workspace/src/z-util.ts",
       "/workspace/src/a-util.ts",
       "/workspace/src/utility.ts",
@@ -49,7 +55,8 @@ describe("file mention ranking", () => {
   it("bounds ranking work for a large loaded explorer without a timing threshold", () => {
     const paths = Array.from(
       { length: 10_000 },
-      (_, i) => `/workspace/project-${(i * 7919) % 10_000}/util-${i}.ts`,
+      (_, i) =>
+        `/workspace/project-${String((i * 7919) % 10_000)}/util-${String(i)}.ts`,
     );
     const compare = vi.spyOn(String.prototype, "localeCompare");
     const normalize = vi.spyOn(String.prototype, "toLowerCase");

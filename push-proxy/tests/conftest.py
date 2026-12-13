@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
+import logging
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
+from typing import Any, TypeVar
 
 import httpx
 import jwt
 import pytest
+import structlog
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from starlette.testclient import TestClient
+from starlette.applications import Starlette
 
+from push_proxy.__main__ import SERVER_LOGGERS, configure_logging
 from push_proxy.app import create_app
 from push_proxy.config import Settings, load_settings
 from push_proxy.encoding import b64url_encode
@@ -158,9 +164,77 @@ def network() -> Network:
 
 PEER = ("192.0.2.10", 50000)  # an untrusted peer (FORWARDED_ALLOW_IPS default)
 
+_T = TypeVar("_T")
+
+
+class AppClient:
+    """Serves the app like a server: lifespan start-up, requests, shut-down.
+
+    Requests go through httpx's ASGI transport on a private event loop, so the
+    tests stay synchronous (starlette's TestClient wants httpx2 instead of the
+    httpx the proxy uses).
+    """
+
+    def __init__(self, app: Starlette, peer: tuple[str, int] = PEER) -> None:
+        self.app = app
+        self._loop = asyncio.new_event_loop()
+        self._resources = contextlib.AsyncExitStack()
+        self._http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=peer),
+            base_url="http://testserver",
+        )
+
+    def _run(self, step: Awaitable[_T]) -> _T:
+        return self._loop.run_until_complete(step)
+
+    def __enter__(self) -> AppClient:
+        try:
+            self._run(self._resources.enter_async_context(self._http))
+            lifespan = self.app.router.lifespan_context(self.app)
+            self._run(self._resources.enter_async_context(lifespan))
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        try:
+            self._run(self._resources.aclose())
+            self._run(self._loop.shutdown_default_executor())
+        finally:
+            self._loop.close()
+
+    def get(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._run(self._http.get(url, **kwargs))
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._run(self._http.post(url, **kwargs))
+
 
 @pytest.fixture
-def client(settings, network) -> Iterator[TestClient]:
-    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-    with TestClient(create_app(settings, client=http), client=PEER) as test_client:
+def client(settings, network) -> Iterator[AppClient]:
+    app = create_app(settings, transport=httpx.MockTransport(network.handle))
+    with AppClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def logging_state() -> Iterator[None]:
+    """Restore the standard-library logging setup that configure_logging replaces."""
+    root = logging.getLogger()
+    saved = [(root, root.handlers[:], root.level, root.propagate)]
+    for name in SERVER_LOGGERS:
+        server = logging.getLogger(name)
+        saved.append((server, server.handlers[:], server.level, server.propagate))
+    yield
+    structlog.reset_defaults()
+    for logger, handlers, level, propagate in saved:
+        logger.handlers = handlers
+        logger.setLevel(level)
+        logger.propagate = propagate
+
+
+@pytest.fixture
+def production_logging(logging_state) -> None:
+    """Log as the deployed proxy does (`python -m push_proxy`)."""
+    configure_logging(logging.DEBUG)

@@ -12,20 +12,15 @@ import { computed, toRef } from 'vue'
 import type { CSSProperties } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { useDesktopStore } from '@/stores/desktop'
-import { useWorkspaceStore } from '@/stores/workspaces'
 import { useDesktopSession } from '@/composables/useDesktopSession'
+import { useWorkspaceDesktopSize } from '@/composables/useWorkspaceDesktopSize'
 import { desktopModalWidthCss } from '@/lib/desktopGeometry'
-import { workspaceDesktopSize } from '@opencuria/chat-core/desktopSurface'
 import { modalDesktopHost } from '@/lib/desktopSurfaceHost'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
+import DesktopConnectionDot from './DesktopConnectionDot.vue'
 import DesktopTakeControl from './DesktopTakeControl.vue'
 import { Monitor, RefreshCw, Square, Copy, ClipboardPaste, X } from '@lucide/vue'
 
@@ -34,7 +29,6 @@ const props = defineProps<{
 }>()
 
 const desktopStore = useDesktopStore()
-const workspaceStore = useWorkspaceStore()
 const {
   error,
   takeControlBusy,
@@ -47,14 +41,7 @@ const {
   pasteToVmClipboard,
 } = useDesktopSession(toRef(props, 'workspaceId'))
 
-const desktopSize = computed(() => {
-  const workspace =
-    workspaceStore.workspaces.find((entry) => entry.id === props.workspaceId)
-    ?? (workspaceStore.activeWorkspace?.id === props.workspaceId
-      ? workspaceStore.activeWorkspace
-      : null)
-  return workspaceDesktopSize(workspace)
-})
+const desktopSize = useWorkspaceDesktopSize(() => props.workspaceId)
 
 // Largest width that keeps the dialog (header + aspect-ratio viewport)
 // inside the viewport with a minimal margin.
@@ -94,16 +81,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
         <div class="flex items-center gap-2">
           <Monitor :size="14" class="shrink-0 text-muted-foreground" />
           <span class="text-xs font-medium text-foreground">Desktop</span>
-          <span
-            v-if="desktopStore.isConnected"
-            class="inline-block h-1.5 w-1.5 rounded-full bg-success"
-            title="Connected"
-          />
-          <span
-            v-else-if="desktopStore.isConnecting"
-            class="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-warning"
-            title="Connecting…"
-          />
+          <DesktopConnectionDot />
         </div>
         <div class="flex items-center gap-1">
           <DesktopTakeControl :busy="takeControlBusy" @take-control="takeControl" />
@@ -182,9 +160,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
           class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-card px-4"
         >
           <p class="text-sm text-destructive text-center">{{ error }}</p>
-          <Button size="sm" @click="startDesktop">
-            Retry
-          </Button>
+          <Button size="sm" @click="startDesktop"> Retry </Button>
         </div>
 
         <div
@@ -200,12 +176,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
         </div>
 
         <!-- Host for the persistent DesktopSurface iframe -->
-        <div
-          v-else
-          :ref="setModalHost"
-          class="absolute inset-0"
-          data-testid="desktop-modal-host"
-        />
+        <div v-else :ref="setModalHost" class="absolute inset-0" data-testid="desktop-modal-host" />
       </div>
     </DialogContent>
   </Dialog>

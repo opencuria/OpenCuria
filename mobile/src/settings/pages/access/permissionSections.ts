@@ -18,7 +18,7 @@ export function permissionSections(
   form: PermissionForm,
   available: ApiKeyPermission[],
   onChange: (form: PermissionForm) => void,
-  options: { disabled?: boolean; footer?: string } = {},
+  options: { disabled?: boolean; footer?: string | undefined } = {},
 ): NativeFormSection[] {
   return [
     {
@@ -34,7 +34,9 @@ export function permissionSections(
           label: "Full access",
           value: form.full,
           disabled: options.disabled,
-          onChange: (full) => onChange(setFullAccess(form, full, available)),
+          onChange: (full) => {
+            onChange(setFullAccess(form, full, available));
+          },
         },
       ],
     },
@@ -49,12 +51,14 @@ export function permissionSections(
             label: permission.value,
             subtitle: permission.description,
             value: form.selected.includes(permission.value),
+            // The last selected permission stays: none would grant all.
             disabled:
-              options.disabled ||
+              options.disabled === true ||
               (form.selected.length === 1 &&
                 form.selected[0] === permission.value),
-            onChange: (on: boolean) =>
-              onChange(togglePermission(form, permission.value, on)),
+            onChange: (on: boolean) => {
+              onChange(togglePermission(form, permission.value, on));
+            },
           })),
         }))),
   ];

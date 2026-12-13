@@ -13,8 +13,8 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from typing import Any, Literal
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from typing import Literal
 
 import httpx
 import structlog
@@ -27,7 +27,14 @@ from starlette.routing import Route
 from .config import Settings, load_settings
 from .encoding import decode_server_key, server_key_thumbprint
 from .handles import Destination, HandleSealer
-from .providers import APNsClient, FCMClient, ProviderResult
+from .logs import content_blind_logger
+from .providers import (
+    APNsClient,
+    ApnsNotification,
+    FCMClient,
+    ProviderResult,
+    provider_client,
+)
 from .ratelimit import (
     ConcurrencyLimiter,
     RateLimiter,
@@ -36,8 +43,19 @@ from .ratelimit import (
     client_key,
     network_key,
 )
-from .schemas import PushIn, RegistrationIn, RegistrationOut
-from .vapid import VapidError, authenticate
+from .schemas import (
+    ERROR_STATUS,
+    MAX_EPOCH,
+    PAYLOAD_LIMIT,
+    ErrorCode,
+    ErrorOut,
+    MessageType,
+    PushIn,
+    PushOut,
+    RegistrationIn,
+    RegistrationOut,
+)
+from .vapid import Sender, VapidError, authenticate
 
 log = structlog.get_logger(__name__)
 
@@ -66,33 +84,37 @@ LIVE_ACTIVITY_COLLAPSE_ID = "opencuria-agent-activity"
 
 
 class ApiError(Exception):
-    """A JSON error response with a stable machine-readable code."""
+    """A JSON error response with a stable machine-readable code.
+
+    The code decides the HTTP status (``ERROR_STATUS``, part of the contract).
+    """
 
     def __init__(
         self,
-        status: int,
-        code: str,
+        code: ErrorCode,
         detail: str | None = None,
         *,
         retry_after: int | None = None,
         provider_code: str = "",
     ) -> None:
         super().__init__(code)
-        self.status = status
-        self.code = code
+        self.status = ERROR_STATUS[code]
+        self.code: ErrorCode = code
         self.detail = detail
         self.retry_after = retry_after
         self.provider_code = provider_code
 
     def response(self) -> JSONResponse:
         """Render without echoing any request data."""
-        body: dict[str, Any] = {"error": self.code}
-        if self.detail:
-            body["detail"] = self.detail
-        if self.provider_code:
-            body["provider_code"] = self.provider_code
+        body = ErrorOut(
+            error=self.code, detail=self.detail or "", provider_code=self.provider_code
+        )
         headers = {"retry-after": str(self.retry_after)} if self.retry_after else None
-        return JSONResponse(body, status_code=self.status, headers=headers)
+        return JSONResponse(
+            body.model_dump(exclude_defaults=True),
+            status_code=self.status,
+            headers=headers,
+        )
 
 
 def _validation_detail(error: ValidationError) -> str:
@@ -103,24 +125,24 @@ def _validation_detail(error: ValidationError) -> str:
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
-    """The body, at most *limit* bytes, received within BODY_SECONDS."""
+    """Read the body, at most *limit* bytes, received within BODY_SECONDS."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
-        raise ApiError(413, "payload_too_large")
+        raise ApiError("payload_too_large")
     body = bytearray()
 
     async def receive() -> None:
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > limit:
-                raise ApiError(413, "payload_too_large")
+                raise ApiError("payload_too_large")
 
     try:
         await asyncio.wait_for(receive(), BODY_SECONDS)
     except asyncio.TimeoutError:
-        raise ApiError(408, "request_timeout") from None
+        raise ApiError("request_timeout") from None
     except ClientDisconnect:
-        raise ApiError(400, "invalid_request", "Incomplete body") from None
+        raise ApiError("invalid_request", "Incomplete body") from None
     return bytes(body)
 
 
@@ -161,30 +183,32 @@ class PushProxy:
     @contextlib.contextmanager
     def admit(
         self, endpoint: Literal["registration", "push"], client: str
-    ) -> Iterator[None]:
+    ) -> Generator[None, None, None]:
         """Admit one request of *client* before its body is read, or raise 429.
 
         It needs a free in-flight slot and a rate-limit token of the client's
         address and network, so one party can neither hold the proxy's
         connections nor queue unbounded work.
         """
-        keys = (client_key(client), network_key(client))
-        slots = (self.client_requests, self.network_requests)
-        taken = []
+        address, network = client_key(client), network_key(client)
+        slots = ((self.client_requests, address), (self.network_requests, network))
+        buckets = {
+            "registration": (
+                (self.registrations, address),
+                (self.registration_networks, network),
+            ),
+            "push": ((self.push_clients, address), (self.push_networks, network)),
+        }[endpoint]
+        taken: list[tuple[ConcurrencyLimiter, str]] = []
         try:
-            for slot, key in zip(slots, keys):
+            for slot, key in slots:
                 if not slot.acquire(key):
-                    raise ApiError(429, "rate_limited", retry_after=1)
+                    raise ApiError("rate_limited", retry_after=1)
                 taken.append((slot, key))
-            buckets = (
-                (self.registrations, self.registration_networks)
-                if endpoint == "registration"
-                else (self.push_clients, self.push_networks)
-            )
-            for bucket, key in zip(buckets, keys):
+            for bucket, key in buckets:
                 retry_after = bucket.acquire(key)
                 if retry_after:
-                    raise ApiError(429, "rate_limited", retry_after=retry_after)
+                    raise ApiError("rate_limited", retry_after=retry_after)
             yield
         finally:
             for slot, key in taken:
@@ -195,10 +219,9 @@ class PushProxy:
         try:
             registration = RegistrationIn.model_validate_json(body)
         except ValidationError as error:
-            raise ApiError(400, "invalid_request", _validation_detail(error)) from None
+            raise ApiError("invalid_request", _validation_detail(error)) from None
         if registration.app_id not in self.settings.app_ids(registration.platform):
             raise ApiError(
-                422,
                 "unsupported_app",
                 f"This push proxy does not serve {registration.app_id} "
                 f"on {registration.platform}",
@@ -226,32 +249,8 @@ class PushProxy:
 
     async def push(self, body: bytes, authorization: str | None) -> None:
         """Deliver one ciphertext; raise ApiError for anything but success."""
-        try:
-            sender = authenticate(authorization, self.settings.public_url, self.clock())
-        except VapidError as error:
-            raise ApiError(401, "unauthorized", str(error)) from None
-        try:
-            message = PushIn.model_validate_json(body)
-        except ValidationError as error:
-            raise ApiError(400, "invalid_request", _validation_detail(error)) from None
-        retry_after = self.senders.acquire(sender.thumbprint)
-        if retry_after:
-            raise ApiError(429, "rate_limited", retry_after=retry_after)
-        destination = self.sealer.open(message.handle)
-        # A foreign handle looks exactly like a forged one: no existence oracle.
-        if destination is None or destination.server != sender.thumbprint:
-            raise ApiError(410, "invalid_handle")
-        if (destination.kind == "alert") != (message.type == "alert"):
-            raise ApiError(422, "wrong_handle_kind")
-        if destination.app_id not in self.settings.app_ids(destination.platform):
-            raise ApiError(422, "unsupported_app")
-        handle_key = _hash(message.handle)
-        # Fake tokens cost one provider request per registration, not per push.
-        if self.unregistered.contains(handle_key):
-            raise ApiError(410, "unregistered", provider_code="recently_unregistered")
-        retry_after = self.handles.acquire(handle_key)
-        if retry_after:
-            raise ApiError(429, "rate_limited", retry_after=retry_after)
+        sender, message = self._authenticate(body, authorization)
+        destination, handle_key = self._destination(sender, message)
         try:
             result = await asyncio.wait_for(
                 self._send(destination, message), DELIVERY_TIMEOUT
@@ -270,79 +269,162 @@ class PushProxy:
             code=result.code,
             sender=sender.thumbprint[:8],
         )
+        self._settle(result, handle_key)
+
+    def _authenticate(
+        self, body: bytes, authorization: str | None
+    ) -> tuple[Sender, PushIn]:
+        """Return the VAPID-signed sender and its message, within its rate limit."""
+        try:
+            sender = authenticate(authorization, self.settings.public_url, self.clock())
+        except VapidError as error:
+            raise ApiError("unauthorized", str(error)) from None
+        try:
+            message = PushIn.model_validate_json(body)
+        except ValidationError as error:
+            raise ApiError("invalid_request", _validation_detail(error)) from None
+        retry_after = self.senders.acquire(sender.thumbprint)
+        if retry_after:
+            raise ApiError("rate_limited", retry_after=retry_after)
+        return sender, message
+
+    def _destination(self, sender: Sender, message: PushIn) -> tuple[Destination, str]:
+        """Return the handle's destination and rate-limit key, if *sender* may use it."""
+        destination = self.sealer.open(message.handle)
+        # A foreign handle looks exactly like a forged one: no existence oracle.
+        if destination is None or destination.server != sender.thumbprint:
+            raise ApiError("invalid_handle")
+        if (destination.kind == "alert") != (message.type == "alert"):
+            raise ApiError("wrong_handle_kind")
+        if destination.app_id not in self.settings.app_ids(destination.platform):
+            raise ApiError("unsupported_app")
+        handle_key = _hash(message.handle)
+        # Fake tokens cost one provider request per registration, not per push.
+        if self.unregistered.contains(handle_key):
+            raise ApiError("unregistered", provider_code="recently_unregistered")
+        retry_after = self.handles.acquire(handle_key)
+        if retry_after:
+            raise ApiError("rate_limited", retry_after=retry_after)
+        return destination, handle_key
+
+    def _settle(self, result: ProviderResult, handle_key: str) -> None:
+        """Return on success; otherwise raise the error the backend acts on."""
         if result.status == "sent":
             return
         if result.status == "unregistered":
             self.unregistered.add(handle_key)
-            raise ApiError(410, "unregistered", provider_code=result.code)
+            raise ApiError("unregistered", provider_code=result.code)
         if result.status == "retry":
             raise ApiError(
-                503,
                 "provider_unavailable",
                 retry_after=result.retry_after or 30,
                 provider_code=result.code,
             )
-        raise ApiError(502, "provider_rejected", provider_code=result.code)
+        raise ApiError("provider_rejected", provider_code=result.code)
 
     async def _send(self, destination: Destination, message: PushIn) -> ProviderResult:
-        now = int(self.clock())
         if destination.platform == "android":
-            if self.fcm is None:
-                raise ApiError(422, "unsupported_app")
-            data = {"enc": message.payload}
-            if len(json.dumps(data, separators=(",", ":"))) > FCM_DATA_LIMIT:
-                raise ApiError(413, "payload_too_large")
-            return await self.fcm.send(
-                token=destination.token,
-                app_id=destination.app_id,
-                data=data,
-                ttl=message.ttl,
-            )
+            return await self._send_fcm(destination, message)
         if self.apns is None:
-            raise ApiError(422, "unsupported_app")
-        if message.type == "alert":
-            body: dict[str, Any] = {
-                "aps": {
-                    "alert": ALERT_FALLBACK,
-                    "mutable-content": 1,
-                    "sound": "default",
-                },
-                "enc": message.payload,
-            }
-            topic = destination.app_id
-            push_type = "alert"
-            priority = 10
-            collapse_id = message.collapse_id
-        else:
-            aps: dict[str, Any] = {
-                "timestamp": message.timestamp,
-                "event": "end" if message.type == "activity_end" else "update",
-                "content-state": {"name": LIVE_ACTIVITY_NAME, "props": message.payload},
-            }
-            if message.stale_date is not None:
-                aps["stale-date"] = message.stale_date
-            if message.dismissal_date is not None:
-                aps["dismissal-date"] = message.dismissal_date
-            body = {"aps": aps}
-            topic = f"{destination.app_id}.push-type.liveactivity"
-            push_type = "liveactivity"
-            # Routine updates use the low-priority budget; ending and urgent
-            # updates must not be throttled.
-            priority = 10 if message.type == "activity_end" or message.urgent else 5
-            collapse_id = LIVE_ACTIVITY_COLLAPSE_ID
-        payload = json.dumps(body, separators=(",", ":")).encode()
-        if len(payload) > APNS_PAYLOAD_LIMIT:
-            raise ApiError(413, "payload_too_large")
-        return await self.apns.send(
+            raise ApiError("unsupported_app")
+        notification = _apns_notification(destination, message, int(self.clock()))
+        if len(notification.payload) > APNS_PAYLOAD_LIMIT:
+            raise ApiError("payload_too_large")
+        return await self.apns.send(notification)
+
+    async def _send_fcm(
+        self, destination: Destination, message: PushIn
+    ) -> ProviderResult:
+        if self.fcm is None:
+            raise ApiError("unsupported_app")
+        data = {"enc": message.payload}
+        if len(_fcm_data_json(data)) > FCM_DATA_LIMIT:
+            raise ApiError("payload_too_large")
+        return await self.fcm.send(
+            token=destination.token,
+            app_id=destination.app_id,
+            data=data,
+            ttl=message.ttl,
+        )
+
+
+def _fcm_data_json(data: dict[str, str]) -> str:
+    """Return the FCM data message as FCM measures it."""
+    return json.dumps(data, separators=(",", ":"))
+
+
+def payload_budget(message_type: MessageType) -> int:
+    """Return the longest ciphertext of *message_type* every provider accepts.
+
+    The provider templates frame the ciphertext with a fixed text; dates count
+    at their largest value (the alert template has none). Part of the contract
+    document (``contract.py``).
+    """
+    framed = PushIn.model_construct(
+        type=message_type,
+        payload="",
+        timestamp=MAX_EPOCH,
+        stale_date=MAX_EPOCH,
+        dismissal_date=MAX_EPOCH if message_type == "activity_end" else None,
+    )
+    budget = APNS_PAYLOAD_LIMIT - len(_apns_payload(framed))
+    if message_type == "alert":  # FCM carries alerts only
+        budget = min(budget, FCM_DATA_LIMIT - len(_fcm_data_json({"enc": ""})))
+    return min(budget, PAYLOAD_LIMIT)
+
+
+def _apns_payload(message: PushIn) -> bytes:
+    """Return the APNs payload: a fixed template around the ciphertext."""
+    if message.type == "alert":
+        body: dict[str, object] = {
+            "aps": {
+                "alert": ALERT_FALLBACK,
+                "mutable-content": 1,
+                "sound": "default",
+            },
+            "enc": message.payload,
+        }
+        return json.dumps(body, separators=(",", ":")).encode()
+    aps: dict[str, object] = {
+        "timestamp": message.timestamp,
+        "event": "end" if message.type == "activity_end" else "update",
+        "content-state": {"name": LIVE_ACTIVITY_NAME, "props": message.payload},
+    }
+    if message.stale_date is not None:
+        aps["stale-date"] = message.stale_date
+    if message.dismissal_date is not None:
+        aps["dismissal-date"] = message.dismissal_date
+    return json.dumps({"aps": aps}, separators=(",", ":")).encode()
+
+
+def _apns_notification(
+    destination: Destination, message: PushIn, now: int
+) -> ApnsNotification:
+    """Build the APNs request around the payload of ``_apns_payload``."""
+    expiration = now + message.ttl if message.ttl else 0
+    if message.type == "alert":
+        return ApnsNotification(
             token=destination.token,
             environment=destination.environment,
-            topic=topic,
-            push_type=push_type,
-            priority=priority,
-            expiration=now + message.ttl if message.ttl else 0,
-            payload=payload,
-            collapse_id=collapse_id,
+            topic=destination.app_id,
+            push_type="alert",
+            priority=10,
+            expiration=expiration,
+            payload=_apns_payload(message),
+            collapse_id=message.collapse_id,
         )
+    return ApnsNotification(
+        token=destination.token,
+        environment=destination.environment,
+        topic=f"{destination.app_id}.push-type.liveactivity",
+        push_type="liveactivity",
+        # Routine updates use the low-priority budget; ending and urgent
+        # updates must not be throttled.
+        priority=10 if message.type == "activity_end" or message.urgent else 5,
+        expiration=expiration,
+        payload=_apns_payload(message),
+        collapse_id=LIVE_ACTIVITY_COLLAPSE_ID,
+    )
 
 
 Endpoint = Callable[[Request], Awaitable[JSONResponse]]
@@ -356,11 +438,12 @@ def _endpoint(handler: Endpoint) -> Endpoint:
             return await handler(request)
         except ApiError as error:
             return error.response()
-        except Exception as error:
-            log.error(
-                "request_failed", path=request.url.path, error=type(error).__name__
-            )
-            return ApiError(500, "internal_error").response()
+        except Exception:
+            # Only the exception's type is logged, whatever the logging setup:
+            # its text may carry device tokens or provider answers.
+            logger = content_blind_logger()
+            logger.exception("request_failed", path=request.url.path)
+            return ApiError("internal_error").response()
 
     return endpoint
 
@@ -374,7 +457,7 @@ def _client(request: Request) -> str:
     )
 
 
-async def _health(request: Request) -> JSONResponse:
+async def _health(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
@@ -391,22 +474,20 @@ async def _push(request: Request) -> JSONResponse:
     with proxy.admit("push", _client(request)):
         body = await _read_body(request, PUSH_BODY_LIMIT)
         await proxy.push(body, request.headers.get("authorization"))
-    return JSONResponse({"status": "sent"})
+    return JSONResponse(PushOut().model_dump())
 
 
 def create_app(
     settings: Settings,
     *,
-    client: httpx.AsyncClient | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
     clock: Callable[[], float] = time.time,
 ) -> Starlette:
-    """Build the ASGI app; tests inject a mock provider HTTP client."""
+    """Build the ASGI app; tests inject a mock provider transport."""
 
     @contextlib.asynccontextmanager
-    async def lifespan(app: Starlette) -> AsyncIterator[None]:
-        http = client or httpx.AsyncClient(
-            http2=True, timeout=httpx.Timeout(10.0, connect=5.0)
-        )
+    async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
+        http = provider_client(transport)
         app.state.proxy = PushProxy(
             settings,
             apns=APNsClient(settings.apns, http, clock) if settings.apns else None,
@@ -416,8 +497,7 @@ def create_app(
         try:
             yield
         finally:
-            if client is None:
-                await http.aclose()
+            await http.aclose()
 
     return Starlette(
         routes=[
@@ -430,5 +510,5 @@ def create_app(
 
 
 def create_app_from_env() -> Starlette:
-    """uvicorn factory: fail fast on invalid settings."""
+    """Uvicorn factory: fail fast on invalid settings."""
     return create_app(load_settings(os.environ))

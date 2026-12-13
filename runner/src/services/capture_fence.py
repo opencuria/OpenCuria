@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from functools import wraps
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .workspace_registry import LifecycleMark, WorkspaceRegistry
-
-Method = TypeVar("Method", bound=Callable[..., Any])
 
 
 class CaptureFence:
@@ -26,12 +22,12 @@ class CaptureFence:
     def __init__(self, registry: WorkspaceRegistry | None = None) -> None:
         self._registry = registry
         self._capturing: set[uuid.UUID] = set()
-        self._users: dict[tuple[uuid.UUID, asyncio.Task[Any] | None], int] = {}
+        self._users: dict[tuple[uuid.UUID, asyncio.Task[object] | None], int] = {}
         self._changed = asyncio.Condition()
         self._marks: dict[
-            tuple[uuid.UUID, asyncio.Task[Any] | None], LifecycleMark
+            tuple[uuid.UUID, asyncio.Task[object] | None], LifecycleMark
         ] = {}
-        self._coordinated: set[tuple[uuid.UUID, asyncio.Task[Any] | None]] = set()
+        self._coordinated: set[tuple[uuid.UUID, asyncio.Task[object] | None]] = set()
 
     def check_available(self, workspace_id: uuid.UUID) -> None:
         """Reject unadmitted work while this workspace is being captured."""
@@ -42,7 +38,7 @@ class CaptureFence:
     @asynccontextmanager
     async def interaction(
         self, workspace_id: uuid.UUID, *, coordinated: bool = False
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None, None]:
         """Admit after the lifecycle boundary, rejecting stale queued work.
 
         Coordinated callers already own the registry lock. Nested calls reuse
@@ -83,7 +79,7 @@ class CaptureFence:
                 raise RuntimeError("Workspace lifecycle changed while waiting")
 
     @asynccontextmanager
-    async def capture(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def capture(self, workspace_id: uuid.UUID) -> AsyncGenerator[None, None]:
         """Hold capture admission until exit, releasing on errors/cancellation.
 
         The caller must acquire the existing lifecycle context before draining,
@@ -103,42 +99,3 @@ class CaptureFence:
             await self._changed.wait_for(
                 lambda: not any(ws == workspace_id for ws, _ in self._users)
             )
-
-
-def live_interaction(method: Method) -> Method:
-    """Guard live runtime calls, including session-ID writes."""
-    signature = inspect.signature(method)
-
-    def workspace(
-        self: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> uuid.UUID | None:
-        bound = signature.bind(self, *args, **kwargs).arguments
-        if "workspace_id" in bound:
-            return bound["workspace_id"]
-        for argument, attribute in (
-            ("terminal_id", "_terminals"),
-            ("connection_id", "_streams"),
-        ):
-            if argument in bound:
-                entry = getattr(self, attribute).get(bound[argument])
-                return getattr(entry, "workspace_id", None)
-        return None
-
-    @asynccontextmanager
-    async def admission(
-        self: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> AsyncIterator[None]:
-        fence = self.capture_fence
-        ws = workspace(self, args, kwargs)
-        if fence is None or ws is None:
-            yield
-        else:
-            async with fence.interaction(ws):
-                yield
-
-    @wraps(method)
-    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
-        async with admission(self, args, kwargs):
-            return await method(self, *args, **kwargs)
-
-    return wrapped  # type: ignore[return-value]

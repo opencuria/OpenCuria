@@ -4,9 +4,8 @@ import { useRouter } from 'vue-router'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
 import { usePolling } from '@/composables/usePolling'
-import { WorkspaceStatus } from '@/types'
 import type { VmSystemMetrics } from '@opencuria/client/types/runners'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import WorkspaceList from '@/components/workspaces/WorkspaceList.vue'
 import CreateWorkspaceDialog from '@/components/workspaces/CreateWorkspaceDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -38,9 +37,11 @@ function toPercent(used: number, total: number): number {
 // Disk fullness is shown by the card's own storage meter (guest filesystem);
 // VM disk metrics only describe the host-side overlay allocation.
 function isVmMetricWarning(metric: VmSystemMetrics): boolean {
+  // Missing counters (the runner could not read them) never warn.
   return (
-    metric.cpu_usage_percent >= VM_WARNING_THRESHOLD_PERCENT ||
-    toPercent(metric.ram_used_bytes, metric.ram_total_bytes) >= VM_WARNING_THRESHOLD_PERCENT
+    (metric.cpu_usage_percent ?? 0) >= VM_WARNING_THRESHOLD_PERCENT ||
+    toPercent(metric.ram_used_bytes ?? 0, metric.ram_total_bytes ?? 0) >=
+      VM_WARNING_THRESHOLD_PERCENT
   )
 }
 
@@ -75,18 +76,14 @@ const filteredWorkspaces = computed(() => {
   let workspaces = workspaceStore.workspaces
 
   if (!showDeleted.value) {
-    workspaces = workspaces.filter(
-      (w) => w.status !== WorkspaceStatus.DELETED,
-    )
+    workspaces = workspaces.filter((w) => w.status !== 'deleted')
   }
 
   // Apply search filter
   if (searchQuery.value.trim()) {
     const query = searchQuery.value.toLowerCase()
     workspaces = workspaces.filter(
-      (w) =>
-        w.name.toLowerCase().includes(query) ||
-        w.id.toLowerCase().includes(query),
+      (w) => w.name.toLowerCase().includes(query) || w.id.toLowerCase().includes(query),
     )
   }
 
@@ -126,11 +123,7 @@ onMounted(async () => {
           :size="18"
           class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
         />
-        <Input
-          v-model="searchQuery"
-          placeholder="Search by name or ID..."
-          class="pl-10"
-        />
+        <Input v-model="searchQuery" placeholder="Search by name or ID..." class="pl-10" />
       </div>
 
       <!-- Filter: Show Removed -->
@@ -141,9 +134,7 @@ onMounted(async () => {
         <div
           :class="[
             'w-5 h-5 rounded border-2 flex items-center justify-center transition-all',
-            showDeleted
-              ? 'bg-primary border-primary'
-              : 'bg-background border-border',
+            showDeleted ? 'bg-primary border-primary' : 'bg-background border-border',
           ]"
         >
           <svg
@@ -153,7 +144,12 @@ onMounted(async () => {
             stroke="currentColor"
             viewBox="0 0 24 24"
           >
-            <polyline points="20 6 9 17 4 12" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <polyline
+              points="20 6 9 17 4 12"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
         </div>
         <div class="flex items-center gap-2">

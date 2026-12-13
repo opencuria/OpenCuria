@@ -1,36 +1,31 @@
-"""
-Request/response schemas and DTO mappers for the harness adapters.
-
-Pure mapping for REST responses: no business rules, no ORM queries.
-"""
+"""Request and response schemas of the harness adapters (mappers: presenters)."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .sessions.part_display import (
-    TIMELINE_MAX_LIMIT,
-    TIMELINE_TEXT_PART_TYPES,
-    project_question_definitions,
-    timeline_part_payload,
-)
+from .engines.schemas import HarnessId
+from .models.agent_settings import AgentEffortStrategy
+from .models.sessions import HarnessSessionMode, HarnessSessionStatus
+from .sessions.conversations import AttentionKind
+from .todos.models import TodoStatus
 
 if TYPE_CHECKING:
-    from .interactions.service import InteractionService
-    from .models import HarnessPart, HarnessSession
-    from .runs.steering import SteerEntry
-    from .sessions.conversations import ConversationService
+    pass
 
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
+
+
+#: Most messages one timeline request may return.
+TIMELINE_MAX_LIMIT = 500
 
 
 class HarnessSessionCreateIn(Schema):
@@ -59,16 +54,16 @@ class HarnessConversationOut(Schema):
     workspace_id: uuid.UUID
     workspace_name: str
     title: str
-    status: str
-    mode: str
+    status: HarnessSessionStatus
+    mode: HarnessSessionMode
     agent_name: str
-    harness_id: str = "native"
+    harness_id: HarnessId = "native"
     model: str = ""
     reasoning_effort: str = ""
     unread: bool = False
     manual_unread: bool = False
     needs_attention: bool = False
-    attention_kind: str = ""
+    attention_kind: AttentionKind = ""
     updated_at: datetime
     last_message_at: datetime
 
@@ -125,7 +120,7 @@ class HarnessScheduledMessageOut(Schema):
     session_id: uuid.UUID
     content: str
     send_at: datetime
-    status: str
+    status: Literal["pending", "sending", "failed"]
     error: str = ""
     skill_ids: list[str] = []
     created_at: datetime
@@ -162,7 +157,8 @@ class HarnessPermissionResolveIn(Schema):
 class HarnessQuestionResolveIn(Schema):
     """Request schema for answering a harness question request."""
 
-    answers: list[Any] = []
+    #: One answer per question; a multi-select answer is a list of labels.
+    answers: list[str | list[str]] = []
     reject: bool = False
 
 
@@ -182,19 +178,19 @@ class HarnessSessionOut(Schema):
     parent_id: uuid.UUID | None = None
     title: str
     summary: str = ""
-    mode: str
+    mode: HarnessSessionMode
     agent_name: str
-    harness_id: str = "native"
+    harness_id: HarnessId = "native"
     model: str
     reasoning_effort: str = ""
-    status: str
+    status: HarnessSessionStatus
     cost: float
-    tokens: dict = {}
+    tokens: dict[str, int] = {}
     skill_ids: list[str] = []
     unread: bool = False
     manual_unread: bool = False
     needs_attention: bool = False
-    attention_kind: str = ""
+    attention_kind: AttentionKind = ""
     created_at: datetime
     updated_at: datetime
 
@@ -209,7 +205,7 @@ class HarnessMessageOut(Schema):
     model: str
     reasoning_effort: str = ""
     cost: float
-    tokens: dict = {}
+    tokens: dict[str, object] = {}
     finish: str
     error: str
     skill_ids: list[str] = []
@@ -230,8 +226,8 @@ class HarnessPartOut(Schema):
     call_id: str
     title: str
     output: str
-    input: dict = {}
-    meta: dict = {}
+    input: dict[str, object] = {}
+    meta: dict[str, object] = {}
     position: int = 0
     message_position: int = 0
 
@@ -241,7 +237,7 @@ class HarnessTodoOut(Schema):
 
     id: uuid.UUID
     content: str
-    status: str
+    status: TodoStatus
     priority: str
     order: int
 
@@ -254,16 +250,21 @@ class HarnessPermissionOut(Schema):
     remember: str
 
 
-class ProviderConfigIn(Schema):
+class _ProviderConfigFields(Schema):
     """Org-wide helper-model defaults; agent defaults live in AgentConfig."""
 
     small_model: str = ""
     small_effort: str = ""
+
+
+class ProviderConfigIn(_ProviderConfigFields):
+    """Org-wide helper-model defaults; agent defaults live in AgentConfig."""
+
     speech_model: str | None = Field(default=None, max_length=255)
     voice_cleanup_model: str | None = Field(default=None, max_length=255)
 
 
-class ProviderConfigOut(ProviderConfigIn):
+class ProviderConfigOut(_ProviderConfigFields):
     """Saved org-wide helper-model defaults."""
 
     speech_model: str = ""
@@ -290,12 +291,12 @@ class AgentConfigOut(Schema):
     """Response schema for one agent config row."""
 
     agent: str
-    mode: str
+    mode: Literal["primary", "subagent"]
     description: str
     model: str = ""
     effort: str = ""
     inherit_model: bool = False
-    effort_strategy: str = "fixed"
+    effort_strategy: AgentEffortStrategy = AgentEffortStrategy.FIXED
 
 
 class RecentModelOut(Schema):
@@ -303,7 +304,7 @@ class RecentModelOut(Schema):
 
     model: str
     effort: str = ""
-    harness_id: Literal["native", "claude", "codex"] = "native"
+    harness_id: HarnessId = "native"
     mode: Literal["build", "plan"] = "build"
     last_used_at: datetime
 
@@ -313,7 +314,7 @@ class RecentModelSaveIn(Schema):
 
     model: str
     effort: str = ""
-    harness_id: Literal["native", "claude", "codex"] = "native"
+    harness_id: HarnessId = "native"
     mode: Literal["build", "plan"] = "build"
 
 
@@ -349,9 +350,11 @@ class ProviderAccountOut(Schema):
     """Safe metadata for one provider account."""
 
     id: str
-    provider: str
+    provider: Literal[
+        "openrouter", "chatgpt", "amazon-bedrock", "openai-compatible", "claude-agent"
+    ]
     label: str
-    scope: str
+    scope: Literal["personal", "organization"]
     connected: bool
     is_active: bool
     can_manage: bool
@@ -415,74 +418,8 @@ class ChatGPTOAuthStartOut(Schema):
 class ChatGPTOAuthStatusOut(Schema):
     """Response for polling ChatGPT device OAuth status."""
 
-    status: str
+    status: Literal["pending", "connected", "expired", "denied", "cancelled"]
     account_id: str = ""
-
-
-# ---------------------------------------------------------------------------
-# Mappers
-# ---------------------------------------------------------------------------
-
-
-def provider_config_to_out(config) -> ProviderConfigOut:  # type: ignore[no-untyped-def]
-    """Map stored model/effort defaults (empty when unconfigured) to the response."""
-    if config is None:
-        return ProviderConfigOut()
-    return ProviderConfigOut(
-        **{name: getattr(config, name) or "" for name in ProviderConfigOut.model_fields}
-    )
-
-
-def computer_use_config_to_out(row: dict) -> ComputerUseConfigOut:
-    """Map effective computer-use values to their public schema."""
-    return ComputerUseConfigOut(**row)
-
-
-def session_to_out(
-    session,
-    *,
-    unread: bool = False,
-    manual_unread: bool = False,
-    needs_attention: bool = False,
-    attention_kind: str = "",
-) -> HarnessSessionOut:  # type: ignore[no-untyped-def]
-    """Map a HarnessSession ORM row to HarnessSessionOut."""
-    return HarnessSessionOut(
-        id=session.id,
-        workspace_id=session.workspace_id,
-        parent_id=session.parent_id,
-        harness_id=getattr(session, "harness_id", "native"),
-        title=session.title or "",
-        summary=session.summary or "",
-        mode=session.mode,
-        agent_name=session.agent_name,
-        model=session.model or "",
-        reasoning_effort=session.reasoning_effort or "",
-        status=session.status,
-        cost=float(session.cost or 0.0),
-        tokens=dict(session.tokens or {}),
-        skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],
-        unread=unread,
-        manual_unread=manual_unread,
-        needs_attention=needs_attention,
-        attention_kind=attention_kind,
-        created_at=session.created_at,
-        updated_at=session.updated_at,
-    )
-
-
-def session_to_out_with_unread(
-    conversations: ConversationService, session: HarnessSession
-) -> HarnessSessionOut:
-    """Map a session and compute its unread and attention flags."""
-    attention = conversations.attention_for_sessions([session]).get(session.id, {})
-    return session_to_out(
-        session,
-        unread=conversations.is_session_unread(session),
-        manual_unread=session.manual_unread_at is not None,
-        needs_attention=attention.get("needs_attention", False),
-        attention_kind=attention.get("attention_kind", ""),
-    )
 
 
 class TimelineWindowIn(Schema):
@@ -491,114 +428,3 @@ class TimelineWindowIn(Schema):
     limit: int | None = Field(None, ge=1, le=TIMELINE_MAX_LIMIT)
     before: int | None = Field(None, ge=0)
     since: int | None = Field(None, ge=0)
-
-
-def timeline_to_out(
-    conversations: ConversationService,
-    session: HarnessSession,
-    *,
-    interactions: InteractionService,
-    pending_steers: Callable[[uuid.UUID], list[SteerEntry]],
-    scheduled_messages: Callable[[uuid.UUID], list[dict[str, Any]]] | None = None,
-    limit: int | None = None,
-    before: int | None = None,
-    since: int | None = None,
-) -> dict[str, Any]:
-    """Present saved history with explicit interaction and live steering ports.
-
-    Without bounds every message is returned. *limit* keeps the newest messages
-    of the range from *since* (inclusive) to *before* (exclusive, message
-    positions); ``older_count`` is how many messages precede the returned ones.
-    """
-    messages, parts, older_count = conversations.read_timeline(
-        session.id, limit=limit, before=before, since=since
-    )
-    message_positions = {
-        str(message.id): int(getattr(message, "position", 0) or 0)
-        for message in messages
-    }
-    parts_by_message: dict[str, list] = {}
-    for part in parts:
-        part.message_position = message_positions.get(str(part.message_id), 0)
-        payload = timeline_part_payload(
-            part,
-            text_output=getattr(part, "timeline_output", "")
-            if part.type in TIMELINE_TEXT_PART_TYPES
-            else None,
-        )
-        parts_by_message.setdefault(str(part.message_id), []).append(payload)
-    pending = interactions.list_pending_interactions(
-        session.id, include_descendants=True
-    )
-    pending_questions = [
-        {
-            **question,
-            "questions": project_question_definitions(question.get("questions")),
-        }
-        for question in pending.questions
-    ]
-    return {
-        "session": session_to_out_with_unread(conversations, session).model_dump(
-            mode="json"
-        ),
-        "messages": [
-            {
-                **HarnessMessageOut(
-                    id=message.id,
-                    harness_id=getattr(message, "harness_id", "native"),
-                    role=message.role,
-                    # Assistant text comes exclusively from ordered text parts.
-                    content=getattr(message, "timeline_content", "") or "",
-                    model=message.model or "",
-                    reasoning_effort=message.reasoning_effort or "",
-                    cost=float(message.cost or 0.0),
-                    tokens=dict(message.tokens or {}),
-                    finish=message.finish or "",
-                    error=message.error or "",
-                    skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
-                    notice_dismissed_at=message.notice_dismissed_at,
-                    position=int(getattr(message, "position", 0) or 0),
-                    message_position=int(getattr(message, "position", 0) or 0),
-                    created_at=message.created_at,
-                    completed_at=message.completed_at,
-                ).model_dump(mode="json"),
-                "parts": parts_by_message.get(str(message.id), []),
-            }
-            for message in messages
-        ],
-        "permissions": pending.permissions,
-        "questions": pending_questions,
-        "steers": [entry.to_payload() for entry in pending_steers(session.id)],
-        "scheduled_messages": (
-            scheduled_messages(session.id) if scheduled_messages else []
-        ),
-        "older_count": older_count,
-        "todos": conversations.todo_rows(session.id),
-    }
-
-
-def part_to_out(part: HarnessPart) -> dict[str, Any]:
-    """Map expanded part detail, excluding private patch and reasoning fields."""
-    safe_meta = dict(part.meta or {})
-    if part.type == "patch":
-        safe_meta.pop("old_content", None)
-        safe_meta.pop("new_content", None)
-    display = dict(part.display or {})
-    display.pop("_reasoning_line", None)
-    return {
-        **HarnessPartOut(
-            id=part.id,
-            message_id=part.message_id,
-            type=part.type,
-            state=part.state,
-            call_id=part.call_id or "",
-            title=part.title or "",
-            output=part.output or "",
-            input=dict(part.input or {}),
-            meta=safe_meta,
-            position=int(getattr(part, "position", 0) or 0),
-            message_position=int(getattr(part, "message_position", 0) or 0),
-        ).model_dump(mode="json"),
-        "display": display,
-        "detail_loaded": True,
-    }

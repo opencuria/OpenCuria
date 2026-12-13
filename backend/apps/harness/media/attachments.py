@@ -6,6 +6,8 @@ from typing import Any
 
 import structlog
 
+from apps.harness.json_types import is_object
+
 from .limits import TOOL_ATTACHMENT_MAX_CHARS, TOOL_ATTACHMENT_MAX_COUNT
 from .tool_media import is_tool_media_reference, tool_media_notice
 
@@ -14,7 +16,7 @@ log = structlog.get_logger(__name__)
 
 def _attachment_mime(attachment: object) -> str:
     """Return the MIME type of a file attachment dict, or ""."""
-    if not isinstance(attachment, dict):
+    if not is_object(attachment):
         return ""
     mime = attachment.get("mime", "")
     return str(mime or "").strip().lower()
@@ -22,7 +24,7 @@ def _attachment_mime(attachment: object) -> str:
 
 def _attachment_url(attachment: object) -> str:
     """Return the data URL of a file attachment dict, or ""."""
-    if not isinstance(attachment, dict):
+    if not is_object(attachment):
         return ""
     url = attachment.get("url", "")
     return str(url or "") if isinstance(url, str) else ""
@@ -30,7 +32,7 @@ def _attachment_url(attachment: object) -> str:
 
 def _attachment_filename(attachment: object) -> str:
     """Return the filename of a file attachment dict, or ""."""
-    if not isinstance(attachment, dict):
+    if not is_object(attachment):
         return ""
     name = attachment.get("filename", "")
     return str(name or "") if isinstance(name, str) else ""
@@ -141,8 +143,6 @@ def select_persisted_tool_attachments(
     for attachment in attachments or []:
         if len(kept) >= TOOL_ATTACHMENT_MAX_COUNT:
             break
-        if not isinstance(attachment, dict):
-            continue
         url = _attachment_url(attachment)
         mime = _attachment_mime(attachment)
         if not url or not url.startswith("data:"):

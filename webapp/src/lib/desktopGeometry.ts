@@ -5,5 +5,5 @@
  */
 export function desktopModalWidthCss(desktopWidth: number, desktopHeight: number): string {
   const aspect = desktopWidth / Math.max(desktopHeight, 1)
-  return `min(calc(100vw - 2rem), calc((100dvh - 4.5rem) * ${aspect}))`
+  return `min(calc(100vw - 2rem), calc((100dvh - 4.5rem) * ${String(aspect)}))`
 }

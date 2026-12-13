@@ -1,103 +1,35 @@
 import { Alert, type AlertButton } from "react-native";
-import {
-  act,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-} from "@testing-library/react-native";
-import type { AppManifest, PublishedApp } from "@opencuria/client/types/apps";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../ui/theme";
-import type { AppInstaller, InstalledApp } from "./appInstaller";
-import { appRows, appScope } from "./appPresentation";
+import { appRows } from "./appPresentation";
 import { AppsSheet } from "./AppsSheet";
-import { useApps, type AppsState } from "./useApps";
+import type { AppsState } from "./useApps";
+import { present } from "../platform/expectations.fixtures";
+import {
+  OTHER_SCOPE,
+  SCOPE,
+  appsState,
+  installed,
+  published,
+} from "./apps.fixtures";
+import { actAsync } from "../ui/testing.fixtures";
 
-const mockOpenInstalledApp = jest.fn(async () => undefined);
-const mockClearData = jest.fn(async () => undefined);
-jest.mock("./appRuntime", () => ({
-  isAppRuntimeAvailable: () => true,
-  openInstalledApp: (request: unknown) => mockOpenInstalledApp(request),
-  clearAppRuntimeData: (appId: string) => mockClearData(appId),
-}));
+type AppsFixtures = typeof import("./apps.fixtures");
+jest.mock("./appRuntime", () =>
+  jest.requireActual<AppsFixtures>("./apps.fixtures").appRuntimeStandIn(),
+);
 jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
 
-const SCOPE = appScope("https://curia.test", "org", 7);
-const OTHER_SCOPE = appScope("https://other.example/api/v1", "org", 3);
-
-function published(id: string, name: string, number = 1): PublishedApp {
-  return {
-    id,
-    name,
-    slug: name.toLowerCase(),
-    workspace_id: "ws",
-    workspace_name: "dev",
-    created_at: "2026-11-01T00:00:00Z",
-    updated_at: "2026-11-01T00:00:00Z",
-    latest_version: {
-      id: `${id}-v${number}`,
-      number,
-      version_name: `1.${number}.0`,
-      sdk_version: "57.0.0",
-      notes: "",
-      created_at: "2026-11-01T00:00:00Z",
-      icon_sha256: null,
-      platforms: { android: 2_000_000, ios: 2_000_000 },
-    },
-  };
-}
-
-function installed(appId: string, name: string, number = 1): InstalledApp {
-  return {
-    appId,
-    scope: SCOPE,
-    name,
-    slug: name.toLowerCase(),
-    versionId: `${appId}-v${number}`,
-    versionNumber: number,
-    versionName: `1.${number}.0`,
-    sdkVersion: "57.0.0",
-    publishedAt: "2026-10-01T00:00:00Z",
-    installedAt: "2026-10-02T00:00:00Z",
-    updatedAt: "2026-10-02T00:00:00Z",
-    hasIcon: false,
-  };
-}
-
-function state(
-  overrides: Partial<AppsState> = {},
-  rows = appRows(
-    [
-      published("todo", "Todo"),
-      published("tip", "Tip", 2),
-      published("game", "Game"),
-    ],
-    [installed("todo", "Todo"), installed("tip", "Tip", 1)],
-    { scope: SCOPE, platform: "android", hostSdk: 57 },
-  ),
-): AppsState {
-  return {
-    rows,
-    loaded: true,
-    loading: false,
-    error: null,
-    progress: {},
-    supported: true,
-    offline: false,
-    platform: "android",
-    refresh: jest.fn(async () => undefined),
-    install: jest.fn(async () => true),
-    open: jest.fn(async () => undefined),
-    uninstall: jest.fn(async () => undefined),
-    remove: jest.fn(async () => undefined),
-    icons: {},
-    ...overrides,
-  };
+/** Alert stand-in that presses the destructive button. */
+function confirmDestructive(
+  _title: string,
+  _message?: string,
+  buttons?: AlertButton[],
+): void {
+  buttons?.find((button) => button.style === "destructive")?.onPress?.();
 }
 
 function renderSheet(apps: AppsState) {
@@ -112,7 +44,7 @@ afterEach(() => jest.restoreAllMocks());
 
 describe("AppsSheet", () => {
   it("groups installed apps and apps to install with their next step", async () => {
-    const apps = state();
+    const apps = appsState();
     renderSheet(apps);
     expect(apps.refresh).toHaveBeenCalled();
     expect(screen.getByText("Installed")).toBeTruthy();
@@ -122,37 +54,37 @@ describe("AppsSheet", () => {
     expect(screen.getByRole("button", { name: "Install Game" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open Todo" })).toBeTruthy();
 
-    await act(async () =>
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Todo, Version 1.1.0" }),
-      ),
-    );
+      );
+    });
     expect(apps.open).toHaveBeenCalledWith("todo");
 
-    await act(async () =>
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Game, Version 1.1.0 · 1.9 MB" }),
-      ),
-    );
+      );
+    });
     expect(apps.install).toHaveBeenCalledWith("game");
     expect(apps.open).not.toHaveBeenCalledWith("game");
   });
 
   it("updates an outdated app before opening it", async () => {
-    const apps = state();
+    const apps = appsState();
     renderSheet(apps);
-    await act(async () =>
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Tip, Version 1.1.0 → 1.2.0" }),
-      ),
-    );
+      );
+    });
     expect(apps.install).toHaveBeenCalledWith("tip");
     expect(apps.open).toHaveBeenCalledWith("tip");
   });
 
   it("offers no action for apps this device cannot run", () => {
     renderSheet(
-      state(
+      appsState(
         {},
         appRows(
           [
@@ -160,7 +92,7 @@ describe("AppsSheet", () => {
             {
               ...published("future", "Future"),
               latest_version: {
-                ...published("future", "Future").latest_version!,
+                ...present(published("future", "Future").latest_version),
                 sdk_version: "58.0.0",
               },
             },
@@ -173,18 +105,15 @@ describe("AppsSheet", () => {
     expect(screen.getByTestId("app-action-todo")).toBeTruthy();
     expect(screen.queryByTestId("app-action-future")).toBeNull();
     expect(
-      screen.getByRole("button", { name: /^Future, Needs Expo SDK 58/ }).props
-        .accessibilityState.disabled,
-    ).toBe(true);
+      screen.getByRole("button", { name: /^Future, Needs Expo SDK 58/ }),
+    ).toBeDisabled();
   });
 
   it("confirms before removing an app from the device", () => {
     const alert = jest
       .spyOn(Alert, "alert")
-      .mockImplementation((_title, _message, buttons?: AlertButton[]) => {
-        buttons?.find((button) => button.style === "destructive")?.onPress?.();
-      });
-    const apps = state();
+      .mockImplementation(confirmDestructive);
+    const apps = appsState();
     renderSheet(apps);
     fireEvent.press(screen.getByRole("button", { name: "Actions for Todo" }));
     fireEvent.press(screen.getByText("Remove from device"));
@@ -199,10 +128,8 @@ describe("AppsSheet", () => {
   it("lists other accounts' apps apart, to open or remove only", async () => {
     const alert = jest
       .spyOn(Alert, "alert")
-      .mockImplementation((_title, _message, buttons?: AlertButton[]) => {
-        buttons?.find((button) => button.style === "destructive")?.onPress?.();
-      });
-    const apps = state(
+      .mockImplementation(confirmDestructive);
+    const apps = appsState(
       {},
       appRows(
         [published("todo", "Todo")],
@@ -220,9 +147,9 @@ describe("AppsSheet", () => {
     ).toBeTruthy();
     expect(screen.getByText("other.example")).toBeTruthy();
 
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Open Chess" })),
-    );
+    await actAsync(() => {
+      fireEvent.press(screen.getByRole("button", { name: "Open Chess" }));
+    });
     expect(apps.open).toHaveBeenCalledWith("chess");
 
     fireEvent.press(screen.getByRole("button", { name: "Actions for Chess" }));
@@ -238,7 +165,7 @@ describe("AppsSheet", () => {
   });
 
   it("lists installed apps without waiting for the server while offline", () => {
-    const apps = state(
+    const apps = appsState(
       { offline: true, loaded: false },
       appRows([], [installed("todo", "Todo")], {
         scope: SCOPE,
@@ -256,220 +183,17 @@ describe("AppsSheet", () => {
   });
 
   it("offers a retry when apps could not load and none are installed", async () => {
-    const apps = state({ loaded: false, error: "Network request failed" }, []);
+    const apps = appsState(
+      { loaded: false, error: "Network request failed" },
+      [],
+    );
     renderSheet(apps);
     expect(screen.getByText("Couldn’t load apps")).toBeTruthy();
     expect(screen.getByText("Network request failed")).toBeTruthy();
     expect(apps.refresh).toHaveBeenCalledTimes(1);
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-    );
+    await actAsync(() => {
+      fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+    });
     expect(apps.refresh).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("useApps", () => {
-  const manifest = { app_id: "game", version_id: "game-v1" } as AppManifest;
-
-  function client(apps: PublishedApp[]) {
-    return {
-      api: { baseUrl: "https://curia.test" },
-      apps: {
-        list: jest.fn(async () => apps),
-        manifest: jest.fn(async () => manifest),
-        fileRequest: jest.fn((app: string, version: string, sha: string) => ({
-          url: `https://curia.test/apps/${app}/${version}/${sha}`,
-          headers: {},
-        })),
-        delete: jest.fn(async () => undefined),
-        gatewaySession: jest.fn(async (app: string) => ({
-          url: `https://curia.test/ws/app-backends/${app}`,
-          token: "app-session",
-          expires_at: "2026-11-07T12:00:00Z",
-          domain: "opencuria.local",
-        })),
-      },
-      realtime: {
-        on: jest.fn(() => () => undefined),
-        onReconnect: jest.fn(() => () => undefined),
-      },
-    };
-  }
-
-  function installer(copies: InstalledApp[] = []) {
-    const local = [...copies];
-    return {
-      installed: jest.fn(async () => [...local]),
-      install: jest.fn(async (_manifest: AppManifest, options) => {
-        options.fileRequest("sha-1");
-        options.onProgress?.({ done: 1, total: 2 });
-        const copy = installed("game", "Game");
-        local.push(copy);
-        return copy;
-      }),
-      uninstall: jest.fn(async (appId: string) => {
-        local.splice(
-          local.findIndex((copy) => copy.appId === appId),
-          1,
-        );
-      }),
-      launchRequest: jest.fn(async (copy: InstalledApp) => ({
-        appId: copy.appId,
-      })),
-      iconUri: () => null,
-    };
-  }
-
-  it("installs, opens and removes apps through the installer and runtime", async () => {
-    const api = client([published("game", "Game")]);
-    const local = installer();
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
-    expect(result.current.rows[0]?.state).toBe("available");
-
-    await act(async () => {
-      expect(await result.current.install("game")).toBe(true);
-    });
-    expect(api.apps.manifest).toHaveBeenCalledWith(
-      "game",
-      "game-v1",
-      expect.stringMatching(/^(android|ios)$/),
-    );
-    expect(api.apps.fileRequest).toHaveBeenCalledWith(
-      "game",
-      "game-v1",
-      "sha-1",
-    );
-    expect(local.install).toHaveBeenCalledWith(
-      manifest,
-      expect.objectContaining({ scope: SCOPE }),
-    );
-    expect(result.current.rows[0]?.state).toBe("installed");
-    expect(result.current.progress).toEqual({});
-
-    await act(async () => result.current.open("game"));
-    expect(api.apps.gatewaySession).toHaveBeenCalledWith("game");
-    expect(mockOpenInstalledApp).toHaveBeenCalledWith({
-      appId: "game",
-      gateway: {
-        url: "https://curia.test/ws/app-backends/game",
-        token: "app-session",
-        domain: "opencuria.local",
-      },
-    });
-
-    await act(async () => result.current.uninstall("game"));
-    expect(local.uninstall).toHaveBeenCalledWith("game");
-    expect(mockClearData).toHaveBeenCalledWith("game");
-    expect(result.current.rows[0]?.state).toBe("available");
-  });
-
-  it("ignores a second tap while an install or open is running", async () => {
-    const api = client([published("game", "Game")]);
-    const local = installer();
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
-
-    await act(async () => {
-      const results = await Promise.all([
-        result.current.install("game"),
-        result.current.install("game"),
-      ]);
-      expect(results).toEqual([true, false]);
-    });
-    await act(async () => {
-      await Promise.all([
-        result.current.open("game"),
-        result.current.open("game"),
-      ]);
-    });
-
-    expect(local.install).toHaveBeenCalledTimes(1);
-    expect(local.launchRequest).toHaveBeenCalledTimes(1);
-    // Once finished, the app can be opened again.
-    await act(async () => result.current.open("game"));
-    expect(local.launchRequest).toHaveBeenCalledTimes(2);
-  });
-
-  it("opens installed apps without a backend route when offline", async () => {
-    const api = client([]);
-    api.apps.gatewaySession.mockRejectedValueOnce(new Error("offline"));
-    const local = installer([installed("game", "Game")]);
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.rows).toHaveLength(1));
-
-    await act(async () => result.current.open("game"));
-
-    expect(mockOpenInstalledApp).toHaveBeenLastCalledWith({ appId: "game" });
-  });
-
-  it("opens and removes other accounts' apps without asking this server", async () => {
-    const api = client([]);
-    const local = installer([
-      { ...installed("chess", "Chess"), scope: OTHER_SCOPE },
-    ]);
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
-    expect(result.current.rows[0]).toMatchObject({
-      appId: "chess",
-      state: "installed",
-      otherAccount: "other.example",
-    });
-
-    await act(async () => result.current.open("chess"));
-    expect(api.apps.gatewaySession).not.toHaveBeenCalled();
-    expect(mockOpenInstalledApp).toHaveBeenLastCalledWith({ appId: "chess" });
-
-    // Gone for good: only signing in to its server lists it again.
-    await act(async () => result.current.uninstall("chess"));
-    expect(local.uninstall).toHaveBeenCalledWith("chess");
-    expect(mockClearData).toHaveBeenCalledWith("chess");
-    expect(result.current.rows).toEqual([]);
-    await act(async () => {
-      expect(await result.current.install("chess")).toBe(false);
-    });
-  });
-
-  it("reports a failed install and keeps the app available", async () => {
-    const api = client([published("game", "Game")]);
-    api.apps.manifest.mockRejectedValueOnce(new Error("offline"));
-    const local = installer();
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
-    await act(async () => {
-      expect(await result.current.install("game")).toBe(false);
-    });
-    expect(result.current.rows[0]?.state).toBe("available");
-    expect(result.current.progress).toEqual({});
   });
 });

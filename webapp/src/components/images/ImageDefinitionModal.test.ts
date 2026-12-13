@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
 import type { ImageDefinition } from '@opencuria/client/types/images'
+import { buildImageDefinition } from '@opencuria/client/types/images.fixtures'
 
 const slot = { template: '<div><slot /></div>' }
 const stubs = {
@@ -21,22 +22,14 @@ const stubs = {
 }
 
 function definition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {
-  return {
+  return buildImageDefinition({
     id: 'def-1',
     organization_id: 'org-1',
     name: 'Recipe',
-    description: '',
-    is_standard: false,
-    base_distro: 'ubuntu:24.04',
-    packages: [],
-    env_vars: {},
-    custom_init_script: '',
-    is_active: true,
-    status: 'active',
     created_at: '2026-09-05T00:00:00Z',
     updated_at: '2026-09-05T00:00:00Z',
     ...overrides,
-  }
+  })
 }
 
 async function openModal(imageDefinition: ImageDefinition) {

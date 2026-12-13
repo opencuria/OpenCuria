@@ -2,81 +2,18 @@
  * Scheduled tasks shared by web and mobile: the REST DTOs, task validation,
  * one-time occurrences and run states. Editor drafts live in `scheduleDrafts`.
  */
-import type { HarnessId } from "./harness";
+import type { components } from "./generated/openapi";
 import { cronOccurrencesBetween, nextCronOccurrences } from "./scheduleCron";
 
-export type ScheduleRecurrence = "once" | "daily" | "weekly" | "cron";
+type Schemas = components["schemas"];
 
-export interface ScheduledTask {
-  id: string;
-  name: string;
-  workspace_id: string;
-  prompt: string;
-  mode: "plan" | "build";
-  harness_id: HarnessId;
-  model: string;
-  reasoning_effort: string;
-  skill_ids: string[];
-  recurrence: ScheduleRecurrence;
-  weekdays: number[];
-  /** `;`-separated five-field cron expressions; only used by `cron`. */
-  cron_expression?: string;
-  /** Local YYYY-MM-DD date of the single run; only used by `once`. */
-  run_date?: string | null;
-  local_time: string;
-  timezone_name: string;
-  /** A `once` task turns itself off after its run. */
-  enabled: boolean;
-  /** A claimed or running dispatch, including a one-time task already disabled. */
-  is_running?: boolean;
-  next_run_at: string;
-  created_at: string;
-  updated_at: string;
-}
+export type ScheduledTask = Schemas["ScheduledTaskOut"];
 
-export interface ScheduledTaskInput {
-  name: string;
-  workspace_id: string;
-  prompt: string;
-  mode: "plan" | "build";
-  harness_id: HarnessId;
-  model: string;
-  reasoning_effort: string;
-  skill_ids: string[];
-  recurrence: ScheduleRecurrence;
-  weekdays: number[];
-  cron_expression?: string;
-  run_date?: string | null;
-  local_time: string;
-  timezone_name: string;
-  enabled: boolean;
-}
+export type ScheduledTaskInput = Schemas["ScheduledTaskIn"];
 
-export type ScheduledTaskPatch = Partial<ScheduledTaskInput>;
+export type ScheduledTaskPatch = Schemas["ScheduledTaskPatchIn"];
 
-export interface ScheduledTaskRun {
-  id: string;
-  scheduled_for: string;
-  /** `scheduled` or `manual` (Run now). */
-  trigger?: string;
-  /** The task's settings when the run was claimed. */
-  configuration_snapshot?: { workspace_id?: string; [key: string]: unknown };
-  status:
-    | "claimed"
-    | "running"
-    | "succeeded"
-    | "error"
-    | "skipped"
-    | "interrupted"
-    | string;
-  session_id: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  error: string;
-  reason: string;
-  assistant_finish: string;
-  assistant_error: string;
-}
+export type ScheduledTaskRun = Schemas["ScheduledTaskRunOut"];
 
 export const WEEKDAYS = [
   { value: 0, label: "Mon", full: "Monday" },
@@ -118,14 +55,16 @@ export function isValidTimeZone(value: string): boolean {
 }
 
 export function validateSchedule(
-  input: Pick<
-    ScheduledTaskInput,
-    | "name"
-    | "workspace_id"
-    | "prompt"
-    | "recurrence"
-    | "weekdays"
-    | "timezone_name"
+  input: Required<
+    Pick<
+      ScheduledTaskInput,
+      | "name"
+      | "workspace_id"
+      | "prompt"
+      | "recurrence"
+      | "weekdays"
+      | "timezone_name"
+    >
   >,
 ): ScheduleValidation {
   const errors: ScheduleValidation["errors"] = {};
@@ -168,7 +107,7 @@ export function isValidDate(value: string): boolean {
 }
 
 function localDate(instant: Date, timezone: string): string {
-  const parts = Object.fromEntries(
+  const parts = new Map(
     new Intl.DateTimeFormat("en-US", {
       timeZone: timezone,
       year: "numeric",
@@ -178,7 +117,14 @@ function localDate(instant: Date, timezone: string): string {
       .formatToParts(instant)
       .map((part) => [part.type, part.value]),
   );
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.get(type) ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Hour and minute of a valid HH:MM clock time (see CLOCK). */
+export function hourAndMinute(time: string): [hour: number, minute: number] {
+  return [Number(time.slice(0, 2)), Number(time.slice(3, 5))];
 }
 
 /** Local YYYY-MM-DD date of the next `time` (HH:MM) after `now` in `timezone`. */
@@ -188,11 +134,13 @@ export function nextDateAt(
   now = new Date(),
 ): string {
   const zone = isValidTimeZone(timezone) ? timezone : "UTC";
-  const [hour, minute] = CLOCK.test(time)
-    ? time.split(":").map(Number)
-    : [9, 0];
+  const [hour, minute] = CLOCK.test(time) ? hourAndMinute(time) : [9, 0];
   return localDate(
-    nextCronOccurrences(`${minute} ${hour} * * *`, zone, now)[0] ?? now,
+    nextCronOccurrences(
+      `${String(minute)} ${String(hour)} * * *`,
+      zone,
+      now,
+    )[0] ?? now,
     zone,
   );
 }
@@ -209,19 +157,18 @@ export function onceOccurrence(
   timezone: string,
 ): Date | null {
   if (!isValidDate(date) || !CLOCK.test(time)) return null;
-  const [, month, day] = date.split("-").map(Number) as [
-    number,
-    number,
-    number,
-  ];
-  const [hour, minute] = time.split(":").map(Number) as [number, number];
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  const [hour, minute] = hourAndMinute(time);
   const midnight = new Date(`${date}T00:00:00Z`).getTime();
   return (
     cronOccurrencesBetween(
-      `${minute} ${hour} ${day} ${month} *`,
+      `${String(minute)} ${String(hour)} ${String(day)} ${String(month)} *`,
       timezone,
-      new Date(midnight - DAY_MS),
-      new Date(midnight + 2 * DAY_MS),
+      {
+        start: new Date(midnight - DAY_MS),
+        end: new Date(midnight + 2 * DAY_MS),
+      },
       1,
     )[0] ?? null
   );
@@ -249,7 +196,7 @@ export function isScheduleVisibleInSidebar(
   task: ScheduledTask,
   now = new Date(),
 ): boolean {
-  return !!task.is_running || task.enabled || !isScheduleEnded(task, now);
+  return task.is_running || task.enabled || !isScheduleEnded(task, now);
 }
 
 /** Run state takes precedence over the schedule's enabled flag. */
@@ -289,7 +236,7 @@ export function scheduleRunWorkspaceId(
   run: Pick<ScheduledTaskRun, "configuration_snapshot">,
   task: Pick<ScheduledTask, "workspace_id">,
 ): string {
-  const snapshot = run.configuration_snapshot?.workspace_id;
+  const snapshot = run.configuration_snapshot["workspace_id"];
   return typeof snapshot === "string" && snapshot
     ? snapshot
     : task.workspace_id;

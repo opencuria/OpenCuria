@@ -19,11 +19,12 @@ import httpx
 from bs4 import BeautifulSoup
 from markdownify import ATX, markdownify
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import override
 
+from apps.harness.providers.egress import pinned_client
 from common.public_egress import (
     NonPublicAddressError,
     UnresolvableHostError,
-    async_pinned_transport,
     resolve_public_addresses,
 )
 
@@ -138,9 +139,8 @@ def _is_textual_mime(mime: str) -> bool:
         not mime
         or mime.startswith("text/")
         or mime == "application/json"
-        or mime.endswith("+json")
+        or mime.endswith(("+json", "+xml"))
         or mime == "application/xml"
-        or mime.endswith("+xml")
         or mime == "application/javascript"
         or mime == "application/x-javascript"
     )
@@ -176,16 +176,20 @@ class _VisibleTextExtractor(HTMLParser):
         self._skip_depth = 0
         self._parts: list[str] = []
 
+    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Increment skip depth for chrome tags and anything nested in them."""
+        del attrs  # Visible text does not depend on tag attributes.
         if self._skip_depth > 0 or tag in _SKIP_TEXT_TAGS:
             self._skip_depth += 1
 
+    @override
     def handle_endtag(self, tag: str) -> None:
         """Decrement skip depth on any close while skipping."""
         if self._skip_depth > 0:
             self._skip_depth -= 1
 
+    @override
     def handle_data(self, data: str) -> None:
         """Append text that is not inside a skipped tag."""
         if self._skip_depth == 0:
@@ -234,7 +238,7 @@ def convert_fetched_content(
     return content
 
 
-class WebfetchTool(Tool):
+class WebfetchTool(Tool[WebfetchArgs]):
     """Fetch a URL and return it as text, markdown, or HTML."""
 
     name = "webfetch"
@@ -245,7 +249,7 @@ class WebfetchTool(Tool):
         "read-only. Large text results may be replaced with a preview "
         "while the complete output is retained in managed storage."
     )
-    args_schema: type[BaseModel] = WebfetchArgs
+    args_schema = WebfetchArgs
     permission_key = "webfetch"
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -255,17 +259,16 @@ class WebfetchTool(Tool):
         """
         self._transport = transport
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: WebfetchArgs) -> str:
         """Return a short title for a webfetch invocation."""
-        assert isinstance(args, WebfetchArgs)
         return f"Fetch {args.url[:80]}"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:
         """Fetch *url* via httpx without touching the workspace."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, WebfetchArgs)
         args = validated
         url = args.url.strip()
         target = _http_url(url)
@@ -294,19 +297,19 @@ class WebfetchTool(Tool):
         )
 
     async def _fetch_body(
-        self, url: httpx.URL, fmt: WebfetchFormat, timeout: float
+        self, url: httpx.URL, fmt: WebfetchFormat, http_timeout: float
     ) -> tuple[bytes, str]:
         """GET *url*, retrying once on a Cloudflare challenge."""
-        body = await self._get(url, _headers(fmt, BROWSER_USER_AGENT), timeout)
+        body = await self._get(url, _headers(fmt, BROWSER_USER_AGENT), http_timeout)
         if body is not None:
             return body
-        retried = await self._get(url, _headers(fmt, HONEST_USER_AGENT), timeout)
+        retried = await self._get(url, _headers(fmt, HONEST_USER_AGENT), http_timeout)
         if retried is None:
             raise ToolError(f"Unable to fetch {url}", tool=self.name)
         return retried
 
     async def _get(
-        self, url: httpx.URL, headers: dict[str, str], timeout: float
+        self, url: httpx.URL, headers: dict[str, str], http_timeout: float
     ) -> tuple[bytes, str] | None:
         """GET *url* hop by hop. Return None to signal a Cloudflare retry.
 
@@ -316,22 +319,23 @@ class WebfetchTool(Tool):
         target = url
         for _ in range(WEBFETCH_MAX_REDIRECTS + 1):
             host, addresses = await _public_addresses(target)
-            transport = self._transport or async_pinned_transport(host, addresses)
-            async with httpx.AsyncClient(
-                transport=transport,
-                timeout=timeout,
-                follow_redirects=False,
-                trust_env=False,
-            ) as client:
-                async with client.stream("GET", target, headers=headers) as response:
-                    redirect = response.next_request
-                    if redirect is None:
-                        if (
-                            _is_cloudflare_challenge(response)
-                            and headers.get("User-Agent") != HONEST_USER_AGENT
-                        ):
-                            return None
-                        return await self._consume_response(response)
+            async with (
+                pinned_client(
+                    host,
+                    addresses,
+                    http_timeout=http_timeout,
+                    transport=self._transport,
+                ) as client,
+                client.stream("GET", target, headers=headers) as response,
+            ):
+                redirect = response.next_request
+                if redirect is None:
+                    if (
+                        _is_cloudflare_challenge(response)
+                        and headers.get("User-Agent") != HONEST_USER_AGENT
+                    ):
+                        return None
+                    return await self._consume_response(response)
             target = _http_url(str(redirect.url))
         raise ToolError(f"Too many redirects fetching {url}", tool=self.name)
 

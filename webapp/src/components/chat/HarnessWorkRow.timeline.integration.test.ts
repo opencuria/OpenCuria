@@ -1,13 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import HarnessWorkRow from './HarnessWorkRow.vue'
 import { pinHarnessPartDetailKey, requestHarnessPartDetailKey } from '@/lib/harnessPartDetail'
 import { useHarnessStore } from '@/stores/harness'
-import type { HarnessTimeline } from '@opencuria/client/types/harness'
-import { getHarnessPart, listHarnessParts } from '@/services/harness.api'
-import type { HarnessPart, HarnessSession } from '@opencuria/chat-core/harness'
+import { getHarnessPart } from '@/services/harness.api'
+import type { HarnessSession } from '@opencuria/chat-core/harness'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -15,7 +16,6 @@ vi.mock('@/services/harness.api', async () => {
   return {
     ...actual,
     getHarnessPart: vi.fn(),
-    listHarnessParts: vi.fn(),
     listHarnessTodos: vi.fn().mockResolvedValue([]),
   }
 })
@@ -24,23 +24,25 @@ vi.mock('@/stores/notifications', () => ({
   useNotificationStore: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn() }),
 }))
 
-const partsMock = vi.mocked(listHarnessParts)
 const detailMock = vi.mocked(getHarnessPart)
 
+/** Answer every REST request with `body` as JSON, the form the backend sends. */
+function serveJson(body: object) {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(() => Promise.resolve(new Response(JSON.stringify(body))))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
+  return buildHarnessSession({
     id: 'session-timeline',
-    workspace_id: 'workspace-1',
-    harness_id: 'native',
     title: 'Timeline',
-    mode: 'build',
-    agent_name: 'build',
     model: 'model-1',
     status: 'busy',
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }
 
 describe('timeline detail hydration integration', () => {
@@ -48,11 +50,14 @@ describe('timeline detail hydration integration', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
   })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
 
   it('opens a completed tool from a backend-faithful timeline while its session is busy', async () => {
     // The timeline endpoint nests parts
     // under their message and does not repeat either parent id on each part.
-    const timeline = {
+    const fetchMock = serveJson({
       session: makeSession(),
       messages: [
         {
@@ -74,8 +79,7 @@ describe('timeline detail hydration integration', () => {
           ],
         },
       ],
-    } as unknown as HarnessTimeline
-    partsMock.mockResolvedValueOnce(timeline)
+    })
     detailMock.mockResolvedValueOnce({
       id: 'finished-tool',
       session_id: 'session-timeline',
@@ -88,7 +92,7 @@ describe('timeline detail hydration integration', () => {
       output: 'Full file contents',
       meta: {},
       detail_loaded: true,
-    } as HarnessPart)
+    })
 
     const store = useHarnessStore()
     store.sessions = [makeSession()]
@@ -117,8 +121,12 @@ describe('timeline detail hydration integration', () => {
       },
     ]
     await store.fetchParts('session-timeline', false)
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/sessions/session-timeline/timeline'),
+      expect.anything(),
+    )
 
-    const part = store.messagesBySession['session-timeline']?.[0]?.parts[0]
+    const part = store.messagesBySession['session-timeline'][0]?.parts[0]
     expect(part).toMatchObject({
       id: 'finished-tool',
       session_id: 'session-timeline',
@@ -126,11 +134,11 @@ describe('timeline detail hydration integration', () => {
       detail_loaded: false,
     })
 
-    const pinDetail = vi.fn((sessionId: string, partId: string, pinned: boolean) =>
-      store.pinPartDetail(sessionId, partId, pinned),
-    )
+    const pinDetail = vi.fn((sessionId: string, partId: string, pinned: boolean) => {
+      store.pinPartDetail(sessionId, partId, pinned)
+    })
     const wrapper = mount(HarnessWorkRow, {
-      props: { part: part! },
+      props: { part: present(part) },
       global: {
         provide: {
           [requestHarnessPartDetailKey as symbol]: (sessionId: string, partId: string) =>

@@ -49,7 +49,7 @@ const choices = computed(() =>
   ),
 )
 const name = computed(
-  () => row.value.key.trim() || `${props.label.toLowerCase()} ${props.index + 1}`,
+  () => row.value.key.trim() || `${props.label.toLowerCase()} ${String(props.index + 1)}`,
 )
 
 function update(patch: Partial<VariableRow>): void {

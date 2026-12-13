@@ -12,6 +12,15 @@ export type TerminalStatus =
   | "ended"
   | "error";
 
+/** The parts of the client a terminal session uses. */
+export interface TerminalClient {
+  terminal: OpenCuriaClient["terminal"];
+  realtime: Pick<
+    OpenCuriaClient["realtime"],
+    "on" | "onReconnect" | "subscribeWorkspace"
+  >;
+}
+
 export interface TerminalSnapshot {
   status: TerminalStatus;
   error: string | null;
@@ -26,11 +35,16 @@ export interface TerminalGrid {
 }
 
 /** Retained output replayed into a remounted terminal view. */
-export const MAX_TERMINAL_HISTORY = 512 * 1024;
+const MAX_TERMINAL_HISTORY = 512 * 1024;
 const DEFAULT_GRID: TerminalGrid = { cols: 80, rows: 24 };
 const NOTICE_ENDED = "\r\n\u001b[33m[Terminal session ended]\u001b[0m\r\n";
 const NOTICE_RECONNECTED =
   "\r\n\u001b[33m[Connection restored — started a new shell]\u001b[0m\r\n";
+
+/** A refused terminal command's reason, in red on its own line. */
+function refusalNotice(reason: string): string {
+  return `\r\n\u001b[31m[${reason}]\u001b[0m\r\n`;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message
@@ -39,7 +53,7 @@ function errorMessage(error: unknown): string {
 }
 
 /** Drop the oldest output at a line start so replay stays readable. */
-export function trimTerminalHistory(
+function trimTerminalHistory(
   history: string,
   max = MAX_TERMINAL_HISTORY,
 ): string {
@@ -72,11 +86,11 @@ export class TerminalSession {
   private startAttempt = 0;
   /** `terminal:started`/`workspace:error` that arrived before the start POST resolved. */
   private early = new Map<string, { terminalId?: string; error?: string }>();
-  private readonly cleanups: Array<() => void> = [];
+  private readonly cleanups: (() => void)[] = [];
   private disposed = false;
 
   constructor(
-    private readonly client: OpenCuriaClient,
+    private readonly client: TerminalClient,
     readonly workspaceId: string,
   ) {
     const realtime = client.realtime;
@@ -91,21 +105,18 @@ export class TerminalSession {
         this.onStartError(event.task_id, event.error);
       }),
       realtime.on("terminal:output", (event) => {
-        if (
-          event.workspace_id !== workspaceId ||
-          event.terminal_id !== this.snapshot.terminalId
-        )
-          return;
+        if (!this.ownsEvent(event)) return;
         this.append(this.decoder.decode(base64ToBytes(event.data)));
       }),
       realtime.on("terminal:closed", (event) => {
-        if (
-          event.workspace_id !== workspaceId ||
-          event.terminal_id !== this.snapshot.terminalId
-        )
-          return;
+        if (!this.ownsEvent(event)) return;
         this.append(NOTICE_ENDED);
         this.set({ status: "ended", terminalId: null });
+      }),
+      // The server refused a command for this shell (for example while the
+      // workspace is busy); the shell keeps running, so only say why.
+      realtime.on("terminal:error", (event) => {
+        if (this.ownsEvent(event)) this.append(refusalNotice(event.error));
       }),
       realtime.onReconnect(() => {
         // The server closes the shell of the dropped connection; close it
@@ -120,6 +131,17 @@ export class TerminalSession {
   }
 
   readonly getSnapshot = (): TerminalSnapshot => this.snapshot;
+
+  /** The event is about this session's running shell. */
+  private ownsEvent(event: {
+    workspace_id?: string;
+    terminal_id?: string;
+  }): boolean {
+    return (
+      event.workspace_id === this.workspaceId &&
+      event.terminal_id === this.snapshot.terminalId
+    );
+  }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -273,11 +295,11 @@ export class TerminalSession {
   }
 }
 
-const registry = new WeakMap<OpenCuriaClient, Map<string, TerminalSession>>();
+const registry = new WeakMap<TerminalClient, Map<string, TerminalSession>>();
 
 /** The workspace's terminal session for this client, created on first use. */
 export function getTerminalSession(
-  client: OpenCuriaClient,
+  client: TerminalClient,
   workspaceId: string,
 ): TerminalSession {
   let sessions = registry.get(client);
@@ -294,7 +316,7 @@ export function getTerminalSession(
 }
 
 /** Close every terminal of a client (sign-out, organization or server change). */
-export function releaseTerminalSessions(client: OpenCuriaClient): void {
+export function releaseTerminalSessions(client: TerminalClient): void {
   const sessions = registry.get(client);
   if (!sessions) return;
   registry.delete(client);

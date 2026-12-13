@@ -9,7 +9,7 @@
 import { prefersReducedMotion } from './composerTransition'
 
 /** Shortest flight from the composer to the bubble's place. */
-export const PROMPT_FLIGHT_MS = 320
+const PROMPT_FLIGHT_MS = 320
 /** A long flight (the first prompt of a new chat) takes longer, up to this. */
 const PROMPT_FLIGHT_MAX_MS = 560
 const ARM_TTL_MS = 3000
@@ -44,7 +44,7 @@ export function playPromptTransition(el: HTMLElement, from: DOMRect): void {
     el.style.transformOrigin = 'right bottom'
     el.animate(
       [
-        { transform: `translateY(${dy}px) scale(0.97)`, opacity: 0 },
+        { transform: `translateY(${String(dy)}px) scale(0.97)`, opacity: 0 },
         { opacity: 1, offset: 0.3 },
         { transform: 'none', opacity: 1 },
       ],

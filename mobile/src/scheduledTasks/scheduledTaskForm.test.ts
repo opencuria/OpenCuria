@@ -13,21 +13,21 @@ import {
   withModel,
   type AgentCatalog,
 } from "./scheduledTaskForm";
-import { scheduleFormSection } from "./scheduleFormSection";
+import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
+import { buildScheduledTask } from "@opencuria/chat-core/scheduledTasks.fixtures";
 
 const ZONE = "Europe/Berlin";
 /** Tuesday, 3 November 2026, 11:00 in Berlin. */
 const NOW = new Date("2026-11-03T10:00:00Z");
 
-const model = (id: string, efforts: string[], name = id): ProviderModel => ({
-  id,
-  name,
-  reasoning_efforts: efforts,
-  default_effort: efforts[0] ?? "",
-  supports_tools: true,
-  context_length: 0,
-  max_output_tokens: 0,
-});
+const model = (id: string, efforts: string[], name = id): ProviderModel =>
+  buildProviderModel({
+    id,
+    name,
+    reasoning_efforts: efforts,
+    default_effort: efforts[0] ?? "",
+    supports_tools: true,
+  });
 
 const catalog: AgentCatalog = {
   engines: [
@@ -59,29 +59,21 @@ const catalog: AgentCatalog = {
 };
 
 function task(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
-  return {
-    id: "task-1",
+  return buildScheduledTask({
     name: "Dependency review",
     workspace_id: "ws-1",
     prompt: "Check dependencies",
-    mode: "build",
-    harness_id: "native",
     model: "sonnet",
     reasoning_effort: "high",
-    skill_ids: [],
     recurrence: "weekly",
     weekdays: [0, 1, 2, 3, 4],
-    cron_expression: "",
-    run_date: null,
     local_time: "14:30",
     timezone_name: ZONE,
-    enabled: true,
-    is_running: false,
     next_run_at: "2026-11-03T13:30:00Z",
     created_at: "2026-10-01T09:00:00Z",
     updated_at: "2026-10-01T09:00:00Z",
     ...overrides,
-  };
+  });
 }
 
 describe("scheduled task form", () => {
@@ -237,18 +229,34 @@ describe("scheduled task form", () => {
 
   it("follows the mode's defaults until a model is chosen and resets them for another engine", () => {
     const form = blankTaskForm(catalog, {}, ZONE);
-    expect(withAgent(form, "native", "plan", catalog, false)).toMatchObject({
+    expect(
+      withAgent(
+        form,
+        { engine: "native", mode: "plan", keepModel: false },
+        catalog,
+      ),
+    ).toMatchObject({
       mode: "plan",
       model: "haiku",
       effort: "",
     });
     const chosen = withModel(form, "haiku", catalog);
     expect(chosen).toMatchObject({ model: "haiku", effort: "" });
-    expect(withAgent(chosen, "native", "plan", catalog, true)).toMatchObject({
+    expect(
+      withAgent(
+        chosen,
+        { engine: "native", mode: "plan", keepModel: true },
+        catalog,
+      ),
+    ).toMatchObject({
       mode: "plan",
       model: "haiku",
     });
-    const codex = withAgent(chosen, "codex", "build", catalog, true);
+    const codex = withAgent(
+      chosen,
+      { engine: "codex", mode: "build", keepModel: true },
+      catalog,
+    );
     expect(codex).toMatchObject({
       harnessId: "codex",
       model: "openai/gpt-6",
@@ -258,71 +266,5 @@ describe("scheduled task form", () => {
       "Codex · Plan · GPT-6 High",
     );
     expect(agentSummary(form, catalog)).toBe("Sonnet High");
-  });
-});
-
-describe("schedule section", () => {
-  const base = blankTaskForm(catalog, {}, ZONE).schedule;
-
-  it("previews the next runs, warns about frequent runs and shows errors", () => {
-    const weekdays = {
-      ...base,
-      mode: "times" as const,
-      weekdays: [0, 1, 2, 3, 4],
-      times: ["09:00", "14:30"],
-    };
-    const preview = scheduleFormSection({
-      schedule: weekdays,
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    expect(preview.rows.at(-1)).toMatchObject({
-      value: expect.stringMatching(/^Today at /),
-      tone: "accent",
-    });
-    expect(preview.footer).toMatch(/^Then .+ and .+\./);
-    const frequent = scheduleFormSection({
-      schedule: { ...base, mode: "interval", interval: "5m" },
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    expect(frequent).toMatchObject({
-      footer: "Up to 288 runs a day. Each run starts a new chat.",
-      footerTone: "warning",
-    });
-    const failing = scheduleFormSection({
-      schedule: weekdays,
-      timezone: ZONE,
-      paused: false,
-      nextRunAt: null,
-      error: "Choose at least one day.",
-      onSchedule: () => undefined,
-      onTimezone: () => undefined,
-      now: NOW,
-    });
-    expect(failing).toMatchObject({
-      footer: "Choose at least one day.",
-      footerTone: "danger",
-    });
-    expect(failing.rows.at(-1)).toMatchObject({ value: "—" });
-    expect(
-      scheduleFormSection({
-        schedule: weekdays,
-        timezone: ZONE,
-        paused: true,
-        nextRunAt: null,
-        onSchedule: () => undefined,
-        onTimezone: () => undefined,
-        now: NOW,
-      }).rows.at(-1),
-    ).toMatchObject({ value: "Paused", tone: "muted" });
   });
 });

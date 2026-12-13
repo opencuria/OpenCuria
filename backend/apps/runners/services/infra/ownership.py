@@ -2,27 +2,24 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
-
-from ...enums import WorkspaceStatus
-from ...exceptions import RunnerOfflineError, WorkspaceStateError
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import Workspace
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task, Workspace
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.session_state import InteractiveSessionState
 
-if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..session_state import InteractiveSessionState
-
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class OwnershipService:
@@ -60,6 +57,13 @@ class OwnershipService:
                 f"{self.operation_label(workspace.active_operation)}"
             )
 
+    async def available_workspace(self, workspace_id: uuid.UUID) -> Workspace | None:
+        """Return the workspace if it exists; raise if a lifecycle hold owns it."""
+        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+        if workspace is not None:
+            self.ensure_workspace_available(workspace)
+        return workspace
+
     def is_workspace_available(self, workspace_id: uuid.UUID) -> bool:
         """Return whether the workspace exists and no lifecycle hold owns it."""
         workspace = self.workspaces.get_by_id(workspace_id)
@@ -71,7 +75,7 @@ class OwnershipService:
             return False
         return True
 
-    def validate_task_runner(self, task, runner_id: str | None) -> bool:
+    def validate_task_runner(self, task: Task, runner_id: str | None) -> bool:
         """Return True if the task belongs to the given runner.
 
         When *runner_id* is None the check is skipped (e.g. in tests).
@@ -81,10 +85,11 @@ class OwnershipService:
             return True
         if str(task.runner_id) != runner_id:
             logger.warning(
-                "Event rejected: task %s belongs to runner %s, not %s",
-                task.id,
-                task.runner_id,
-                runner_id,
+                "runner_event_rejected",
+                reason="task of another runner",
+                task_id=str(task.id),
+                owner_runner_id=str(task.runner_id),
+                runner_id=runner_id,
             )
             return False
         return True
@@ -101,51 +106,53 @@ class OwnershipService:
         and missing/invalid ids are rejected. No
         ``DJANGO_ALLOW_ASYNC_UNSAFE`` dependency.
         """
-        if not runner_id or not workspace_id:
-            logger.warning(
-                "desktop event rejected: missing workspace_id or runner_id",
-            )
+        ids = _desktop_event_ids(workspace_id, runner_id)
+        if ids is None:
             return False
-        try:
-            workspace_uuid = uuid.UUID(str(workspace_id))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning(
-                "desktop event rejected: invalid workspace_id %s",
-                workspace_id,
-            )
-            return False
-        try:
-            claimed_runner_id = uuid.UUID(str(runner_id))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning(
-                "desktop event rejected: invalid runner_id %s",
-                runner_id,
-            )
-            return False
+        workspace_uuid, claimed_runner_id = ids
         cached = self.state.desktop_runners.get(workspace_id)
         if cached is not None and cached != runner_id:
             logger.warning(
-                "desktop event rejected: workspace %s is owned by runner %s, not %s",
-                workspace_id,
-                cached,
-                runner_id,
+                "desktop_event_rejected",
+                reason="workspace of another runner",
+                workspace_id=workspace_id,
+                owner_runner_id=cached,
+                runner_id=runner_id,
             )
             return False
         owner_id = await sync_to_async(self.workspaces.get_runner_id)(workspace_uuid)
         if owner_id is None:
             logger.warning(
-                "desktop event rejected: workspace %s not found",
-                workspace_id,
+                "desktop_event_rejected",
+                reason="workspace not found",
+                workspace_id=workspace_id,
             )
             return False
         if owner_id != claimed_runner_id:
             logger.warning(
-                "desktop event rejected: workspace %s not owned by %s",
-                workspace_id,
-                runner_id,
+                "desktop_event_rejected",
+                reason="workspace not owned",
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return False
         return True
+
+    @staticmethod
+    def running_runner(workspace: Workspace, purpose: str) -> Runner:
+        """Return the online runner of a running workspace, or raise.
+
+        *purpose* completes the state error, e.g. ``"to start a terminal"``.
+        """
+        if workspace.status != WorkspaceStatus.RUNNING.value:
+            raise WorkspaceStateError(
+                f"Workspace '{workspace.id}' is '{workspace.status}', "
+                f"must be '{WorkspaceStatus.RUNNING}' {purpose}"
+            )
+        runner = workspace.runner
+        if not runner.is_online:
+            raise RunnerOfflineError(str(runner.id))
+        return runner
 
     def ensure_process_dispatchable(self, workspace: Workspace) -> Runner:
         """Validate that a process RPC may be dispatched (sync).
@@ -162,7 +169,7 @@ class OwnershipService:
                 f"Workspace '{workspace.id}' is pending deletion and "
                 "cannot run background processes"
             )
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' for background processes"
@@ -197,7 +204,7 @@ class OwnershipService:
                 f"Workspace '{workspace.id}' is currently "
                 f"{self.operation_label(workspace.active_operation)}"
             )
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' for git operations"
@@ -217,22 +224,53 @@ class OwnershipService:
             claimed_runner_id = uuid.UUID(str(runner_id))
         except (ValueError, TypeError, AttributeError):
             logger.warning(
-                "harness reply rejected: invalid runner_id %s",
-                runner_id,
+                "harness_reply_rejected",
+                reason="invalid runner_id",
+                runner_id=runner_id,
             )
             return False
         owner_id = self.workspaces.get_runner_id(workspace_id)
         if owner_id is None:
             logger.warning(
-                "harness reply rejected: workspace %s not found",
-                workspace_id,
+                "harness_reply_rejected",
+                reason="workspace not found",
+                workspace_id=workspace_id,
             )
             return False
         if owner_id != claimed_runner_id:
             logger.warning(
-                "harness reply rejected: workspace %s not owned by %s",
-                workspace_id,
-                runner_id,
+                "harness_reply_rejected",
+                reason="workspace not owned",
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return False
         return True
+
+
+def _desktop_event_ids(
+    workspace_id: str, runner_id: str | None
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """Parse the workspace and runner ids of a desktop event, or log why not."""
+    if not runner_id or not workspace_id:
+        logger.warning(
+            "desktop_event_rejected", reason="missing workspace_id or runner_id"
+        )
+        return None
+    try:
+        workspace_uuid = uuid.UUID(str(workspace_id))
+    except ValueError:
+        logger.warning(
+            "desktop_event_rejected",
+            reason="invalid workspace_id",
+            workspace_id=workspace_id,
+        )
+        return None
+    try:
+        runner_uuid = uuid.UUID(str(runner_id))
+    except ValueError:
+        logger.warning(
+            "desktop_event_rejected", reason="invalid runner_id", runner_id=runner_id
+        )
+        return None
+    return workspace_uuid, runner_uuid

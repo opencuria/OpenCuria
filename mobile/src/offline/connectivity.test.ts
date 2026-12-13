@@ -10,9 +10,10 @@ vi.mock("expo-network", () => ({
   },
 }));
 
-const { NETWORK_LOSS_GRACE_MS, isUnreachable, watchNetwork } = await import(
-  "./connectivity"
-);
+const { isUnreachable, watchNetwork } = await import("./connectivity");
+
+/** How long a lost network may come back unnoticed (connectivity.ts). */
+const NETWORK_LOSS_GRACE_MS = 2_000;
 
 describe("isUnreachable", () => {
   it("tells missing answers from answers of the server", () => {
@@ -34,8 +35,11 @@ describe("watchNetwork", () => {
   it("reports a returning network at once and a lost one once it lasts", () => {
     const changes: boolean[] = [];
     const stop = watchNetwork((connected) => changes.push(connected));
-    const emit = (isConnected: boolean) =>
-      listeners.forEach((listener) => listener({ isConnected }));
+    const emit = (isConnected: boolean) => {
+      listeners.forEach((listener) => {
+        listener({ isConnected });
+      });
+    };
 
     // A handover: lost and back within the grace period.
     emit(false);

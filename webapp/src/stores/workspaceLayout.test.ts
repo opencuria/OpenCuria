@@ -2,14 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { useWorkspaceLayoutStore } from './workspaceLayout'
-import {
-  CHAT_SIDE_STORAGE_KEY,
-  DEFAULT_NAVIGATION_WIDTH,
-  LEFT_CHAT_WIDTH_STORAGE_KEY,
-  MIN_WORKSPACE_CONTENT_WIDTH,
-  NAVIGATION_WIDTH_STORAGE_KEY,
-} from '@/lib/workspaceLayout'
+import { DEFAULT_NAVIGATION_WIDTH } from '@/lib/workspaceLayout'
 import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
+import { readStored, writeStored, STORED } from '@/lib/browserStorage'
+
+/** The narrowest workspace content the side panels leave (workspaceLayout.ts). */
+const MIN_WORKSPACE_CONTENT_WIDTH = 400
 
 async function setViewport(width: number): Promise<void> {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
@@ -18,7 +16,6 @@ async function setViewport(width: number): Promise<void> {
 }
 
 beforeEach(async () => {
-  localStorage.clear()
   await setViewport(1440)
   setActivePinia(createPinia())
 })
@@ -37,9 +34,9 @@ describe('workspace layout', () => {
     expect(layout.leftWidth).toBe(DEFAULT_PANEL_WIDTH)
     layout.setLeftWidth(420)
     layout.persistLeftWidth()
-    expect(localStorage.getItem(CHAT_SIDE_STORAGE_KEY)).toBe('left')
-    expect(localStorage.getItem(NAVIGATION_WIDTH_STORAGE_KEY)).toBe('300')
-    expect(localStorage.getItem(LEFT_CHAT_WIDTH_STORAGE_KEY)).toBe('420')
+    expect(readStored(STORED.chatSide)).toBe('left')
+    expect(readStored(STORED.navigationWidth)).toBe('300')
+    expect(readStored(STORED.leftChatWidth)).toBe('420')
 
     setActivePinia(createPinia())
     const reopened = useWorkspaceLayoutStore()
@@ -63,15 +60,15 @@ describe('workspace layout', () => {
     expect(layout.leftWidth).toBe(304)
     expect(layout.rightWidth).toBe(MIN_PANEL_WIDTH)
     expect(1024 - layout.leftWidth - layout.rightWidth).toBe(MIN_WORKSPACE_CONTENT_WIDTH)
-    expect(localStorage.getItem(LEFT_CHAT_WIDTH_STORAGE_KEY)).toBe('600')
+    expect(readStored(STORED.leftChatWidth)).toBe('600')
     await setViewport(1440)
     expect(layout.leftWidth).toBe(600)
   })
 
   it('falls back on corrupt preferences and tolerates unavailable storage', () => {
-    localStorage.setItem(CHAT_SIDE_STORAGE_KEY, 'bottom')
-    localStorage.setItem(NAVIGATION_WIDTH_STORAGE_KEY, 'NaN')
-    localStorage.setItem(LEFT_CHAT_WIDTH_STORAGE_KEY, '-10')
+    writeStored(STORED.chatSide, 'bottom')
+    writeStored(STORED.navigationWidth, 'NaN')
+    writeStored(STORED.leftChatWidth, '-10')
     const layout = useWorkspaceLayoutStore()
     expect(layout.chatSide).toBe('right')
     expect(layout.leftWidth).toBe(DEFAULT_NAVIGATION_WIDTH)
@@ -79,9 +76,13 @@ describe('workspace layout', () => {
       throw new Error('Disabled')
     })
     layout.sidebarChatOpen = true
-    expect(() => layout.moveChat()).not.toThrow()
+    expect(() => {
+      layout.moveChat()
+    }).not.toThrow()
     layout.setLeftWidth(450)
-    expect(() => layout.persistLeftWidth()).not.toThrow()
+    expect(() => {
+      layout.persistLeftWidth()
+    }).not.toThrow()
     expect(layout.leftWidth).toBe(450)
   })
 })

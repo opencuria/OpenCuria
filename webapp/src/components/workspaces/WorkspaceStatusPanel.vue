@@ -10,8 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { HardDrive } from '@lucide/vue'
 import type { VmSystemMetrics } from '@opencuria/client/types/runners'
-import type { Workspace } from '@/types'
-import { WorkspaceStatus } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Button } from '@/components/ui/button'
 import UsageMeter from '@/components/common/UsageMeter.vue'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
@@ -44,9 +43,7 @@ const LIVE_METRICS_MAX_AGE_MS = 3 * 60 * 1000
 
 const vmMetrics = ref<VmSystemMetrics | null>(null)
 
-const isRunning = computed(
-  () => props.workspace.status === WorkspaceStatus.RUNNING && !props.runnerOffline,
-)
+const isRunning = computed(() => props.workspace.status === 'running' && !props.runnerOffline)
 const disk = computed(() => {
   if (!props.workspace.disk_usage) return null
   const view = describeDiskUsage(props.workspace.disk_usage)
@@ -63,24 +60,27 @@ const diskAgeLabel = computed(() => {
   return `Storage measured ${formatRelativeTime(usage.observed_at)}`
 })
 
+// The runner reports each counter only when it could read it.
 const memory = computed(() => {
-  const metric = vmMetrics.value
-  if (!metric || metric.ram_total_bytes <= 0) return null
-  const percent = (metric.ram_used_bytes / metric.ram_total_bytes) * 100
+  const used = vmMetrics.value?.ram_used_bytes
+  const total = vmMetrics.value?.ram_total_bytes
+  if (used === undefined || total === undefined || total <= 0) return null
+  const percent = (used / total) * 100
   return {
     percent,
     level: usageLevel(percent),
-    label: `${formatStorageBytes(metric.ram_used_bytes)} of ${formatStorageBytes(metric.ram_total_bytes)}`,
+    label: `${formatStorageBytes(used)} of ${formatStorageBytes(total)}`,
   }
 })
-const cpuPercent = computed(() =>
-  vmMetrics.value ? Math.round(vmMetrics.value.cpu_usage_percent) : null,
-)
+const cpuPercent = computed(() => {
+  const cpu = vmMetrics.value?.cpu_usage_percent
+  return cpu === undefined ? null : Math.round(cpu)
+})
 
 const allocation = computed(() => {
   const { qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb } = props.workspace
   return [
-    `${qemu_vcpus} vCPU`,
+    `${String(qemu_vcpus)} vCPU`,
     `${formatStorageBytes(qemu_memory_mb * 1024 ** 2)} RAM`,
     `${formatStorageBytes(qemu_disk_size_gb * 1024 ** 3)} disk`,
   ].join(' · ')
@@ -189,7 +189,9 @@ onMounted(start)
       <UsageMeter :percent="cpuPercent" label="CPU used" />
     </section>
 
-    <div class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground">
+    <div
+      class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground"
+    >
       <span data-testid="workspace-status-allocation">{{ allocation }}</span>
       <span v-if="diskAgeLabel" data-testid="workspace-status-age">{{ diskAgeLabel }}</span>
     </div>

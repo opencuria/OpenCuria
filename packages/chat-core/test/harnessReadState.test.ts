@@ -4,9 +4,13 @@ import { shouldMarkViewedSessionRead } from "@opencuria/chat-core/harnessReadSta
 
 describe("shouldMarkViewedSessionRead", () => {
   it("marks a finished unread session read", () => {
-    expect(shouldMarkViewedSessionRead({ status: "idle", unread: true })).toBe(
-      true,
-    );
+    expect(
+      shouldMarkViewedSessionRead({
+        status: "idle",
+        unread: true,
+        manual_unread: false,
+      }),
+    ).toBe(true);
   });
 
   it("keeps a deliberate manual-unread marker", () => {
@@ -20,12 +24,20 @@ describe("shouldMarkViewedSessionRead", () => {
   });
 
   it("waits for a running session and skips read or unknown ones", () => {
-    expect(shouldMarkViewedSessionRead({ status: "busy", unread: true })).toBe(
-      false,
-    );
-    expect(shouldMarkViewedSessionRead({ status: "idle", unread: false })).toBe(
-      false,
-    );
+    expect(
+      shouldMarkViewedSessionRead({
+        status: "busy",
+        unread: true,
+        manual_unread: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldMarkViewedSessionRead({
+        status: "idle",
+        unread: false,
+        manual_unread: false,
+      }),
+    ).toBe(false);
     expect(shouldMarkViewedSessionRead(undefined)).toBe(false);
   });
 });

@@ -37,8 +37,8 @@ function deletable(version: ImageInstance): boolean {
 
 /** "Sep 6, 07:07 AM · 2.1 GiB · Used by 2 workspaces"; unknown sizes are left out. */
 function details(version: ImageInstance): string {
-  const count = version.workspace_count ?? 0
-  const used = count ? `Used by ${count} ${count === 1 ? 'workspace' : 'workspaces'}` : ''
+  const count = version.workspace_count
+  const used = count ? `Used by ${String(count)} ${count === 1 ? 'workspace' : 'workspaces'}` : ''
   return [
     formatDate(version.created_at),
     version.size_bytes == null ? '' : formatStorageBytes(version.size_bytes),

@@ -1,15 +1,23 @@
 # Keep floors above every release with a known advisory: install.sh reuses the
 # venv, and `pip install -r` keeps any installed version that meets them.
+# Ranges of packages we only get through others are constraints.
+-c constraints.txt
 
 # QEMU/KVM runtime
 libvirt-python>=10.0.0
 asyncssh>=2.24,<3.0
+# libvirt's XML without entity expansion or external references (Ruff S314)
+defusedxml>=0.7.1,<1.0
 
 # WebSocket Client (async)
 python-socketio[asyncio_client]>=5.16.2,<6.0
 aiohttp>=3.14.4
 
-# Configuration
+# Generated realtime contract types (NotRequired, Self on Python 3.10)
+typing_extensions>=4.4
+
+# Configuration (pydantic: validators and models, imported directly)
+pydantic>=2.4,<3.0
 pydantic-settings>=2.14.2,<3.0
 
 # Logging
@@ -17,11 +25,6 @@ structlog>=24.0,<25.0
 
 # CLI
 typer>=0.9,<1.0
-rich>=13.0,<14.0
 
 # System metrics
 psutil>=5.9,<7.0
-
-# Testing
-pytest>=9.0.3,<10.0
-pytest-asyncio>=1.3.0,<2.0

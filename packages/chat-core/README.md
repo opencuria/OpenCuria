@@ -2,7 +2,7 @@
 
 Framework-neutral chat rules shared by web and mobile. Import modules directly
 (`@opencuria/chat-core/<module>`); clients never re-export them
-(`test/clientBoundaries.test.ts`). No framework or API client imports.
+(`test/project/clientBoundaries.test.ts`). No framework or API client imports.
 
 ## Orientation
 

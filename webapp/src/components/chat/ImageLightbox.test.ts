@@ -4,15 +4,23 @@ import { nextTick } from 'vue'
 
 import ImageLightbox from './ImageLightbox.vue'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { activePointingWorkspace, pointingEngaged, pointingError } from '@/lib/voicePointing'
+import { activePointingWorkspace, pointingEngaged, pointingError } from '@/services/voicePointing'
+import { present } from '@/components/queries.fixtures'
 
-let wrapper: VueWrapper
+let mounted: VueWrapper | null = null
+const setPointerCapture = vi.fn<(id: number) => void>()
+const releasePointerCapture = vi.fn<(id: number) => void>()
+
+/** The mounted lightbox. */
+function lightbox(): VueWrapper {
+  return present(mounted, 'mounted lightbox')
+}
 let stageRect: DOMRect
 let stageTransformScale: number
 const disconnect = vi.fn()
 
 async function loadImage(dialog: HTMLElement, width = 2000, height = 1400): Promise<void> {
-  const image = dialog.querySelector('img')!
+  const image = present(dialog.querySelector('img'))
   Object.defineProperties(image, {
     naturalWidth: { value: width, configurable: true },
     naturalHeight: { value: height, configurable: true },
@@ -22,45 +30,54 @@ async function loadImage(dialog: HTMLElement, width = 2000, height = 1400): Prom
 }
 
 async function mountLightbox(load = true): Promise<HTMLElement> {
-  wrapper = mount(ImageLightbox, {
+  mounted = mount(ImageLightbox, {
     props: { src: 'data:image/png;base64,abc', alt: 'Chat photo' },
     attachTo: document.body,
   })
   await nextTick()
   await nextTick()
-  const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+  const dialog = present(document.body.querySelector<HTMLElement>('[role="dialog"]'))
   const captured = new Set<number>()
   const stage = viewport(dialog)
-  stage.setPointerCapture = vi.fn((id) => captured.add(id))
-  stage.hasPointerCapture = vi.fn((id) => captured.has(id))
-  stage.releasePointerCapture = vi.fn((id) => captured.delete(id))
+  setPointerCapture.mockImplementation((id) => {
+    captured.add(id)
+  })
+  releasePointerCapture.mockImplementation((id) => {
+    captured.delete(id)
+  })
+  stage.setPointerCapture = setPointerCapture
+  stage.hasPointerCapture = (id) => captured.has(id)
+  stage.releasePointerCapture = releasePointerCapture
   if (load) await loadImage(dialog)
   return dialog
 }
 
 function viewport(dialog: HTMLElement): HTMLElement {
-  return dialog.querySelector<HTMLElement>('[data-slot="image-viewport"]')!
+  return present(dialog.querySelector<HTMLElement>('[data-slot="image-viewport"]'))
 }
 
 function button(name: string): HTMLButtonElement {
-  return document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+  return present(document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`))
 }
 
 function downloadLink(): HTMLAnchorElement {
-  return document.body.querySelector<HTMLAnchorElement>('a[aria-label="Download image"]')!
+  return present(document.body.querySelector<HTMLAnchorElement>('a[aria-label="Download image"]'))
 }
 
 function percent(dialog: HTMLElement): string {
-  return dialog.querySelector('[aria-label="Zoom level"]')!.textContent!.trim()
+  return present(dialog.querySelector('[aria-label="Zoom level"]')).textContent.trim()
 }
 
 function view(dialog: HTMLElement): { x: number; y: number; scale: number } {
-  const transform = dialog.querySelector('img')!.style.transform
-  const [x, y] = transform
-    .match(/translate3d\(([^)]+)\)/)![1]!
+  const transform = present(dialog.querySelector('img')).style.transform
+  const [x, y] = present(present(/translate3d\(([^)]+)\)/.exec(transform))[1])
     .split(',')
     .map(parseFloat)
-  return { x: x!, y: y!, scale: Number(transform.match(/scale\(([^)]+)\)/)![1]) }
+  return {
+    x: present(x),
+    y: present(y),
+    scale: Number(present(/scale\(([^)]+)\)/.exec(transform))[1]),
+  }
 }
 
 async function key(
@@ -72,13 +89,17 @@ async function key(
   await nextTick()
 }
 
+interface PointerAt {
+  id: number
+  x: number
+  y: number
+  button?: number
+}
+
 async function pointer(
   dialog: HTMLElement,
   type: string,
-  id: number,
-  x: number,
-  y: number,
-  button = 0,
+  { id, x, y, button = 0 }: PointerAt,
 ): Promise<void> {
   // jsdom does not implement pointer capture; the mounted viewport tracks it above.
   const event = new MouseEvent(type, {
@@ -94,7 +115,7 @@ async function pointer(
 }
 
 async function doubleClick(dialog: HTMLElement, x = 500, y = 350): Promise<void> {
-  dialog.querySelector('img')!.dispatchEvent(
+  present(dialog.querySelector('img')).dispatchEvent(
     new MouseEvent('dblclick', {
       clientX: x + stageRect.left,
       clientY: y + stageRect.top,
@@ -119,7 +140,7 @@ describe('ImageLightbox', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.dataset.slot === 'image-viewport'
+      return this.dataset['slot'] === 'image-viewport'
         ? new DOMRect(
             stageRect.x,
             stageRect.y,
@@ -131,14 +152,15 @@ describe('ImageLightbox', () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        observe = () => {}
+        observe = () => undefined
         disconnect = disconnect
       },
     )
   })
 
   afterEach(() => {
-    wrapper?.unmount()
+    mounted?.unmount()
+    mounted = null
     voiceCaptureControls.value = null
     activePointingWorkspace.value = null
     pointingEngaged.value = false
@@ -201,40 +223,40 @@ describe('ImageLightbox', () => {
     const dialog = await mountLightbox()
     const stage = viewport(dialog)
     await doubleClick(dialog)
-    await pointer(dialog, 'pointerdown', 1, 500, 350)
-    expect(stage.setPointerCapture).toHaveBeenCalledWith(1)
-    await pointer(dialog, 'pointermove', 1, 680, 440)
+    await pointer(dialog, 'pointerdown', { id: 1, x: 500, y: 350 })
+    expect(setPointerCapture).toHaveBeenCalledWith(1)
+    await pointer(dialog, 'pointermove', { id: 1, x: 680, y: 440 })
     expect(view(dialog)).toEqual({ x: 180, y: 90, scale: 1 })
-    await pointer(dialog, 'pointerleave', 1, 1001, 701)
-    await pointer(dialog, 'pointermove', 1, 5000, 5000)
+    await pointer(dialog, 'pointerleave', { id: 1, x: 1001, y: 701 })
+    await pointer(dialog, 'pointermove', { id: 1, x: 5000, y: 5000 })
     expect(view(dialog)).toEqual({ x: 500, y: 350, scale: 1 })
     // Reversing at an edge must respond immediately, without a drag dead zone.
-    await pointer(dialog, 'pointermove', 1, 4990, 4990)
+    await pointer(dialog, 'pointermove', { id: 1, x: 4990, y: 4990 })
     expect(view(dialog)).toEqual({ x: 490, y: 340, scale: 1 })
-    await pointer(dialog, 'pointermove', 1, -5000, -5000)
+    await pointer(dialog, 'pointermove', { id: 1, x: -5000, y: -5000 })
     expect(view(dialog)).toEqual({ x: -500, y: -350, scale: 1 })
-    await pointer(dialog, 'pointerup', 1, -5000, -5000)
-    expect(stage.releasePointerCapture).toHaveBeenCalledWith(1)
-    await pointer(dialog, 'pointermove', 1, 500, 350)
+    await pointer(dialog, 'pointerup', { id: 1, x: -5000, y: -5000 })
+    expect(releasePointerCapture).toHaveBeenCalledWith(1)
+    await pointer(dialog, 'pointermove', { id: 1, x: 500, y: 350 })
     expect(view(dialog)).toEqual({ x: -500, y: -350, scale: 1 })
     stage.click()
-    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(lightbox().emitted('close')).toBeUndefined()
   })
 
   it('emits close only from the close button or Escape', async () => {
     const dialog = await mountLightbox()
     viewport(dialog).click()
-    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(lightbox().emitted('close')).toBeUndefined()
     button('Close image preview').click()
     await nextTick()
-    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(lightbox().emitted('close')).toHaveLength(1)
     await key(dialog, 'Escape')
-    expect(wrapper.emitted('close')).toHaveLength(2)
+    expect(lightbox().emitted('close')).toHaveLength(2)
   })
 
   it('handles load failures and recovers when the image source changes', async () => {
     const dialog = await mountLightbox()
-    dialog.querySelector('img')!.dispatchEvent(new Event('error'))
+    present(dialog.querySelector('img')).dispatchEvent(new Event('error'))
     await nextTick()
     expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
       'Image could not be loaded.',
@@ -242,7 +264,7 @@ describe('ImageLightbox', () => {
     expect(button('Zoom in').disabled).toBe(true)
     expect(button('Zoom out').disabled).toBe(true)
     expect(button('Close image preview').disabled).toBe(false)
-    await wrapper.setProps({ src: 'blob:replacement' })
+    await lightbox().setProps({ src: 'blob:replacement' })
     await loadImage(dialog, 400, 200)
     expect(percent(dialog)).toBe('100%')
     expect(dialog.querySelector('[role="status"]')).toBeNull()
@@ -250,7 +272,7 @@ describe('ImageLightbox', () => {
 
   it('downloads workspace images from their signed download URL', async () => {
     await mountLightbox()
-    await wrapper.setProps({
+    await lightbox().setProps({
       src: 'https://files.test/content/workspace/design.png',
       path: '/workspace/design.png',
       downloadUrl: 'https://files.test/download/workspace/design.png',

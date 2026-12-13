@@ -1,6 +1,11 @@
+"""Django app configuration for the licensing app."""
+
 from __future__ import annotations
 
 from django.apps import AppConfig
+
+# Django loads the AppConfig by its dotted path (INSTALLED_APPS).
+__all__ = ["LicensingConfig"]
 
 
 class LicensingConfig(AppConfig):

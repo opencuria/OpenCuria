@@ -13,26 +13,23 @@ import {
   isOptimisticPrompt,
   sortHarnessMessages,
 } from "./harnessSnapshots";
+import { platformRandomUuid } from "./platformRandom";
 
 let fallbackSequence = 0;
 
 function localSuffix(): string {
-  try {
-    const uuid = globalThis.crypto?.randomUUID?.();
-    if (typeof uuid === "string" && uuid) return uuid;
-  } catch {
-    // Fall through to the counter below.
-  }
+  const uuid = platformRandomUuid();
+  if (uuid) return uuid;
   fallbackSequence += 1;
-  return `${Date.now().toString(36)}-${fallbackSequence}`;
+  return `${Date.now().toString(36)}-${String(fallbackSequence)}`;
 }
 
 /** The transcript row for a prompt that is on its way to the server. */
 export function createOptimisticPrompt(input: {
   sessionId: string;
   content: string;
-  skillIds?: string[];
-  harnessId?: HarnessId;
+  skillIds?: string[] | undefined;
+  harnessId?: HarnessId | undefined;
   now?: Date;
 }): HarnessMessage {
   const id = `local-user-${localSuffix()}`;
@@ -98,8 +95,7 @@ export function withEditedPrompt(
   const ordered = sortHarnessMessages(messages);
   const index = ordered.findIndex((message) => message.id === messageId);
   const original = ordered[index];
-  if (!original || original.role !== "user" || isLocalId(original.id))
-    return null;
+  if (original?.role !== "user" || isLocalId(original.id)) return null;
   const prompt: HarnessMessage = {
     ...createOptimisticPrompt({
       sessionId: original.session_id,

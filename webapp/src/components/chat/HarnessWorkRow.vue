@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
-import { useHarnessPartDetail } from '@/lib/harnessPartDetail'
+import { computed, type Component } from 'vue'
+import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { ChevronRight } from '@lucide/vue'
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -47,30 +47,9 @@ const props = withDefaults(
   { grouped: false },
 )
 
-const open = ref(false)
-
-const partRef = computed(() => props.part)
-const {
-  loading: detailLoading,
-  error: detailError,
-  load: loadDetail,
-  setExpanded,
-} = useHarnessPartDetail(partRef)
-
-watch(
-  open,
-  (expanded) => {
-    setExpanded(expanded)
-    if (expanded) void loadDetail()
-  },
-  { immediate: true },
-)
-watch(
-  () => props.part.state,
-  (state) => {
-    if (open.value && (state === 'completed' || state === 'error')) void loadDetail()
-  },
-)
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part, {
+  reloadWhenSettled: true,
+})
 
 const label = computed(() => toolDisplayLabel(props.part))
 const icon = computed<Component>(() => toolDisplayIcon(props.part))
@@ -87,7 +66,7 @@ function tone(cls: string): string {
 
 const reasoningPreview = computed(() => {
   if (props.part.type !== 'reasoning') return ''
-  if (props.part.display?.summary) return String(props.part.display.summary)
+  if (props.part.display?.summary) return props.part.display.summary
   const lines = (props.part.output || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -98,7 +77,7 @@ const reasoningPreview = computed(() => {
 
 const detailComponent = computed<Component>(() => {
   const tool = resolveToolName(props.part).toLowerCase()
-  if (DETAIL_BY_TOOL[tool]) return DETAIL_BY_TOOL[tool]!
+  if (DETAIL_BY_TOOL[tool]) return DETAIL_BY_TOOL[tool]
   if (isComputerUseTool(props.part)) return ToolDetailComputerUse
   return ToolDetailDefault
 })

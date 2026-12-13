@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import uuid
 
-from apps.plugins.runtime import (
+from apps.plugins.services.runtime import (
     prepare_workspace_runtime,
     workspace_plugin_fingerprint,
 )
-from apps.plugins.runtime_snapshot import PreparedPluginRuntime
-
-from ..repositories.workspaces import WorkspaceRepository
+from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
+from apps.runners.repositories.workspaces import WorkspaceRepository
 
 
 class WorkspacePluginRuntimeService:

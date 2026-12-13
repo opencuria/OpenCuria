@@ -7,7 +7,7 @@ import hashlib
 import json
 from typing import Any
 
-from ...media.tool_media import OMITTED_MEDIA_NOTICE
+from apps.harness.media.tool_media import OMITTED_MEDIA_NOTICE
 
 #: Image content item type -> text item type of the same rollout schema.
 _TEXT_TYPES = {"input_image": "input_text", "image": "text", "inputImage": "inputText"}
@@ -23,7 +23,7 @@ def _is_inline_image(value: dict[str, Any]) -> bool:
     )
 
 
-def _strip(value: Any) -> Any:
+def _strip(value: object) -> object:
     """Replace inline image items with a same-schema text notice."""
     if isinstance(value, list):
         return [_strip(item) for item in value]

@@ -12,20 +12,32 @@ it never reads or writes workspace files or imports workspace orchestration.
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
-#: Base64 characters per chunk event, a multiple of 4 so concatenated chunks
-#: stay valid without re-padding. Equal to ``FILE_CHUNK_B64_SIZE`` in
-#: ``backend/apps/runners/protocol.py`` (checked by the backend's
-#: ``common/tests/test_runner_protocol.py``).
-CHUNK_B64_SIZE = 256 * 1024
+from typing_extensions import NotRequired, TypedDict
 
-#: Upper bound for the number of chunks per ``harness:write_file_*`` transfer.
-#: 64 chunks carry ~12 MiB of raw bytes, which covers the 10 MiB write cap
+from src.generated import realtime_runner as protocol
+
+#: Base64 characters per chunk event (realtime contract), a multiple of 4 so
+#: concatenated chunks stay valid without re-padding.
+CHUNK_B64_SIZE = protocol.FILE_CHUNK_B64_SIZE
+
+#: Upper bound for the number of chunks per ``harness:write_file_*`` transfer
+#: (realtime contract): about 12 MiB of raw bytes, which covers the write cap
 #: with headroom.
-MAX_UPLOAD_CHUNKS_PER_TRANSFER = 64
+MAX_UPLOAD_CHUNKS_PER_TRANSFER = protocol.FILE_UPLOAD_MAX_CHUNKS
+
+
+class ReadMetadata(TypedDict):
+    """Fields every chunk and the result of one harness read repeat."""
+
+    workspace_id: str
+    request_id: str
+    path: str
+    size: NotRequired[int]
+    truncated: NotRequired[bool]
+    mime_type: NotRequired[str]
 
 
 def normalize_base64(payload: str) -> str:
@@ -64,7 +76,6 @@ def max_b64_chars_for_raw_bytes(raw_bytes: int) -> int:
 
 
 UploadKind = Literal["harness-write"]
-Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -76,13 +87,24 @@ class UploadTarget:
     mode: int = 0o644
 
 
+@dataclass(frozen=True)
+class UploadChunk:
+    """One announced chunk of an upload (its JSON types checked on arrival)."""
+
+    workspace_id: str
+    path: str
+    index: int
+    total_chunks: int
+    content: str
+
+
 @dataclass
 class _PendingUpload:
     target: UploadTarget
     total_chunks: int
     max_size: int
     created_at: float
-    chunks: dict[int, str] = field(default_factory=dict)
+    chunks: dict[int, str] = field(default_factory=dict[int, str])
     buffered_chars: int = 0
 
 
@@ -94,12 +116,8 @@ class UploadTransfers:
         self._uploads: dict[tuple[UploadKind, str], _PendingUpload] = {}
 
     @staticmethod
-    def parse_total_chunks(raw: object) -> int:
-        """Parse and bound a start announcement using the upload chunk cap."""
-        try:
-            total = int(raw)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid total_chunks for transfer") from exc
+    def parse_total_chunks(total: int) -> int:
+        """Bound a start announcement by the upload chunk cap."""
         if total < 0 or total > MAX_UPLOAD_CHUNKS_PER_TRANSFER:
             raise ValueError("invalid total_chunks for transfer")
         return total
@@ -137,37 +155,14 @@ class UploadTransfers:
             created_at=time.monotonic(),
         )
 
-    def append(
-        self,
-        kind: UploadKind,
-        request_id: str,
-        *,
-        workspace_id: str,
-        path: str,
-        index: object,
-        total_chunks: object,
-        content: object,
-    ) -> None:
+    def append(self, kind: UploadKind, request_id: str, chunk: UploadChunk) -> None:
         """Validate and buffer one chunk; callers discard on protocol errors."""
         upload = self._uploads.get((kind, request_id))
         if upload is None:
             raise ValueError("unknown upload transfer")
-        if upload.target.workspace_id != workspace_id:
-            raise ValueError("workspace mismatch for upload")
-        if upload.target.path != path:
-            raise ValueError("path mismatch for upload")
-        try:
-            index_n = int(index)  # type: ignore[arg-type]
-            total_n = int(total_chunks)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid chunk index/total") from exc
-        if total_n != upload.total_chunks:
-            raise ValueError("total_chunks mismatch for upload")
-        if index_n < 0 or index_n >= total_n:
-            raise ValueError("chunk index out of range")
-        if index_n in upload.chunks:
-            raise ValueError(f"duplicate chunk {index_n}")
-        clean = normalize_base64(str(content or ""))
+        self._check_target(upload, chunk.workspace_id, chunk.path, label="upload")
+        index_n = self._chunk_index(upload, chunk)
+        clean = normalize_base64(chunk.content)
         if not clean:
             raise ValueError(f"empty chunk {index_n}")
         if len(clean) > CHUNK_B64_SIZE:
@@ -187,7 +182,7 @@ class UploadTransfers:
         *,
         workspace_id: str,
         path: str,
-        announcement: Mapping[str, object],
+        announced: int | None,
     ) -> tuple[UploadTarget, str]:
         """Consume a complete upload, preserving namespace-specific wire errors."""
         key = (kind, request_id)
@@ -196,12 +191,7 @@ class UploadTransfers:
         if upload is None:
             raise ValueError(f"unknown {label} transfer")
         self._check_target(upload, workspace_id, path, label=label)
-        announced = announcement.get("total_chunks", upload.total_chunks)
-        try:
-            announced_n = int(announced)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"invalid total_chunks for {label}") from exc
-        if announced_n != upload.total_chunks:
+        if announced is not None and announced != upload.total_chunks:
             raise ValueError(f"total_chunks mismatch for {label}")
         self._uploads.pop(key)
         total = upload.total_chunks
@@ -211,6 +201,18 @@ class UploadTransfers:
                 f"incomplete upload: missing {len(missing)} of {total} chunks"
             )
         return upload.target, "".join(upload.chunks[i] for i in range(total))
+
+    @staticmethod
+    def _chunk_index(upload: _PendingUpload, chunk: UploadChunk) -> int:
+        """Return the chunk's index once it is new and within the transfer."""
+        index_n, total_n = chunk.index, chunk.total_chunks
+        if total_n != upload.total_chunks:
+            raise ValueError("total_chunks mismatch for upload")
+        if index_n < 0 or index_n >= total_n:
+            raise ValueError("chunk index out of range")
+        if index_n in upload.chunks:
+            raise ValueError(f"duplicate chunk {index_n}")
+        return index_n
 
     @staticmethod
     def _check_target(
@@ -236,27 +238,22 @@ class UploadTransfers:
         self._uploads.clear()
 
 
-async def emit_chunked_result(
-    emit: Emit,
-    *,
-    chunk_event: str,
-    result_event: str,
-    base: dict[str, Any],
-    content: str,
+async def emit_chunked_read(
+    emit: protocol.RunnerToBackendEventEmitter, metadata: ReadMetadata, content: str
 ) -> None:
-    """Emit an inline result or ordered chunks followed by metadata-only result."""
+    """Emit an inline read result, or ordered chunks and a metadata-only result."""
     clean = normalize_base64(content or "")
     if not should_chunk(clean):
-        await emit(result_event, {**base, "content": clean})
+        await emit(protocol.HARNESS_READ_FILE_RESULT, {**metadata, "content": clean})
         return
     chunks = split_base64_chunks(clean)
     total = len(chunks)
     for index, piece in enumerate(chunks):
         await emit(
-            chunk_event,
-            {**base, "index": index, "total_chunks": total, "content": piece},
+            protocol.HARNESS_READ_FILE_CHUNK,
+            {**metadata, "index": index, "total_chunks": total, "content": piece},
         )
     await emit(
-        result_event,
-        {**base, "content": "", "chunked": True, "total_chunks": total},
+        protocol.HARNESS_READ_FILE_RESULT,
+        {**metadata, "content": "", "chunked": True, "total_chunks": total},
     )

@@ -20,7 +20,7 @@ const fillPercent = computed(() =>
   hasLimit.value ? Math.min(100, Math.max(0, props.context.percent)) : 0,
 )
 const usageLabel = computed(() =>
-  hasLimit.value ? `${props.context.percent}% Full` : 'Unknown limit',
+  hasLimit.value ? `${String(props.context.percent)}% Full` : 'Unknown limit',
 )
 const tokenSummary = computed(() => {
   if (!hasLimit.value) {
@@ -29,9 +29,7 @@ const tokenSummary = computed(() => {
   return `~${formatTokenCount(props.context.used)} / ${formatTokenCount(props.context.limit)} Tokens`
 })
 const showBreakdown = computed(
-  () =>
-    (props.context.promptTokens ?? 0) > 0 ||
-    (props.context.completionTokens ?? 0) > 0,
+  () => (props.context.promptTokens ?? 0) > 0 || (props.context.completionTokens ?? 0) > 0,
 )
 </script>
 

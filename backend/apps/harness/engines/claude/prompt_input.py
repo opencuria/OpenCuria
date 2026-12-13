@@ -8,17 +8,20 @@ from typing import Any
 
 import structlog
 
-from ...media.context import build_user_content
-from ...providers.base import LLMMessage
+from apps.harness.contracts.steering import SteeringChannel
+from apps.harness.media.context import build_user_content
+from apps.harness.providers.base import LLMMessage
+
+from .engine_base import ClaudeEngineBase
 
 log = structlog.get_logger(__name__)
 
 
-class ClaudePromptInput:
+class ClaudePromptInput(ClaudeEngineBase):
     """User prompt and steering input of :class:`ClaudeEngine`."""
 
     async def _input_stream(
-        self, prompt: str, steering: Any
+        self, prompt: str, steering: SteeringChannel | None
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield the user prompt, then steers typed while the turn runs."""
         user_content = await self._prompt_with_history(prompt)
@@ -93,7 +96,9 @@ class ClaudePromptInput:
                 ),
             )
         except Exception:
-            log.warning("claude_steer_hydration_failed")
+            log.warning(
+                "claude_steer_hydration_failed", exc_info=True, secret_safe=True
+            )
             content = text
         self._image_history.append(LLMMessage(role="user", content=text))
         return content

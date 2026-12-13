@@ -6,6 +6,8 @@ import type { VueWrapper } from '@vue/test-utils'
 import WorkspaceTerminal from './WorkspaceTerminal.vue'
 import * as socket from '@/services/socket'
 import * as workspacesApi from '@/services/workspaces.api'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 type Handler = (data: Record<string, string>) => void
 const handlers = new Map<string, Set<Handler>>()
@@ -13,7 +15,9 @@ const reconnects = new Set<() => void>()
 const rooms = new Map<string, number>()
 
 function emit(event: string, data: Record<string, string>): void {
-  handlers.get(event)?.forEach((handler) => handler(data))
+  handlers.get(event)?.forEach((handler) => {
+    handler(data)
+  })
 }
 
 vi.mock('@/services/socket', () => ({
@@ -25,7 +29,7 @@ vi.mock('@/services/socket', () => ({
   }),
   onEvent: vi.fn((event: string, handler: Handler) => {
     if (!handlers.has(event)) handlers.set(event, new Set())
-    handlers.get(event)!.add(handler)
+    present(handlers.get(event)).add(handler)
     return () => handlers.get(event)?.delete(handler)
   }),
   onReconnect: vi.fn((callback: () => void) => {
@@ -41,24 +45,34 @@ vi.mock('@/services/workspaces.api', () => ({
   startTerminal: vi.fn(),
 }))
 
+/** The lines each mounted xterm stand-in printed, newest terminal last. */
+const printed = vi.hoisted(() => new Array<string[]>())
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80
     rows = 24
-    loadAddon(): void {}
-    open(): void {}
-    onData(): void {}
-    onResize(): void {}
-    write(): void {}
-    writeln(): void {}
-    focus(): void {}
-    dispose(): void {}
+    lines: string[] = []
+    loadAddon = vi.fn()
+    open = vi.fn()
+    onData = vi.fn()
+    onResize = vi.fn()
+    write = vi.fn()
+    writeln = vi.fn((line: string) => {
+      this.lines.push(line)
+    })
+    focus = vi.fn()
+    dispose = vi.fn()
+
+    constructor() {
+      printed.push(this.lines)
+    }
   },
 }))
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit(): void {}
+    fit = vi.fn()
   },
 }))
 
@@ -85,14 +99,9 @@ function setup(): void {
   handlers.clear()
   reconnects.clear()
   rooms.clear()
+  printed.length = 0
   vi.clearAllMocks()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe(): void {}
-      disconnect(): void {}
-    },
-  )
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
     return 0
@@ -100,7 +109,9 @@ function setup(): void {
 }
 
 function teardown(): void {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
   vi.unstubAllGlobals()
 }
 
@@ -109,13 +120,7 @@ describe('WorkspaceTerminal start failures', () => {
     setActivePinia(createPinia())
     handlers.clear()
     vi.clearAllMocks()
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe(): void {}
-        disconnect(): void {}
-      },
-    )
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       callback(0)
       return 0
@@ -123,7 +128,9 @@ describe('WorkspaceTerminal start failures', () => {
   })
 
   afterEach(() => {
-    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+    wrappers.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.unstubAllGlobals()
   })
 
@@ -217,7 +224,9 @@ describe('WorkspaceTerminal shell ownership', () => {
     emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'first', task_id: 'task-1' })
     await flushPromises()
 
-    reconnects.forEach((callback) => callback())
+    reconnects.forEach((callback) => {
+      callback()
+    })
     await flushPromises()
     emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'second', task_id: 'task-2' })
     await flushPromises()
@@ -228,6 +237,26 @@ describe('WorkspaceTerminal shell ownership', () => {
       ['ws-1', 'first'],
       ['ws-1', 'second'],
     ])
+  })
+
+  it('prints a refused command of its own shell and keeps the shell', async () => {
+    startTerminal.mockResolvedValue({ task_id: 'task-1' })
+    const wrapper = mountTerminal()
+    await flushPromises()
+    emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'term-1', task_id: 'task-1' })
+    await flushPromises()
+
+    const refusal = { error: 'Workspace is busy', code: 'workspace_busy' }
+    emit('terminal:error', { workspace_id: 'ws-1', terminal_id: 'other', ...refusal })
+    emit('terminal:error', { workspace_id: 'ws-2', terminal_id: 'term-1', ...refusal })
+    emit('terminal:error', { workspace_id: 'ws-1', terminal_id: 'term-1', ...refusal })
+    await flushPromises()
+
+    const lines = present(printed[0])
+    expect(lines.filter((line) => line.includes('Workspace is busy'))).toHaveLength(1)
+    expect(wrapper.find('[data-testid="terminal-reconnect"]').exists()).toBe(false)
+    wrapper.unmount()
+    expect(sendTerminalClose.mock.calls).toEqual([['ws-1', 'term-1']])
   })
 
   it('tells the user when the server closed an idle shell', async () => {

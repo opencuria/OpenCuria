@@ -33,7 +33,7 @@ export interface WorkspaceSetupStep {
 export interface WorkspaceSetupInput {
   /** Admins set up runners and images; members never see those steps. */
   isAdmin: boolean;
-  runners: Array<{ id: string; name: string; status: string }>;
+  runners: { id: string; name: string; status: string }[];
   definitions: ImageDefinitionOptionInput[];
   buildsByDefinition: Record<string, RunnerImageBuildOptionInput[] | undefined>;
   capturedImages: CapturedImageOptionInput[];
@@ -49,7 +49,7 @@ export interface WorkspaceSetupInput {
  */
 export function isModelProviderConnected(
   nativeModels: readonly unknown[],
-  engines: ReadonlyArray<Pick<HarnessEngine, "id" | "connected">>,
+  engines: readonly Pick<HarnessEngine, "id" | "connected">[],
 ): boolean {
   return (
     nativeModels.length > 0 ||
@@ -69,39 +69,9 @@ export function workspaceSetupSteps(
   });
   const readyImage = options.definitions[0] ?? options.captured[0];
   const imageReady = readyImage !== undefined;
-  const steps: WorkspaceSetupStep[] = [];
-
-  if (input.isAdmin) {
-    const online = input.runners.find((runner) => runner.status === "online");
-    const registered = input.runners[0];
-    const buildable = input.definitions.find(isDefinitionSelectableForWorkspace);
-    steps.push(
-      {
-        id: "runner",
-        title: "Connect a runner",
-        detail: online
-          ? `${runnerLabel(online.name)} is online.`
-          : registered
-            ? `${runnerLabel(registered.name)} is offline. Start it on its host.`
-            : "Register a runner on a KVM host.",
-        done: online !== undefined,
-        available: true,
-        action: "Runners",
-      },
-      {
-        id: "image",
-        title: "Build an image",
-        detail: readyImage
-          ? `${readyImage.label} is ready.`
-          : buildable
-            ? `Build ${buildable.name} on your runner.`
-            : "Add an image definition and build it.",
-        done: imageReady,
-        available: online !== undefined,
-        action: "Images",
-      },
-    );
-  }
+  const steps: WorkspaceSetupStep[] = input.isAdmin
+    ? adminSetupSteps(input, readyImage?.label)
+    : [];
 
   steps.push(
     {
@@ -134,6 +104,48 @@ export function currentWorkspaceSetupStep(
   steps: readonly WorkspaceSetupStep[],
 ): WorkspaceSetupStep | undefined {
   return steps.find((step) => !step.done);
+}
+
+/** Runner and image steps, which only admins can do. */
+function adminSetupSteps(
+  input: WorkspaceSetupInput,
+  readyImageLabel: string | undefined,
+): WorkspaceSetupStep[] {
+  const online = input.runners.find((runner) => runner.status === "online");
+  const buildable = input.definitions.find(isDefinitionSelectableForWorkspace);
+  return [
+    {
+      id: "runner",
+      title: "Connect a runner",
+      detail: runnerStepDetail(online, input.runners[0]),
+      done: online !== undefined,
+      available: true,
+      action: "Runners",
+    },
+    {
+      id: "image",
+      title: "Build an image",
+      detail:
+        readyImageLabel !== undefined
+          ? `${readyImageLabel} is ready.`
+          : buildable
+            ? `Build ${buildable.name} on your runner.`
+            : "Add an image definition and build it.",
+      done: readyImageLabel !== undefined,
+      available: online !== undefined,
+      action: "Images",
+    },
+  ];
+}
+
+function runnerStepDetail(
+  online: { name: string } | undefined,
+  registered: { name: string } | undefined,
+): string {
+  if (online) return `${runnerLabel(online.name)} is online.`;
+  return registered
+    ? `${runnerLabel(registered.name)} is offline. Start it on its host.`
+    : "Register a runner on a KVM host.";
 }
 
 function runnerLabel(name: string): string {
