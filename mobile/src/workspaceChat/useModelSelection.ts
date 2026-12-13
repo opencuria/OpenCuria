@@ -133,6 +133,8 @@ interface PickContext {
   model: string;
   effort: string;
   modelsForEngine: ProviderModel[];
+  /** "Agent default" (an empty model) is a choice. */
+  followsAgentDefault: boolean;
   setMode: (next: HarnessSessionMode) => void;
   setSelection: Dispatch<SetStateAction<Selection>>;
 }
@@ -144,6 +146,7 @@ function pickHandlers({
   model,
   effort,
   modelsForEngine,
+  followsAgentDefault,
   setMode,
   setSelection,
 }: PickContext) {
@@ -165,12 +168,15 @@ function pickHandlers({
       dirty: false,
     }));
   };
+  /** A catalog model, or "" (the agent default with its effort) where offered. */
   const selectModel = (next: string) => {
-    if (!modelsForEngine.some((item) => item.id === next)) return;
-    const nextEffort = snapEffort(
-      resolveCatalogModel(modelsForEngine, next),
-      effort,
-    );
+    const offered = next
+      ? modelsForEngine.some((item) => item.id === next)
+      : followsAgentDefault;
+    if (!offered) return;
+    const nextEffort = next
+      ? snapEffort(resolveCatalogModel(modelsForEngine, next), effort)
+      : "";
     setSelection((current) => ({
       ...current,
       model: next,
@@ -214,12 +220,18 @@ export function useModelSelection(input: ModelSelectionInput) {
           agentConfigs,
           models: catalogForEngine(harness),
         });
+  // A chat stored without a model (a scheduled run) runs on its agent's
+  // default; it keeps doing so until the user picks a model.
+  const followsAgentDefault = Boolean(
+    activeSessionId && activeSession && !activeSession.model.trim(),
+  );
   const picks = pickHandlers({
     input,
     harness,
     model,
     effort,
     modelsForEngine,
+    followsAgentDefault,
     setMode,
     setSelection: state.setSelection,
   });
@@ -238,6 +250,7 @@ export function useModelSelection(input: ModelSelectionInput) {
     effort,
     selectedModel: resolveCatalogModel(modelsForEngine, model),
     modelsForEngine,
+    followsAgentDefault,
     engineOptions,
     /** The next workspace change keeps the new chat's model choice. */
     carrySelection: carry,

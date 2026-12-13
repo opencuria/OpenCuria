@@ -69,6 +69,8 @@ export interface ModelSheetProps {
   unavailableMessage?: string;
   /** Opens where models become available, e.g. the provider settings. */
   onUnavailablePress?: (() => void) | undefined;
+  /** Title of the "no model" choice (an empty id), first in the list; unset hides it. */
+  defaultOption?: string | undefined;
   onModelChange: (id: string) => void;
   onEffortChange: (effort: string) => void;
   onAgentChange: (engine: HarnessId, mode: HarnessSessionMode) => void;
@@ -282,11 +284,13 @@ function modelSection(
     | "model"
     | "unavailableMessage"
     | "onUnavailablePress"
+    | "defaultOption"
+    | "onModelChange"
   >,
   modelRow: ModelRow,
   showAll: () => void,
 ): NativeListSection {
-  const { models, recentModelIds, model } = props;
+  const { models, recentModelIds, model, defaultOption, onModelChange } = props;
   if (!models.length)
     return {
       id: "model",
@@ -319,10 +323,23 @@ function modelSection(
           },
         ]
       : [];
+  const agentDefault =
+    defaultOption === undefined
+      ? []
+      : [
+          {
+            id: "model-default",
+            title: defaultOption,
+            selected: !model,
+            onPress: () => {
+              onModelChange("");
+            },
+          },
+        ];
   return {
     id: "model",
     title: hasRecent ? "Recent" : "Models",
-    rows: [...quick.map(modelRow), ...more],
+    rows: [...agentDefault, ...quick.map(modelRow), ...more],
   };
 }
 

@@ -160,6 +160,7 @@ function state(
     missingModel: false,
     skillIds: ["sk1"],
     selectedModel: buildProviderModel({ id: "smart", name: "Smart model" }),
+    followsAgentDefault: false,
     openSheet: jest.fn(),
     searchMentions: jest.fn(() => Promise.resolve([])),
     contextKey: "ctx",
@@ -257,6 +258,38 @@ describe("WorkspaceChatView: composer", () => {
     view(state({ selectedModel: undefined, effort: "" }));
     expect(composer().settings).toMatchObject({ model: "smart", effort: "" });
   });
+
+  it.each([
+    {
+      chat: "a chat that follows the agent default",
+      change: {
+        followsAgentDefault: true,
+        model: "",
+        selectedModel: undefined,
+      },
+      model: "Agent default",
+      defaultOption: "Agent default",
+    },
+    {
+      chat: "such a chat with a model picked",
+      change: { followsAgentDefault: true },
+      model: "Smart model",
+      defaultOption: "Agent default",
+    },
+    {
+      chat: "a chat without a model that follows nothing",
+      change: { model: "", selectedModel: undefined },
+      model: "",
+      defaultOption: undefined,
+    },
+  ])(
+    "names the agent default for $chat",
+    ({ change, model, defaultOption }) => {
+      view(state({ ...change, sheet: "settings" }));
+      expect(composer().settings).toMatchObject({ model });
+      expect(mockParts.modelSheet?.defaultOption).toBe(defaultOption);
+    },
+  );
 
   it("edits a sent prompt in place of the draft, never steering or scheduling", () => {
     const chat = state({

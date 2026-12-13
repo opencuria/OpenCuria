@@ -81,6 +81,26 @@ describe("ModelSheet", () => {
     expect(screen.getByRole("button", { name: /^Model a/ })).toBeSelected();
   });
 
+  it("offers the agent default first where the chat follows it", () => {
+    const { onModelChange } = renderSheet({
+      model: "",
+      defaultOption: "Agent default",
+    });
+    const rows = screen
+      .getAllByRole("button")
+      .map((row) => prop(row, "accessibilityLabel"));
+    expect(rows.slice(0, 2)).toEqual([
+      "Agent default",
+      "Model h, OpenRouter · 200k context",
+    ]);
+    const agentDefault = screen.getByRole("button", { name: "Agent default" });
+    expect(agentDefault).toBeSelected();
+    fireEvent.press(agentDefault);
+    expect(onModelChange).toHaveBeenCalledWith("");
+    fireEvent.press(screen.getByRole("button", { name: /^Model h/ }));
+    expect(onModelChange).toHaveBeenLastCalledWith("h");
+  });
+
   it("offers other engines in a menu, keeping a supported mode", () => {
     const { onAgentChange } = renderSheet({
       mode: "plan",

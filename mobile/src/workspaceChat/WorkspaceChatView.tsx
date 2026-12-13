@@ -65,6 +65,7 @@ type WorkspaceChatViewState = Pick<
   | "engines"
   | "mode"
   | "selectedModel"
+  | "followsAgentDefault"
   | "model"
   | "effort"
   | "openSheet"
@@ -231,6 +232,15 @@ function stateProps(chat: WorkspaceChatViewState) {
   };
 }
 
+/** The "no model" choice of a chat stored without a model. */
+const AGENT_DEFAULT = "Agent default";
+
+/** The model the composer shows: the chosen one, else the agent default it follows. */
+function modelLabel(chat: WorkspaceChatViewState): string {
+  if (chat.selectedModel) return chat.selectedModel.name;
+  return chat.model || (chat.followsAgentDefault ? AGENT_DEFAULT : "");
+}
+
 /** Model, skills and mentions; offline only the skills stay. */
 function settingsProps(chat: WorkspaceChatViewState) {
   const online = !chat.offline;
@@ -243,7 +253,7 @@ function settingsProps(chat: WorkspaceChatViewState) {
         ? {
             harness: harnessEngineLabel(chat.harness, chat.engines),
             mode: chat.mode,
-            model: chat.selectedModel?.name ?? chat.model,
+            model: modelLabel(chat),
             effort: chat.effort ? formatEffort(chat.effort) : "",
           }
         : undefined,
@@ -516,6 +526,7 @@ function ChatModelSheet({
       recentModelIds={chat.recentModels.map((row) => row.model)}
       model={chat.model}
       effort={chat.effort}
+      defaultOption={chat.followsAgentDefault ? AGENT_DEFAULT : undefined}
       engines={chat.engineOptions}
       engine={chat.harness}
       mode={chat.mode}
