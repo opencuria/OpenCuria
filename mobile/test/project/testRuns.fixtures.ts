@@ -115,6 +115,56 @@ export async function jestRun(
     cache: false,
     watchman: false,
   };
+  return runJest(root, config, options);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** The iOS project of jest.config.cjs (jest-expo, test/setup.cjs). */
+function iosProject(): Record<string, unknown> {
+  const config: unknown = createRequire(import.meta.url)(
+    join(MOBILE, "jest.config.cjs"),
+  );
+  const projects: unknown[] =
+    isRecord(config) && Array.isArray(config["projects"])
+      ? config["projects"]
+      : [];
+  const ios = projects.find(
+    (project) => isRecord(project) && project["displayName"] === "ios",
+  );
+  if (!isRecord(ios)) throw new Error("jest.config.cjs has no ios project");
+  return ios;
+}
+
+/**
+ * Runs Jest with the settings of the app's iOS project (jest-expo, the full
+ * test/setup.cjs) over `files` (`*.test.tsx`, rendering React Native).
+ */
+export async function expoJestRun(
+  files: Readonly<Record<string, string>>,
+): Promise<RunResult> {
+  const root = await project(files);
+  const config = {
+    ...iosProject(),
+    rootDir: MOBILE,
+    roots: [root],
+    testMatch: [join(root, "*.test.tsx")],
+    testPathIgnorePatterns: ["/node_modules/"],
+    reporters: ["default", JEST_GUARD],
+    randomize: true,
+    cache: false,
+    watchman: false,
+  };
+  return runJest(root, config, []);
+}
+
+function runJest(
+  root: string,
+  config: Readonly<Record<string, unknown>>,
+  options: readonly string[],
+): Promise<RunResult> {
   const args = [JEST, "--config", JSON.stringify(config), ...options];
   return new Promise((resolve) => {
     execFile(
