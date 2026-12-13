@@ -13,8 +13,8 @@ each loosening:
   ``ignore_imports``;
 - a Ruff rule leaves the selection (or preview goes off), the shared ignores
   or per-file ignores grow (in any key Ruff reads them from), a budget
-  (mccabe, pylint) rises, a banned API leaves the list, the shared or a
-  project configuration excludes more;
+  (mccabe, pylint) rises, a banned API leaves the list, the docstring
+  convention changes, the shared or a project configuration excludes more;
 - a ``tsconfig.strictest.json`` option is removed or changed;
 - a dependency-cruiser rule disappears or gets a weaker severity;
 - a Stryker ``mutate`` entry or a mutmut ``only_mutate`` entry disappears, or
@@ -370,7 +370,23 @@ def ruff_problems(change: Change) -> list[str]:
     banned = "lint.flake8-tidy-imports.banned-api"
     gone = set(_dict(_get(before, banned))) - set(_dict(_get(after, banned)))
     problems.extend(f"ruff.toml: {api} is no longer banned" for api in sorted(gone))
+    problems.extend(_convention_problems(before, after))
     return problems
+
+
+def _convention_problems(
+    before: Mapping[str, Any], after: Mapping[str, Any]
+) -> list[str]:
+    """Report a change of the docstring convention (unset selects every D rule).
+
+    Each convention switches off its own set of D rules, so a change to any
+    other one loses rules.
+    """
+    key = "lint.pydocstyle.convention"
+    old, new = _get(before, key), _get(after, key)
+    if new in {old, None}:
+        return []
+    return [f"ruff.toml: {key} {old!r} -> {new!r}"]
 
 
 def tsconfig_problems(change: Change) -> list[str]:

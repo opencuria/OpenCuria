@@ -18,7 +18,7 @@ rule, budget and ignore lives in ``ruff.toml``. The shared file in turn holds
 only the settings these checks and the ratchets read (``SHARED_KEYS``): Ruff
 also honours ``lint.extend-ignore``, ``lint.extend-per-file-ignores``, the
 top-level aliases of the linter settings and ``lint.exclude``, each a way past
-the stale-ignore checks.
+the stale-ignore checks. It keeps SPEC 6's ``pep257`` docstring convention.
 """
 
 from __future__ import annotations
@@ -74,6 +74,9 @@ SHARED_KEYS = frozenset(
     }
 )
 SHARED_TABLES = ("lint.per-file-ignores.", "lint.flake8-tidy-imports.banned-api.")
+#: The docstring convention SPEC 6 names; every other one (or none) switches
+#: off a different set of D rules.
+DOCSTRING_CONVENTION = "pep257"
 #: Where Ruff reads ignored codes and per-file ignores (the ``lint`` keys and
 #: their top-level aliases outside ``lint``).
 IGNORE_KEYS = ("lint.ignore", "lint.extend-ignore", "ignore", "extend-ignore")
@@ -300,6 +303,19 @@ def shared_config_problems(text: str) -> list[str]:
             '"<glob>" = [...] line of the [lint.per-file-ignores] table'
         )
     return problems
+
+
+def convention_problems(text: str) -> list[str]:
+    """Return a problem unless the shared ``ruff.toml`` keeps the pep257 convention."""
+    convention = _value(tomllib.loads(text), "lint.pydocstyle.convention")
+    if convention == DOCSTRING_CONVENTION:
+        return []
+    return [
+        (
+            f"{RUFF_CONFIG}: lint.pydocstyle.convention is {convention!r}; "
+            f"SPEC 6 pins {DOCSTRING_CONVENTION!r}"
+        )
+    ]
 
 
 def ignore_problems(

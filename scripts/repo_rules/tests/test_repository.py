@@ -142,7 +142,12 @@ def test_every_ruff_per_file_ignore_still_suppresses_something():
 def test_the_shared_ruff_configuration_holds_only_what_the_checks_read():
     config = REPO_ROOT / ruff_ignores.RUFF_CONFIG
 
-    problems = ruff_ignores.shared_config_problems(config.read_text(encoding="utf-8"))
+    text = config.read_text(encoding="utf-8")
+
+    problems = [
+        *ruff_ignores.shared_config_problems(text),
+        *ruff_ignores.convention_problems(text),
+    ]
 
     assert not problems, _report(problems)
 

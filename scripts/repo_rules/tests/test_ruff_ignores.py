@@ -3,6 +3,7 @@ from pathlib import Path
 from repo_rules.ruff_ignores import (
     Finding,
     PerFileIgnore,
+    convention_problems,
     ignore_problems,
     per_file_ignores,
     project_config_problems,
@@ -202,6 +203,18 @@ def test_the_shared_configuration_holds_only_settings_the_checks_read():
                 "ratchets read; use lint.ignore or [lint.per-file-ignores]"
             )
         ], text
+
+
+def test_the_shared_configuration_keeps_the_pep257_docstring_convention():
+    assert convention_problems('[lint.pydocstyle]\nconvention = "pep257"\n') == []
+
+    # The verifier's probe: google switches off D401 and turns D400 into D415.
+    assert convention_problems('[lint.pydocstyle]\nconvention = "google"\n') == [
+        "ruff.toml: lint.pydocstyle.convention is 'google'; SPEC 6 pins 'pep257'"
+    ]
+    assert convention_problems('[lint]\nselect = ["D"]\n') == [
+        "ruff.toml: lint.pydocstyle.convention is None; SPEC 6 pins 'pep257'"
+    ]
 
 
 def test_per_file_ignores_outside_their_table_form_are_reported():

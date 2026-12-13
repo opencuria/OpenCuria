@@ -240,6 +240,33 @@ def test_ruff_ignores_count_in_every_key_ruff_reads():
     ]
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "problems"),
+    [
+        (
+            "pep257",
+            "google",
+            ["ruff.toml: lint.pydocstyle.convention 'pep257' -> 'google'"],
+        ),
+        (None, "numpy", ["ruff.toml: lint.pydocstyle.convention None -> 'numpy'"]),
+        ("pep257", None, []),
+        ("pep257", "pep257", []),
+    ],
+)
+def test_the_docstring_convention_does_not_change(
+    before: str | None, after: str | None, problems: list[str]
+):
+    def config(convention: str | None) -> str:
+        table = (
+            f'[lint.pydocstyle]\nconvention = "{convention}"\n' if convention else ""
+        )
+        return f'[lint]\nselect = ["D"]\n{table}'
+
+    pair = change({"ruff.toml": config(before)}, {"ruff.toml": config(after)})
+
+    assert ruff_problems(pair) == problems
+
+
 def test_no_strictest_typescript_option_changes():
     path = "tsconfig.strictest.json"
     options = {"strict": True, "allowUnreachableCode": False, "noUnusedLocals": True}
