@@ -267,3 +267,29 @@ def test_identity_immutable_and_progress_task_bound(definition, runner, user):
     job.refresh_from_db()
     assert job.status == "active"
     assert job.build_log == ""
+
+
+@pytest.mark.django_db
+def test_failed_build_log_ends_with_its_reason_and_stale_reports_add_nothing(
+    definition, runner, user
+):
+    job, image, task = request_build(definition, runner, user)
+    Generations.progress(
+        build_job_id=str(job.id),
+        task_id=str(task.id),
+        runner_id=str(runner.id),
+        line="Using base image ubuntu.img",
+        max_chars=Generations.BUILD_LOG_MAX_CHARS,
+    )
+    assert not finish_build(job, image, Task(id=uuid.uuid4()), error="stale")
+    assert finish_build(job, image, task, error="The runner could not complete it.")
+    job.refresh_from_db()
+    assert (job.status, job.build_log) == (
+        "failed",
+        "Using base image ubuntu.img\nBuild failed: The runner could not complete it.\n",
+    )
+    job, retried, retry_task = request_build(definition, runner, user)
+    assert job.build_log == ""
+    assert finish_build(job, retried, retry_task)
+    job.refresh_from_db()
+    assert (job.status, job.build_log) == ("active", "")

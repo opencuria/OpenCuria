@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.db import transaction
-from django.db.models import Max, Q, Value
+from django.db.models import Max, Q, QuerySet, Value
 from django.db.models.functions import Concat, Right
 from django.utils import timezone
 
@@ -45,6 +45,14 @@ if TYPE_CHECKING:
 
 class ImageGenerationRepository:
     """Atomic generation allocation and task-bound monotonic completion."""
+
+    #: Characters of build output kept per build job. The log is a rolling
+    #: tail: lines are appended atomically in the database and the stored value
+    #: is trimmed to its last BUILD_LOG_MAX_CHARS characters, which bounds the
+    #: per-line SQL size and the per-poll response size, so long image builds
+    #: (10k+ lines) cannot grow process memory without bound. The list endpoint
+    #: omits build_log entirely (ImageBuildJobListOut, the dedicated /log/ endpoint).
+    BUILD_LOG_MAX_CHARS = 200_000
 
     RECIPE_FIELDS = (
         "base_distro",
@@ -169,6 +177,14 @@ class ImageGenerationRepository:
             image.save(update_fields=["status", "min_disk_size_gb", "updated_at"])
             _finish_task(attempt.task, result.error)
             ImageGenerationRepository.reconcile_assignment(attempt.job)
+            if result.error is not None:
+                # Admins read the log: it ends with the reason (its coded
+                # wording), after reconcile saved the job row it had loaded.
+                _append_build_log(
+                    ImageBuildJob.objects.filter(id=attempt.job.id),
+                    f"Build failed: {result.error}",
+                    ImageGenerationRepository.BUILD_LOG_MAX_CHARS,
+                )
             return True
 
     @staticmethod
@@ -226,7 +242,6 @@ class ImageGenerationRepository:
         if ids is None:
             return
         job_id, task_uuid = ids
-        cleaned = (line or "").replace("\x00", "").rstrip("\n")[:8000] + "\n"
         queryset = ImageBuildJob.objects.filter(
             id=job_id,
             build_task_id=task_uuid,
@@ -236,10 +251,7 @@ class ImageGenerationRepository:
         )
         if runner_id is not None:
             queryset = queryset.filter(runner_id=runner_id)
-        queryset.update(
-            build_log=Right(Concat("build_log", Value(cleaned)), max_chars),
-            updated_at=timezone.now(),
-        )
+        _append_build_log(queryset, line, max_chars)
 
     @staticmethod
     def capture_result(result: CaptureResult) -> bool:
@@ -344,6 +356,15 @@ def _valid_disk_floor(min_disk_size_gb: object) -> bool:
     """Tell whether a reported disk floor is absent or a positive integer."""
     return min_disk_size_gb is None or (
         type(min_disk_size_gb) is int and min_disk_size_gb > 0
+    )
+
+
+def _append_build_log(jobs: QuerySet[ImageBuildJob], line: str, max_chars: int) -> None:
+    """Append one line to the build logs of ``jobs``, keeping their last ``max_chars``."""
+    cleaned = (line or "").replace("\x00", "").rstrip("\n")[:8000] + "\n"
+    jobs.update(
+        build_log=Right(Concat("build_log", Value(cleaned)), max_chars),
+        updated_at=timezone.now(),
     )
 
 

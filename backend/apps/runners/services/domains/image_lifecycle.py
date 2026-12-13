@@ -171,14 +171,8 @@ class ImageLifecycleService:
             await sync_to_async(self.tasks.mark_in_progress)(task)
         return build
 
-    #: Maximum build_log size kept per runner image build (chars). The log is
-    #: a rolling tail: new lines are appended atomically in the DB and the
-    #: stored value is trimmed to the last BUILD_LOG_MAX_CHARS characters.
-    #: This bounds the per-line SQL size and the per-poll response size so
-    #: long image builds (10k+ lines) cannot grow process memory without
-    #: bound. The list endpoint additionally omits build_log entirely (see
-    #: ImageBuildJobListOut and the dedicated /log/ endpoint).
-    BUILD_LOG_MAX_CHARS = 200_000
+    #: Characters of build output kept per build job (rolling tail).
+    BUILD_LOG_MAX_CHARS = ImageGenerationRepository.BUILD_LOG_MAX_CHARS
 
     def handle_image_build_progress(
         self,
@@ -203,7 +197,10 @@ class ImageLifecycleService:
         )
 
     def handle_build_result(self, result: BuildResult) -> None:
-        """Settle the correlated build; a failure retains the current image."""
+        """Settle the correlated build; a failure retains the current image.
+
+        A failed build's log ends with the reason, in its coded wording.
+        """
         ImageGenerationRepository.finish(result)
 
     async def create_image_instance(

@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from apps.runners.enums import TaskType
+from apps.runners.models.images import ImageBuildJob
 from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
@@ -22,7 +23,8 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS, apply_result
-from apps.runners.services.runner_diagnostics import FAILED
+from apps.runners.services.runner_diagnostics import DIAGNOSTICS, FAILED
+from tests.apps.runners.support.workflows import request_build
 
 pytestmark = pytest.mark.django_db
 
@@ -180,6 +182,36 @@ def test_late_failure_needs_finished_known_execution(
         # Runner text is never shown; an uncoded known failure gets the fallback.
         assert task.error == FAILED
         assert workspace.lifecycle_diagnostic == FAILED
+
+
+@pytest.mark.parametrize(
+    ("diagnostic_code", "reason"),
+    [
+        ("handler_failed", FAILED),
+        ("build_script_failed", " ".join(DIAGNOSTICS["build_script_failed"])),
+    ],
+)
+def test_failed_build_tells_its_coded_reason_in_the_build_log(
+    definition, runner, user, diagnostic_code, reason
+) -> None:
+    """The build log the admin opens ends with the reason; runner text stays out."""
+    job, _, task = request_build(definition, runner, user)
+    command = LifecycleCommand.objects.get(task=task)
+    runner_text = "Cannot access storage file '/var/lib/x.qcow2': Permission denied"
+    assert apply_result(
+        RunnerService(),
+        str(runner.id),
+        "image:build_failed",
+        {
+            **OperationRepository.envelope(command, command.payload),
+            "error": runner_text,
+            "diagnostic_code": diagnostic_code,
+        },
+    )
+    job = ImageBuildJob.objects.get(pk=job.pk)
+    assert job.status == "failed"
+    assert job.build_log == f"Build failed: {reason}\n"
+    assert Task.objects.get(pk=task.pk).error == reason
 
 
 def test_vulture_ignores_no_handler_name_the_result_table_does_not_dispatch() -> None:
