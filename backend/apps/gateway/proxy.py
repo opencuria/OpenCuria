@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -50,7 +51,8 @@ Locator = Callable[[str, int], str | None]
 
 
 #: Adjusts a response's mapped headers (status, headers) and may rewrite its
-#: body; WebSocket handshake answers pass through it as well.
+#: body; WebSocket handshake answers pass through it as well. It may refuse
+#: the response with :class:`ResponseRefusedError` before anything is sent.
 ResponseFilter = Callable[[int, Headers], tuple[Headers, BodyFilter | None]]
 #: Adjusts the mapped request headers for the process.
 RequestFilter = Callable[[Headers], Headers]
@@ -76,6 +78,7 @@ _REQUEST_DROPPED = HOP_BY_HOP | {
     b"forwarded",
     b"x-forwarded-for",
     b"x-forwarded-host",
+    b"x-forwarded-prefix",
     b"x-forwarded-proto",
 }
 LOOPBACK_HOSTS = frozenset(
@@ -108,10 +111,21 @@ class Upstream:
     locate: Locator | None = None
     request_filter: RequestFilter | None = None
     response_filter: ResponseFilter | None = None
+    #: Path prefix of the process's cookies; None scopes them under
+    #: ``base_path`` like redirects.
+    cookie_path: str | None = None
 
 
 class UpstreamError(Exception):
     """The workspace process could not be reached or broke the connection."""
+
+
+class ResponseRefusedError(Exception):
+    """A response filter withheld the process's answer from the client."""
+
+    def __init__(self, error: GatewayError) -> None:
+        super().__init__(error.message)
+        self.error = error
 
 
 # -- Header mapping ------------------------------------------------------
@@ -161,7 +175,7 @@ def rewrite_location(value: str, upstream: Upstream) -> str:
 
 
 def rewrite_set_cookie(value: str, upstream: Upstream) -> str:
-    """Scope a cookie under the base path of its backend (host-only)."""
+    """Scope a cookie under the cookie path of its backend (host-only)."""
     name_value, *attributes = value.split(";")
     kept: list[str] = []
     path = "/"
@@ -174,7 +188,10 @@ def rewrite_set_cookie(value: str, upstream: Upstream) -> str:
             continue
         if attribute.strip():
             kept.append(attribute.strip())
-    return "; ".join([name_value.strip(), *kept, f"Path={upstream.base_path}{path}"])
+    prefix = (
+        upstream.base_path if upstream.cookie_path is None else upstream.cookie_path
+    )
+    return "; ".join([name_value.strip(), *kept, f"Path={prefix}{path}"])
 
 
 #: Response headers whose value points into the workspace.
@@ -484,3 +501,47 @@ async def _stream_response(
     if not pumping.cancelled() and pumping.exception():
         # The response already started: the connection to the client breaks.
         log.info("gateway_response_aborted", error=str(pumping.exception()))
+
+
+async def fetch_head(
+    upstream: Upstream, method: str, target: str, headers: Headers
+) -> tuple[int, Headers]:
+    """Send a request without body and return the answer's status and headers.
+
+    *headers* go as they are (plus ``Host`` and the forwarded host): the
+    upstream's request filter does not run. The body is read and dropped.
+
+    Raises:
+        UpstreamError: When the process could not be reached or broke HTTP.
+    """
+    plain = dataclasses.replace(upstream, request_filter=None)
+    forwarded, _ = upstream_headers(headers, plain)
+    request = httpcore.Request(
+        method,
+        httpcore.URL(
+            scheme=b"http",
+            host=b"localhost",
+            port=upstream.port,
+            target=target.encode("latin-1"),
+        ),
+        headers=forwarded,
+        extensions={"timeout": {"connect": None, "read": 60.0, "write": 60.0}},
+    )
+    pool = httpcore.AsyncConnectionPool(
+        network_backend=_WorkspaceBackend(upstream.open_stream),
+        max_connections=1,
+        keepalive_expiry=0.0,
+    )
+    try:
+        async with pool:
+            response = await pool.handle_async_request(request)
+            try:
+                async for _ in response.aiter_stream():
+                    pass
+            finally:
+                await response.aclose()
+    except (httpcore.TimeoutException, httpcore.NetworkError) as exc:
+        raise UpstreamError(str(exc) or type(exc).__name__) from exc
+    except httpcore.ProtocolError as exc:
+        raise UpstreamError(f"The process broke the HTTP protocol: {exc}") from exc
+    return response.status, [(name.lower(), value) for name, value in response.headers]

@@ -11,5 +11,8 @@ class ProcessAddress:
 
     #: Process name, matched case-insensitively.
     name: str
-    #: Workspace port; None for the lowest port the process listens on.
+    #: Workspace port; None for a port the process picks (see ``pages``).
     port: int | None = None
+    #: Without a port: the port that serves the app's pages (web previews)
+    #: instead of the lowest one (API backends of published apps).
+    pages: bool = False

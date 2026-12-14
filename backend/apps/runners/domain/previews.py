@@ -11,7 +11,10 @@ Previews are off unless ``PREVIEW_PORTS`` or ``PREVIEW_DOMAIN`` is set:
   host itself or below it) is the same site as the web app; any other domain
   is a usercontent site of its own.
 
-Keys are random and never contain workspace or process names.
+Keys are random and never contain workspace or process names. In the domain
+modes a preview also has port views, ``<key>-<port>.<domain>``: pages of
+another port of the workspace on an origin of their own, as in the
+workspace's browser (``http://localhost:<port>`` is another origin there).
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ _KEY_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 KEY_LENGTH = 16
 _KEY = re.compile(rf"^[{_KEY_ALPHABET}]{{{KEY_LENGTH}}}$")
 _PORTS = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
+_VIEW = re.compile(rf"^([{_KEY_ALPHABET}]{{{KEY_LENGTH}}})-([1-9]\d{{0,4}})$")
 
 
 class PreviewMode(StrEnum):
@@ -46,6 +50,23 @@ class PreviewRef:
 
     key: str | None = None
     port: int | None = None
+    #: The workspace port a port view shows; None for the process's pages.
+    view: int | None = None
+
+
+def parse_label(label: str) -> PreviewRef | None:
+    """Return what a preview label names: ``<key>`` or ``<key>-<port>``."""
+    if is_preview_key(label):
+        return PreviewRef(key=label)
+    match = _VIEW.match(label)
+    if match is None or int(match[2]) > 65535:
+        return None
+    return PreviewRef(key=match[1], view=int(match[2]))
+
+
+def preview_label(key: str, view: int | None) -> str:
+    """Return the label of a preview (``<key>``) or a port view of it."""
+    return key if view is None else f"{key}-{view}"
 
 
 @dataclass(frozen=True)
@@ -76,10 +97,18 @@ class PreviewSettings:
         """Whether previews share the web app's site (cookies, Origin checks)."""
         return self.mode in (PreviewMode.PORTS, PreviewMode.DOMAIN)
 
-    def host(self, key: str, port: int | None) -> str | None:
-        """Return ``host[:port]`` of a preview; None without a port in port mode."""
+    @property
+    def port_views(self) -> bool:
+        """Whether previews have port views (hosts of their own per port)."""
+        return self.mode in (PreviewMode.DOMAIN, PreviewMode.USERCONTENT)
+
+    def host(self, key: str, port: int | None, view: int | None = None) -> str | None:
+        """Return ``host[:port]`` of a preview or a port view of it.
+
+        None without a port in port mode, and for port views in port mode.
+        """
         if self.mode is PreviewMode.PORTS:
-            if port is None:
+            if port is None or view is not None:
                 return None
             name = (
                 f"[{self.public_host}]" if ":" in self.public_host else self.public_host
@@ -87,11 +116,11 @@ class PreviewSettings:
             return f"{name}:{port}"
         if self.mode is None:
             return None
-        return f"{key}.{self.domain}"
+        return f"{preview_label(key, view)}.{self.domain}"
 
-    def origin(self, key: str, port: int | None) -> str | None:
+    def origin(self, key: str, port: int | None, view: int | None = None) -> str | None:
         """Return the origin of a preview, e.g. ``https://<key>.<domain>``."""
-        host = self.host(key, port)
+        host = self.host(key, port, view)
         return None if host is None else f"{self.scheme}://{host}"
 
     def match(self, host: str) -> PreviewRef | None:
@@ -104,8 +133,7 @@ class PreviewSettings:
             return PreviewRef(port=int(port)) if int(port) in self.ports else None
         if self.mode is None or not host.endswith(f".{self.domain}"):
             return None
-        key = host[: -len(self.domain) - 1]
-        return PreviewRef(key=key) if is_preview_key(key) else None
+        return parse_label(host[: -len(self.domain) - 1])
 
     def match_name(self, name: str) -> PreviewRef | None:
         """Return the preview a certificate for host *name* would serve.
@@ -118,8 +146,7 @@ class PreviewSettings:
             return None
         suffix = f".{self.domain.rsplit(':', 1)[0]}"
         name = name.strip().lower().rstrip(".")
-        key = name[: -len(suffix)] if name.endswith(suffix) else ""
-        return PreviewRef(key=key) if is_preview_key(key) else None
+        return parse_label(name[: -len(suffix)]) if name.endswith(suffix) else None
 
 
 def preview_url(

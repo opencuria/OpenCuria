@@ -144,9 +144,10 @@ def test_enforced_headers_replace_what_the_app_sends():
     ],
 )
 def test_the_bridge_goes_into_the_head(page, expected):
-    tag = policy.bridge_tag()
-    assert expected.replace(b"{tag}", tag) in policy.inject_bridge(page)
-    assert policy.inject_bridge(page).count(tag) == 1
+    tag = policy.bridge_tag(5173)
+    assert b'data-port="5173"' in tag
+    assert expected.replace(b"{tag}", tag) in policy.inject_bridge(page, 5173)
+    assert policy.inject_bridge(page, 5173).count(tag) == 1
 
 
 async def test_the_bridge_streams_into_pages_split_anywhere():
@@ -156,13 +157,22 @@ async def test_the_bridge_streams_into_pages_split_anywhere():
 
     out = [
         chunk
-        async for chunk in policy.bridge_into(
+        async for chunk in policy.bridge_into(3000)(
             chunks(b"<!doctype html><he", b"ad><title>t</title>", b"</head><body>b")
         )
     ]
-    assert (
-        out[0] == b"<!doctype html><head>" + policy.bridge_tag() + b"<title>t</title>"
-    )
+    tag = policy.bridge_tag(3000)
+    assert out[0] == b"<!doctype html><head>" + tag + b"<title>t</title>"
     assert out[1:] == [b"</head><body>b"]
-    short = [chunk async for chunk in policy.bridge_into(chunks(b"<p>x"))]
-    assert short == [policy.bridge_tag() + b"<p>x"]
+    short = [chunk async for chunk in policy.bridge_into(3000)(chunks(b"<p>x"))]
+    assert short == [tag + b"<p>x"]
+
+
+def test_port_views_may_be_framed_by_their_previews_pages():
+    out = policy.response_headers(
+        [], "https://oc.test", ONE_DOMAIN, "https://k.preview.oc.test"
+    )
+    assert out[-1] == (
+        b"content-security-policy",
+        b"frame-ancestors 'self' https://oc.test https://k.preview.oc.test",
+    )

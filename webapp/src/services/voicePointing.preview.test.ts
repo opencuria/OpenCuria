@@ -10,7 +10,7 @@ let recording: ReturnType<typeof startPointing> | null = null
 let unregister: (() => void) | null = null
 
 /** A shown preview iframe whose window records what the web app posts. */
-function previewFrame() {
+function previewFrame(accepts?: (origin: string) => boolean) {
   const iframe = document.createElement('iframe')
   document.body.append(iframe)
   iframe.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect
@@ -21,6 +21,7 @@ function previewFrame() {
   unregister = registerPointingPreview('workspace-a', () => ({
     iframe,
     origin: ORIGIN,
+    ...(accepts ? { accepts } : {}),
     context: { name: 'web', url: `${ORIGIN}/` },
   }))
   return { iframe, posted }
@@ -149,5 +150,31 @@ describe('voice pointing on a web preview', () => {
       event: { kind: 'log', message: 'idle', t: performance.timeOrigin + performance.now() },
     })
     expect(await recording.stop()).toBeNull()
+  })
+
+  it('hears the port views of the preview it accepts', async () => {
+    const view = 'https://k3x7-8000.preview.test'
+    const { iframe } = previewFrame((origin) => origin === view)
+    recording = startPointing('workspace-a', recordingId, performance.now())
+    await vi.advanceTimersByTimeAsync(0)
+    report(iframe, { type: 'opencuria:preview-page', url: '/admin/', title: 'Admin' }, view)
+    report(iframe, { type: 'opencuria:preview-page', url: '/x', title: 'X' }, 'https://evil.test')
+    await vi.advanceTimersByTimeAsync(100)
+    report(
+      iframe,
+      {
+        type: 'opencuria:preview-pointer',
+        event: 'down',
+        url: '/admin/',
+        x: 5,
+        y: 5,
+        width: 800,
+        height: 600,
+        element: add,
+      },
+      view,
+    )
+    const result = present(await recording.stop())
+    expect(result.events).toEqual([{ t_ms: 0, kind: 'page', url: '/admin/', message: 'Admin' }])
   })
 })

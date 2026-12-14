@@ -156,6 +156,43 @@ describe('SidePanelPreview', () => {
     expect(open).toHaveBeenCalledWith('/preview/k3x7?path=%2Ftodos', '_blank', 'noopener')
   })
 
+  it('follows the iframe into a port view of the preview', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = mountPanel()
+    await flushPromises()
+    const view = 'https://k3x7-8000.preview.test'
+    const target = present(wrapper.find('iframe').element.contentWindow)
+    const post = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined)
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/admin/' }, view)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe(':8000/admin/')
+    // The agent's element goes to the view; recordings listen there too.
+    usePreviewsStore().show('workspace-1', {
+      process: 'web',
+      selector: '#x',
+      text: '',
+      note: '',
+      path: '',
+    })
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ selector: '#x' }), view)
+    const surface = vi.mocked(registerPointingPreview).mock.calls[0]?.[1]()
+    expect(surface?.origin).toBe(view)
+    expect(surface?.accepts?.(view)).toBe(true)
+    expect(surface?.accepts?.('https://evil.test')).toBe(false)
+    await wrapper.find('[data-testid="side-panel-preview-open"]').trigger('click')
+    expect(open).toHaveBeenCalledWith('/preview/k3x7-8000?path=%2Fadmin%2F', '_blank', 'noopener')
+    await wrapper.find('[data-testid="side-panel-preview-reload"]').trigger('click')
+    expect(wrapper.find('iframe').attributes('src')).toBe(`${view}/admin/`)
+    // Back on the preview's pages.
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/')
+  })
+
   it('offers a retry when the preview cannot open', async () => {
     useProcessesStore().processesByWorkspace['workspace-1'] = [makeProcess({ name: 'web' })]
     vi.mocked(openPreview).mockRejectedValueOnce(new Error('Web previews are not set up.'))

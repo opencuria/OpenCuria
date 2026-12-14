@@ -76,16 +76,21 @@ through `/api/v1/workspace-files/`: allow request bodies of 500 MB there (nginx:
 
 Web apps that agents start with `process_start(for_user=true)` open in the
 browser, next to the chat or in a tab of their own, for the workspace owner
-only (OpenCuria login). Every preview lives on its own origin; set one of:
+only (OpenCuria login). A preview behaves like a browser in the workspace: its
+pages reach the other servers started through OpenCuria on `localhost`, with
+the browser's cross-origin rules; OpenCuria's own services stay out of reach.
+Every preview lives on its own origin; set one of:
 
 - `PREVIEW_DOMAIN` (`install.sh --preview-domain`): previews on
-  `<key>.<domain>`; point the DNS record `*.<domain>` at the server. Each
-  preview host gets its certificate on its first visit, so its random name
-  shows up in public certificate transparency logs. A domain on the web app's
-  host (`opencuria.example.com` itself or `preview.opencuria.example.com`)
-  shares its site; any other domain (HTTPS only) isolates previews completely.
+  `<key>.<domain>`, pages of other ports on `<key>-<port>.<domain>`; point the
+  DNS record `*.<domain>` at the server. Each preview host gets its
+  certificate on its first visit, so its random name shows up in public
+  certificate transparency logs. A domain on the web app's host
+  (`opencuria.example.com` itself or `preview.opencuria.example.com`) shares
+  its site; any other domain (HTTPS only) isolates previews completely.
 - `PREVIEW_PORTS` (`install.sh --preview-ports`, e.g. `8100-8199`): previews on
-  these ports of the web app's host, for installations without a domain.
+  these ports of the web app's host, for installations without a domain. Pages
+  of other ports open only as apps of their own.
 
 Without either, previews are off. Behind your own reverse proxy, send every
 preview host (or port) to the backend with its `Host` header, WebSocket

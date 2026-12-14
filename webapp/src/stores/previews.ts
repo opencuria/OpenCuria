@@ -30,6 +30,31 @@ export function previewEntryPath(key: string, path: string): string {
   return `/preview/${encodeURIComponent(key)}?path=${encodeURIComponent(path || '/')}`
 }
 
+const VIEW_PORT = /^[1-9]\d{0,4}$/
+
+/**
+ * The label of `origin` when it shows `preview`: its key for the preview's
+ * pages, `<key>-<port>` for a port view (a page of another workspace port on
+ * a host of its own, `<key>-<port>.<domain>`); null for every other origin.
+ */
+export function previewViewLabel(preview: Preview, origin: string): string | null {
+  const own = new URL(preview.url)
+  if (origin === own.origin) return preview.key
+  let other: URL
+  try {
+    other = new URL(origin)
+  } catch {
+    return null
+  }
+  const prefix = `${preview.key}.`
+  if (other.protocol !== own.protocol || other.port !== own.port) return null
+  if (!own.hostname.startsWith(prefix)) return null
+  const domain = own.hostname.slice(preview.key.length)
+  const label = other.hostname.endsWith(domain) ? other.hostname.slice(0, -domain.length) : ''
+  const port = label.startsWith(`${preview.key}-`) ? label.slice(preview.key.length + 1) : ''
+  return VIEW_PORT.test(port) && Number(port) <= 65535 ? label : null
+}
+
 function frameKey(workspaceId: string, process: string): string {
   return `${workspaceId}:${process}`
 }
@@ -81,12 +106,16 @@ export const usePreviewsStore = defineStore('previews', () => {
     }
   }
 
-  /** Load `path` of the logged-in preview again (its cookie still holds). */
-  function reload(workspaceId: string, process: string, path: string): void {
+  /**
+   * Load `path` of the logged-in preview again (its cookie still holds), on
+   * `origin` when the iframe shows one of its port views.
+   */
+  function reload(workspaceId: string, process: string, path: string, origin = ''): void {
     const key = frameKey(workspaceId, process)
     const frame = frames.value[key]
     if (!frame) return
-    const src = new URL(path || '/', frame.preview.url).href
+    const base = origin && previewViewLabel(frame.preview, origin) ? origin : frame.preview.url
+    const src = new URL(path || '/', base).href
     frames.value = { ...frames.value, [key]: { ...frame, src, revision: frame.revision + 1 } }
   }
 

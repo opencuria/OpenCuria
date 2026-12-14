@@ -9,8 +9,10 @@ from apps.runners.domain.previews import (
     PreviewRef,
     is_preview_key,
     new_preview_key,
+    parse_label,
     parse_ports,
     parse_preview_settings,
+    preview_label,
     preview_settings,
     preview_url,
 )
@@ -126,3 +128,38 @@ def test_the_running_configuration_comes_from_settings(settings):
     settings.PREVIEW_DOMAIN = "preview.opencuria.example.com"
     settings.PREVIEW_PORTS = ""
     assert preview_settings().mode is PreviewMode.DOMAIN
+
+
+def test_port_views_are_hosts_of_their_own_in_domain_modes():
+    config = parse_preview_settings(
+        "https://opencuria.example.com", "preview.opencuria.example.com", ""
+    )
+    assert config.port_views
+    host = f"{KEY}-8000.preview.opencuria.example.com"
+    assert config.host(KEY, None, 8000) == host
+    assert config.origin(KEY, None, 8000) == f"https://{host}"
+    assert config.match(host.upper()) == PreviewRef(key=KEY, view=8000)
+    assert config.match_name(host) == PreviewRef(key=KEY, view=8000)
+    # Port mode has no hosts to spare for port views.
+    ports = parse_preview_settings("http://10.0.0.5", "", "8100-8101")
+    assert not ports.port_views
+    assert ports.host(KEY, 8100, 8000) is None
+
+
+@pytest.mark.parametrize(
+    ("label", "ref"),
+    [
+        (KEY, PreviewRef(key=KEY)),
+        (f"{KEY}-8000", PreviewRef(key=KEY, view=8000)),
+        (f"{KEY}-65535", PreviewRef(key=KEY, view=65535)),
+        (f"{KEY}-65536", None),
+        (f"{KEY}-0", None),
+        (f"{KEY}-08000", None),
+        (f"{KEY}-", None),
+        ("my-workspace-8000", None),
+    ],
+)
+def test_labels_name_a_preview_or_one_of_its_port_views(label, ref):
+    assert parse_label(label) == ref
+    if ref is not None:
+        assert preview_label(ref.key or "", ref.view) == label

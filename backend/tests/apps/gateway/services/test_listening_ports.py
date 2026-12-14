@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from apps.gateway.services.listening_ports import LISTENING_COMMAND, parse_listening
+import pytest
+
+from apps.gateway.services.listening_ports import (
+    LISTENING_COMMAND,
+    NO_PAGE,
+    page_port,
+    page_score,
+    parse_listening,
+)
 
 SS = """\
 LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=501,fd=14))
@@ -59,4 +67,76 @@ def test_vanished_session_and_missing_ps():
 def test_command_runs_ss_and_ps_in_one_shell():
     assert LISTENING_COMMAND[:2] == ["sh", "-c"]
     assert "ss -Hltnp" in LISTENING_COMMAND[2]
-    assert "ps -e -o pid=,sid=" in LISTENING_COMMAND[2]
+    assert "ps -e -o pid=,ppid=,sid=" in LISTENING_COMMAND[2]
+
+
+#: pid ppid sid: two OpenCuria processes (1200 web, 1300 api), a dev server
+#: of web that started a session of its own (1210), the desktop (700) and a
+#: server the agent started by hand outside OpenCuria (900).
+TREE = """\
+    1     0     1
+  700     1   700
+  701   700   700
+  900     1   900
+ 1200     1  1200
+ 1201  1200  1200
+ 1210  1201  1210
+ 1300     1  1300
+ 1301  1300  1300
+"""
+TREE_SOCKETS = """\
+LISTEN 0 511 127.0.0.1:5900 0.0.0.0:* users:(("x11vnc",pid=701,fd=5))
+LISTEN 0 511 127.0.0.1:9222 0.0.0.0:* users:(("chrome",pid=700,fd=9))
+LISTEN 0 511 127.0.0.1:4000 0.0.0.0:* users:(("python3",pid=900,fd=3))
+LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=1210,fd=20))
+LISTEN 0 511 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=1201,fd=21))
+LISTEN 0 511 127.0.0.1:8000 0.0.0.0:* users:(("uvicorn",pid=1301,fd=7))
+"""
+
+
+def test_children_that_start_their_own_session_still_belong_to_the_process():
+    listening = snapshot(TREE_SOCKETS, TREE, session=1200)
+    assert listening.owned == (3001, 5173)
+    assert listening.alive is True
+
+
+def test_app_ports_are_ports_of_processes_opencuria_started():
+    listening = parse_listening(
+        f"{TREE_SOCKETS}--opencuria-sessions--\n{TREE}", None, (1200, 1300)
+    )
+    # The desktop (5900, 9222) and the hand-started server (4000) stay out.
+    assert dict(listening.apps) == {3001: 1200, 5173: 1200, 8000: 1300}
+    assert listening.owned == ()
+    assert listening.alive is None
+    assert listening.ports == {5900, 9222, 4000, 5173, 3001, 8000}
+
+
+def test_older_probes_without_parents_still_parse():
+    listening = snapshot(SS, "1200 1200\n1201 1200\n", session=1200)
+    assert listening.owned == (3000, 9229)
+
+
+@pytest.mark.parametrize(
+    ("head", "score"),
+    [
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<!doctype",
+            0,
+        ),
+        (b"HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n", 1),
+        (b"HTTP/1.1 404 Not Found\r\ncontent-type: text/html\r\n\r\n", 2),
+        (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}", 3),
+        (b"HTTP/1.1 426 Upgrade Required\r\n\r\n", 3),
+        (b"SSH-2.0-OpenSSH_9.6\r\n", NO_PAGE),
+        (b"", NO_PAGE),
+    ],
+)
+def test_ports_are_ranked_by_their_start_page(head, score):
+    assert page_score(head) == score
+
+
+def test_the_port_that_serves_pages_wins():
+    # An API on 3001 (JSON), the dev server on 5173 (HTML), HMR on 24678.
+    assert page_port({3001: 3, 5173: 0, 24678: 3}) == 5173
+    assert page_port({8000: 2, 8001: 2}) == 8000
+    assert page_port({}) is None

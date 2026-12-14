@@ -4,7 +4,9 @@ An ingress (the mobile app gateway, web previews) authenticates a request
 and hands over a :class:`BackendGrant`: who may reach which workspace. This
 service checks that the grant still holds, makes sure the workspace runs
 (resuming a stopped one), starts the named persistent process when it is not
-running, finds the port it listens on and opens connections to it.
+running, finds the port it listens on and opens connections to it. Web
+previews also reach the other app ports of the workspace: ports of processes
+OpenCuria started, never its own services (``listening_ports``).
 """
 
 from __future__ import annotations
@@ -22,7 +24,11 @@ from asgiref.sync import sync_to_async
 from apps.gateway.addresses import ProcessAddress
 from apps.gateway.services.listening_ports import (
     LISTENING_COMMAND,
+    PAGE_PROBE,
+    PAGE_PROBE_LIMIT,
     ListeningSnapshot,
+    page_port,
+    page_score,
     parse_listening,
 )
 from apps.gateway.services.ports import (
@@ -60,6 +66,13 @@ WEBSOCKETS_PER_WORKSPACE = 4
 CONNECTION_WAIT_SECONDS = 30.0
 STREAM_OPEN_TIMEOUT = 20.0
 PROBE_TIMEOUT = 10.0
+#: How long the page probe of one port may take, and how many ports it asks.
+PAGE_PROBE_TIMEOUT = 3.0
+PAGE_PROBE_PORTS = 8
+#: Known app ports are reused this long; an unknown port is looked up again,
+#: at most once per APP_PORTS_RECHECK_SECONDS (a page polling a closed port).
+APP_PORTS_CACHE_SECONDS = 5.0
+APP_PORTS_RECHECK_SECONDS = 1.0
 
 
 class BackendError(ServiceError):
@@ -189,7 +202,11 @@ class WorkspaceBackendService:
         self._clock = clock
         self._locks: dict[tuple[str, ...], asyncio.Lock] = {}
         self._budgets: dict[tuple[uuid.UUID, bool], asyncio.Semaphore] = {}
-        self._ports: dict[tuple[uuid.UUID, int, int | None], tuple[int, float]] = {}
+        self._ports: dict[
+            tuple[uuid.UUID, int, int | None, bool], tuple[int, float]
+        ] = {}
+        #: App ports per workspace and when they were looked up.
+        self._apps: dict[uuid.UUID, tuple[dict[int, ProcessView], float]] = {}
         self._touched: dict[uuid.UUID, float] = {}
 
     # -- Resolving a backend ----------------------------------------------
@@ -207,12 +224,12 @@ class WorkspaceBackendService:
         process = await self._find_process(workspace_id, address.name.lower())
         process = await self._ensure_process_running(workspace_id, process)
         try:
-            port = await self._port(workspace_id, process, address.port)
+            port = await self._port(workspace_id, process, address)
         except _ProcessExitedError as gone:
             # It died after the last heartbeat or while starting: once more.
             process = await self._ensure_process_running(workspace_id, gone.process)
             try:
-                port = await self._port(workspace_id, process, address.port)
+                port = await self._port(workspace_id, process, address)
             except _ProcessExitedError as again:
                 raise _exited(again.process) from None
         await self._touch(workspace_id)
@@ -225,9 +242,43 @@ class WorkspaceBackendService:
             address=address,
         )
 
+    async def resolve_port(self, grant: BackendGrant, port: int) -> BackendTarget:
+        """Return the app port *port* of the workspace and the process behind it.
+
+        Only ports of processes OpenCuria started (or their descendants) are
+        app ports. Nothing is started or waited for: like a browser in the
+        workspace, a request to a closed port fails at once.
+
+        Raises:
+            BackendError: 502 when no app listens on *port*.
+        """
+        workspace_id = await self._authorized_workspace(grant)
+        await self._ensure_workspace_running(workspace_id)
+        owner = await self._app_port_owner(workspace_id, port)
+        if owner is None:
+            raise BackendError(
+                f"Nothing started through OpenCuria listens on port {port} of "
+                "the workspace.",
+                status=502,
+                code="backend_port_closed",
+            )
+        await self._touch(workspace_id)
+        return BackendTarget(
+            workspace_id=workspace_id,
+            process_id=owner.id,
+            process_name=owner.name,
+            pid=_running_pid(owner),
+            port=port,
+            address=ProcessAddress(owner.name, port),
+        )
+
     def forget(self, target: BackendTarget) -> None:
         """Drop the cached port after a failed connection (re-detect next time)."""
-        self._ports.pop((target.workspace_id, target.pid, target.address.port), None)
+        address = target.address
+        self._ports.pop(
+            (target.workspace_id, target.pid, address.port, address.pages), None
+        )
+        self._apps.pop(target.workspace_id, None)
 
     @contextlib.asynccontextmanager
     async def keep_active(self, workspace_id: uuid.UUID) -> AsyncGenerator[None]:
@@ -446,17 +497,95 @@ class WorkspaceBackendService:
         )
         return process_view(record)
 
-    async def _snapshot(self, workspace_id: uuid.UUID, pid: int) -> ListeningSnapshot:
+    async def _snapshot(
+        self, workspace_id: uuid.UUID, pid: int | None, apps: tuple[int, ...] = ()
+    ) -> ListeningSnapshot:
         accessor = await self._accessor_factory(str(workspace_id))
         result = await accessor.exec_wait(LISTENING_COMMAND, timeout=PROBE_TIMEOUT)
-        return parse_listening(result.stdout, pid)
+        return parse_listening(result.stdout, pid, apps)
+
+    async def _app_port_owner(
+        self, workspace_id: uuid.UUID, port: int
+    ) -> ProcessView | None:
+        """Return the OpenCuria process listening (itself or a child) on *port*."""
+        cached = self._apps.get(workspace_id)
+        if cached is not None:
+            owners, fetched = cached
+            age = self._clock() - fetched
+            if age < APP_PORTS_CACHE_SECONDS and (
+                port in owners or age < APP_PORTS_RECHECK_SECONDS
+            ):
+                return owners.get(port)
+        records = await self._runners().process_manager.list_processes(
+            workspace_id, kinds=None, live=False
+        )
+        running = {
+            view.pid: view
+            for view in map(process_view, records)
+            if view.status == ProcessStatus.RUNNING.value and view.pid is not None
+        }
+        if not running:
+            return None
+        try:
+            snapshot = await self._snapshot(workspace_id, None, tuple(running))
+        except (ServiceError, RuntimeError, TimeoutError) as exc:
+            raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
+        owners = {
+            app_port: running[pid]
+            for app_port, pid in snapshot.apps.items()
+            if pid in running
+        }
+        self._apps[workspace_id] = (owners, self._clock())
+        return owners.get(port)
+
+    async def _page_score(self, workspace_id: uuid.UUID, port: int) -> int:
+        """Ask *port* for its start page (see ``listening_ports.page_score``)."""
+        stream: WorkspaceByteStream | None = None
+        head = b""
+        try:
+            async with asyncio.timeout(PAGE_PROBE_TIMEOUT):
+                accessor = await self._accessor_factory(str(workspace_id))
+                stream = await accessor.open_tcp(
+                    "localhost", port, timeout=PAGE_PROBE_TIMEOUT
+                )
+                await stream.send(PAGE_PROBE % port)
+                while b"\r\n\r\n" not in head and len(head) < PAGE_PROBE_LIMIT:
+                    chunk = await stream.receive()
+                    if not chunk:
+                        break
+                    head += chunk
+        except (ServiceError, RuntimeError, OSError, TimeoutError):
+            # Runner and stream failures: a port that fails the probe serves no
+            # pages (what came before the failure still counts).
+            return page_score(head)
+        finally:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    await stream.aclose()
+        return page_score(head)
+
+    async def _pick(
+        self,
+        workspace_id: uuid.UUID,
+        snapshot: ListeningSnapshot,
+        address: ProcessAddress,
+    ) -> int | None:
+        """Return the port of a snapshot that *address* names."""
+        if address.port is not None or not address.pages or len(snapshot.owned) < 2:
+            return snapshot.port_for(address.port)
+        candidates = snapshot.owned[:PAGE_PROBE_PORTS]
+        scores = await asyncio.gather(
+            *(self._page_score(workspace_id, port) for port in candidates)
+        )
+        return page_port(dict(zip(candidates, scores, strict=True)))
 
     async def _port(
-        self, workspace_id: uuid.UUID, process: ProcessView, requested: int | None
+        self, workspace_id: uuid.UUID, process: ProcessView, address: ProcessAddress
     ) -> int:
         """Return the port to forward to, waiting while the process listens."""
         pid = _running_pid(process)
-        key = (workspace_id, pid, requested)
+        requested = address.port
+        key = (workspace_id, pid, requested, address.pages)
         cached = self._ports.get(key)
         if cached and cached[1] > self._clock():
             return cached[0]
@@ -467,7 +596,7 @@ class WorkspaceBackendService:
                 snapshot = await self._snapshot(workspace_id, pid)
             except (ServiceError, RuntimeError, TimeoutError) as exc:
                 raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
-            port = snapshot.port_for(requested)
+            port = await self._pick(workspace_id, snapshot, address)
             if port is not None:
                 self._ports[key] = (port, self._clock() + PORT_CACHE_SECONDS)
                 return port

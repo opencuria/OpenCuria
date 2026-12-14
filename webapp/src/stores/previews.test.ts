@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-import { previewEntryPath, usePreviewsStore } from './previews'
+import { previewEntryPath, previewViewLabel, usePreviewsStore } from './previews'
 import { openPreview, previewEntry } from '@/services/previews.api'
 
 vi.mock('@/services/previews.api', () => ({ openPreview: vi.fn(), previewEntry: vi.fn() }))
@@ -56,6 +56,37 @@ describe('previews store', () => {
     await store.load('ws-1', 'web')
     expect(store.errorFor('ws-1', 'web')).toBe('Web previews are not set up.')
     expect(store.frameFor('ws-1', 'web')).toBeNull()
+  })
+
+  it.each([
+    ['https://k3x7.preview.test', 'k3x7'],
+    ['https://k3x7-8000.preview.test', 'k3x7-8000'],
+    ['https://k3x7-65535.preview.test', 'k3x7-65535'],
+    ['https://k3x7-65536.preview.test', null],
+    ['https://k3x7-08000.preview.test', null],
+    ['http://k3x7-8000.preview.test', null],
+    ['https://k3x7-8000.preview.test:8443', null],
+    ['https://other-8000.preview.test', null],
+    ['https://k3x7-8000.evil.test', null],
+    ['https://evil.test', null],
+    ['null', null],
+  ])('knows the origins of the preview and its port views (%s)', (origin, label) => {
+    expect(previewViewLabel(preview, origin)).toBe(label)
+  })
+
+  it('has no port views on preview ports (port mode)', () => {
+    const ported = { ...preview, url: 'http://10.0.0.5:8100/' }
+    expect(previewViewLabel(ported, 'http://10.0.0.5:8100')).toBe('k3x7')
+    expect(previewViewLabel(ported, 'http://k3x7-8000.10.0.0.5:8100')).toBeNull()
+  })
+
+  it('reloads a port view on its own origin', async () => {
+    const store = usePreviewsStore()
+    await store.load('ws-1', 'web')
+    store.reload('ws-1', 'web', '/admin/', 'https://k3x7-8000.preview.test')
+    expect(store.frameFor('ws-1', 'web')?.src).toBe('https://k3x7-8000.preview.test/admin/')
+    store.reload('ws-1', 'web', '/x', 'https://evil.test')
+    expect(store.frameFor('ws-1', 'web')?.src).toBe('https://k3x7.preview.test/x')
   })
 
   it('names the entry route of a page for new tabs', () => {

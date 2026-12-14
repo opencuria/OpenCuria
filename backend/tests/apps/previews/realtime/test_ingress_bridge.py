@@ -1,4 +1,5 @@
-"""The companion bridge inside previews talks only to the framing web app."""
+"""The preview's script: the workspace's localhost (``localhost.js``) and the
+companion bridge that talks only to the framing web app (``bridge.js``)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from apps.previews.realtime import ingress
 from tests.apps.runners.support.workflows import run_program
 
 BRIDGE = Path(ingress.__file__).with_name("bridge.js").read_text(encoding="utf-8")
+LOCALHOST = Path(ingress.__file__).with_name("localhost.js").read_text(encoding="utf-8")
 WEB_ORIGIN = "https://oc.test"
 
 #: A small DOM: enough elements, events and globals for the bridge.
@@ -240,7 +242,7 @@ def test_bridge_reports_to_and_obeys_only_the_framing_web_app():
     _run(CHECKS)
 
 
-def test_bridge_stays_inert_outside_an_iframe():
+def test_the_companion_stays_inert_outside_an_iframe():
     _run(
         "run(false); assert.equal(posts.length, 0);"
         "assert.equal(winListeners.message, undefined);"
@@ -249,3 +251,191 @@ def test_bridge_stays_inert_outside_an_iframe():
 
 def test_ingress_serves_the_bridge_with_the_web_apps_origin():
     assert ingress._ORIGIN_PLACEHOLDER in BRIDGE
+    # One script: the workspace's localhost first, then the companion.
+    assert ingress._BRIDGE.index("__opencuriaLocalhost") < ingress._BRIDGE.index(
+        "__opencuriaBridge"
+    )
+
+
+#: A page of the preview of port 5173: globals as in a browser window.
+LOCALHOST_PAGE = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const calls = [];
+const errors = [];
+const beacons = [];
+const docListeners = {};
+let opened = null;
+class FakeXHR {
+  constructor() { this.listeners = {}; this.headers = {}; this.withCredentials = false; this.dispatched = []; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  dispatchEvent(event) { this.dispatched.push(event.type); (this.listeners[event.type] || []).forEach((fn) => fn(event)); }
+  setRequestHeader(name, value) { this.headers[name] = value; }
+  getResponseHeader(name) { return (this.responseHeaders || {})[name] || null; }
+}
+FakeXHR.prototype.open = function (method, url) { this.method = method; this.url = url; };
+FakeXHR.prototype.send = function () { this.sent = true; };
+class FakeSocket { constructor(url, protocols) { this.url = url; this.protocols = protocols; } }
+FakeSocket.OPEN = 1;
+class FakeEventSource { constructor(url, init) { this.url = url; this.init = init; } }
+class FakeElement {
+  constructor() { this.attrs = {}; this.nodeType = 1; }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
+}
+class FakeImage extends FakeElement {}
+Object.defineProperty(FakeImage.prototype, 'src', {
+  configurable: true, enumerable: true,
+  get() { return this.attrs.src; }, set(value) { this.attrs.src = String(value); },
+});
+const answers = {
+  '/__opencuria/port/8000/closed': () => new Response(
+    JSON.stringify({ detail: "No 'Access-Control-Allow-Origin' header is present on the requested resource.", code: 'preview_cors_blocked' }),
+    { status: 403, headers: { 'x-opencuria-error': 'preview_cors_blocked' } },
+  ),
+};
+const g = {
+  URL, Request, Headers, Response, TypeError,
+  console: { error: (text) => errors.push(String(text)), log() {}, info() {}, warn() {}, debug() {} },
+  location: {
+    protocol: 'https:', host: 'k.preview.test', origin: 'https://k.preview.test',
+    href: 'https://k.preview.test/todos', assign() {},
+  },
+  document: {
+    currentScript: { getAttribute: (name) => (name === 'data-port' ? '5173' : null) },
+    baseURI: 'https://k.preview.test/todos',
+    documentElement: {},
+    addEventListener: (type, handler) => { docListeners[type] = handler; },
+  },
+  fetch: (url, options) => {
+    calls.push({ url: String(url), options });
+    const path = String(url).replace('https://k.preview.test', '');
+    return Promise.resolve(answers[path] ? answers[path]() : new Response('{}', { status: 200 }));
+  },
+  XMLHttpRequest: FakeXHR, WebSocket: FakeSocket, EventSource: FakeEventSource,
+  open: (url) => { opened = url; return null; },
+  navigator: { sendBeacon: (url) => { beacons.push(url); return true; } },
+  ProgressEvent: class { constructor(type) { this.type = type; } },
+  Element: FakeElement, HTMLImageElement: FakeImage,
+};
+g.window = g;
+g.parent = g;
+vm.runInNewContext(SCRIPT, g);
+const P = 'https://k.preview.test';
+"""
+
+LOCALHOST_CHECKS = r"""
+return_promise = (async () => {
+  // Other ports go under the port prefix and say how the page asked.
+  const api = await g.fetch('http://localhost:8000/api/items?x=1', { credentials: 'include' });
+  let call = calls.pop();
+  assert.equal(call.url, P + '/__opencuria/port/8000/api/items?x=1');
+  assert.equal(call.options.headers.get('x-opencuria-cors'), 'include');
+  assert.equal(call.options.credentials, 'include');
+  assert.equal(api.url, 'http://localhost:8000/api/items?x=1');
+  // The page's own port is the preview itself.
+  await g.fetch('http://127.0.0.1:5173/own');
+  assert.equal(calls.pop().url, P + '/own');
+  // Relative URLs and other hosts stay as they are.
+  await g.fetch('/relative');
+  call = calls.pop();
+  assert.equal(call.url, '/relative');
+  assert.equal(call.options, undefined);
+  await g.fetch('https://example.com/x', { credentials: 'omit' });
+  assert.deepEqual(calls.pop().options, { credentials: 'omit' });
+  // The preview's login goes along even when the page omits credentials.
+  await g.fetch('/same', { credentials: 'omit' });
+  call = calls.pop();
+  assert.equal(call.options.credentials, 'same-origin');
+  assert.equal(call.options.headers.get('x-opencuria-cors'), 'omit');
+  // Addresses already under the prefix count as other ports too.
+  await g.fetch(P + '/__opencuria/port/8000/x');
+  assert.equal(calls.pop().options.headers.get('x-opencuria-cors'), 'same-origin');
+  // Request objects keep method and body.
+  await g.fetch(new Request('http://localhost:8000/r', { method: 'POST', body: 'abc' }));
+  call = calls.pop();
+  assert.equal(call.url, P + '/__opencuria/port/8000/r');
+  assert.equal(call.options.method, 'POST');
+  assert.equal(Buffer.from(call.options.body).toString(), 'abc');
+  // What CORS blocks fails as a network error, with the browser's message.
+  await assert.rejects(g.fetch('http://localhost:8000/closed'), TypeError);
+  assert.equal(
+    errors.pop(),
+    "Access to fetch at 'http://localhost:8000/closed' from origin 'http://localhost:5173' " +
+      "has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present " +
+      'on the requested resource.'
+  );
+  const before = calls.length;
+  await assert.rejects(g.fetch('http://localhost:8000/x', { mode: 'same-origin' }), TypeError);
+  assert.equal(calls.length, before);
+  assert.match(errors.pop(), /Request mode is "same-origin"/);
+
+  // XHR
+  const xhr = new g.XMLHttpRequest();
+  xhr.open('GET', 'http://localhost:8000/x');
+  xhr.withCredentials = true;
+  xhr.send();
+  assert.equal(xhr.url, P + '/__opencuria/port/8000/x');
+  assert.equal(xhr.headers['x-opencuria-cors'], 'include');
+  xhr.readyState = 4;
+  xhr.responseHeaders = { 'x-opencuria-error': 'preview_cors_blocked' };
+  xhr.responseText = '{"detail":"nope"}';
+  xhr.status = 403;
+  xhr.dispatchEvent({ type: 'readystatechange' });
+  assert.equal(xhr.status, 0);
+  assert.equal(xhr.getResponseHeader('x-opencuria-error'), null);
+  assert.deepEqual(xhr.dispatched, ['readystatechange', 'error']);
+  // The browser's own load event after a blocked answer never reaches the page.
+  let stopped = false;
+  xhr.dispatchEvent({ type: 'load', stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, true);
+  assert.match(errors.pop(), /Access to XMLHttpRequest at 'http:\/\/localhost:8000\/x'.*nope/);
+  const own = new g.XMLHttpRequest();
+  own.open('GET', 'http://localhost:5173/x');
+  own.send();
+  assert.equal(own.url, P + '/x');
+  assert.equal(own.headers['x-opencuria-cors'], undefined);
+
+  // Sockets, event streams, windows, beacons and element URLs.
+  const socket = new g.WebSocket('ws://localhost:8000/live', ['chat']);
+  assert.equal(socket.url, 'wss://k.preview.test/__opencuria/port/8000/live');
+  assert.deepEqual(socket.protocols, ['chat']);
+  assert.ok(socket instanceof g.WebSocket);
+  assert.equal(g.WebSocket.OPEN, 1);
+  assert.equal(new g.EventSource('http://localhost:8000/ev', { withCredentials: true }).url,
+    P + '/__opencuria/port/8000/ev?__opencuria_cors=include');
+  assert.equal(new g.EventSource('http://localhost:8000/ev').url, P + '/__opencuria/port/8000/ev');
+  assert.equal(new g.EventSource('/ev').url, '/ev');
+  g.open('http://localhost:8000/admin/');
+  assert.equal(opened, P + '/__opencuria/port/8000/admin/');
+  g.navigator.sendBeacon('http://localhost:8000/b', 'x');
+  assert.deepEqual(beacons, [P + '/__opencuria/port/8000/b']);
+  const image = new FakeImage();
+  image.src = 'http://localhost:8000/a.png';
+  assert.equal(image.src, P + '/__opencuria/port/8000/a.png');
+  image.setAttribute('srcset', 'http://localhost:8000/a.png 1x, /b.png 2x');
+  assert.equal(image.getAttribute('srcset'), P + '/__opencuria/port/8000/a.png 1x, /b.png 2x');
+  image.setAttribute('alt', 'http://localhost:8000/');
+  assert.equal(image.getAttribute('alt'), 'http://localhost:8000/');
+  // Links the page made before the bridge saw them follow when clicked.
+  const link = new FakeElement();
+  link.attrs.href = 'http://localhost:8000/admin/';
+  docListeners.click({ target: { closest: () => link } });
+  assert.equal(link.attrs.href, P + '/__opencuria/port/8000/admin/');
+})();
+"""
+
+
+def test_the_preview_points_the_workspaces_localhost_at_itself():
+    run_program(
+        [
+            _node(),
+            "-e",
+            (
+                f"const SCRIPT={json.dumps(LOCALHOST)};let return_promise;"
+                f"{LOCALHOST_PAGE};{LOCALHOST_CHECKS};{FAIL_ON_REJECTION}"
+            ),
+        ],
+        check=True,
+        timeout=10,
+    )

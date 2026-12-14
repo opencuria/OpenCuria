@@ -78,6 +78,8 @@ describe('LoginView', () => {
     auth.organizations = [{ id: 'o', name: 'O', slug: 'o', role: 'member', created_at: '' }]
     for (const [next, landed] of [
       ['/preview/k3x7?path=%2Ftodos', '/preview/k3x7?path=%2Ftodos'],
+      ['/preview/k3x7-8000?path=%2Fadmin%2F', '/preview/k3x7-8000?path=%2Fadmin%2F'],
+      ['/preview/k3x7-x?path=%2F', '/'],
       ['https://evil.example/preview/k3x7', '/'],
       ['//evil.example', '/'],
       ['/workspaces', '/'],

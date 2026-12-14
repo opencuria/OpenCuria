@@ -5,17 +5,29 @@
 host) before any path routing. Each request needs the preview's login
 cookie. ``/__opencuria/auth?ticket=…`` redeems a single-use ticket for it;
 browsers that navigate without one go to the web app for a ticket and come
-back. Foreign origins are refused. Everything else reaches the process through
-the gateway core with the preview's policy (``apps.previews.policy``): the
-app sees ``Host: localhost:<port>`` and its own origin as localhost, never
-OpenCuria's cookies, and cannot override the enforced headers.
+back. Foreign origins are refused.
+
+A preview origin stands for one local origin of the workspace: the port that
+serves the process's pages (``http://localhost:5173``), or the port of a port
+view (``<key>-<port>.<domain>``). The workspace's other app ports live under
+``/__opencuria/port/<port>/`` of the same origin, so a page reaches its API on
+``localhost:8000`` like a browser in the workspace would: the ingress sends
+the local ``Origin`` and plays the browser's cross-origin rules
+(``apps.previews.cors``). Pages of other ports open as their port view, an
+origin of their own. Everything reaches the processes through the gateway
+core with the preview's policy (``apps.previews.policy``): apps see
+``Host: localhost:<port>``, never OpenCuria's cookies, and cannot override
+the enforced headers; loopback addresses in pages and headers point at the
+preview (``apps.previews.localhost``).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import html
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
@@ -32,8 +44,10 @@ from apps.gateway.proxy import (
     BodyFilter,
     GatewayError,
     Headers,
+    ResponseRefusedError,
     Upstream,
     UpstreamError,
+    fetch_head,
     forward_http,
     send_error,
 )
@@ -41,9 +55,23 @@ from apps.gateway.services.backends import (
     BackendError,
     BackendGrant,
     BackendTarget,
+    WorkspaceBackendService,
     get_backend_service,
 )
 from apps.gateway.websocket_proxy import forward_websocket
+from apps.previews.cors import (
+    CORS_HEADER,
+    CrossRequest,
+    PreflightCache,
+    answer_blocked,
+    classify,
+    declared_credentials,
+    preflight_answer,
+    preflight_headers,
+    readable_headers,
+    without_declaration,
+)
+from apps.previews.localhost import LocalAddresses, port_base, port_path
 from apps.previews.policy import (
     AUTH_PATH,
     BRIDGE_PATH,
@@ -67,14 +95,25 @@ from common.origins import header_value, normalize_origin, origin_allowed
 
 log = structlog.get_logger(__name__)
 
-#: The companion bridge, with the web app's origin filled in when served.
-_BRIDGE = (Path(__file__).with_name("bridge.js")).read_text(encoding="utf-8")
+#: The preview's script: the workspace's localhost, then the companion bridge
+#: (with the web app's origin filled in when served).
+_BRIDGE = "\n".join(
+    Path(__file__).with_name(name).read_text(encoding="utf-8")
+    for name in ("localhost.js", "bridge.js")
+)
 _ORIGIN_PLACEHOLDER = '"__OPENCURIA_WEB_ORIGIN__"'
 _HTML = frozenset({b"text/html", b"application/xhtml+xml"})
+_CSP = frozenset({b"content-security-policy", b"content-security-policy-report-only"})
+#: A page another port answered to a form: no access to the preview's origin.
+_SANDBOX = (
+    b"sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+)
 _COOKIE_BLOCKED = (
     "This browser did not keep the preview's login; it may block cookies of "
     "embedded pages. Open the preview in a new tab."
 )
+#: Preflight answers per workspace port, origin and URL (like a browser's).
+_PREFLIGHTS = PreflightCache()
 
 
 def is_preview_request(scope: ASGIMessage) -> bool:
@@ -102,9 +141,27 @@ class _Request:
         return self.scope["type"] == "websocket"
 
     @property
+    def method(self) -> str:
+        return "GET" if self.websocket else str(self.scope.get("method", "GET"))
+
+    @property
+    def host(self) -> str:
+        """The preview's own host (with port)."""
+        target = self.target
+        return self.config.host(target.key, target.port, target.view) or ""
+
+    @property
     def origin(self) -> str:
         """The preview's own origin."""
-        return self.config.origin(self.target.key, self.target.port) or ""
+        target = self.target
+        return self.config.origin(target.key, target.port, target.view) or ""
+
+    @property
+    def framers(self) -> tuple[str, ...]:
+        """Preview origins that may frame this one: a port view's pages."""
+        if self.target.view is None:
+            return ()
+        return (self.config.origin(self.target.key, self.target.port) or "",)
 
     @property
     def web_origin(self) -> str:
@@ -122,15 +179,19 @@ class _Request:
         return "text/html" in (header_value(self.headers, b"accept") or "")
 
     @property
+    def document(self) -> bool:
+        """Whether the answer is a page (the bridge goes into it)."""
+        dest = header_value(self.headers, b"sec-fetch-dest")
+        return self.navigates or dest in ("document", "iframe")
+
+    @property
     def full_path(self) -> str:
         return self.path + (f"?{self.query}" if self.query else "")
 
     def enforced(self) -> Headers:
         """Return the headers every answer of the preview carries."""
-        return [
-            *ENFORCED,
-            (b"content-security-policy", frame_ancestors(self.web_origin)),
-        ]
+        ancestors = frame_ancestors(self.web_origin, *self.framers)
+        return [*ENFORCED, (b"content-security-policy", ancestors)]
 
 
 async def preview_ingress(
@@ -167,7 +228,7 @@ async def preview_ingress(
         await _own_file(request, send)
     elif request.path == AUTH_PATH and not request.websocket:
         await _login(request, send, service)
-    elif request.path.startswith(OWN_PREFIX):
+    elif request.path.startswith(OWN_PREFIX) and port_path(request.path) is None:
         await _refuse_request(
             request, send, GatewayError(404, "Not found.", "preview_not_found")
         )
@@ -178,12 +239,12 @@ async def preview_ingress(
 async def _forward(
     request: _Request, receive: ASGIReceive, send: ASGISend, service: PreviewService
 ) -> None:
-    """Forward an authenticated request of the preview to its process."""
+    """Forward an authenticated request of the preview to its workspace."""
     user_id = service.cookie_user(request.target, request.headers)
     if user_id is None:
         if request.navigates:
             await _redirect(
-                request, send, login_url(request.target.key, request.full_path)
+                request, send, login_url(request.target.label, request.full_path)
             )
             return
         await _refuse_request(
@@ -204,77 +265,337 @@ async def _forward(
             GatewayError(403, "Foreign origin.", "preview_foreign_origin"),
         )
         return
-    core = get_backend_service()
     grant = BackendGrant(
         workspace_id=request.target.workspace_id,
         organization_id=request.target.organization_id,
         owner_id=user_id,
     )
-    try:
-        backend = await core.resolve(grant, ProcessAddress(request.target.process_name))
-    except (BackendError, ServiceError) as exc:
-        await _refuse_request(request, send, _refusal(exc, request.target))
-        return
-    upstream = _upstream(request, backend)
-    forward = forward_websocket if request.websocket else forward_http
-    try:
-        async with core.keep_active(backend.workspace_id):
-            await forward(request.scope, receive, send, upstream, request.path)
-    except (BackendError, ServiceError) as exc:
-        await _refuse_request(request, send, _refusal(exc, request.target))
-    except UpstreamError as exc:
-        core.forget(backend)
-        log.info("preview_unreachable", key=request.target.key)
-        message = (
-            f"Process '{backend.process_name}' did not answer on port "
-            f"{backend.port}: {exc}"
-        )
-        await _refuse_request(
-            request, send, GatewayError(502, message, "backend_unreachable", 3)
-        )
+    exchange = _Exchange(request, receive, send, service, get_backend_service(), grant)
+    await exchange.run()
 
 
-def _upstream(request: _Request, backend: BackendTarget) -> Upstream:
-    """Return the process behind the preview, with the preview's header policy."""
-    service = get_backend_service()
-    local_origin = f"http://localhost:{backend.port}".encode()
-    document = request.navigates or (
-        header_value(request.headers, b"sec-fetch-dest") in ("document", "iframe")
-    )
+@dataclass(frozen=True)
+class _Exchange:
+    """An authenticated preview request on its way to the workspace."""
+
+    request: _Request
+    receive: ASGIReceive
+    send: ASGISend
+    service: PreviewService
+    core: WorkspaceBackendService
+    grant: BackendGrant
+
+    async def run(self) -> None:
+        """Forward the request to the port it names, as a browser would."""
+        request = self.request
+        try:
+            view = await self._view_backend(request.target)
+        except (BackendError, ServiceError) as exc:
+            await self._refuse(_refusal(exc, request.target))
+            return
+        addresses = LocalAddresses(request.config.scheme, request.host, view.port)
+        prefixed = port_path(request.path)
+        if prefixed is not None and prefixed[0] == view.port and request.navigates:
+            # The origin's own port is its root: pages load there.
+            query = without_declaration(request.query)
+            target = prefixed[1] + (f"?{query}" if query else "")
+            await _redirect(request, self.send, target)
+            return
+        if prefixed is None or prefixed[0] == view.port:
+            path = request.path if prefixed is None else prefixed[1]
+            upstream = _own_upstream(request, self.core, view, addresses)
+            await self._relay(view, upstream, path)
+            return
+        port, rest = prefixed
+        cross = classify(
+            request.method,
+            request.headers,
+            request.query,
+            websocket=request.websocket,
+        )
+        if cross.refused:
+            await self._refuse(_cross_refusal(addresses, port))
+        elif cross.document and request.method in ("GET", "HEAD"):
+            await self._open_view(port, rest)
+        else:
+            await self._cross_port(addresses, cross, port, rest)
+
+    async def _view_backend(self, target: PreviewTarget) -> BackendTarget:
+        """Return the backend a preview origin shows: its pages or its port."""
+        if target.view is not None:
+            return await self.core.resolve_port(self.grant, target.view)
+        address = ProcessAddress(target.process_name, pages=True)
+        return await self.core.resolve(self.grant, address)
+
+    async def _refuse(self, error: GatewayError) -> None:
+        await _refuse_request(self.request, self.send, error)
+
+    async def _relay(
+        self, backend: BackendTarget, upstream: Upstream, path: str
+    ) -> None:
+        """Forward the request to *upstream* and answer failures for the browser."""
+        request = self.request
+        query = without_declaration(request.query)
+        scope = {**request.scope, "query_string": query.encode("latin-1")}
+        forward = forward_websocket if request.websocket else forward_http
+        try:
+            async with self.core.keep_active(backend.workspace_id):
+                await forward(scope, self.receive, self.send, upstream, path)
+        except ResponseRefusedError as exc:
+            await self._refuse(exc.error)
+        except (BackendError, ServiceError) as exc:
+            await self._refuse(_refusal(exc, request.target))
+        except UpstreamError as exc:
+            self.core.forget(backend)
+            log.info("preview_unreachable", key=request.target.key, port=backend.port)
+            message = (
+                f"Process '{backend.process_name}' did not answer on port "
+                f"{backend.port}: {exc}"
+            )
+            await self._refuse(GatewayError(502, message, "backend_unreachable", 3))
+
+    async def _cross_port(
+        self, addresses: LocalAddresses, cross: CrossRequest, port: int, rest: str
+    ) -> None:
+        """Forward a request of the page to another app port, as a browser would."""
+        request = self.request
+        try:
+            backend = await self.core.resolve_port(self.grant, port)
+        except (BackendError, ServiceError) as exc:
+            await self._refuse(_refusal(exc, request.target))
+            return
+        upstream = _cross_upstream(request, self.core, backend, addresses, cross)
+        if cross.preflight and not request.websocket:
+            query = without_declaration(request.query)
+            target = rest + (f"?{query}" if query else "")
+            blocked = await _preflight(request, upstream, addresses, cross, target)
+            if blocked is not None:
+                log.info("preview_preflight_blocked", key=request.target.key, port=port)
+                await self._refuse(_cors_refusal(blocked))
+                return
+        await self._relay(backend, upstream, rest)
+
+    async def _open_view(self, port: int, rest: str) -> None:
+        """Open a page of another port as its own origin (its port view).
+
+        In the workspace that page is another origin too: under the preview's
+        origin its scripts could read the preview's pages and the other way
+        round. Real navigations get a login ticket for the view right away;
+        anything else asks the web app for one.
+        """
+        request = self.request
+        pages_port: int | None = None
+        if request.target.view is not None:
+            pages = dataclasses.replace(request.target, view=None)
+            try:
+                pages_port = (await self._view_backend(pages)).port
+            except (BackendError, ServiceError):
+                pages_port = None
+        view = self.service.view_of(
+            request.target, None if port == pages_port else port
+        )
+        if view is None:
+            await self._refuse(
+                GatewayError(
+                    409,
+                    f"This page is served on port {port} of the workspace. "
+                    "Previews on this server show one port per app: start that "
+                    "server as an app of its own (process_start with "
+                    "for_user=true) to open it.",
+                    "preview_port_page",
+                )
+            )
+            return
+        query = without_declaration(request.query)
+        path = rest + (f"?{query}" if query else "")
+        mode = header_value(request.headers, b"sec-fetch-mode")
+        entry = (
+            self.service.entry_url(view, path, self.grant.owner_id)
+            if mode == "navigate"
+            else None
+        )
+        await _redirect(request, self.send, entry or login_url(view.label, path))
+
+
+def _own_upstream(
+    request: _Request,
+    core: WorkspaceBackendService,
+    backend: BackendTarget,
+    addresses: LocalAddresses,
+) -> Upstream:
+    """Return the port the preview origin shows, with the preview's policy."""
+    local_origin = addresses.local_origin.encode()
+    document = request.document
+    omit = declared_credentials(request.headers, request.query) == "omit"
 
     def to_process(headers: Headers) -> Headers:
         out: Headers = []
         for name, value in headers:
-            if name == b"accept-encoding" and document:
+            if (name == b"accept-encoding" and document) or name == CORS_HEADER:
                 continue  # The bridge goes into plain HTML.
-            # Only the preview's own origin got this far (or none).
-            kept = (
-                strip_cookies(value, request.config)
-                if name == b"cookie"
-                else local_origin
-                if name == b"origin"
-                else value
-            )
+            if name == b"cookie":
+                kept = None if omit else strip_cookies(value, request.config)
+            else:
+                # Only the preview's own origin got this far (or none).
+                kept = local_origin if name == b"origin" else value
             if kept is not None:
                 out.append((name, kept))
         return out
 
     def to_browser(status: int, headers: Headers) -> tuple[Headers, BodyFilter | None]:
-        out = response_headers(headers, request.web_origin, request.config)
+        out = _browser_headers(request, headers, addresses)
         if not document or not _injectable(status, out):
             return out, None
-        return [(k, v) for k, v in out if k != b"content-length"], bridge_into
+        out = [(k, v) for k, v in out if k != b"content-length"]
+        rewrite, inject = addresses.page_filter(), bridge_into(addresses.port)
+        return out, lambda chunks: inject(rewrite(chunks))
 
     return Upstream(
         open_stream=functools.partial(
-            service.open_stream, backend, websocket=request.websocket
+            core.open_stream, backend, websocket=request.websocket
         ),
         port=backend.port,
-        public_host=request.config.host(request.target.key, request.target.port) or "",
+        public_host=request.host,
         public_scheme=request.config.scheme,
+        locate=addresses.locate,
         request_filter=to_process,
         response_filter=to_browser,
     )
+
+
+def _browser_headers(
+    request: _Request, headers: Headers, addresses: LocalAddresses
+) -> Headers:
+    """Return an answer's headers with the policy and loopback sources mapped."""
+    out = response_headers(
+        headers, request.web_origin, request.config, *request.framers
+    )
+    return [
+        (name, addresses.rewrite_policy(value) if name in _CSP else value)
+        for name, value in out
+    ]
+
+
+# -- Other ports of the workspace -------------------------------------------
+
+
+def _cross_request_headers(
+    headers: Headers, request: _Request, cross: CrossRequest, origin: bytes
+) -> Headers:
+    """Return the headers a browser sends to another port of the workspace.
+
+    The local origin goes with CORS and WebSocket requests (and wherever the
+    browser sent one); cookies only when the request includes credentials.
+    """
+    out: Headers = []
+    sent_origin = False
+    for name, value in headers:
+        if name in (CORS_HEADER, b"origin"):
+            sent_origin = sent_origin or name == b"origin"
+            continue
+        kept: bytes | None = value
+        if name == b"cookie":
+            kept = strip_cookies(value, request.config) if cross.credentials else None
+        elif name == b"sec-fetch-site" and value == b"same-origin":
+            kept = b"same-site"  # Another port of the same host.
+        if kept is not None:
+            out.append((name, kept))
+    if sent_origin or cross.mode in ("cors", "websocket"):
+        out.append((b"origin", origin))
+    return out
+
+
+def _cross_upstream(
+    request: _Request,
+    core: WorkspaceBackendService,
+    backend: BackendTarget,
+    addresses: LocalAddresses,
+    cross: CrossRequest,
+) -> Upstream:
+    """Return another app port as a page of the preview origin reaches it."""
+    base = port_base(backend.port)
+
+    def to_process(headers: Headers) -> Headers:
+        out = _cross_request_headers(
+            headers, request, cross, addresses.local_origin.encode()
+        )
+        return [*out, (b"x-forwarded-prefix", base.encode())]
+
+    def to_browser(status: int, headers: Headers) -> tuple[Headers, BodyFilter | None]:
+        if cross.cors:
+            blocked = answer_blocked(
+                headers, addresses.local_origin, credentials=cross.credentials
+            )
+            if blocked is not None:
+                log.info("preview_cors_blocked", key=request.target.key)
+                raise ResponseRefusedError(_cors_refusal(blocked))
+            headers = readable_headers(headers, credentials=cross.credentials)
+        out = _browser_headers(request, headers, addresses)
+        if cross.opaque:
+            # fetch(…, {mode: "no-cors"}): the page gets an opaque answer.
+            return [(k, v) for k, v in out if k != b"content-length"], _nothing
+        if cross.document and _injectable(status, out):
+            out.append((b"content-security-policy", _SANDBOX))
+        return out, None
+
+    return Upstream(
+        open_stream=functools.partial(
+            core.open_stream, backend, websocket=request.websocket
+        ),
+        port=backend.port,
+        public_host=request.host,
+        base_path=base,
+        public_scheme=request.config.scheme,
+        locate=addresses.locate,
+        request_filter=to_process,
+        response_filter=to_browser,
+        cookie_path="",
+    )
+
+
+async def _nothing(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Drop a body (the process still sends it): one empty chunk."""
+    async for _ in chunks:
+        continue
+    yield b""
+
+
+async def _preflight(
+    request: _Request,
+    upstream: Upstream,
+    addresses: LocalAddresses,
+    cross: CrossRequest,
+    target: str,
+) -> str | None:
+    """Ask the port like a browser would (or reuse its answer); return a refusal."""
+    origin = addresses.local_origin
+    key = (request.target.workspace_id, upstream.port, origin, target)
+    if _PREFLIGHTS.allows(key, cross):
+        return None
+    headers = preflight_headers(cross, origin, request.headers)
+    try:
+        status, answer = await fetch_head(upstream, "OPTIONS", target, headers)
+    except UpstreamError as exc:
+        return f"The preflight request failed: {exc}"
+    result = preflight_answer(status, answer, origin, cross)
+    if isinstance(result, str):
+        return result
+    _PREFLIGHTS.store(key, result)
+    return None
+
+
+def _cross_refusal(addresses: LocalAddresses, port: int) -> GatewayError:
+    return GatewayError(
+        403,
+        f"Browsers load workers and same-origin requests only from the page's "
+        f"own origin ({addresses.local_origin}), not from port {port}.",
+        "preview_cross_origin",
+    )
+
+
+def _cors_refusal(reason: str) -> GatewayError:
+    """Return the answer a browser's CORS failure becomes (the bridge reads it)."""
+    return GatewayError(403, reason, "preview_cors_blocked")
 
 
 def _injectable(status: int, headers: Headers) -> bool:
@@ -285,6 +606,9 @@ def _injectable(status: int, headers: Headers) -> bool:
     encoding = next((v for k, v in headers if k == b"content-encoding"), b"identity")
     mime = content_type.split(b";", 1)[0].strip().lower()
     return mime in _HTML and encoding.strip().lower() in (b"", b"identity")
+
+
+# -- Login and the ingress's own answers -------------------------------------
 
 
 async def _login(request: _Request, send: ASGISend, service: PreviewService) -> None:
@@ -312,7 +636,7 @@ async def _login(request: _Request, send: ASGISend, service: PreviewService) -> 
             request,
             send,
             GatewayError(403, message, code),
-            retry_url=login_url(target.key, path),
+            retry_url=login_url(target.label, path),
         )
         return
     if not await sync_to_async(service.may_open)(target, user_id, None):
@@ -322,7 +646,7 @@ async def _login(request: _Request, send: ASGISend, service: PreviewService) -> 
             GatewayError(404, "There is no preview here.", "preview_not_found"),
         )
         return
-    log.info("preview_login", key=target.key, user_id=user_id)
+    log.info("preview_login", key=target.key, view=target.view, user_id=user_id)
     cookie = service.login_cookie(target, user_id)
     check = f"{AUTH_PATH}?{urlencode({'path': path, 'checked': '1'})}"
     await _redirect(request, send, check, cookie=cookie)

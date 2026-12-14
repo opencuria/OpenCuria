@@ -329,7 +329,7 @@ async def test_pages_get_the_bridge_and_the_previews_framing_rules(
         )
     )
     assert status == 200
-    assert b"<head>" + bridge_tag() + b"<title>" in body
+    assert b"<head>" + bridge_tag(workspace_process.port) + b"<title>" in body
     assert b"x-frame-options" not in headers
     assert headers[b"set-cookie"] == b"app=1; Path=/"
     assert b"content-length" not in headers

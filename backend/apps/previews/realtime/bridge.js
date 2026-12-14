@@ -1,7 +1,8 @@
 /*
  * OpenCuria preview bridge: the AI companion inside a web preview.
  *
- * The preview ingress adds this script to the preview's HTML pages. It runs
+ * The preview ingress adds this script to the preview's HTML pages, after
+ * localhost.js (the workspace's localhost) in the same response. It runs
  * with the page's own (preview) origin and no rights of its own: it talks
  * only to the OpenCuria web app framing the page, by postMessage to and from
  * WEB_ORIGIN. While the web app records, it reports the page, pointer and

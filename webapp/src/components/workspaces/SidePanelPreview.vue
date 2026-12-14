@@ -6,7 +6,9 @@
  * logs it in, its cookie then keeps it logged in. The preview's bridge script
  * reports the page it shows, takes part in voice recordings and outlines the
  * elements the agent shows (`preview_show`). "Open in new tab" opens the
- * web app's entry route, which logs the new tab into the same page.
+ * web app's entry route, which logs the new tab into the same page. Pages of
+ * other workspace ports open in the preview's port views (origins of their
+ * own); the panel follows the iframe there.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AppWindow, ExternalLink, RefreshCw } from '@lucide/vue'
@@ -20,7 +22,7 @@ import {
 } from '@/components/ui/select'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { useNotificationStore } from '@/stores/notifications'
-import { previewEntryPath, usePreviewsStore } from '@/stores/previews'
+import { previewEntryPath, previewViewLabel, usePreviewsStore } from '@/stores/previews'
 import { useProcessesStore } from '@/stores/processes'
 import { registerPointingPreview } from '@/services/voicePointing'
 import { isRecord } from '@opencuria/chat-core/records'
@@ -36,6 +38,8 @@ const notifications = useNotificationStore()
 const iframe = ref<HTMLIFrameElement | null>(null)
 /** The page the preview shows, as its bridge reports it. */
 const page = ref('/')
+/** The port view the iframe shows (its origin and label); null: the preview's pages. */
+const view = ref<{ origin: string; label: string } | null>(null)
 const ready = ref(false)
 
 const apps = computed(() =>
@@ -52,6 +56,12 @@ const frame = computed(() =>
   current.value ? previews.frameFor(props.workspaceId, current.value) : null,
 )
 const origin = computed(() => (frame.value ? new URL(frame.value.preview.url).origin : ''))
+/** Where the iframe's bridge is: the preview or the port view it went to. */
+const viewOrigin = computed(() => view.value?.origin ?? origin.value)
+/** The page as the panel shows it: `:<port>/path` on a port view. */
+const shownPage = computed(() =>
+  view.value ? `:${view.value.label.split('-').pop() ?? ''}${page.value}` : page.value,
+)
 const loading = computed(() =>
   current.value ? previews.isLoading(props.workspaceId, current.value) : false,
 )
@@ -64,6 +74,7 @@ watch(
   (process) => {
     ready.value = false
     page.value = '/'
+    view.value = null
     if (process && !previews.frameFor(props.workspaceId, process))
       void previews.load(props.workspaceId, process)
   },
@@ -76,7 +87,7 @@ function choose(value: unknown): void {
 
 function post(message: Record<string, unknown>): void {
   try {
-    iframe.value?.contentWindow?.postMessage(message, origin.value)
+    iframe.value?.contentWindow?.postMessage(message, viewOrigin.value)
   } catch {
     /* The preview is navigating; it reports its next page. */
   }
@@ -91,15 +102,27 @@ function flushShow(): void {
 
 watch(() => previews.pendingShow[props.workspaceId], flushShow)
 
+/** The label of a message's origin when it is the preview or one of its port views. */
+function labelOf(messageOrigin: string): string | null {
+  return frame.value ? previewViewLabel(frame.value.preview, messageOrigin) : null
+}
+
+/** The page a bridge reports: the panel follows it (and the view it is on). */
+function showPage(url: string, messageOrigin: string, label: string): void {
+  page.value = url
+  view.value = messageOrigin === origin.value ? null : { origin: messageOrigin, label }
+  ready.value = true
+  flushShow()
+}
+
 function onMessage(event: MessageEvent): void {
   const data: unknown = event.data
   const preview = iframe.value?.contentWindow
   if (!preview || event.source !== preview) return
-  if (event.origin !== origin.value || !isRecord(data)) return
+  const label = labelOf(event.origin)
+  if (!label || !isRecord(data)) return
   if (data['type'] === 'opencuria:preview-page' && typeof data['url'] === 'string') {
-    page.value = data['url']
-    ready.value = true
-    flushShow()
+    showPage(data['url'], event.origin, label)
   } else if (data['type'] === 'opencuria:preview-shown' && data['found'] === false) {
     notifications.info('Not on this page', 'The element the agent shows was not found.')
   }
@@ -107,12 +130,12 @@ function onMessage(event: MessageEvent): void {
 
 function reload(): void {
   ready.value = false
-  previews.reload(props.workspaceId, current.value, page.value)
+  previews.reload(props.workspaceId, current.value, page.value, viewOrigin.value)
 }
 
 function openInTab(): void {
-  const key = frame.value?.preview.key
-  if (key) window.open(previewEntryPath(key, page.value), '_blank', 'noopener')
+  const label = view.value?.label ?? frame.value?.preview.key
+  if (label) window.open(previewEntryPath(label, page.value), '_blank', 'noopener')
 }
 
 let unregister: (() => void) | null = null
@@ -122,7 +145,8 @@ onMounted(() => {
     iframe.value && frame.value
       ? {
           iframe: iframe.value,
-          origin: origin.value,
+          origin: viewOrigin.value,
+          accepts: (messageOrigin: string) => labelOf(messageOrigin) !== null,
           context: { name: current.value, url: frame.value.preview.url },
         }
       : null,
@@ -150,9 +174,9 @@ onBeforeUnmount(() => {
       <span v-else class="truncate text-xs font-medium text-foreground">{{ current }}</span>
       <span
         class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-        :title="page"
+        :title="shownPage"
         data-testid="side-panel-preview-page"
-        >{{ frame ? page : '' }}</span
+        >{{ frame ? shownPage : '' }}</span
       >
       <Button
         variant="ghost"

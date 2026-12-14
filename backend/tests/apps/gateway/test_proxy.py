@@ -17,8 +17,10 @@ from apps.gateway.proxy import (
     ASGIMessage,
     GatewayError,
     Headers,
+    ResponseRefusedError,
     Upstream,
     UpstreamError,
+    fetch_head,
     forward_http,
     rewrite_location,
     send_error,
@@ -252,3 +254,49 @@ async def test_workspace_backend_refuses_local_sockets():
     backend = proxy._WorkspaceBackend(no_stream)
     with pytest.raises(httpcore.ConnectError, match="Local sockets"):
         await backend.connect_unix_socket("/run/docker.sock")
+
+
+async def test_cookies_keep_their_path_when_the_ingress_says_so(workspace_process):
+    upstream = upstream_for(workspace_process.port, cookie_path="")
+    sent = await call_http(upstream, path="/login")
+    headers = dict(sent[0]["headers"])
+    # Redirects still go under the base path; the cookie stays host-wide.
+    assert headers[b"location"] == f"{BASE}/home".encode()
+    assert headers[b"set-cookie"] == b"sid=42; HttpOnly; Path=/"
+
+
+async def test_a_response_filter_can_withhold_the_answer(workspace_process):
+    def refuse(status, headers):
+        raise ResponseRefusedError(GatewayError(403, "No.", "blocked"))
+
+    upstream = upstream_for(workspace_process.port, response_filter=refuse)
+    with pytest.raises(ResponseRefusedError) as refused:
+        await call_http(upstream, path="/echo")
+    assert refused.value.error.code == "blocked"
+    # The process got the request (as browsers send simple requests).
+    assert workspace_process.requests[-1]["path_qs"] == "/echo"
+
+
+async def test_head_requests_return_status_and_headers_only(workspace_process):
+    def never(headers):
+        raise AssertionError("fetch_head sends its headers as they are")
+
+    upstream = upstream_for(workspace_process.port, request_filter=never)
+    status, headers = await fetch_head(
+        upstream, "OPTIONS", "/echo?x=1", [(b"origin", b"http://localhost:5173")]
+    )
+    assert status == 200
+    assert (b"x-upstream", b"yes") in headers
+    seen = workspace_process.requests[-1]
+    assert (seen["method"], seen["path_qs"]) == ("OPTIONS", "/echo?x=1")
+    assert seen["headers"]["Origin"] == "http://localhost:5173"
+    assert seen["headers"]["Host"] == f"localhost:{workspace_process.port}"
+
+
+async def test_head_requests_to_a_closed_port_fail():
+    async def refuse() -> WorkspaceByteStream:
+        raise OSError("connection refused")
+
+    upstream = Upstream(open_stream=refuse, port=1, public_host="h")
+    with pytest.raises(UpstreamError):
+        await fetch_head(upstream, "OPTIONS", "/", [])

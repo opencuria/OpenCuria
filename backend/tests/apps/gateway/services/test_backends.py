@@ -20,7 +20,10 @@ from tests.apps.gateway.backend_fixtures import (
     STARTING,
     FakeRunners,
     FakeWorkspace,
+    IdleStream,
+    listening,
     process,
+    ready,
 )
 
 GRANT = BackendGrant(
@@ -229,3 +232,130 @@ async def test_websocket_budget_refuses_instead_of_queueing(monkeypatch):
 
 async def _instant(_seconds):
     return None
+
+
+# -- Pages and the other app ports -------------------------------------------
+
+#: web (pid 1200) serves an API on 3001 and its pages on 5173; api (pid 1300)
+#: listens on 8000; the desktop's VNC (700) and a hand-started server (900)
+#: are no apps.
+APPS = listening(
+    "1 0 1\n700 1 700\n900 1 900\n1200 1 1200\n1201 1200 1200\n"
+    "1300 1 1300\n1301 1300 1300\n",
+    sockets=(
+        'LISTEN 0 5 127.0.0.1:5900 0.0.0.0:* users:(("x11vnc",pid=700,fd=5))\n'
+        'LISTEN 0 5 127.0.0.1:4000 0.0.0.0:* users:(("python3",pid=900,fd=3))\n'
+        'LISTEN 0 5 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=1201,fd=20))\n'
+        'LISTEN 0 5 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=1201,fd=21))\n'
+        'LISTEN 0 5 127.0.0.1:8000 0.0.0.0:* users:(("uvicorn",pid=1301,fd=7))\n'
+    ),
+)
+
+
+class PagesWorkspace(FakeWorkspace):
+    """Answers the page probe of each port with a canned HTTP head."""
+
+    def __init__(self, heads: dict[int, bytes], *outputs: str) -> None:
+        super().__init__(*outputs)
+        self.heads = heads
+
+    def open_tcp(self, host, port, timeout=None):
+        self.opened.append((host, port))
+        if port not in self.heads:
+            raise RuntimeError("connection refused")
+        return ready(CannedStream(self.heads[port]))
+
+
+class CannedStream(IdleStream):
+    def __init__(self, head: bytes) -> None:
+        super().__init__()
+        self.chunks = [head[:10], head[10:], b""]
+        self.sent: list[bytes] = []
+
+    async def receive(self) -> bytes:
+        return self.chunks.pop(0) if self.chunks else b""
+
+    async def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+
+async def test_previews_show_the_port_that_serves_pages():
+    web = process("web", pid=1200)
+    workspace = PagesWorkspace(
+        {
+            3001: b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}",
+            5173: b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<!doctype",
+        },
+        APPS,
+    )
+    service = service_for(FakeRunners(web), workspace)
+
+    pages = await service.resolve(GRANT, ProcessAddress("web", pages=True))
+    assert pages.port == 5173
+    # Published apps' backends keep the lowest port; the choice is cached.
+    lowest = await service.resolve(GRANT, ProcessAddress("web"))
+    assert lowest.port == 3001
+    await service.resolve(GRANT, ProcessAddress("web", pages=True))
+    assert sorted(port for _, port in workspace.opened) == [3001, 5173]
+
+
+async def test_a_port_that_does_not_answer_http_loses():
+    web = process("web", pid=1200)
+    json_api = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+    # 5173 refuses the probe's connection.
+    workspace = PagesWorkspace({3001: json_api}, APPS)
+    service = service_for(FakeRunners(web), workspace)
+    target = await service.resolve(GRANT, ProcessAddress("web", pages=True))
+    assert target.port == 3001
+
+
+async def test_app_ports_are_ports_of_processes_opencuria_started():
+    web, api = process("web", pid=1200), process("api", pid=1300)
+    stopped = process("old", status="exited", pid=4000)
+    runners = FakeRunners(web, api, stopped, process("t", kind="temp", pid=None))
+    workspace = FakeWorkspace(APPS)
+    now = [100.0]
+
+    async def accessor(_workspace_id):
+        return workspace
+
+    service = WorkspaceBackendService(
+        runners=lambda: runners, accessor_factory=accessor, clock=lambda: now[0]
+    )
+
+    target = await service.resolve_port(GRANT, 8000)
+    assert (target.port, target.process_name, target.pid) == (8000, "api", 1300)
+    assert (await service.resolve_port(GRANT, 3001)).process_name == "web"
+    assert workspace.probes == 1  # Known app ports are reused for a moment.
+    for port in (5900, 4000, 9999):
+        with pytest.raises(BackendError) as refused:
+            await service.resolve_port(GRANT, port)
+        assert (refused.value.status, refused.value.code) == (
+            502,
+            "backend_port_closed",
+        )
+    # A closed port is looked up again, but not more than once a second.
+    assert workspace.probes == 1
+    now[0] += 1.5
+    with pytest.raises(BackendError):
+        await service.resolve_port(GRANT, 9999)
+    assert workspace.probes == 2
+    now[0] += 6
+    await service.resolve_port(GRANT, 8000)
+    assert workspace.probes == 3
+    service.forget(target)
+    await service.resolve_port(GRANT, 8000)
+    assert workspace.probes == 4
+
+
+async def test_app_ports_need_the_grant_and_a_running_process():
+    service = service_for(FakeRunners(owner=False), FakeWorkspace(APPS))
+    with pytest.raises(BackendError) as foreign:
+        await service.resolve_port(GRANT, 8000)
+    assert foreign.value.status == 404
+    nothing = service_for(
+        FakeRunners(process("web", status="exited")), FakeWorkspace(APPS)
+    )
+    with pytest.raises(BackendError) as closed:
+        await nothing.resolve_port(GRANT, 8000)
+    assert closed.value.code == "backend_port_closed"

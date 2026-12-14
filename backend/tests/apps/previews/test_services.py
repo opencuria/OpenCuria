@@ -122,3 +122,50 @@ def test_cookies_log_in_the_owner_only(preview_world):
     assert service.cookie_user(target, []) is None
     assert service.may_open(target, preview_world.owner.id, None)
     assert not service.may_open(target, preview_world.stranger.id, None)
+
+
+def test_port_views_have_entry_urls_and_logins_of_their_own(preview_world):
+    service = PreviewService()
+    entry = service.entry(
+        f"{preview_world.key}-8000",
+        "/admin/",
+        user_id=preview_world.owner.id,
+        organization_id=preview_world.org.id,
+    )
+    url = urlsplit(entry.url)
+    assert url.netloc == f"{preview_world.key}-8000.preview.oc.test"
+    view = service.find(PreviewRef(key=preview_world.key, view=8000))
+    pages = service.find(PreviewRef(key=preview_world.key))
+    assert view is not None
+    assert pages is not None
+    assert view.label == f"{preview_world.key}-8000"
+    assert service.view_of(pages, 8000) == view
+    assert service.view_of(view, None) == pages
+    ticket = parse_qs(url.query)["ticket"][0]
+    # A port view's ticket and cookie never open the preview's pages.
+    assert PreviewService.redeem(pages, ticket) is None
+    assert PreviewService.redeem(view, ticket) == preview_world.owner.id
+    name, value = (
+        service.login_cookie(view, preview_world.owner.id).split(";")[0].split("=", 1)
+    )
+    cookie = [(b"cookie", f"{name}={value}".encode())]
+    assert service.cookie_user(view, cookie) == preview_world.owner.id
+    assert service.cookie_user(pages, cookie) is None
+    with pytest.raises(NotFoundError):
+        service.entry(
+            "not a label",
+            "/",
+            user_id=preview_world.owner.id,
+            organization_id=preview_world.org.id,
+        )
+
+
+def test_port_mode_has_no_port_views(preview_world, settings):
+    settings.PUBLIC_URL = "http://10.0.0.5"
+    settings.PREVIEW_DOMAIN = ""
+    settings.PREVIEW_PORTS = "8100-8101"
+    service = PreviewService()
+    assert service.find(PreviewRef(key=preview_world.key, view=8000)) is None
+    pages = service.find(PreviewRef(key=preview_world.key))
+    assert pages is not None
+    assert service.view_of(pages, 8000) is None

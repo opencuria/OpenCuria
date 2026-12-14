@@ -285,5 +285,9 @@ async def test_web_apps_for_the_user_report_their_preview_url() -> None:
 
 def test_process_start_tells_agents_how_web_apps_reach_the_user() -> None:
     description = ProcessStartTool().description
-    for rule in ("one port", "relative URLs", "localhost", "X-Forwarded-Host"):
+    # The preview behaves like a browser in the workspace: every server the
+    # app needs is started, and pages reach them on localhost as they are.
+    for rule in ("browser in the workspace", "every server", "localhost"):
         assert rule in description
+    for gone in ("one port", "relative URLs", "X-Forwarded-Host"):
+        assert gone not in description

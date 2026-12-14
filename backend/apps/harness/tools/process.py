@@ -144,13 +144,12 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
         "Start a background process for your work; it is stopped when "
         "this run finishes. Set for_user=true only when the user should "
         "keep using it after you finish; for a web app the result then "
-        "names its preview URL when web previews are on. Web apps for the "
-        "user: serve frontend and backend on one port (a dev-server proxy "
-        "if needed), use relative URLs and never a hard-coded localhost, "
-        "listening on localhost is enough, and build absolute URLs from "
-        "X-Forwarded-Host. The name is the identity per workspace (same "
-        "name restarts in place). Returns id, pid, and log path; status "
-        "via process_get, logs via read."
+        "names its preview URL when web previews are on. The preview "
+        "behaves like a browser in the workspace: start every server the "
+        "app needs (e.g. frontend and API) with for_user=true, and its "
+        "pages reach them on localhost. The name is the identity per "
+        "workspace (same name restarts in place). Returns id, pid, and log "
+        "path; status via process_get, logs via read."
     )
     args_schema = ProcessStartArgs
 

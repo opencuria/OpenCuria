@@ -49,8 +49,10 @@ const desktops = new Map<string, () => HTMLIFrameElement | null>()
 /** A web preview on screen: its iframe, its origin and what recordings name it. */
 export interface PointingPreview {
   iframe: HTMLIFrameElement
-  /** Only messages of this origin count. */
+  /** The origin the iframe shows; recordings ask its bridge to observe. */
   origin: string
+  /** Other origins whose messages count (the preview's port views). */
+  accepts?: (origin: string) => boolean
   context: PreviewRecordingContext
 }
 
@@ -323,8 +325,8 @@ class PointingSession implements PointingRecording {
     const preview = this.observedPreview
     const data: unknown = event.data
     if (!preview) return null
-    if (event.source !== preview.iframe.contentWindow || event.origin !== preview.origin)
-      return null
+    const known = event.origin === preview.origin || preview.accepts?.(event.origin) === true
+    if (event.source !== preview.iframe.contentWindow || !known) return null
     return isRecord(data) && data['sessionId'] === this.recordingId ? data : null
   }
 

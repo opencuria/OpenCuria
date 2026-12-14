@@ -8,7 +8,7 @@ and adds the bridge script of the AI companion to HTML pages.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import quote
 
@@ -138,9 +138,13 @@ def login_url(key: str, path: str) -> str:
     return f"{settings.PUBLIC_URL}/preview/{key}?path={quote(safe_path(path), safe='')}"
 
 
-def frame_ancestors(web_origin: str) -> bytes:
-    """Return the CSP that lets only the preview itself and the web app frame it."""
-    return f"frame-ancestors 'self' {web_origin}".encode()
+def frame_ancestors(web_origin: str, *others: str) -> bytes:
+    """Return the CSP that lets only the preview itself and the web app frame it.
+
+    *others* frame it as well: a port view sits in its preview's pages.
+    """
+    sources = " ".join(dict.fromkeys(["'self'", web_origin, *others]))
+    return f"frame-ancestors {sources}".encode()
 
 
 def _without_frame_ancestors(policy: bytes) -> bytes:
@@ -155,7 +159,10 @@ def _without_frame_ancestors(policy: bytes) -> bytes:
 
 
 def response_headers(
-    headers: Iterable[tuple[bytes, bytes]], web_origin: str, config: PreviewSettings
+    headers: Iterable[tuple[bytes, bytes]],
+    web_origin: str,
+    config: PreviewSettings,
+    *ancestors: str,
 ) -> list[tuple[bytes, bytes]]:
     """Return the app's response headers with the preview's rules applied."""
     out: list[tuple[bytes, bytes]] = []
@@ -169,18 +176,24 @@ def response_headers(
         kept = _without_frame_ancestors(value) if name in _CSP else value
         if kept:
             out.append((name, kept))
-    out += [*ENFORCED, (b"content-security-policy", frame_ancestors(web_origin))]
+    out += [
+        *ENFORCED,
+        (b"content-security-policy", frame_ancestors(web_origin, *ancestors)),
+    ]
     return out
 
 
-def bridge_tag() -> bytes:
-    """Return the script tag that loads the companion bridge."""
-    return f'<script src="{BRIDGE_PATH}" data-opencuria-bridge></script>'.encode()
+def bridge_tag(port: int) -> bytes:
+    """Return the script tag of the bridge for a page of workspace port *port*."""
+    return (
+        f'<script src="{BRIDGE_PATH}" data-opencuria-bridge '
+        f'data-port="{port}"></script>'
+    ).encode()
 
 
-def inject_bridge(html: bytes) -> bytes:
+def inject_bridge(html: bytes, port: int) -> bytes:
     """Insert the bridge tag right after ``<head>`` (or ``<html>``/doctype)."""
-    tag = bridge_tag()
+    tag = bridge_tag(port)
     lower = html.lower()
     for marker in (b"<head", b"<html", b"<!doctype"):
         start = lower.find(marker)
@@ -190,22 +203,28 @@ def inject_bridge(html: bytes) -> bytes:
     return tag + html
 
 
-async def bridge_into(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """Stream an HTML page with the bridge tag inserted near its start.
+def bridge_into(port: int) -> Callable[[AsyncIterator[bytes]], AsyncIterator[bytes]]:
+    """Return a body filter that inserts the bridge tag near a page's start.
 
     The first chunks are held back until ``<head>`` appeared or 64 KiB came;
     everything after streams unchanged.
     """
-    held: bytes | None = b""
-    async for chunk in chunks:
-        if held is None:
-            yield chunk
-            continue
-        held += chunk
-        lower = held.lower()
-        head = lower.find(b"<head")
-        if (head != -1 and held.find(b">", head) != -1) or len(held) > _HEAD_SCAN_BYTES:
-            yield inject_bridge(held)
-            held = None
-    if held is not None:
-        yield inject_bridge(held)
+
+    async def inject(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+        held: bytes | None = b""
+        async for chunk in chunks:
+            if held is None:
+                yield chunk
+                continue
+            held += chunk
+            lower = held.lower()
+            head = lower.find(b"<head")
+            if (head != -1 and held.find(b">", head) != -1) or len(
+                held
+            ) > _HEAD_SCAN_BYTES:
+                yield inject_bridge(held, port)
+                held = None
+        if held is not None:
+            yield inject_bridge(held, port)
+
+    return inject

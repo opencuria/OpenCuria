@@ -20,6 +20,7 @@ from apps.runners.domain.previews import (
     PreviewRef,
     PreviewSettings,
     new_preview_key,
+    preview_label,
     preview_settings,
     preview_url,
 )
@@ -45,6 +46,13 @@ class PreviewTarget:
     organization_id: uuid.UUID
     #: The workspace owner; only they open its previews.
     owner_id: int
+    #: The workspace port a port view shows; None for the process's pages.
+    view: int | None = None
+
+    @property
+    def label(self) -> str:
+        """The preview's name in hosts, tickets and entry links."""
+        return preview_label(self.key, self.view)
 
 
 class PreviewRegistry:
@@ -107,7 +115,9 @@ class PreviewRegistry:
         return self.configuration().match(host)
 
     def find(self, ref: PreviewRef) -> PreviewTarget | None:
-        """Return the preview a key or port names, else None."""
+        """Return the preview (or port view) a key or port names, else None."""
+        if ref.view is not None and not self.configuration().port_views:
+            return None
         process = self.processes.get_by_preview(key=ref.key, port=ref.port)
         if process is None or not process.preview_key:
             return None
@@ -120,4 +130,5 @@ class PreviewRegistry:
             workspace_id=workspace.id,
             organization_id=workspace.runner.organization_id,
             owner_id=workspace.created_by_id,
+            view=ref.view,
         )

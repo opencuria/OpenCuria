@@ -16,10 +16,10 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 
-/** Where to go after the login: back to a preview that asked, else home. */
+/** Where to go after the login: back to a preview (or a port view) that asked, else home. */
 function afterLogin(): string {
   const next = route.query['next']
-  return typeof next === 'string' && /^\/preview\/[a-z0-9]+(\?|$)/.test(next) ? next : '/'
+  return typeof next === 'string' && /^\/preview\/[a-z0-9]+(-\d+)?(\?|$)/.test(next) ? next : '/'
 }
 
 const email = ref('')

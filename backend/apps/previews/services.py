@@ -9,6 +9,7 @@ every later request.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from apps.previews.policy import (
 from apps.runners.domain.previews import (
     PreviewRef,
     PreviewSettings,
+    parse_label,
     preview_settings,
 )
 from apps.runners.services.composition import get_runner_service
@@ -107,29 +109,48 @@ class PreviewService:
         )
 
     def entry(
-        self, key: str, path: str, *, user_id: int, organization_id: uuid.UUID
+        self, label: str, path: str, *, user_id: int, organization_id: uuid.UUID
     ) -> PreviewEntry:
         """Return a single-use URL that logs the owner into the preview at *path*.
 
-        The URL's origin comes from the preview, never from the caller.
+        *label* names the preview (its key) or one of its port views
+        (``<key>-<port>``). The URL's origin comes from the preview, never
+        from the caller.
 
         Raises:
             NotFoundError: For unknown previews and previews of others.
         """
-        target = self.find(PreviewRef(key=key))
+        ref = parse_label(label)
+        target = None if ref is None else self.find(ref)
         if target is None or not self.may_open(target, user_id, organization_id):
-            raise NotFoundError("Preview", key)
-        origin = self.configuration().origin(target.key, target.port)
+            raise NotFoundError("Preview", label)
+        url = self.entry_url(target, path, user_id)
+        if url is None:
+            raise NotFoundError("Preview", label)
+        return PreviewEntry(url=url, expires_in=PREVIEW_TICKETS.ticket_max_age)
+
+    def entry_url(self, target: PreviewTarget, path: str, user_id: int) -> str | None:
+        """Return the single-use login URL of *target* at *path* for *user_id*.
+
+        The caller has checked that the user may open the preview.
+        """
+        origin = self.configuration().origin(target.key, target.port, target.view)
         if origin is None:
-            raise NotFoundError("Preview", key)
-        ticket = PREVIEW_TICKETS.issue_ticket(target.key, user_id)
+            return None
+        ticket = PREVIEW_TICKETS.issue_ticket(target.label, user_id)
         query = (
             f"ticket={quote(ticket, safe='')}&path={quote(safe_path(path), safe='')}"
         )
-        return PreviewEntry(
-            url=f"{origin}{AUTH_PATH}?{query}",
-            expires_in=PREVIEW_TICKETS.ticket_max_age,
-        )
+        return f"{origin}{AUTH_PATH}?{query}"
+
+    def view_of(self, target: PreviewTarget, view: int | None) -> PreviewTarget | None:
+        """Return the port view *view* of the preview (None: its pages).
+
+        None when this installation has no port views.
+        """
+        if view is not None and not self.configuration().port_views:
+            return None
+        return dataclasses.replace(target, view=view)
 
     def find(self, ref: PreviewRef) -> PreviewTarget | None:
         """Return the preview a key or port names, else None."""
@@ -161,7 +182,7 @@ class PreviewService:
     @staticmethod
     def redeem(target: PreviewTarget, ticket: str) -> int | None:
         """Return the user of a valid, unused ticket for *target*, else None."""
-        return PREVIEW_TICKETS.redeem_ticket(ticket, target.key)
+        return PREVIEW_TICKETS.redeem_ticket(ticket, target.label)
 
     def login_cookie(self, target: PreviewTarget, user_id: int) -> str:
         """Return the ``Set-Cookie`` value that logs *user_id* into *target*."""
@@ -169,7 +190,7 @@ class PreviewService:
         return cookie_header(
             config,
             cookie_name(config, target.port),
-            PREVIEW_TICKETS.issue_cookie(target.key, user_id),
+            PREVIEW_TICKETS.issue_cookie(target.label, user_id),
             PREVIEW_TICKETS.cookie_max_age,
         )
 
@@ -178,4 +199,6 @@ class PreviewService:
     ) -> int | None:
         """Return the user of the request's preview cookie, else None."""
         value = read_cookie(headers, cookie_name(self.configuration(), target.port))
-        return None if value is None else PREVIEW_TICKETS.read_cookie(value, target.key)
+        return (
+            None if value is None else PREVIEW_TICKETS.read_cookie(value, target.label)
+        )
