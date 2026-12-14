@@ -24,6 +24,27 @@ describe("REST endpoint wrappers", () => {
     ]);
   });
 
+  it("signs in, keeping the new tokens for the next requests", async () => {
+    const tokens = { access_token: "new-access", refresh_token: "new-refresh" };
+    const { fetch, calls } = recordingFetch(() => jsonResponse(tokens));
+    const options = clientOptions();
+    const client = options.create(fetch);
+    await expect(
+      client.auth.login("ada@example.com", "secret"),
+    ).resolves.toEqual(tokens);
+    expect(options.setTokens).toHaveBeenCalledWith(tokens);
+    await client.auth.me();
+    expect(calls.map(({ url }) => url)).toEqual([
+      "https://api.example/api/v1/auth/login/",
+      "https://api.example/api/v1/auth/me/",
+    ]);
+    expect(calls[0]?.body).toEqual({
+      email: "ada@example.com",
+      password: "secret",
+    });
+    expect(options.access()).toBe("new-access");
+  });
+
   it("manages workspaces, images and their catalogs over the webapp's REST contract", async () => {
     const { fetch, calls } = recordingFetch(() => jsonResponse({}));
     const client = clientOptions().create(fetch);
@@ -106,7 +127,6 @@ describe("mobile notification API", () => {
     };
     await client.notifications.capabilities();
     await client.notifications.registerDevice("device/id", registration);
-    await client.notifications.registerActivity("device/id", "activity-handle");
     await client.notifications.activity("device/id");
     await client.notifications.unregisterDevice("device/id");
     expect(fetch.mock.calls[1]).toMatchObject([
@@ -115,12 +135,9 @@ describe("mobile notification API", () => {
     ]);
     expect(fetch.mock.calls[2]).toMatchObject([
       "https://api.example/curia/api/v1/notifications/devices/device%2Fid/activity/",
-      {
-        method: "PUT",
-        body: JSON.stringify({ push_handle: "activity-handle" }),
-      },
+      { method: "GET" },
     ]);
-    expect(fetch.mock.calls[4]?.[1]?.method).toBe("DELETE");
+    expect(fetch.mock.calls[3]?.[1]?.method).toBe("DELETE");
     expect(
       new Headers(fetch.mock.calls[1]?.[1]?.headers).get("X-Organization-Id"),
     ).toBe("org-a");

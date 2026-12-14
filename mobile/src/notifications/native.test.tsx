@@ -9,6 +9,8 @@ jest.mock("expo", () => {
       Promise.resolve({ publicKey: "public", authSecret: "auth" }),
     ),
     deleteKeys: jest.fn(() => Promise.resolve()),
+    setActivityRelay: jest.fn(() => Promise.resolve()),
+    clearActivityRelay: jest.fn(() => Promise.resolve()),
   };
   return {
     pushKeys,
@@ -243,6 +245,23 @@ it("keeps the decryption keys in the push module", async () => {
   await nativeNotifications.deleteKeys(id);
   expect(pushKeys.getKeys).toHaveBeenCalledWith(id);
   expect(pushKeys.deleteKeys).toHaveBeenCalledWith(id);
+});
+
+it("hands the Live Activity relay to the push module, or stops it", async () => {
+  const { pushKeys } = jest.requireMock<{
+    pushKeys: { setActivityRelay: jest.Mock; clearActivityRelay: jest.Mock };
+  }>("expo");
+  const relay = {
+    deviceId: "11111111-1111-4111-8111-111111111111",
+    apiBaseUrl: "https://curia.example/api/v1",
+    proxyUrl: "https://push.example.test",
+    serverKey: "server-key",
+    environment: "production" as const,
+  };
+  await nativeNotifications.relayActivities(relay);
+  await nativeNotifications.relayActivities(null);
+  expect(pushKeys.setActivityRelay).toHaveBeenCalledWith(relay);
+  expect(pushKeys.clearActivityRelay).toHaveBeenCalledTimes(1);
 });
 
 it("clears delivered alerts and invalidates the native token on sign-out", async () => {

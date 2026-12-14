@@ -69,15 +69,29 @@ def test_invalid_handles_and_keys_are_refused(
         DeviceRegistrationIn.model_validate(payload)
 
 
-@pytest.mark.parametrize("handle", ["", "has space", "h" * (HANDLE_MAX_LENGTH + 1)])
-def test_activity_handles_are_non_empty_base64url(handle: str) -> None:
-    """A Live Activity needs a handle."""
+@pytest.mark.parametrize("handle", ["has space", "h" * (HANDLE_MAX_LENGTH + 1)])
+def test_activity_handles_are_base64url(handle: str) -> None:
+    """An empty handle reports that no Live Activity is shown."""
     with pytest.raises(ValidationError):
         ActivityRegistrationIn.model_validate({"push_handle": handle})
+    with pytest.raises(ValidationError):
+        DeviceRegistrationIn.model_validate(
+            {"platform": "ios", "activity_start_handle": handle}
+        )
 
-    assert (
-        ActivityRegistrationIn.model_validate(
-            {"push_handle": "h" * HANDLE_MAX_LENGTH}
-        ).push_handle
-        == "h" * HANDLE_MAX_LENGTH
+    for valid in ("", "h" * HANDLE_MAX_LENGTH):
+        assert (
+            ActivityRegistrationIn.model_validate({"push_handle": valid}).push_handle
+            == valid
+        )
+
+
+@pytest.mark.parametrize("key", ["c2hvcnQ", "A" * 44, "has space" + "A" * 34])
+def test_activity_keys_are_32_bytes(key: str) -> None:
+    with pytest.raises(ValidationError):
+        DeviceRegistrationIn.model_validate({"platform": "ios", "activity_key": key})
+
+    valid = DeviceRegistrationIn.model_validate(
+        {"platform": "ios", "activity_key": "A" * 43}
     )
+    assert valid.activity_key == "A" * 43

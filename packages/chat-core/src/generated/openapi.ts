@@ -1398,7 +1398,7 @@ export interface paths {
         get: operations["apps_notifications_api_activity_snapshot"];
         /**
          * Register Activity
-         * @description Register a Live Activity handle and immediately reconcile its state.
+         * @description Report the Live Activity the device shows (its token handle), or none.
          */
         put: operations["apps_notifications_api_register_activity"];
         post?: never;
@@ -3054,11 +3054,14 @@ export interface components {
         };
         /**
          * ActivityRegistrationIn
-         * @description The proxy handle of the current Live Activity's push token.
+         * @description The shown Live Activity's token handle; empty when none is shown.
          */
         ActivityRegistrationIn: {
-            /** Push Handle */
-            push_handle: string;
+            /**
+             * Push Handle
+             * @default
+             */
+            push_handle?: string;
         };
         /**
          * ActivityRowOut
@@ -4117,6 +4120,16 @@ export interface components {
          * @description Opt-ins plus this installation's push proxy handle and encryption key.
          */
         DeviceRegistrationIn: {
+            /**
+             * Activity Key
+             * @default
+             */
+            activity_key?: string;
+            /**
+             * Activity Start Handle
+             * @default
+             */
+            activity_start_handle?: string;
             /**
              * Auth Secret
              * @default

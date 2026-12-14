@@ -24,7 +24,7 @@ from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.notifications.models import PushDelivery
 from apps.notifications.proxy import DeliveryResult, ProxyMessage, request_body
-from apps.notifications.schemas import DeviceRegistrationIn
+from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
 from apps.notifications.services.devices import NotificationService
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
@@ -116,6 +116,10 @@ def push_settings(settings):
     return settings
 
 
+#: The key the app's native code reports the shown Live Activity with.
+ACTIVITY_KEY = b64url(bytes(range(32)))
+
+
 def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
     """An iOS installation that opted into notifications and Live Activities."""
     fields: dict[str, object] = {
@@ -125,9 +129,17 @@ def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
         "auth_secret": keys.auth_secret,
         "notifications_enabled": True,
         "live_activities_enabled": True,
+        "activity_key": ACTIVITY_KEY,
         **overrides,
     }
     return DeviceRegistrationIn.model_validate(fields)
+
+
+def show_activity(device, handle: str = "activity-handle") -> None:
+    """The app's native code reports the activity it shows (its token's handle)."""
+    NotificationService().register_activity(
+        device.id, ACTIVITY_KEY, ActivityRegistrationIn(push_handle=handle)
+    )
 
 
 @pytest.fixture

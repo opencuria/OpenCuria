@@ -5,7 +5,7 @@ import type {
 } from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NotificationPreferences } from "./storage";
-import type { NativeNotifications, PushKeys } from "./native";
+import type { ActivityRelay, NativeNotifications, PushKeys } from "./native";
 import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
 import type { NotificationTarget } from "./target";
 import {
@@ -45,6 +45,7 @@ export interface PreferenceStorage {
 
 /** The parts of the client a controller uses. */
 export interface NotificationClient {
+  api: Pick<OpenCuriaClient["api"], "baseUrl">;
   notifications: OpenCuriaClient["notifications"];
   realtime: Pick<OpenCuriaClient["realtime"], "on">;
 }
@@ -87,10 +88,8 @@ export class NotificationController {
   private preferences: NotificationPreferences | null = null;
   private cleanup: (() => void)[] = [];
   private activity: LiveActivityHandle | null = null;
-  private stopToken: (() => void) | null = null;
-  // The handle last registered for the current activity; it is bound to the
-  // server key, so a new server key registers the same token again.
-  private activityHandle = "";
+  // With a push-to-start token the server starts the Live Activity.
+  private startToken: string | null = null;
   private deviceToken: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
@@ -153,6 +152,13 @@ export class NotificationController {
       );
       this.cleanup.push(
         this.native.onActivity(() => {
+          void this.resync("background");
+        }),
+      );
+      this.cleanup.push(
+        this.live.onStartToken((token) => {
+          if (this.isStopped() || token === this.startToken) return;
+          this.startToken = token;
           void this.resync("background");
         }),
       );
@@ -234,6 +240,7 @@ export class NotificationController {
       await this.storage.save(this.preferences);
       // Pushes still in flight for this account become undecryptable.
       await this.native.deleteKeys(preferences.deviceId).catch(() => undefined);
+      await this.native.relayActivities(null).catch(() => undefined);
       await this.native.reset();
       await this.endActivities();
     } catch {
@@ -247,8 +254,6 @@ export class NotificationController {
   dispose(): void {
     this.disposed = true;
     for (const dispose of this.cleanup.splice(0)) dispose();
-    this.stopToken?.();
-    this.stopToken = null;
     this.listeners.clear();
     // Do not enumerate later: a new account may already have created its card.
     const activity = this.activity;
@@ -279,6 +284,19 @@ export class NotificationController {
     await this.registerDevice(preferences.deviceId, registration);
     if (this.isStopped()) return;
     await this.syncActivity(preferences.deviceId, plan.liveActivities);
+  }
+
+  /** Where the native code reports this device's Live Activity. */
+  private relay(deviceId: string): ActivityRelay | null {
+    const destination = this.destination;
+    if (!destination?.serverKey) return null;
+    return {
+      deviceId,
+      apiBaseUrl: this.client.api.baseUrl,
+      proxyUrl: this.proxy.url,
+      serverKey: destination.serverKey,
+      environment: destination.environment,
+    };
   }
 
   /** What to turn on: what the user chose and this server and device allow. */
@@ -352,6 +370,26 @@ export class NotificationController {
       auth_secret: keys?.authSecret ?? "",
       notifications_enabled: notifications,
       live_activities_enabled: liveActivities,
+      ...(await this.activityRegistration(liveActivities, keys)),
+    };
+  }
+
+  /**
+   * With Live Activities on: the push-to-start handle, if any, and the key
+   * the native code reports the shown activity with.
+   */
+  private async activityRegistration(
+    enabled: boolean,
+    keys: PushKeys | null,
+  ): Promise<
+    Pick<MobileDeviceRegistration, "activity_start_handle" | "activity_key">
+  > {
+    if (!enabled) return { activity_start_handle: "", activity_key: "" };
+    return {
+      activity_start_handle: this.startToken
+        ? await this.handle("activity", this.startToken)
+        : "",
+      activity_key: keys?.activityKey ?? "",
     };
   }
 
@@ -384,11 +422,15 @@ export class NotificationController {
   private async syncActivity(deviceId: string, enabled: boolean) {
     if (!enabled) {
       await this.endActivities();
+      await this.native.relayActivities(null);
       return;
     }
     const snapshot = await this.client.notifications.activity(deviceId);
     if (this.isStopped()) return;
     await this.reconcileActivity(snapshot);
+    if (this.isStopped()) return;
+    // After reconciling, so that the native code sees an activity started here.
+    await this.native.relayActivities(this.relay(deviceId));
   }
 
   /** The proxy handle for a native token and the current server key. */
@@ -420,86 +462,41 @@ export class NotificationController {
       return;
     }
     const activity = current ?? (await this.startActivity(snapshot));
+    this.activity = activity;
     if (!activity) return;
     if (this.isStopped()) {
       await activity.end();
       return;
     }
-    this.follow(activity);
     await activity.update(snapshot);
-    const token = await activity.token();
-    if (token) await this.registerActivityToken(activity.id, token);
   }
 
-  /** The activity to keep (the current one, else the first); ends the rest. */
+  /**
+   * The newest activity, which the native code reports to the server; ends
+   * the others.
+   */
   private async keepOneActivity(
     instances: LiveActivityHandle[],
   ): Promise<LiveActivityHandle | null> {
-    const current =
-      instances.find((item) => this.showsActivity(item.id)) ??
-      instances[0] ??
-      null;
-    for (const duplicate of instances.filter((item) => item.id !== current?.id))
-      await duplicate.end();
+    const current = instances.at(-1) ?? null;
+    for (const duplicate of instances.slice(0, -1)) await duplicate.end();
     return current;
   }
 
-  /** Only a run in progress starts an activity, and only while the app is open. */
+  /**
+   * Without a push-to-start token (before iOS 17.2) the app starts the
+   * activity, only for a run in progress and only while it is open.
+   */
   private async startActivity(
     snapshot: AgentActivitySnapshot,
   ): Promise<LiveActivityHandle | null> {
-    if (!snapshot.activeCount || !this.native.isActive()) return null;
+    if (this.startToken || !snapshot.activeCount || !this.native.isActive())
+      return null;
     return this.live.start(snapshot);
   }
 
-  /** Makes an activity the current one and registers its push tokens. */
-  private follow(activity: LiveActivityHandle): void {
-    if (this.showsActivity(activity.id)) return;
-    this.stopToken?.();
-    this.activity = activity;
-    this.activityHandle = "";
-    this.stopToken = activity.onToken((token) => {
-      void this.enqueue("background", () =>
-        this.registerActivityToken(activity.id, token),
-      );
-    });
-  }
-
-  private async registerActivityToken(
-    id: string,
-    token: string,
-  ): Promise<void> {
-    const preferences = this.preferences;
-    if (
-      this.isStopped() ||
-      !preferences?.liveActivities ||
-      !this.showsActivity(id)
-    )
-      return;
-    const handle = await this.handle("activity", token);
-    if (
-      this.isStopped() ||
-      !this.showsActivity(id) ||
-      handle === this.activityHandle
-    )
-      return;
-    await this.client.notifications.registerActivity(
-      preferences.deviceId,
-      handle,
-    );
-    if (!this.disposed && this.showsActivity(id)) this.activityHandle = handle;
-  }
-
-  /** Whether the activity with this id is the current one (read after awaits). */
-  private showsActivity(id: string): boolean {
-    return this.activity?.id === id;
-  }
-
   private async endActivities(): Promise<void> {
-    this.stopToken?.();
-    this.stopToken = null;
     this.activity = null;
-    this.activityHandle = "";
     if (!this.live.available) return;
     for (const instance of await this.live.instances()) await instance.end();
   }

@@ -197,18 +197,42 @@ def test_activity_jobs_of_a_device_are_superseded_together(device: Any) -> None:
 
 def test_rejected_destinations_are_cleared_only_if_unchanged(device: Any) -> None:
     """A rotated handle survives the rejection of its predecessor."""
-    repo.update_activity(device, "activity-v2")
+    started_at = timezone.now()
+    repo.update_activity(device, "activity-v2", started_at)
     repo.clear_activity(device.id, "activity-v1")
     repo.clear_push_handle(device.id, "rotated-elsewhere")
+    MobileDevice.objects.filter(id=device.id).update(
+        encrypted_activity_start_handle="start-v2", activity_start_hash="hash"
+    )
+    repo.clear_activity_start(device.id, "start-v1")
     device.refresh_from_db()
     assert device.encrypted_activity_handle == "activity-v2"
+    assert device.activity_started_at == started_at
     assert device.notifications_enabled
+    assert device.encrypted_activity_start_handle == "start-v2"
 
     repo.clear_activity(device.id, "activity-v2")
     repo.clear_push_handle(device.id, device.encrypted_push_handle)
+    repo.clear_activity_start(device.id, "start-v2")
     device.refresh_from_db()
-    assert device.encrypted_activity_handle == ""
+    assert (device.encrypted_activity_handle, device.activity_started_at) == ("", None)
     assert (device.push_handle_hash, device.notifications_enabled) == ("", False)
+    assert (device.encrypted_activity_start_handle, device.activity_start_hash) == (
+        "",
+        "",
+    )
+
+
+def test_a_sent_start_counts_only_while_no_activity_is_reported(device: Any) -> None:
+    started_at = timezone.now()
+    repo.mark_activity_started(device.id, started_at)
+    device.refresh_from_db()
+    assert device.activity_started_at == started_at
+
+    repo.update_activity(device, "activity", started_at)
+    repo.mark_activity_started(device.id, started_at + timedelta(seconds=5))
+    device.refresh_from_db()
+    assert device.activity_started_at == started_at
 
 
 def test_activity_timestamps_only_move_forward(device: Any) -> None:
@@ -222,7 +246,7 @@ def test_activity_timestamps_only_move_forward(device: Any) -> None:
 
 def test_freshness_windows_and_pruning(device: Any) -> None:
     """Old registrations drop out of reads and are pruned with old deliveries."""
-    repo.update_activity(device, "activity-handle")
+    repo.update_activity(device, "activity-handle", timezone.now())
     old = timezone.now() - timedelta(days=60)
     _job(device, "old")
     PushDelivery.objects.update(created_at=old)
@@ -231,10 +255,14 @@ def test_freshness_windows_and_pruning(device: Any) -> None:
     assert repo.devices_for_owner(
         device.organization_id, device.user_id, seen_since=cutoff
     ) == [device]
-    assert repo.activity_devices(seen_since=cutoff) == [device]
 
     MobileDevice.objects.update(last_seen_at=old)
-    assert repo.activity_devices(seen_since=cutoff) == []
+    assert (
+        repo.devices_for_owner(
+            device.organization_id, device.user_id, seen_since=cutoff
+        )
+        == []
+    )
     repo.prune(deliveries_before=cutoff, devices_before=cutoff)
     assert not PushDelivery.objects.exists()
     assert not MobileDevice.objects.exists()

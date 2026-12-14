@@ -27,3 +27,18 @@ index 2b4c044..524fb03 100644
    let propsDict = propsData.flatMap { try? JSONSerialization.jsonObject(with: $0, options: []) as? [String: Any] } ?? [:]
  
    switch evaluateWidgetLayout(layout: layout, props: propsDict, environment: environment) {
+diff --git a/node_modules/expo-widgets/ios/Widgets/WidgetLiveActivity.swift b/node_modules/expo-widgets/ios/Widgets/WidgetLiveActivity.swift
+--- a/node_modules/expo-widgets/ios/Widgets/WidgetLiveActivity.swift
++++ b/node_modules/expo-widgets/ios/Widgets/WidgetLiveActivity.swift
+@@ -3,7 +3,10 @@
+ import ExpoModulesCore
+ import ActivityKit
+ 
+-struct LiveActivityAttributes: ActivityAttributes {
++// OpenCuria: public, so that the app's push module (modules/opencuria-push)
++// reports the push tokens of activities the server started while the app was
++// closed.
++public struct LiveActivityAttributes: ActivityAttributes {
+   // The deep link URL passed to start(). Stored in the static attributes so it is
+   // scoped to this activity and survives content updates, unlike ContentState.
+   var url: String?

@@ -202,6 +202,7 @@ def test_the_shortest_record_is_accepted():
         {"collapse_id": "chat-1"},
         {"type": "activity_update", "timestamp": 10, "stale_date": 20, "urgent": True},
         {"type": "activity_end", "timestamp": 10, "dismissal_date": MAX_EPOCH},
+        {"type": "activity_start", "timestamp": 10, "stale_date": 20},
         {"ttl": 86_400, "timestamp": None},
     ],
 )
@@ -227,6 +228,15 @@ def test_alerts_and_activity_messages_take_their_own_fields(overrides):
             {"type": "activity_update", "timestamp": 1, "dismissal_date": 2},
             "Only activity_end takes a dismissal_date",
         ),
+        (
+            {"type": "activity_start", "timestamp": 1, "dismissal_date": 2},
+            "Only activity_end takes a dismissal_date",
+        ),
+        (
+            {"type": "activity_start", "timestamp": 1, "collapse_id": "c"},
+            "Live Activity updates always replace each other",
+        ),
+        ({"type": "activity_start"}, "Live Activity updates need a timestamp"),
     ],
 )
 def test_live_activity_rules_refuse_mixed_messages(overrides, message):
@@ -270,7 +280,11 @@ def test_the_contract_schema_states_the_activity_rules_and_the_payload_floor():
         },
         {
             "if": {
-                "properties": {"type": {"enum": ["activity_update", "activity_end"]}}
+                "properties": {
+                    "type": {
+                        "enum": ["activity_start", "activity_update", "activity_end"]
+                    }
+                }
             },
             "then": {
                 "properties": {"collapse_id": null, "timestamp": {"type": "integer"}},
@@ -278,7 +292,9 @@ def test_the_contract_schema_states_the_activity_rules_and_the_payload_floor():
             },
         },
         {
-            "if": {"properties": {"type": {"enum": ["activity_update"]}}},
+            "if": {
+                "properties": {"type": {"enum": ["activity_start", "activity_update"]}}
+            },
             "then": {"properties": {"dismissal_date": null}},
         },
     ]

@@ -35,19 +35,18 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice
-from apps.notifications.policy import ACTIVITY_STALE_SECONDS
 from apps.notifications.proxy import PushProxyClient
-from apps.notifications.schemas import ActivityRegistrationIn
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.outbox import NotificationOutbox
 
-from .conftest import PROXY_URL, deferred_delay, finish, registration
+from .conftest import PROXY_URL, deferred_delay, finish, registration, show_activity
 
 PUSH_PROXY_ROOT = Path(__file__).resolve().parents[4] / "push-proxy"
 APP_ID = "com.opencuria.mobile"
 APNS_TOKEN = "ab" * 32
 ACTIVITY_TOKEN = "cd" * 32
+START_TOKEN = "ef" * 32
 FCM_TOKEN = "fcm:token-" + "x" * 140
 
 
@@ -123,8 +122,9 @@ class Network:
         return httpx.Response(200, json={"name": "projects/x/messages/1"})
 
     def deliveries(self) -> list[tuple[str, Any, httpx.Headers]]:
+        """Each provider request: its URL path, JSON body and headers."""
         return [
-            (request.url.host, json.loads(request.content), request.headers)
+            (request.url.path, json.loads(request.content), request.headers)
             for request in self.to_providers
             if request.url.host != "oauth2.googleapis.com"
         ]
@@ -209,18 +209,21 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
     async def scenario() -> MobileDevice:
         async with running_proxy(proxy_env, network) as http:
             alert = await proxy_handle(http)
+            start = await proxy_handle(http, kind="activity", token=START_TOKEN)
             activity = await proxy_handle(http, kind="activity", token=ACTIVITY_TOKEN)
-            service = NotificationService()
-            device = await sync_to_async(service.register)(
-                user, org.id, uuid.uuid4(), registration(device_keys, push_handle=alert)
-            )
-            await sync_to_async(service.register_activity)(
+            # A run is going: registering starts its Live Activity.
+            device = await sync_to_async(NotificationService().register)(
                 user,
                 org.id,
-                device.id,
-                ActivityRegistrationIn(push_handle=activity),
+                uuid.uuid4(),
+                registration(
+                    device_keys, push_handle=alert, activity_start_handle=start
+                ),
             )
             delivery = NotificationDelivery(PushProxyClient(http))
+            await drain(delivery)
+            # The app's native code reports the started activity's token.
+            await sync_to_async(show_activity)(device, activity)
             await drain(delivery)
             session.status = "idle"
             await sync_to_async(session.save)()
@@ -234,8 +237,12 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
             return device
 
     device = asyncio.run(scenario())
-    (running, alert, checked_off, end) = network.deliveries()
+    (started, running, alert, checked_off, end) = network.deliveries()
+    _assert_started(started, device_keys)
     assert running[2]["apns-push-type"] == "liveactivity"
+    assert [push[0] for push in (running, checked_off, end)] == [
+        f"/3/device/{ACTIVITY_TOKEN}"
+    ] * 3
     # A finished run reaches the activity as fast as its alert.
     priorities = [push[2]["apns-priority"] for push in (running, checked_off, end)]
     assert priorities == ["5", "10", "10"]
@@ -253,13 +260,27 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
         assert secret not in wire
 
 
+def _assert_started(push, keys) -> None:
+    """The push-to-start token starts the activity, showing the going run."""
+    path, body, headers = push
+    aps = body["aps"]
+    assert path == f"/3/device/{START_TOKEN}"
+    assert headers["apns-topic"] == f"{APP_ID}.push-type.liveactivity"
+    assert headers["apns-priority"] == "10"
+    assert aps["event"] == "start"
+    assert aps["attributes-type"] == "LiveActivityAttributes"
+    started = keys.open(aps["content-state"]["props"])
+    assert (started["activeCount"], started["finishedCount"]) == (1, 0)
+
+
 def _assert_checked_off(push, keys, *, org, device, session) -> None:
     """A finished run stays on the activity, checked off, until it is read."""
     _, body, headers = push
     aps = body["aps"]
     assert headers["apns-topic"] == f"{APP_ID}.push-type.liveactivity"
     assert aps["event"] == "update"
-    assert aps["stale-date"] == aps["timestamp"] + ACTIVITY_STALE_SECONDS
+    # The last state shows until the next one: it never turns stale.
+    assert "stale-date" not in aps
     assert "dismissal-date" not in aps
     snapshot = keys.open(aps["content-state"]["props"])
     assert snapshot == {

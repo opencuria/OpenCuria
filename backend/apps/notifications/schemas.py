@@ -8,24 +8,30 @@ from typing import Literal
 from ninja import Schema
 from pydantic import Field, field_validator
 
-from .encryption import decode_auth_secret, decode_receiver_key
+from .encryption import b64url_decode, decode_auth_secret, decode_receiver_key
 
 #: Proxy handles are opaque base64url; the proxy accepts up to this length.
 HANDLE_MAX_LENGTH = 8192
-_HANDLE = r"^[A-Za-z0-9_-]+$"
+_HANDLE = r"^[A-Za-z0-9_-]*$"
+#: Length of the activity key: 32 random bytes, unpadded base64url.
+ACTIVITY_KEY_LENGTH = 43
 
 
 class DeviceRegistrationIn(Schema):
     """Opt-ins plus this installation's push proxy handle and encryption key."""
 
     platform: Literal["ios", "android"]
-    push_handle: str = Field(
-        default="", max_length=HANDLE_MAX_LENGTH, pattern=r"^[A-Za-z0-9_-]*$"
-    )
+    push_handle: str = Field(default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE)
     encryption_key: str = Field(default="", max_length=100)
     auth_secret: str = Field(default="", max_length=32)
     notifications_enabled: bool = False
     live_activities_enabled: bool = False
+    #: The push-to-start token's handle; empty before iOS 17.2.
+    activity_start_handle: str = Field(
+        default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
+    )
+    #: The key the app's native code reports the shown Live Activity with.
+    activity_key: str = Field(default="", max_length=ACTIVITY_KEY_LENGTH)
 
     @field_validator("encryption_key")
     @classmethod
@@ -43,13 +49,19 @@ class DeviceRegistrationIn(Schema):
             decode_auth_secret(value)
         return value
 
+    @field_validator("activity_key")
+    @classmethod
+    def validate_activity_key(cls, value: str) -> str:
+        """Activity keys are 32 random bytes."""
+        if value and len(b64url_decode(value)) != 32:
+            raise ValueError("The activity key must be 32 bytes")
+        return value
+
 
 class ActivityRegistrationIn(Schema):
-    """The proxy handle of the current Live Activity's push token."""
+    """The shown Live Activity's token handle; empty when none is shown."""
 
-    push_handle: str = Field(
-        min_length=1, max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
-    )
+    push_handle: str = Field(default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE)
 
 
 class PushCapabilitiesOut(Schema):

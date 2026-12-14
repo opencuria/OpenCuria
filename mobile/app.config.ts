@@ -151,7 +151,13 @@ function plugins({
     ],
     [
       "expo-widgets",
-      { groupIdentifier, enablePushNotifications: true, widgets },
+      {
+        groupIdentifier,
+        enablePushNotifications: true,
+        // A finished run reaches the Live Activity as fast as its alert.
+        frequentUpdates: true,
+        widgets,
+      },
     ],
     [
       "expo-image-picker",

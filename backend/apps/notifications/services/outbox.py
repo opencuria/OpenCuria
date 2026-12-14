@@ -4,12 +4,12 @@ Receivers only write outbox rows; network I/O happens in the delivery worker.
 Only the workspace owner's devices are selected, while the owner is an active
 member of the conversation's organization. Activity jobs only say when to
 refresh a device's Live Activity; delivery reads its rows at send time and
-schedules the refresh that takes the next checked-off run off.
+schedules the refresh that takes the next checked-off run off; a device that
+shows none gets one started through its push-to-start token.
 """
 
 from __future__ import annotations
 
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,7 +25,6 @@ from apps.harness.sessions.activity import (
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice
 from apps.notifications.policy import (
-    HEARTBEAT_SECONDS,
     OUTBOX_RETENTION,
     activity_cutoff,
     registration_cutoff,
@@ -212,18 +211,6 @@ class NotificationOutbox(NotificationStores):
         for event, data in await sync_to_async(self.activity.recent_attention_events)():
             await sync_to_async(self.record_activity)(event, data)
 
-    async def record_heartbeat(self) -> None:
-        """Refresh recent iOS activities with repeat-safe time-bucket keys."""
-        if not get_push_settings().enabled:
-            return
-        bucket = int(time.time()) // HEARTBEAT_SECONDS
-        for device in await sync_to_async(self.repo.activity_devices)(
-            seen_since=registration_cutoff()
-        ):
-            await sync_to_async(self.repo.enqueue)(
-                device, f"heartbeat:{bucket}", "activity", activity_refresh(device)
-            )
-
     def _owner_devices(self, session: ConversationActivity) -> list[MobileDevice]:
         """Return the workspace owner's recent registrations while a member."""
         return self._member_devices(session.organization_id, session.workspace_owner_id)
@@ -252,7 +239,11 @@ class NotificationOutbox(NotificationStores):
                 continue
             if device.notifications_enabled and alerts:
                 self.repo.enqueue(device, event.event_key, "alert", payload)
-            if device.live_activities_enabled and device.encrypted_activity_handle:
+            if device.live_activities_enabled and (
+                device.encrypted_activity_handle
+                or device.encrypted_activity_start_handle
+            ):
                 # The run finished or needs the user: show it with the alert.
+                # Without a shown activity, a going run starts one.
                 refresh = activity_refresh(device, urgent=alerts)
                 self.repo.enqueue(device, event.event_key, "activity", refresh)

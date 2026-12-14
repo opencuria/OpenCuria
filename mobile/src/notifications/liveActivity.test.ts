@@ -5,7 +5,6 @@ import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 const native = vi.hoisted(() => {
   class Instance {
     readonly calls: unknown[][] = [];
-    readonly tokenListeners = new Set<(event: { pushToken: string }) => void>();
     constructor(readonly id: string) {}
     getId() {
       return this.id;
@@ -18,24 +17,28 @@ const native = vi.hoisted(() => {
       this.calls.push(["end", ...args]);
       return Promise.resolve();
     }
-    getPushToken() {
-      return Promise.resolve("token-1");
-    }
-    addPushTokenListener(listener: (event: { pushToken: string }) => void) {
-      this.tokenListeners.add(listener);
-      return { remove: () => this.tokenListeners.delete(listener) };
-    }
   }
   return {
     Instance,
     widgets: true,
     running: [] as Instance[],
     started: [] as unknown[][],
+    startTokenListeners: new Set<
+      (event: { activityPushToStartToken: string }) => void
+    >(),
   };
 });
 vi.mock("expo", () => ({
   requireOptionalNativeModule: (name: string) =>
     name === "ExpoWidgets" && native.widgets ? {} : null,
+}));
+vi.mock("expo-widgets", () => ({
+  addPushToStartTokenListener: (
+    listener: (event: { activityPushToStartToken: string }) => void,
+  ) => {
+    native.startTokenListeners.add(listener);
+    return { remove: () => native.startTokenListeners.delete(listener) };
+  },
 }));
 vi.mock("./AgentActivity", () => ({
   AgentActivity: {
@@ -54,7 +57,6 @@ const IDS = {
   workspaceId: "44444444-4444-4444-8444-444444444444",
 };
 const NOW = new Date("2026-12-07T12:00:00Z");
-const IN_TEN_MINUTES = new Date("2026-12-07T12:10:00Z");
 
 function snapshot(rows: number): AgentActivitySnapshot {
   const row = {
@@ -89,6 +91,7 @@ beforeEach(() => {
   native.widgets = true;
   native.running = [];
   native.started = [];
+  native.startTokenListeners.clear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -101,7 +104,7 @@ describe("liveActivities (iOS)", () => {
     expect((await load()).available).toBe(false);
   });
 
-  it("starts an activity that opens the first chat and goes stale in ten minutes", async () => {
+  it("starts an activity that opens the first chat and never goes stale", async () => {
     const handle = await (await load()).start(snapshot(2));
     expect(handle.id).toBe("started");
     expect(native.started).toEqual([
@@ -109,17 +112,16 @@ describe("liveActivities (iOS)", () => {
         snapshot(2),
         `opencuria:///?deviceId=${IDS.deviceId}&organizationId=${IDS.organizationId}` +
           `&workspaceId=${IDS.workspaceId}&sessionId=${IDS.sessionId}`,
-        IN_TEN_MINUTES,
       ],
     ]);
   });
 
   it("starts an activity without a link when no chat is listed", async () => {
     await (await load()).start(snapshot(0));
-    expect(native.started).toEqual([[snapshot(0), undefined, IN_TEN_MINUTES]]);
+    expect(native.started).toEqual([[snapshot(0), undefined]]);
   });
 
-  it("updates with a new stale date and ends at once", async () => {
+  it("updates without a stale date and ends at once", async () => {
     native.running = [new native.Instance("a")];
     const [handle] = await (await load()).instances();
     if (!handle) throw new Error("No running activity.");
@@ -127,28 +129,35 @@ describe("liveActivities (iOS)", () => {
     await handle.update(snapshot(1));
     await handle.end();
     expect(native.running[0]?.calls).toEqual([
-      ["update", snapshot(1), IN_TEN_MINUTES],
+      ["update", snapshot(1)],
       ["end", "immediate", undefined, NOW],
     ]);
-    await expect(handle.token()).resolves.toBe("token-1");
   });
 
-  it("passes on new push tokens until unsubscribed, skipping empty ones", async () => {
-    const instance = new native.Instance("a");
-    native.running = [instance];
-    const [handle] = await (await load()).instances();
-    if (!handle) throw new Error("No running activity.");
+  it("passes on push-to-start tokens until unsubscribed, skipping empty ones", async () => {
     const tokens: string[] = [];
-    const stop = handle.onToken((token) => tokens.push(token));
-    const emit = (pushToken: string) => {
-      for (const listener of [...instance.tokenListeners])
-        listener({ pushToken });
+    const stop = (await load()).onStartToken((token) => tokens.push(token));
+    await vi.waitFor(() => {
+      expect(native.startTokenListeners.size).toBe(1);
+    });
+    const emit = (activityPushToStartToken: string) => {
+      for (const listener of [...native.startTokenListeners])
+        listener({ activityPushToStartToken });
     };
     emit("");
-    emit("token-2");
+    emit("start-1");
     stop();
-    emit("token-3");
-    expect(tokens).toEqual(["token-2"]);
-    expect(instance.tokenListeners.size).toBe(0);
+    emit("start-2");
+    expect(tokens).toEqual(["start-1"]);
+    expect(native.startTokenListeners.size).toBe(0);
+  });
+
+  it("listens for no push-to-start token without the widgets module, or once stopped at once", async () => {
+    native.widgets = false;
+    (await load()).onStartToken(() => undefined)();
+    native.widgets = true;
+    (await load()).onStartToken(() => undefined)();
+    await vi.dynamicImportSettled();
+    expect(native.startTokenListeners.size).toBe(0);
   });
 });

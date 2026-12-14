@@ -20,8 +20,18 @@ device.
   plugin compiles `ios/Shared/OpenCuriaPushCrypto.swift` into expo-widgets'
   extension, and `patches/expo-widgets+57.0.27.patch` decodes `props` through
   its `OpenCuriaPushPayloadDecoder` before rendering. Props the app sets
-  locally are plain JSON and pass through unchanged. Re-create the patch when
-  upgrading expo-widgets.
+  locally are plain JSON and pass through unchanged. An unreadable update
+  keeps the last readable state (app group defaults, cleared by `deleteKeys`)
+  and is logged (subsystem `dev.opencuria.push`). Re-create the patch when
+  upgrading expo-widgets; it also makes `LiveActivityAttributes` public.
+- **Live Activity relay:** `ios/OpenCuriaActivityRelay.swift` reports the
+  newest shown activity's token (through the proxy, as a handle) or none to
+  `PUT /notifications/devices/{id}/activity/`, authenticated with the
+  activity key that `getKeys` derives from the private key. An app delegate
+  subscriber starts it at launch, so it also reports activities the server
+  started by push-to-start while the app was closed: iOS launches the app in
+  the background with their token, unless the user swiped the app away.
+  JavaScript points it at the server after each sync (`setActivityRelay`).
 - **Android:** `PushMessagingService` replaces expo-notifications' FCM service
   (manifest priority 1 against -1). It decrypts the data message and hands
   expo-notifications a normal notification, so taps reach the JavaScript

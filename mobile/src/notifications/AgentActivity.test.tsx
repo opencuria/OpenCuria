@@ -206,16 +206,21 @@ describe("Agent Live Activity layout", () => {
     expect(times[0]?.props["dateStyle"]).toBe("time");
   });
 
-  it("marks stale or undecryptable content as out of date", () => {
+  it("shows the last state even once iOS marks it stale", () => {
     const stale = render(
       [row("A", "running")],
       { active: 1, finished: 0 },
       true,
     );
-    expect(header(stale)).toBe("Status out of date");
-    expect(trailing(stale)).toBe("–");
-    const undecryptable = layout({}, { colorScheme: "dark" });
-    expect(header(undecryptable)).toBe("Status out of date");
-    expect(find(slot(undecryptable, "banner"), "Link")).toEqual([]);
+    expect(header(stale)).toBe("1 agent working");
+    expect(trailing(stale)).toBe("1");
+    expect(glyphs(stale)).toEqual(["circle.dashed"]);
+  });
+
+  it("stays neutral while no state could be read yet", () => {
+    const unknown = layout({}, { colorScheme: "dark" });
+    expect(header(unknown)).toBe("Agent activity");
+    expect(trailing(unknown)).toBe("");
+    expect(find(slot(unknown, "banner"), "Link")).toEqual([]);
   });
 });

@@ -137,7 +137,7 @@ def test_a_tighter_fcm_data_limit_bounds_only_the_alert_budget(monkeypatch):
     With today's limits the APNs frame is the larger one, so the FCM bound only
     shows with a smaller FCM limit.
     """
-    activities = ("activity_update", "activity_end")
+    activities = ("activity_start", "activity_update", "activity_end")
     activity_budgets = [payload_budget(kind) for kind in activities]
     monkeypatch.setattr("push_proxy.app.FCM_DATA_LIMIT", 1000)
 

@@ -11,6 +11,7 @@ from apps.notifications.models import MobileDevice
 from apps.organizations.models import Membership
 from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
+from tests.apps.notifications.conftest import ACTIVITY_KEY
 from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
@@ -77,6 +78,7 @@ def test_device_api_enforces_scope_and_never_echoes_handles(
         == 404
     )
     assert client.get(f"{path}activity/", **other_headers).status_code == 404
+    # Another member's session is no activity key either.
     assert (
         client.put(
             f"{path}activity/",
@@ -84,7 +86,7 @@ def test_device_api_enforces_scope_and_never_echoes_handles(
             content_type="application/json",
             **other_headers,
         ).status_code
-        == 404
+        == 403
     )
     assert client.delete(path, **other_headers).status_code == 204
     assert MobileDevice.objects.filter(id=device_id, user=user).exists()
@@ -109,47 +111,21 @@ def test_removed_member_can_revoke_but_not_register(client, setup, headers, devi
     assert not MobileDevice.objects.filter(id=device.id).exists()
 
 
-def test_live_activity_registration_needs_an_opted_in_device(
-    client, setup, headers, device_keys
-):
-    """A device without Live Activities answers 400 with a configuration code."""
-    from apps.notifications.services.devices import NotificationService
-    from tests.apps.notifications.conftest import registration
-
-    org, user, *_ = setup
-    device = NotificationService().register(
-        user,
-        org.id,
-        uuid.uuid4(),
-        registration(device_keys, live_activities_enabled=False),
-    )
+def test_the_shown_activity_is_reported_with_the_device_key(client, headers, device):
+    """The app's native code reports without a session; the JWT does not do."""
     path = f"/api/v1/notifications/devices/{device.id}/activity/"
 
-    response = client.put(
-        path,
-        data=json.dumps({"push_handle": "activity-handle"}),
-        content_type="application/json",
-        **headers,
-    )
+    def report(**auth: str):
+        return client.put(
+            path,
+            data=json.dumps({"push_handle": "activity-handle"}),
+            content_type="application/json",
+            **auth,
+        )
 
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": "Live Activities are disabled for this device",
-        "code": "invalid_notification_configuration",
-        "gaps": None,
-    }
-
-
-def test_registered_activity_is_reconciled_and_readable(client, headers, device):
-    """An opted-in device registers its activity and reads its snapshot."""
-    path = f"/api/v1/notifications/devices/{device.id}/activity/"
-
-    response = client.put(
-        path,
-        data=json.dumps({"push_handle": "activity-handle"}),
-        content_type="application/json",
-        **headers,
-    )
+    assert report().status_code == 401
+    assert report(HTTP_AUTHORIZATION=headers["HTTP_AUTHORIZATION"]).status_code == 403
+    response = report(HTTP_AUTHORIZATION=f"Bearer {ACTIVITY_KEY}")
     snapshot = client.get(path, **headers)
 
     assert response.status_code == 204
@@ -157,3 +133,4 @@ def test_registered_activity_is_reconciled_and_readable(client, headers, device)
     stored = MobileDevice.objects.get(id=device.id)
     assert decrypt_value(stored.encrypted_activity_handle) == "activity-handle"
     assert "activity-handle" not in snapshot.content.decode()
+    assert report(HTTP_AUTHORIZATION=f"Bearer {ACTIVITY_KEY}").status_code == 204

@@ -230,19 +230,16 @@
         "type": "object"
       },
       "ActivityRegistrationIn": {
-        "description": "The proxy handle of the current Live Activity's push token.",
+        "description": "The shown Live Activity's token handle; empty when none is shown.",
         "properties": {
           "push_handle": {
+            "default": "",
             "maxLength": 8192,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
+            "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Push Handle",
             "type": "string"
           }
         },
-        "required": [
-          "push_handle"
-        ],
         "title": "ActivityRegistrationIn",
         "type": "object"
       },
@@ -2336,6 +2333,19 @@
       "DeviceRegistrationIn": {
         "description": "Opt-ins plus this installation's push proxy handle and encryption key.",
         "properties": {
+          "activity_key": {
+            "default": "",
+            "maxLength": 43,
+            "title": "Activity Key",
+            "type": "string"
+          },
+          "activity_start_handle": {
+            "default": "",
+            "maxLength": 8192,
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Activity Start Handle",
+            "type": "string"
+          },
           "auth_secret": {
             "default": "",
             "maxLength": 32,
@@ -11539,6 +11549,10 @@
         "name": "X-API-Key",
         "type": "apiKey"
       },
+      "ActivityKeyAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      },
       "JWTAuth": {
         "scheme": "bearer",
         "type": "http"
@@ -17712,7 +17726,7 @@
         ]
       },
       "put": {
-        "description": "Register a Live Activity handle and immediately reconcile its state.",
+        "description": "Report the Live Activity the device shows (its token handle), or none.",
         "operationId": "apps_notifications_api_register_activity",
         "parameters": [
           {
@@ -17773,7 +17787,7 @@
         },
         "security": [
           {
-            "JWTAuth": []
+            "ActivityKeyAuth": []
           }
         ],
         "summary": "Register Activity",

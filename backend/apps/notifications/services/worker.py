@@ -10,7 +10,6 @@ from typing import Protocol
 
 import structlog
 
-from apps.notifications.policy import HEARTBEAT_SECONDS
 from apps.notifications.proxy import PushProxyClient
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.outbox import NotificationOutbox
@@ -62,19 +61,15 @@ class NotificationWorker:
 
     @staticmethod
     async def _run(outbox: NotificationOutbox, delivery: DeliveryStep) -> None:
-        # The first pass repairs and beats: time.monotonic() counts from the
-        # host's boot, so a start value of 0 skipped both for the first minutes
-        # after a boot.
+        # The first pass repairs: time.monotonic() counts from the host's
+        # boot, so a start value of 0 skipped it for the first minute after a
+        # boot.
         last_repair = -math.inf
-        last_heartbeat = -math.inf
         while True:
             try:
                 if time.monotonic() - last_repair >= REPAIR_SECONDS:
                     await outbox.repair()
                     last_repair = time.monotonic()
-                if time.monotonic() - last_heartbeat >= HEARTBEAT_SECONDS:
-                    await outbox.record_heartbeat()
-                    last_heartbeat = time.monotonic()
                 worked = await delivery.process_one()
                 await asyncio.sleep(0 if worked else 1)
             except asyncio.CancelledError:

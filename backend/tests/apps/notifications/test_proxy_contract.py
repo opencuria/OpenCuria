@@ -89,7 +89,9 @@ def test_the_success_answer_means_sent() -> None:
     assert classify(200, json.dumps(answer).encode()).status == "sent"
 
 
-@pytest.mark.parametrize("kind", ["ios", "android", "activity_update", "activity_end"])
+@pytest.mark.parametrize(
+    "kind", ["ios", "android", "activity_start", "activity_update", "activity_end"]
+)
 def test_largest_messages_fit_the_proxy_and_provider_limits(device_keys, kind) -> None:
     def seal(size: int) -> str:
         return encrypt(
@@ -104,12 +106,14 @@ def test_largest_messages_fit_the_proxy_and_provider_limits(device_keys, kind) -
     message = {
         "ios": ProxyMessage(handle, "alert", seal(ALERT_PADDED_SIZE), collapse_id="c"),
         "android": ProxyMessage(handle, "alert", seal(ALERT_PADDED_SIZE)),
+        "activity_start": ProxyMessage(
+            handle, "activity_start", seal(ACTIVITY_PADDED_SIZE), timestamp=latest
+        ),
         "activity_update": ProxyMessage(
             handle,
             "activity_update",
             seal(ACTIVITY_PADDED_SIZE),
             timestamp=latest,
-            stale_date=latest,
             urgent=True,
         ),
         "activity_end": ProxyMessage(
@@ -117,7 +121,6 @@ def test_largest_messages_fit_the_proxy_and_provider_limits(device_keys, kind) -
             "activity_end",
             seal(ACTIVITY_PADDED_SIZE),
             timestamp=latest,
-            stale_date=latest,
             dismissal_date=latest,
         ),
     }[kind]
@@ -134,7 +137,9 @@ def test_every_handle_the_proxy_issues_is_a_valid_backend_handle() -> None:
     longest = "A" * issued
 
     assert issued <= HANDLE_MAX_LENGTH <= accepted
-    DeviceRegistrationIn(platform="android", push_handle=longest)
+    DeviceRegistrationIn(
+        platform="ios", push_handle=longest, activity_start_handle=longest
+    )
     ActivityRegistrationIn(push_handle=longest)
 
 

@@ -1,4 +1,8 @@
-"""JWT-only mobile registration and the server's push proxy settings."""
+"""Mobile registration and the server's push proxy settings.
+
+Members register with their session (JWT); the app's native code reports the
+shown Live Activity with the device's activity key, also in the background.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,7 @@ import uuid
 
 from django.http import HttpRequest
 from ninja import Router, Status
+from ninja.security import HttpBearer
 
 from apps.accounts.api_auth import JWTAuth, authenticated_user
 from apps.notifications.services.devices import NotificationService
@@ -24,6 +29,19 @@ from .schemas import (
 
 notification_router = Router(tags=["mobile notifications"], auth=JWTAuth())
 _SERVICE_ERRORS = (NotFoundError, AuthenticationError, ValueError)
+
+
+#: Request attribute holding the presented activity key.
+_ACTIVITY_KEY_ATTRIBUTE = "activity_key"
+
+
+class ActivityKeyAuth(HttpBearer):
+    """A device's activity key as bearer token; the service checks it."""
+
+    def authenticate(self, request: HttpRequest, token: str) -> str | None:
+        """Keep the presented key for the endpoint; an empty one gets 401."""
+        setattr(request, _ACTIVITY_KEY_ATTRIBUTE, token)
+        return token or None
 
 
 def _error(exc: Exception) -> Status[ErrorOut]:
@@ -85,19 +103,17 @@ def unregister_device(
 
 
 @notification_router.put(
-    "/devices/{device_id}/activity/", response={204: None, **ERRORS}
+    "/devices/{device_id}/activity/",
+    response={204: None, **ERRORS},
+    auth=ActivityKeyAuth(),
 )
 def register_activity(
     request: HttpRequest, device_id: uuid.UUID, payload: ActivityRegistrationIn
 ) -> Status[None] | Status[ErrorOut]:
-    """Register a Live Activity handle and immediately reconcile its state."""
+    """Report the Live Activity the device shows (its token handle), or none."""
     try:
-        NotificationService().register_activity(
-            authenticated_user(request),
-            get_organization_id(request),
-            device_id,
-            payload,
-        )
+        key = str(getattr(request, _ACTIVITY_KEY_ATTRIBUTE, ""))
+        NotificationService().register_activity(device_id, key, payload)
     except _SERVICE_ERRORS as exc:
         return _error(exc)
     return Status(204, None)

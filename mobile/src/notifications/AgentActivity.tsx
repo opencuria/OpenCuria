@@ -6,7 +6,7 @@ import {
   padding,
   widgetURL,
 } from "@expo/ui/swift-ui/modifiers";
-import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
+import { createLiveActivity } from "expo-widgets";
 import type { ComponentProps } from "react";
 import type {
   AgentActivityRow,
@@ -23,22 +23,21 @@ interface Look {
 
 /**
  * The device's one Live Activity: running and waiting runs, then runs checked
- * off in the last 30 minutes, each opening its chat. Pure SwiftUI layout,
+ * off in the last 30 minutes, each opening its chat. It always shows the last
+ * state the app or the server sent; it never goes stale. Pure SwiftUI layout,
  * compiled into Expo's widget extension, where only its arguments and the
  * imported components exist: every helper lives inside.
  */
 // eslint-disable-next-line max-lines-per-function -- expo-widgets compiles only this function's body into the widget extension, so its helpers must live inside it
 function layout(
-  // Pushed updates the device cannot decrypt arrive as empty props.
+  // Empty only if the device never could decrypt a pushed state: the widget
+  // extension keeps showing the last readable one.
   props: Partial<AgentActivitySnapshot>,
-  environment: LiveActivityEnvironment,
 ) {
   "widget";
   const rows = props.activities ?? [];
-  const reported = props.activeCount;
-  const stale = environment.isStale === true || typeof reported !== "number";
-  // Only read while the status is current, i.e. when a count was reported.
-  const active = reported ?? 0;
+  const known = typeof props.activeCount === "number";
+  const active = props.activeCount ?? 0;
   const done = props.finishedCount ?? 0;
   const attention = rows.find(
     (row) =>
@@ -73,18 +72,18 @@ function layout(
   const working = () =>
     attention ? "Needs your attention" : `${agents(active)} working`;
   const headline = () => {
-    if (stale) return "Status out of date";
+    if (!known) return "Agent activity";
     if (active > 0)
       return done > 0 ? `${working()} · ${String(done)} done` : working();
     if (done > 1) return `${agents(done)} finished`;
     return outcomes[rows[0]?.phase ?? ""] ?? "No agents running";
   };
   const currentLook = (): Look => {
-    if (stale) return { glyph: "clock", color: muted };
+    if (!known) return { glyph: "circle.dashed", color: muted };
     if (attention) return symbol(attention.phase);
     return symbol(active > 0 ? "running" : rows[0]?.phase);
   };
-  const count = () => (stale ? "–" : String(active > 0 ? active : done));
+  const count = () => (known ? String(active > 0 ? active : done) : "");
   const label = headline();
   const look = currentLook();
   const glyph = look.glyph;

@@ -28,16 +28,21 @@ from apps.notifications.encryption import (
 )
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import (
-    ACTIVITY_STALE_SECONDS,
     CLAIM_LEASE,
     DELIVERY_LIFETIME,
     MAX_ATTEMPTS,
+    activity_ended,
     activity_expiry,
     registration_auth_hash,
     registration_cutoff,
     retry_delay,
 )
-from apps.notifications.proxy import DeliveryResult, ProxyMessage, PushSender
+from apps.notifications.proxy import (
+    DeliveryResult,
+    MessageType,
+    ProxyMessage,
+    PushSender,
+)
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services import messages
 from apps.notifications.services.messages import JsonObject
@@ -56,6 +61,30 @@ class _Target:
 
     device: MobileDevice
     session: ConversationActivity | None
+
+
+@dataclass(frozen=True)
+class _ActivityPush:
+    """What a Live Activity push does and the encrypted handle it goes to."""
+
+    type: MessageType
+    encrypted_handle: str
+
+
+def _activity_push(device: MobileDevice, snapshot: JsonObject) -> _ActivityPush | None:
+    """Update or end the shown activity, or start one while a run is going.
+
+    None when nothing is shown and nothing starts: no run is going, the
+    device has no push-to-start token, or a push-to-start is under way.
+    """
+    shown = device.encrypted_activity_handle
+    if shown:
+        ending = not snapshot["activities"]
+        return _ActivityPush("activity_end" if ending else "activity_update", shown)
+    start = device.encrypted_activity_start_handle
+    if start and snapshot["activeCount"] and device.activity_started_at is None:
+        return _ActivityPush("activity_start", start)
+    return None
 
 
 class NotificationDelivery(NotificationStores):
@@ -240,14 +269,22 @@ class NotificationDelivery(NotificationStores):
     async def _deliver_activity(
         self, job: PushDelivery, device: MobileDevice, ttl: int
     ) -> DeliveryResult:
-        """Show the device's current rows; end the activity once none are left.
+        """Show the device's current rows on its Live Activity.
 
-        Ending dismisses it at once: an ended activity cannot be updated, so
-        it stays active while checked-off runs remain. One push covers every
-        refresh of the device that is due, since it shows the current rows.
+        Ending dismisses the activity at once: an ended activity cannot be
+        updated, so it stays while checked-off runs remain. iOS ends an
+        activity after eight hours; it is forgotten then, so the next run
+        starts a new one. One push covers every refresh of the device that is
+        due, since it shows the current rows.
         """
-        if not device.live_activities_enabled or not device.encrypted_activity_handle:
+        if not device.live_activities_enabled:
             return DeliveryResult("failed", "activity_disabled")
+        started_at = device.activity_started_at
+        if started_at and activity_ended(started_at):
+            shown = device.encrypted_activity_handle
+            await sync_to_async(self.repo.clear_activity)(device.id, shown)
+            device.encrypted_activity_handle = ""
+            device.activity_started_at = None
         now = int(timezone.now().timestamp())
         if now <= device.activity_timestamp:
             # iOS ignores a push that is not newer than the last one, so the
@@ -259,24 +296,24 @@ class NotificationDelivery(NotificationStores):
             self.activity, device
         )
         snapshot = messages.activity_snapshot(device, active, finished)
-        ending = not snapshot["activities"]
-        handle = device.encrypted_activity_handle
+        push = _activity_push(device, snapshot)
+        if push is None:
+            return DeliveryResult("failed", "activity_not_shown")
         await sync_to_async(self.repo.stamp_activity)(device.id, now)
+        ending = push.type == "activity_end"
         result = await self.proxy.send(
             ProxyMessage(
-                handle=decrypt_value(handle),
-                type="activity_end" if ending else "activity_update",
+                handle=decrypt_value(push.encrypted_handle),
+                type=push.type,
                 payload=self._seal(device, snapshot, ACTIVITY_PADDED_SIZE),
                 ttl=ttl,
                 timestamp=now,
-                stale_date=now + ACTIVITY_STALE_SECONDS,
                 dismissal_date=now if ending else None,
-                urgent=not ending
+                urgent=push.type == "activity_update"
                 and any(payload.get("urgent") for payload in payloads),
             )
         )
-        if result.status == "invalid" or (ending and result.status == "sent"):
-            await sync_to_async(self.repo.clear_activity)(device.id, handle)
+        await self._settle_activity(device, push, result)
         if result.status == "sent":
             await sync_to_async(self.repo.supersede)([key for key, _ in covered])
             # When the next checked-off run leaves, including those not shown.
@@ -292,6 +329,23 @@ class NotificationDelivery(NotificationStores):
                 device, expiry, activity_refresh(device)
             )
         return result
+
+    async def _settle_activity(
+        self, device: MobileDevice, push: _ActivityPush, result: DeliveryResult
+    ) -> None:
+        """Record what a Live Activity push did to the device's activity."""
+        handle = push.encrypted_handle
+        if push.type == "activity_start":
+            if result.status == "invalid":
+                await sync_to_async(self.repo.clear_activity_start)(device.id, handle)
+            elif result.status == "sent":
+                await sync_to_async(self.repo.mark_activity_started)(
+                    device.id, timezone.now()
+                )
+        elif result.status == "invalid" or (
+            push.type == "activity_end" and result.status == "sent"
+        ):
+            await sync_to_async(self.repo.clear_activity)(device.id, handle)
 
     @staticmethod
     def _seal(device: MobileDevice, plaintext: JsonObject, padded_size: int) -> str:

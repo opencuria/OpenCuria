@@ -11,7 +11,13 @@ import pytest
 import structlog
 
 from push_proxy import app as app_module
-from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, PushProxy, create_app
+from push_proxy.app import (
+    ACTIVITY_START_ALERT,
+    ALERT_FALLBACK,
+    LIVE_ACTIVITY_NAME,
+    PushProxy,
+    create_app,
+)
 from push_proxy.config import load_settings
 
 from .app_fixtures import (
@@ -253,6 +259,7 @@ def test_ios_alert_carries_only_ciphertext_and_a_fixed_fallback(
 @pytest.mark.parametrize(
     ("kind", "urgent", "event", "priority"),
     [
+        ("activity_start", False, "start", "10"),
         ("activity_update", False, "update", "5"),
         ("activity_update", True, "update", "10"),
         ("activity_end", False, "end", "10"),
@@ -288,6 +295,15 @@ def test_live_activity_updates_use_the_activity_topic(
     assert aps["stale-date"] == 1_700_000_600
     assert aps["content-state"] == {"name": LIVE_ACTIVITY_NAME, "props": payload}
     assert ("dismissal-date" in aps) == (kind == "activity_end")
+    starts = {
+        "attributes-type": "LiveActivityAttributes",
+        "attributes": {},
+        "alert": ACTIVITY_START_ALERT,
+        "input-push-token": 1,
+    }
+    assert {key: aps[key] for key in starts if key in aps} == (
+        starts if kind == "activity_start" else {}
+    )
 
 
 def test_android_gets_a_high_priority_data_message(client, backend, network):

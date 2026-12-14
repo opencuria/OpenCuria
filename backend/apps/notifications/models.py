@@ -61,6 +61,25 @@ class MobileDevice(models.Model):
     encrypted_activity_handle: models.TextField[str, str] = models.TextField(
         blank=True, default=""
     )
+    #: The push-to-start token's handle (iOS 17.2 and later): the server starts
+    #: the Live Activity while none is shown. The hash finds the same token
+    #: registered for another account or organization.
+    encrypted_activity_start_handle: models.TextField[str, str] = models.TextField(
+        blank=True, default=""
+    )
+    activity_start_hash: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default="", db_index=True
+    )
+    #: When the shown Live Activity started, or its push-to-start was sent
+    #: while no activity handle is registered yet.
+    activity_started_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    #: Hash of the key the app's native code reports the shown Live Activity
+    #: with; it runs in the background, without the user's session.
+    activity_key_hash: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
     #: Unix second of the last Live Activity push. iOS ignores a push whose
     #: timestamp is not newer than the last one it applied.
     activity_timestamp: models.PositiveBigIntegerField[int, int] = (

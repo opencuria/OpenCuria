@@ -29,7 +29,9 @@ MAX_EPOCH = 4_102_444_800
 _HEADER = 86
 _MIN_CIPHERTEXT = _HEADER + 17
 
-MessageType = Literal["alert", "activity_update", "activity_end"]
+#: ``activity_start`` starts the app's Live Activity through its push-to-start
+#: token (iOS 17.2+); the others update and end an activity through its own.
+MessageType = Literal["alert", "activity_start", "activity_update", "activity_end"]
 ErrorCode = Literal[
     "invalid_request",
     "unauthorized",
@@ -130,12 +132,12 @@ _ACTIVITY_RULES: JsonDict = {
             urgent={"const": False},
         ),
         _when(
-            ["activity_update", "activity_end"],
+            ["activity_start", "activity_update", "activity_end"],
             required=("timestamp",),
             collapse_id=_NULL,
             timestamp={"type": "integer"},
         ),
-        _when(["activity_update"], dismissal_date=_NULL),
+        _when(["activity_start", "activity_update"], dismissal_date=_NULL),
     ]
 }
 
@@ -193,7 +195,7 @@ class PushIn(BaseModel):
             raise ValueError("Live Activity updates always replace each other")
         elif self.timestamp is None:
             raise ValueError("Live Activity updates need a timestamp")
-        elif self.type == "activity_update" and self.dismissal_date is not None:
+        elif self.type != "activity_end" and self.dismissal_date is not None:
             raise ValueError("Only activity_end takes a dismissal_date")
         return self
 

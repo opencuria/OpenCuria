@@ -61,6 +61,7 @@ def _model_accepts(body: Body) -> bool:
 ALERT = {"handle": "h", "type": "alert", "payload": ciphertext()}
 UPDATE = {**ALERT, "type": "activity_update", "timestamp": 10}
 END = {**UPDATE, "type": "activity_end"}
+START = {**UPDATE, "type": "activity_start"}
 
 
 @pytest.mark.parametrize(
@@ -82,6 +83,10 @@ END = {**UPDATE, "type": "activity_end"}
         {**END, "dismissal_date": 20, "collapse_id": None},
         {**END, "collapse_id": "c"},
         {**END, "timestamp": "10"},
+        START,
+        {**START, "dismissal_date": 20},
+        {**START, "collapse_id": "c"},
+        {key: value for key, value in START.items() if key != "timestamp"},
         {**ALERT, "type": "other"},
         {**ALERT, "ttl": 86_401},
         {**ALERT, "collapse_id": "with space"},

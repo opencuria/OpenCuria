@@ -117,6 +117,24 @@ function routeResponses(
 export interface PushKeys {
   publicKey: string;
   authSecret: string;
+  /**
+   * iOS: the key the app's native code reports the shown Live Activity to the
+   * server with, derived from the private key.
+   */
+  activityKey?: string;
+}
+
+/**
+ * Where the app's native code reports the Live Activity it shows: the
+ * activity's token goes to the push proxy, its handle to the server. It does
+ * so in the background too, where no session exists (iOS).
+ */
+export interface ActivityRelay {
+  deviceId: string;
+  apiBaseUrl: string;
+  proxyUrl: string;
+  serverKey: string;
+  environment: "sandbox" | "production";
 }
 
 /**
@@ -127,6 +145,9 @@ export interface PushKeys {
 interface OpenCuriaPushModule {
   getKeys(id: string): Promise<PushKeys>;
   deleteKeys(id: string): Promise<void>;
+  /** iOS only. */
+  setActivityRelay?(relay: ActivityRelay): Promise<void>;
+  clearActivityRelay?(): Promise<void>;
 }
 
 const pushKeys =
@@ -143,6 +164,8 @@ export interface NativeNotifications {
   /** This installation's decryption keys for one account; created once. */
   keys(id: string): Promise<PushKeys>;
   deleteKeys(id: string): Promise<void>;
+  /** Report the shown Live Activity to this server (iOS); null stops it. */
+  relayActivities(relay: ActivityRelay | null): Promise<void>;
   reset(): Promise<void>;
   onToken(listener: (token: string) => void): () => void;
   onResponse(listener: (target: NotificationTarget) => void): () => void;
@@ -211,6 +234,10 @@ export const nativeNotifications: NativeNotifications = {
   },
   async deleteKeys(id) {
     await pushKeys?.deleteKeys(id);
+  },
+  async relayActivities(relay) {
+    if (relay) await pushKeys?.setActivityRelay?.(relay);
+    else await pushKeys?.clearActivityRelay?.();
   },
   async reset() {
     await Promise.allSettled([

@@ -9,23 +9,16 @@ function wrap(
 ): LiveActivityHandle {
   return {
     id: instance.getId(),
-    update: (snapshot) =>
-      instance.update(snapshot, new Date(Date.now() + 10 * 60_000)),
+    // No stale date: the activity shows the last state until the next one.
+    update: (snapshot) => instance.update(snapshot),
     end: () => instance.end("immediate", undefined, new Date()),
-    token: () => instance.getPushToken(),
-    onToken: (listener) => {
-      const subscription = instance.addPushTokenListener(({ pushToken }) => {
-        if (pushToken) listener(pushToken);
-      });
-      return () => {
-        subscription.remove();
-      };
-    },
   };
 }
 
+const available = requireOptionalNativeModule("ExpoWidgets") !== null;
+
 export const liveActivities: LiveActivities = {
-  available: requireOptionalNativeModule("ExpoWidgets") !== null,
+  available,
   async instances() {
     const { AgentActivity } = await import("./AgentActivity");
     return AgentActivity.getInstances().map(wrap);
@@ -40,8 +33,23 @@ export const liveActivities: LiveActivities = {
           deviceId: snapshot.deviceId,
         })
       : undefined;
-    return wrap(
-      AgentActivity.start(snapshot, url, new Date(Date.now() + 10 * 60_000)),
-    );
+    return wrap(AgentActivity.start(snapshot, url));
+  },
+  onStartToken(listener) {
+    if (!available) return () => undefined;
+    let subscription: { remove(): void } | null = null;
+    let active = true;
+    void import("expo-widgets").then(({ addPushToStartTokenListener }) => {
+      if (!active) return;
+      subscription = addPushToStartTokenListener(
+        ({ activityPushToStartToken }) => {
+          if (activityPushToStartToken) listener(activityPushToStartToken);
+        },
+      );
+    });
+    return () => {
+      active = false;
+      subscription?.remove();
+    };
   },
 };

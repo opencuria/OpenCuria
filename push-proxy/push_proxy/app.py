@@ -80,6 +80,16 @@ UNREGISTERED_SECONDS = 24 * 3600
 ALERT_FALLBACK = {"title": "OpenCuria", "body": "New agent activity"}
 # The app's Live Activity (expo-widgets) decodes {"name", "props"} content state.
 LIVE_ACTIVITY_NAME = "OpenCuriaAgentActivity"
+# Push-to-start names expo-widgets' attributes type; its one attribute, a deep
+# link, stays unset (the layout links each row itself).
+LIVE_ACTIVITY_ATTRIBUTES_TYPE = "LiveActivityAttributes"
+# iOS requires an alert to start a Live Activity; silent, content-free text.
+ACTIVITY_START_ALERT = {"title": "OpenCuria", "body": "Agent activity"}
+_ACTIVITY_EVENTS: dict[MessageType, str] = {
+    "activity_start": "start",
+    "activity_update": "update",
+    "activity_end": "end",
+}
 LIVE_ACTIVITY_COLLAPSE_ID = "opencuria-agent-activity"
 
 
@@ -387,9 +397,15 @@ def _apns_payload(message: PushIn) -> bytes:
         return json.dumps(body, separators=(",", ":")).encode()
     aps: dict[str, object] = {
         "timestamp": message.timestamp,
-        "event": "end" if message.type == "activity_end" else "update",
+        "event": _ACTIVITY_EVENTS[message.type],
         "content-state": {"name": LIVE_ACTIVITY_NAME, "props": message.payload},
     }
+    if message.type == "activity_start":
+        aps["attributes-type"] = LIVE_ACTIVITY_ATTRIBUTES_TYPE
+        aps["attributes"] = {}
+        aps["alert"] = ACTIVITY_START_ALERT
+        # iOS 18 issues the new activity's update token only on request.
+        aps["input-push-token"] = 1
     if message.stale_date is not None:
         aps["stale-date"] = message.stale_date
     if message.dismissal_date is not None:
@@ -418,9 +434,9 @@ def _apns_notification(
         environment=destination.environment,
         topic=f"{destination.app_id}.push-type.liveactivity",
         push_type="liveactivity",
-        # Routine updates use the low-priority budget; ending and urgent
-        # updates must not be throttled.
-        priority=10 if message.type == "activity_end" or message.urgent else 5,
+        # Routine updates use the low-priority budget; starting, ending and
+        # urgent updates must not be throttled.
+        priority=5 if message.type == "activity_update" and not message.urgent else 10,
         expiration=expiration,
         payload=_apns_payload(message),
         collapse_id=LIVE_ACTIVITY_COLLAPSE_ID,

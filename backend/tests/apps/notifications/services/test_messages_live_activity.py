@@ -22,9 +22,7 @@ from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import CLAIM_LEASE
 from apps.notifications.proxy import DeliveryResult
 from apps.notifications.repositories import NotificationRepository
-from apps.notifications.schemas import ActivityRegistrationIn
 from apps.notifications.services.delivery import NotificationDelivery
-from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.messages import (
     MAX_ACTIVITY_ROWS,
     activity_snapshot,
@@ -33,7 +31,13 @@ from apps.notifications.services.messages import (
 from apps.notifications.services.outbox import NotificationOutbox
 from common import realtime
 from common.utils import encrypt_value
-from tests.apps.notifications.conftest import drain, fake_proxy, finish, sent
+from tests.apps.notifications.conftest import (
+    drain,
+    fake_proxy,
+    finish,
+    sent,
+    show_activity,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -198,19 +202,16 @@ def test_a_finished_run_is_checked_off_while_the_other_keeps_running(
 def test_checked_off_runs_keep_the_activity_up_until_their_chat_is_read(
     setup, device, device_keys
 ):
-    org, user, _, session, message = setup
+    _, _, _, session, message = setup
     transport = fake_proxy()
     delivery = NotificationDelivery(transport)
-    NotificationService().register_activity(
-        user, org.id, device.id, ActivityRegistrationIn(push_handle="activity-handle")
-    )
+    show_activity(device)
     drain(delivery)
     complete(session, message, reason="error", error="Invalid API key")
     drain(delivery)
     running, failed = sent(transport, "activity")
     assert running.type == failed.type == "activity_update"
     assert running.handle == failed.handle == "activity-handle"
-    assert failed.stale_date == failed.timestamp + policy.ACTIVITY_STALE_SECONDS
     assert failed.dismissal_date is None
     assert phases(device_keys.open(running.payload)) == [("Build feature", "running")]
     snapshot = device_keys.open(failed.payload)
@@ -327,15 +328,13 @@ def test_an_activity_started_later_still_drops_an_earlier_run_in_time(
     setup, device, device_keys
 ):
     """Expiry follows what a push shows, even for runs older than repair's window."""
-    org, user, _, session, message = setup
+    _, _, _, session, message = setup
     complete(session, message)
     assert not PushDelivery.objects.filter(device=device, kind="activity").exists()
     finished_ago(message, timedelta(minutes=20))
     another_run(setup, "Fix tests")
-    # The app starts an activity for the new run and registers its token.
-    NotificationService().register_activity(
-        user, org.id, device.id, ActivityRegistrationIn(push_handle="activity-handle")
-    )
+    # An activity starts for the new run and the app reports its token.
+    show_activity(device)
     transport = fake_proxy()
     drain(NotificationDelivery(transport))
     (update,) = sent(transport, "activity")
@@ -440,12 +439,10 @@ def test_one_push_covers_every_due_refresh_of_the_device(setup, device, device_k
 
 def test_finished_runs_and_gates_reach_the_activity_at_once(setup, device, device_keys):
     """They come with an alert; a routine refresh may wait for the device."""
-    org, user, _, session, message = setup
+    org, _, _, session, message = setup
     transport = fake_proxy()
     delivery = NotificationDelivery(transport)
-    NotificationService().register_activity(
-        user, org.id, device.id, ActivityRegistrationIn(push_handle="activity-handle")
-    )
+    show_activity(device)
     drain(delivery)
     request = uuid.uuid4()
     NotificationOutbox().record_activity(
@@ -475,7 +472,7 @@ def test_a_routine_refresh_keeps_the_urgency_of_what_it_covers(setup, device):
     with_activity(device)
     NotificationRepository.enqueue(
         device,
-        "heartbeat:1",
+        "routine",
         "activity",
         {"organization_id": str(device.organization_id)},
         due_at=timezone.now() - timedelta(seconds=1),
@@ -490,7 +487,7 @@ def test_a_routine_refresh_keeps_the_urgency_of_what_it_covers(setup, device):
         .exclude(event_key__startswith="expire:")
         .values_list("event_key", "status")
     )
-    assert statuses == {"heartbeat:1": "sent", f"finished:{message.id}": "superseded"}
+    assert statuses == {"routine": "sent", f"finished:{message.id}": "superseded"}
 
 
 def test_a_failed_push_leaves_the_other_refreshes_due(setup, device):

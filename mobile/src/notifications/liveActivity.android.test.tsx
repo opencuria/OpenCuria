@@ -14,6 +14,9 @@ describe("liveActivities on Android", () => {
   it("are unavailable and list nothing", async () => {
     expect(liveActivities.available).toBe(false);
     await expect(liveActivities.instances()).resolves.toEqual([]);
+    const listener = jest.fn();
+    liveActivities.onStartToken(listener)();
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it("refuse to start", async () => {

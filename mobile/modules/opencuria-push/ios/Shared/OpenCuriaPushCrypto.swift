@@ -5,6 +5,9 @@
 import CryptoKit
 import Foundation
 import Security
+import os
+
+let pushLog = os.Logger(subsystem: "dev.opencuria.push", category: "push")
 
 /// Per-account RFC 8291 keys in the app group keychain.
 ///
@@ -64,6 +67,24 @@ public enum OpenCuriaPushKeys {
     return (privateKey.publicKey.x963Representation, auth)
   }
 
+  /// The key the app reports the shown Live Activity to the server with.
+  ///
+  /// Derived from the private key, so the app finds it whenever it can read
+  /// the keys, also when launched in the background; nil without keys.
+  public static func activityKey(for id: String) -> Data? {
+    guard let group = accessGroup, let entry = read(id: id, group: group) else { return nil }
+    return activityKey(entry)
+  }
+
+  static func activityKey(_ entry: Entry) -> Data {
+    HKDF<SHA256>.deriveKey(
+      inputKeyMaterial: SymmetricKey(data: entry.privateKey.rawRepresentation),
+      salt: entry.authSecret,
+      info: Data("OpenCuria Live Activity key".utf8),
+      outputByteCount: 32
+    ).withUnsafeBytes { Data($0) }
+  }
+
   /// Forget an account's keys; its pending pushes can no longer be read.
   public static func delete(id: String) throws {
     guard let group = accessGroup else { throw KeyError.missingAppGroup }
@@ -73,6 +94,8 @@ public enum OpenCuriaPushKeys {
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw KeyError.keychain(status)
     }
+    // It may show this account's runs.
+    OpenCuriaPushPayloadDecoder.forgetLastState()
   }
 
   static func all() -> [Entry] {
@@ -82,9 +105,13 @@ public enum OpenCuriaPushKeys {
     item[kSecReturnAttributes as String] = true
     item[kSecReturnData as String] = true
     var result: CFTypeRef?
-    guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess,
-      let rows = result as? [[String: Any]]
-    else { return [] }
+    let status = SecItemCopyMatching(item as CFDictionary, &result)
+    guard status == errSecSuccess, let rows = result as? [[String: Any]] else {
+      if status != errSecItemNotFound {
+        pushLog.error("Push keys unreadable: keychain status \(status, privacy: .public)")
+      }
+      return []
+    }
     return rows.compactMap { ($0[kSecValueData as String] as? Data).flatMap(decode) }
   }
 
@@ -205,22 +232,58 @@ public enum OpenCuriaPushCrypto {
 
 /// Found by the patched expo-widgets runtime through the Objective-C runtime:
 /// Live Activity pushes carry ciphertext props, local updates carry JSON.
+///
+/// The activity always shows the last state it could read: an unreadable
+/// push (keys not readable yet, a key deleted since) keeps the previous one,
+/// also across launches of the widget extension, and never shows ciphertext.
 @objc(OpenCuriaPushPayloadDecoder)
 public final class OpenCuriaPushPayloadDecoder: NSObject {
   private static let lock = NSLock()
+  private static let lastStateKey = "OpenCuriaLiveActivityLastState"
   nonisolated(unsafe) private static var last: (props: String, json: String)?
 
   @objc(decodeLiveActivityProps:)
   public static func decodeLiveActivityProps(_ props: String) -> String? {
-    if props.hasPrefix("{") { return nil }
+    // JSON the app set itself passes through unchanged (nil).
+    let local = props.hasPrefix("{")
     lock.lock()
     defer { lock.unlock() }
-    if let last, last.props == props { return last.json }
-    // An unreadable update renders as an empty activity, never as ciphertext.
-    let json =
-      OpenCuriaPushCrypto.decrypt(base64url: props).flatMap { String(data: $0, encoding: .utf8) }
-      ?? "{}"
-    last = (props, json)
+    if let last, last.props == props { return local ? nil : last.json }
+    if local {
+      remember(props, json: props)
+      return nil
+    }
+    guard
+      let json = OpenCuriaPushCrypto.decrypt(base64url: props)
+        .flatMap({ String(data: $0, encoding: .utf8) })
+    else {
+      // Not remembered: the next render tries again.
+      pushLog.error("Live Activity state unreadable; showing the last one")
+      return lastState() ?? "{}"
+    }
+    remember(props, json: json)
     return json
+  }
+
+  private static func remember(_ props: String, json: String) {
+    last = (props, json)
+    store()?.set(json, forKey: lastStateKey)
+  }
+
+  /// Sign-out: the last state may show the account's runs.
+  static func forgetLastState() {
+    lock.lock()
+    defer { lock.unlock() }
+    last = nil
+    store()?.removeObject(forKey: lastStateKey)
+  }
+
+  private static func lastState() -> String? {
+    last?.json ?? store()?.string(forKey: lastStateKey)
+  }
+
+  /// The app group's defaults, shared by the app and the widget extension.
+  private static func store() -> UserDefaults? {
+    OpenCuriaPushKeys.accessGroup.flatMap { UserDefaults(suiteName: $0) }
   }
 }

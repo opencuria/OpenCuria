@@ -64,10 +64,10 @@ async def _run_until(condition: Any, worker: NotificationWorker) -> None:
 
 
 @pytest.mark.parametrize("uptime", [5.0, 100_000.0])
-async def test_the_loop_repairs_beats_and_delivers(
+async def test_the_loop_repairs_and_delivers(
     fast_sleep: list[float], monkeypatch: pytest.MonkeyPatch, uptime: float
 ) -> None:
-    """Repair and heartbeat run first, also right after the host booted.
+    """Repair runs first, also right after the host booted.
 
     time.monotonic() counts from the boot; busy delivery continues without a
     pause.
@@ -75,14 +75,13 @@ async def test_the_loop_repairs_beats_and_delivers(
     monkeypatch.setattr(
         worker_module, "time", SimpleNamespace(monotonic=lambda: uptime)
     )
-    outbox = Mock(repair=AsyncMock(), record_heartbeat=AsyncMock())
+    outbox = Mock(repair=AsyncMock())
     delivery = _Delivery([True, True, False])
     worker = NotificationWorker(outbox=outbox, delivery=delivery)
 
     await _run_until(lambda: delivery.calls >= 3, worker)
 
     outbox.repair.assert_awaited_once()
-    outbox.record_heartbeat.assert_awaited_once()
     assert fast_sleep[:3] == [0, 0, 1]
     close = delivery.proxy.close
     assert isinstance(close, AsyncMock)
@@ -93,7 +92,7 @@ async def test_a_failing_iteration_is_logged_without_its_text(
     fast_sleep: list[float],
 ) -> None:
     """Errors may carry plaintext: types and frames only; the loop goes on."""
-    outbox = Mock(repair=AsyncMock(), record_heartbeat=AsyncMock())
+    outbox = Mock(repair=AsyncMock())
     delivery = _Delivery([ValueError(f"push for alice: {SECRET}"), True])
     worker = NotificationWorker(outbox=outbox, delivery=delivery)
 
@@ -112,7 +111,7 @@ async def test_start_is_idempotent_and_stop_is_safe_before_start() -> None:
     idle = NotificationWorker(outbox=Mock(), delivery=None)
     await idle.stop()
 
-    outbox = Mock(repair=AsyncMock(), record_heartbeat=AsyncMock())
+    outbox = Mock(repair=AsyncMock())
     delivery = _Delivery([])
     worker = NotificationWorker(outbox=outbox, delivery=delivery)
     await worker.start()

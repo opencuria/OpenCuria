@@ -197,46 +197,30 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     assert not PushDelivery.objects.exists()
 
 
-def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
+def test_worker_repair_keeps_the_retention_boundaries(
     setup: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Repair expires old rows; heartbeat uses only recent iOS activity tokens."""
+    """Repair prunes registrations and outbox rows just past their retention."""
     org, user, *_ = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(
         "apps.notifications.services.worker.time.monotonic", lambda: 1000.0
     )
-    monkeypatch.setattr("apps.notifications.services.outbox.time.time", lambda: 1200.0)
-    devices = {}
-    for name, fields in {
-        "fresh": {},
-        "boundary": {"last_seen_at": now - policy.REGISTRATION_MAX_AGE},
-        "stale": {
-            "last_seen_at": now
-            - policy.REGISTRATION_MAX_AGE
-            - timedelta(microseconds=1),
-        },
-        "android": {"platform": "android"},
-        "disabled": {"live_activities_enabled": False},
-        "no_handle": {"encrypted_activity_handle": ""},
-    }.items():
-        devices[name] = MobileDevice.objects.create(
-            organization=org,
-            user=user,
-            **{
-                "platform": "ios",
-                "live_activities_enabled": True,
-                "encrypted_activity_handle": "handle",
-                "last_seen_at": now,
-                **fields,
-            },
+    devices = {
+        name: MobileDevice.objects.create(
+            organization=org, user=user, platform="ios", last_seen_at=last_seen_at
         )
+        for name, last_seen_at in {
+            "boundary": now - policy.REGISTRATION_MAX_AGE,
+            "stale": now - policy.REGISTRATION_MAX_AGE - timedelta(microseconds=1),
+        }.items()
+    }
     retained = PushDelivery.objects.create(
-        device=devices["fresh"], event_key="retained", kind="activity", payload={}
+        device=devices["boundary"], event_key="retained", kind="activity", payload={}
     )
     expired = PushDelivery.objects.create(
-        device=devices["fresh"], event_key="expired", kind="activity", payload={}
+        device=devices["boundary"], event_key="expired", kind="activity", payload={}
     )
     PushDelivery.objects.filter(id=retained.id).update(
         created_at=now - policy.OUTBOX_RETENTION
@@ -254,12 +238,5 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
     assert MobileDevice.objects.filter(id=devices["boundary"].id).exists()
     assert not PushDelivery.objects.filter(id=expired.id).exists()
     assert PushDelivery.objects.filter(id=retained.id).exists()
-    heartbeats = list(PushDelivery.objects.filter(event_key="heartbeat:4"))
-    assert {job.device_id for job in heartbeats} == {
-        devices["fresh"].id,
-        devices["boundary"].id,
-    }
-    assert all(
-        job.kind == "activity" and job.payload == {"organization_id": str(org.id)}
-        for job in heartbeats
-    )
+    # Nothing refreshes Live Activities on a timer: they show the last state.
+    assert set(PushDelivery.objects.values_list("event_key", flat=True)) == {"retained"}

@@ -36,6 +36,9 @@ class DeviceRegistration:
     encryption_key: str
     encrypted_auth_secret: str
     auth_hash: str
+    encrypted_activity_start_handle: str = ""
+    activity_start_hash: str = ""
+    activity_key_hash: str = ""
 
 
 class NotificationRepository:
@@ -90,6 +93,8 @@ class NotificationRepository:
             _evict_beyond(registration, max_devices)
         if registration.push_handle_hash:
             _retire_previous_bindings(registration)
+        if registration.activity_start_hash:
+            _retire_previous_activity(registration)
         defaults: dict[str, object] = {
             "user_id": registration.user_id,
             "organization_id": registration.org_id,
@@ -101,11 +106,17 @@ class NotificationRepository:
             "encryption_key": registration.encryption_key,
             "encrypted_auth_secret": registration.encrypted_auth_secret,
             "auth_hash": registration.auth_hash,
+            "encrypted_activity_start_handle": (
+                registration.encrypted_activity_start_handle
+            ),
+            "activity_start_hash": registration.activity_start_hash,
+            "activity_key_hash": registration.activity_key_hash,
             "notifications_enabled_at": _enabled_at(existing, registration),
             "last_seen_at": timezone.now(),
         }
         if existing and not registration.live_activities_enabled:
             defaults["encrypted_activity_handle"] = ""
+            defaults["activity_started_at"] = None
         device, _ = MobileDevice.objects.update_or_create(
             id=registration.device_id, defaults=defaults
         )
@@ -116,12 +127,29 @@ class NotificationRepository:
         return device
 
     @staticmethod
-    def update_activity(device: MobileDevice, encrypted_handle: str) -> None:
-        """Replace an activity handle atomically; never keep old destinations."""
+    def update_activity(
+        device: MobileDevice, encrypted_handle: str, started_at: datetime | None
+    ) -> None:
+        """Replace the shown activity's handle and start; never keep old ones."""
         MobileDevice.objects.filter(id=device.id).update(
             encrypted_activity_handle=encrypted_handle,
+            activity_started_at=started_at,
             last_seen_at=timezone.now(),
         )
+
+    @staticmethod
+    def mark_activity_started(device_id: uuid.UUID, started_at: datetime) -> None:
+        """Record a sent push-to-start unless the app reported an activity since."""
+        MobileDevice.objects.filter(id=device_id, encrypted_activity_handle="").update(
+            activity_started_at=started_at
+        )
+
+    @staticmethod
+    def clear_activity_start(device_id: uuid.UUID, encrypted_handle: str) -> None:
+        """Forget a push-to-start handle the proxy rejected, unless rotated since."""
+        MobileDevice.objects.filter(
+            id=device_id, encrypted_activity_start_handle=encrypted_handle
+        ).update(encrypted_activity_start_handle="", activity_start_hash="")
 
     @staticmethod
     def remove(device: MobileDevice) -> None:
@@ -130,10 +158,13 @@ class NotificationRepository:
 
     @staticmethod
     def clear_activity(device_id: uuid.UUID, encrypted_handle: str) -> None:
-        """Clear the activity handle unless it was rotated since the push."""
+        """Forget the shown activity unless its handle was rotated since the push.
+
+        With an empty *encrypted_handle*, forgets a push-to-start in flight.
+        """
         MobileDevice.objects.filter(
             id=device_id, encrypted_activity_handle=encrypted_handle
-        ).update(encrypted_activity_handle="")
+        ).update(encrypted_activity_handle="", activity_started_at=None)
 
     @staticmethod
     def clear_push_handle(device_id: uuid.UUID, encrypted_handle: str) -> None:
@@ -306,17 +337,6 @@ class NotificationRepository:
             )
 
     @staticmethod
-    def activity_devices(*, seen_since: datetime) -> list[MobileDevice]:
-        """Read iOS activity destinations within the supplied freshness window."""
-        return list(
-            MobileDevice.objects.filter(
-                live_activities_enabled=True,
-                platform="ios",
-                last_seen_at__gte=seen_since,
-            ).exclude(encrypted_activity_handle="")
-        )
-
-    @staticmethod
     def prune(*, deliveries_before: datetime, devices_before: datetime) -> None:
         """Remove outbox rows and registrations older than the supplied cutoffs."""
         PushDelivery.objects.filter(created_at__lt=deliveries_before).delete()
@@ -354,6 +374,23 @@ def _retire_previous_bindings(registration: DeviceRegistration) -> None:
     )
     PushDelivery.objects.filter(device__in=previous).delete()
     previous.delete()
+
+
+def _retire_previous_activity(registration: DeviceRegistration) -> None:
+    """Leave the phone's push-to-start token to this registration alone.
+
+    The phone shows one Live Activity, of the account and organization it
+    registered last; others neither start nor update one any more.
+    """
+    MobileDevice.objects.filter(
+        activity_start_hash=registration.activity_start_hash,
+        platform=registration.platform,
+    ).exclude(id=registration.device_id).update(
+        encrypted_activity_start_handle="",
+        activity_start_hash="",
+        encrypted_activity_handle="",
+        activity_started_at=None,
+    )
 
 
 def _enabled_at(

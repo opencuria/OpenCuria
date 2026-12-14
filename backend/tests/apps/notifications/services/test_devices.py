@@ -6,15 +6,21 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from pydantic import ValidationError
 
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
 from apps.notifications.services.devices import NotificationService
 from apps.organizations.models import Membership, Organization
+from common.exceptions import AuthenticationError
 from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
-from tests.apps.notifications.conftest import registration
+from tests.apps.notifications.conftest import (
+    ACTIVITY_KEY,
+    registration,
+    show_activity,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -158,27 +164,102 @@ def test_disabling_everything_forgets_handles_and_keys(setup, device, device_key
     assert not device.encrypted_auth_secret
 
 
-def test_repeated_activity_registration_keeps_one_reconcile(setup, device):
-    """Re-registering an activity cannot grow the shared outbox."""
-    org, user, *_ = setup
-    service = NotificationService()
+def test_repeated_activity_reports_keep_one_reconcile(setup, device):
+    """Reporting new activities cannot grow the shared outbox."""
     for index in range(5):
-        service.register_activity(
-            user,
-            org.id,
-            device.id,
-            ActivityRegistrationIn(push_handle=f"handle-{index}"),
-        )
+        show_activity(device, f"handle-{index}")
+    show_activity(device, "handle-4")  # Unchanged: nothing to push.
     (job,) = PushDelivery.objects.all()
     assert job.kind == "activity"
     assert job.event_key.startswith("reconcile:")
     device.refresh_from_db()
     assert decrypt_value(device.encrypted_activity_handle) == "handle-4"
+    assert device.activity_started_at is not None
+
+
+def test_only_the_devices_activity_key_reports_its_activity(setup, device):
+    org, user, *_ = setup
+    service = NotificationService()
+    report = ActivityRegistrationIn(push_handle="handle")
+    for device_id, key in (
+        (device.id, ACTIVITY_KEY[:-1] + "A"),
+        (device.id, ""),
+        (uuid.uuid4(), ACTIVITY_KEY),
+    ):
+        with pytest.raises(AuthenticationError):
+            service.register_activity(device_id, key, report)
+    # Without Live Activities the device keeps no key.
     service.register(user, org.id, device.id, DeviceRegistrationIn(platform="ios"))
-    with pytest.raises(ValueError, match="disabled"):
-        service.register_activity(
-            user,
-            org.id,
-            device.id,
-            ActivityRegistrationIn(push_handle="handle"),
-        )
+    with pytest.raises(AuthenticationError):
+        service.register_activity(device.id, ACTIVITY_KEY, report)
+    assert not PushDelivery.objects.exists()
+
+
+def test_a_removed_member_cannot_report_activities(setup, device):
+    org, user, *_ = setup
+    Membership.objects.filter(user=user, organization=org).delete()
+    with pytest.raises(AuthenticationError):
+        show_activity(device)
+    device.refresh_from_db()
+    assert device.encrypted_activity_handle == ""
+
+
+def test_live_activities_stay_off_without_an_activity_key(setup, device_keys):
+    """Apps that do not report activities themselves keep their notifications."""
+    org, user, *_ = setup
+    device = NotificationService().register(
+        user,
+        org.id,
+        uuid.uuid4(),
+        registration(device_keys, activity_key="", activity_start_handle="start"),
+    )
+    assert device.notifications_enabled
+    assert not device.live_activities_enabled
+    assert (device.activity_key_hash, device.encrypted_activity_start_handle) == (
+        "",
+        "",
+    )
+    with pytest.raises(ValidationError):
+        registration(device_keys, activity_key="c2hvcnQ")
+
+
+def test_no_activity_shown_forgets_it_and_starts_the_next(setup, device):
+    show_activity(device)
+    PushDelivery.objects.all().delete()
+    show_activity(device, "")
+    device.refresh_from_db()
+    assert device.encrypted_activity_handle == ""
+    assert device.activity_started_at is None
+    (job,) = PushDelivery.objects.all()
+    assert job.event_key.startswith("reconcile:")
+    PushDelivery.objects.all().delete()
+    show_activity(device, "")  # Nothing shown, nothing expected: no push.
+    assert not PushDelivery.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("sent_ago", "waits"),
+    [(timedelta(minutes=1), True), (timedelta(minutes=16), False)],
+)
+def test_no_activity_shown_waits_for_a_start_that_can_still_arrive(
+    setup, device, sent_ago, waits
+):
+    started_at = timezone.now() - sent_ago
+    MobileDevice.objects.filter(id=device.id).update(activity_started_at=started_at)
+    show_activity(device, "")
+    device.refresh_from_db()
+    assert (device.activity_started_at == started_at) == waits
+    assert PushDelivery.objects.exists() != waits
+
+
+def test_the_activity_a_start_began_keeps_its_start_time(setup, device):
+    started_at = timezone.now() - timedelta(minutes=1)
+    MobileDevice.objects.filter(id=device.id).update(activity_started_at=started_at)
+    show_activity(device, "started")
+    device.refresh_from_db()
+    assert device.activity_started_at == started_at
+    # Another activity replaces it: that one starts now.
+    show_activity(device, "replaced")
+    device.refresh_from_db()
+    assert device.activity_started_at is not None
+    assert device.activity_started_at > started_at

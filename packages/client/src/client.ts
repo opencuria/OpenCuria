@@ -66,11 +66,6 @@ export interface OpenCuriaClient {
       signal?: AbortSignal,
     ): Promise<MobileDevice>;
     unregisterDevice(id: string, signal?: AbortSignal): Promise<void>;
-    registerActivity(
-      id: string,
-      pushHandle: string,
-      signal?: AbortSignal,
-    ): Promise<void>;
     activity(id: string, signal?: AbortSignal): Promise<AgentActivitySnapshot>;
   };
   auth: {
@@ -238,13 +233,6 @@ function notificationsApi(api: ApiClient): OpenCuriaClient["notifications"] {
     unregisterDevice: async (id, signal) => {
       await api.delete("/notifications/devices/{device_id}/", {
         path: { device_id: id },
-        signal,
-      });
-    },
-    registerActivity: async (id, pushHandle, signal) => {
-      await api.put("/notifications/devices/{device_id}/activity/", {
-        path: { device_id: id },
-        body: { push_handle: pushHandle },
         signal,
       });
     },

@@ -37,7 +37,7 @@ _CODE = re.compile(r"[^a-z0-9_:]")
 _RETRYABLE = frozenset({429, 500, 502, 503, 504})
 _MAX_RETRY_AFTER = int(DELIVERY_LIFETIME.total_seconds())
 
-MessageType = Literal["alert", "activity_update", "activity_end"]
+MessageType = Literal["alert", "activity_start", "activity_update", "activity_end"]
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,6 @@ class ProxyMessage:
     ttl: int = _MAX_RETRY_AFTER
     collapse_id: str | None = None
     timestamp: int | None = None
-    stale_date: int | None = None
     dismissal_date: int | None = None
     #: A Live Activity update the user waits for: the proxy sends it at once.
     urgent: bool = False

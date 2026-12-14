@@ -12,6 +12,7 @@ import type { NotificationTarget } from "./target";
 import type { ProxyRegistration, PushProxy } from "./pushProxy";
 
 const PROXY_URL = "https://push.example.test";
+const API_BASE_URL = "https://curia.example/api/v1";
 
 const deviceId = "11111111-1111-4111-8111-111111111111";
 const organizationId = "22222222-2222-4222-8222-222222222222";
@@ -82,9 +83,6 @@ function setup(
     unregisterDevice: vi
       .fn<NotificationApi["unregisterDevice"]>()
       .mockResolvedValue(undefined),
-    registerActivity: vi
-      .fn<NotificationApi["registerActivity"]>()
-      .mockResolvedValue(undefined),
     activity: vi.fn<NotificationApi["activity"]>().mockResolvedValue(snapshot),
   } satisfies NotificationApi;
   const storage = {
@@ -104,8 +102,10 @@ function setup(
     keys: vi.fn().mockResolvedValue({
       publicKey: "device-public",
       authSecret: "device-auth",
+      activityKey: "device-activity-key",
     }),
     deleteKeys: vi.fn().mockResolvedValue(undefined),
+    relayActivities: vi.fn().mockResolvedValue(undefined),
     reset: vi.fn().mockResolvedValue(undefined),
     onToken: vi.fn((fn: (token: string) => void) => listen("device-token", fn)),
     onActivity: vi.fn((fn: () => void) => listen("foreground", fn)),
@@ -117,10 +117,6 @@ function setup(
     id: "activity-one",
     update: vi.fn().mockResolvedValue(undefined),
     end: vi.fn().mockResolvedValue(undefined),
-    token: vi.fn().mockResolvedValue("activity-token-a"),
-    onToken: vi.fn((fn: (token: string) => void) =>
-      listen("activity-token", fn),
-    ),
   } satisfies LiveActivityHandle;
   let instances: LiveActivityHandle[] = [];
   const live = {
@@ -130,8 +126,12 @@ function setup(
       instances = [handle];
       return Promise.resolve(handle);
     }),
+    onStartToken: vi.fn((fn: (token: string) => void) =>
+      listen("start-token", fn),
+    ),
   };
   const client: NotificationClient = {
+    api: { baseUrl: API_BASE_URL },
     notifications: api,
     realtime: {
       on: vi.fn((name: string, fn: (payload: never) => void) =>
@@ -223,7 +223,10 @@ describe("native notification lifecycle", () => {
       auth_secret: "device-auth",
       notifications_enabled: true,
       live_activities_enabled: false,
+      activity_start_handle: "",
+      activity_key: "",
     });
+    expect(harness.native.relayActivities).toHaveBeenLastCalledWith(null);
     expect(JSON.stringify(harness.api.registerDevice.mock.calls)).not.toContain(
       '"device-token-a"',
     );
@@ -260,7 +263,7 @@ describe("native notification lifecycle", () => {
     harness.controller.dispose();
   });
 
-  it("restores running Live Activities without notification permission and observes token replacements", async () => {
+  it("restores running Live Activities without notification permission and hands their reporting to the native code", async () => {
     const harness = setup({
       deviceId,
       notifications: false,
@@ -275,26 +278,75 @@ describe("native notification lifecycle", () => {
         push_handle: "",
         encryption_key: "device-public",
         live_activities_enabled: true,
+        activity_key: "device-activity-key",
+        activity_start_handle: "",
       }),
     );
-    expect(harness.api.registerActivity).toHaveBeenLastCalledWith(
+    // The native code reports the activity's token, also in the background.
+    expect(harness.native.relayActivities).toHaveBeenLastCalledWith({
       deviceId,
-      "handle-activity-activity-token-a-server-key",
-    );
-    harness.handle.token.mockResolvedValue("activity-token-b");
-    harness.fire("activity-token", "activity-token-b");
-    await harness.controller.refresh();
-    expect(harness.api.registerActivity).toHaveBeenLastCalledWith(
-      deviceId,
-      "handle-activity-activity-token-b-server-key",
-    );
-    expect(harness.proxy.register).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "activity", environment: "sandbox" }),
+      apiBaseUrl: API_BASE_URL,
+      proxyUrl: PROXY_URL,
+      serverKey: "server-key",
+      environment: "sandbox",
+    });
+    expect(harness.live.start.mock.invocationCallOrder[0]).toBeLessThan(
+      harness.native.relayActivities.mock.invocationCallOrder.at(-1) ?? 0,
     );
     harness.controller.dispose();
     expect(
       harness.cleanups.every((cleanup) => cleanup.mock.calls.length === 1),
     ).toBe(true);
+  });
+
+  it("leaves starting the Live Activity to the server once it has a push-to-start token", async () => {
+    const harness = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    harness.api.activity.mockResolvedValue(checkedOff);
+    await harness.controller.start();
+    harness.api.activity.mockResolvedValue(snapshot);
+    harness.fire("start-token", "start-token-a");
+    await vi.waitFor(() => {
+      expect(harness.api.registerDevice).toHaveBeenLastCalledWith(
+        deviceId,
+        expect.objectContaining({
+          activity_start_handle: "handle-activity-start-token-a-server-key",
+        }),
+      );
+    });
+    await harness.controller.refresh();
+    expect(harness.live.start).not.toHaveBeenCalled();
+    // The same token again changes nothing.
+    const registrations = harness.api.registerDevice.mock.calls.length;
+    harness.fire("start-token", "start-token-a");
+    await harness.controller.refresh();
+    expect(harness.api.registerDevice).toHaveBeenCalledTimes(registrations + 1);
+    // An activity the server started is updated while the app is open.
+    harness.setInstances([harness.handle]);
+    await harness.controller.refresh();
+    expect(harness.handle.update).toHaveBeenLastCalledWith(snapshot);
+    harness.controller.dispose();
+  });
+
+  it("keeps the newest Live Activity and ends the others", async () => {
+    const harness = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    const older = { ...harness.handle, id: "older", end: vi.fn() };
+    older.end.mockResolvedValue(undefined);
+    harness.setInstances([older, harness.handle]);
+    await harness.controller.start();
+    expect(older.end).toHaveBeenCalledOnce();
+    expect(harness.handle.end).not.toHaveBeenCalled();
+    expect(harness.handle.update).toHaveBeenLastCalledWith(snapshot);
+    expect(harness.live.start).not.toHaveBeenCalled();
+    harness.controller.dispose();
+    expect(harness.handle.end).toHaveBeenCalledOnce();
   });
 
   it("keeps the Live Activity up for checked-off runs and ends it once none are left", async () => {
@@ -329,7 +381,6 @@ describe("native notification lifecycle", () => {
     harness.api.activity.mockResolvedValue(checkedOff);
     await harness.controller.start();
     expect(harness.live.start).not.toHaveBeenCalled();
-    expect(harness.api.registerActivity).not.toHaveBeenCalled();
     harness.api.activity.mockResolvedValue(snapshot);
     harness.native.isActive.mockReturnValue(false);
     await harness.controller.refresh();
@@ -340,24 +391,20 @@ describe("native notification lifecycle", () => {
     harness.controller.dispose();
   });
 
-  it("registers the Live Activity token again when the server key changes", async () => {
+  it("points the native code at a new server key", async () => {
     const harness = setup({
       deviceId,
       notifications: false,
       liveActivities: true,
     });
     await harness.controller.start();
-    await harness.controller.refresh();
-    expect(harness.api.registerActivity).toHaveBeenCalledTimes(1);
     harness.api.capabilities.mockResolvedValue({
       proxy_url: PROXY_URL,
       server_key: "rotated-key",
     });
     await harness.controller.refresh();
-    expect(harness.api.registerActivity).toHaveBeenCalledTimes(2);
-    expect(harness.api.registerActivity).toHaveBeenLastCalledWith(
-      deviceId,
-      "handle-activity-activity-token-a-rotated-key",
+    expect(harness.native.relayActivities).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deviceId, serverKey: "rotated-key" }),
     );
     harness.controller.dispose();
   });
@@ -440,10 +487,11 @@ describe("native notification lifecycle", () => {
     await harness.controller.revoke();
     const count = harness.api.registerDevice.mock.calls.length;
     harness.fire("device-token");
-    harness.fire("activity-token", "late-token");
+    harness.fire("start-token", "late-token");
     await harness.controller.refresh();
     expect(harness.api.unregisterDevice).toHaveBeenCalledWith(deviceId);
     expect(harness.native.deleteKeys).toHaveBeenCalledWith(deviceId);
+    expect(harness.native.relayActivities).toHaveBeenLastCalledWith(null);
     expect(harness.native.reset).toHaveBeenCalledOnce();
     expect(harness.api.registerDevice).toHaveBeenCalledTimes(count);
     expect(harness.storage.save).toHaveBeenLastCalledWith({
@@ -452,6 +500,36 @@ describe("native notification lifecycle", () => {
       liveActivities: false,
     });
     expect(harness.handle.end).toHaveBeenCalled();
+    harness.controller.dispose();
+  });
+
+  it("revokes even if the native keys or relay cannot be cleared", async () => {
+    const harness = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    await harness.controller.start();
+    harness.native.deleteKeys.mockRejectedValueOnce(new Error("keychain"));
+    harness.native.relayActivities.mockRejectedValueOnce(new Error("relay"));
+    await harness.controller.revoke();
+    expect(harness.api.unregisterDevice).toHaveBeenCalledWith(deviceId);
+    expect(harness.native.reset).toHaveBeenCalledOnce();
+    harness.controller.dispose();
+  });
+
+  it("syncs again when the server reports a run's status", async () => {
+    const harness = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    await harness.controller.start();
+    const synced = harness.api.registerDevice.mock.calls.length;
+    harness.fire("harness.session_status", { status: "busy" });
+    await vi.waitFor(() => {
+      expect(harness.api.registerDevice).toHaveBeenCalledTimes(synced + 1);
+    });
     harness.controller.dispose();
   });
 

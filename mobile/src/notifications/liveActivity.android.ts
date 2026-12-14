@@ -5,4 +5,5 @@ export const liveActivities: LiveActivities = {
   available: false,
   instances: () => Promise.resolve([]),
   start: () => Promise.reject(new Error("Live Activities require iOS.")),
+  onStartToken: () => () => undefined,
 };

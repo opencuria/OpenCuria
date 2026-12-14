@@ -12,9 +12,9 @@
     "src/components:lines": 91,
     "src/components:statements": 89,
     "src/notifications:branches": 87,
-    "src/notifications:functions": 93,
-    "src/notifications:lines": 94,
-    "src/notifications:statements": 90,
+    "src/notifications:functions": 95,
+    "src/notifications:lines": 95,
+    "src/notifications:statements": 91,
     "src/offline:branches": 84,
     "src/offline:functions": 90,
     "src/offline:lines": 94,
@@ -64,7 +64,7 @@
     "src/workspaces:lines": 68,
     "src/workspaces:statements": 63,
     "total:branches": 77,
-    "total:functions": 86,
+    "total:functions": 87,
     "total:lines": 88,
     "total:statements": 85
   }
