@@ -1,0 +1,172 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import type { VueWrapper } from '@vue/test-utils'
+
+import SidePanelPreview from './SidePanelPreview.vue'
+import { usePreviewsStore } from '@/stores/previews'
+import { useProcessesStore } from '@/stores/processes'
+import { useNotificationStore } from '@/stores/notifications'
+import { makeProcess } from '@/stores/processes.fixtures'
+import { openPreview, previewEntry } from '@/services/previews.api'
+import { registerPointingPreview } from '@/services/voicePointing'
+import { present } from '@/components/queries.fixtures'
+
+vi.mock('@/services/previews.api', () => ({ openPreview: vi.fn(), previewEntry: vi.fn() }))
+vi.mock('@/services/voicePointing', () => ({ registerPointingPreview: vi.fn(() => vi.fn()) }))
+vi.mock('vue-sonner', async () => (await import('@/stores/processes.fixtures')).sonnerModule)
+
+const ORIGIN = 'https://k3x7.preview.test'
+const stubs = {
+  Button: {
+    template: '<button v-bind="$attrs" :title="title" :disabled="disabled"><slot /></button>',
+    props: ['title', 'disabled'],
+  },
+  Select: {
+    template:
+      '<select data-testid="app-select" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
+  },
+  SelectTrigger: { template: '<div><slot /></div>' },
+  SelectValue: { template: '<span />' },
+  SelectContent: { template: '<slot />' },
+  SelectItem: { template: '<option :value="value"><slot /></option>', props: ['value'] },
+  LoadingSpinner: { template: '<div data-testid="spinner" />' },
+}
+
+const wrappers: VueWrapper[] = []
+afterEach(() => {
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
+})
+
+function mountPanel() {
+  const wrapper = mount(SidePanelPreview, {
+    props: { workspaceId: 'workspace-1' },
+    global: { stubs },
+    attachTo: document.body,
+  })
+  wrappers.push(wrapper)
+  return wrapper
+}
+
+/** A message the preview's bridge posts to the web app. */
+function fromPreview(wrapper: VueWrapper, data: unknown, origin = ORIGIN): void {
+  const source = wrapper.find('iframe').element.contentWindow
+  window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+}
+
+describe('SidePanelPreview', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(openPreview).mockImplementation((_ws, process) =>
+      Promise.resolve({
+        key: 'k3x7',
+        url: `${ORIGIN}/`,
+        workspace_id: 'workspace-1',
+        process_id: 'p',
+        process_name: process,
+      }),
+    )
+    vi.mocked(previewEntry).mockImplementation((_key, path = '/') =>
+      Promise.resolve({ url: `${ORIGIN}/__opencuria/auth?ticket=t&path=${path}`, expires_in: 60 }),
+    )
+  })
+
+  it('asks for a web app when the workspace has none', () => {
+    const wrapper = mountPanel()
+    expect(wrapper.text()).toContain('No web app yet')
+    expect(wrapper.find('iframe').exists()).toBe(false)
+  })
+
+  it('logs the iframe into the preview of the first web app and follows its pages', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'api', preview_url: null }),
+      makeProcess({ id: 'p-2', name: 'web', preview_url: `${ORIGIN}/` }),
+      makeProcess({ id: 'p-3', name: 'helper', kind: 'temp' }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+    const iframe = wrapper.find('iframe')
+    expect(openPreview).toHaveBeenCalledWith('workspace-1', 'web')
+    expect(iframe.attributes('src')).toBe(`${ORIGIN}/__opencuria/auth?ticket=t&path=/`)
+    expect(iframe.attributes('sandbox')).not.toContain('allow-top-navigation')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual(['api', 'web'])
+
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/todos' }, 'https://evil.test')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/')
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/todos' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/todos')
+
+    await wrapper.find('[data-testid="side-panel-preview-reload"]').trigger('click')
+    expect(wrapper.find('iframe').attributes('src')).toBe(`${ORIGIN}/todos`)
+    expect(registerPointingPreview).toHaveBeenCalledWith('workspace-1', expect.any(Function))
+    const surface = vi.mocked(registerPointingPreview).mock.calls[0]?.[1]()
+    expect(surface).toMatchObject({ origin: ORIGIN, context: { name: 'web', url: `${ORIGIN}/` } })
+  })
+
+  it('hands the agent element to the bridge once the page is ready', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+    const target = present(wrapper.find('iframe').element.contentWindow)
+    const post = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined)
+    usePreviewsStore().show('workspace-1', {
+      process: 'web',
+      selector: '#save',
+      text: '',
+      note: 'Here',
+      path: '/settings',
+    })
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/' })
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith(
+      {
+        type: 'opencuria:preview-show',
+        process: 'web',
+        selector: '#save',
+        text: '',
+        note: 'Here',
+        path: '/settings',
+      },
+      ORIGIN,
+    )
+    const info = vi.spyOn(useNotificationStore(), 'info')
+    fromPreview(wrapper, { type: 'opencuria:preview-shown', found: false })
+    expect(info).toHaveBeenCalledWith('Not on this page', expect.any(String))
+  })
+
+  it('opens a new tab on the entry route of the current page', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = mountPanel()
+    await flushPromises()
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/todos' })
+    await flushPromises()
+    await wrapper.find('[data-testid="side-panel-preview-open"]').trigger('click')
+    expect(open).toHaveBeenCalledWith('/preview/k3x7?path=%2Ftodos', '_blank', 'noopener')
+  })
+
+  it('offers a retry when the preview cannot open', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [makeProcess({ name: 'web' })]
+    vi.mocked(openPreview).mockRejectedValueOnce(new Error('Web previews are not set up.'))
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Web previews are not set up.')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')
+      ?.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(true)
+  })
+})

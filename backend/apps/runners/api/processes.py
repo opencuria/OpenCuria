@@ -41,6 +41,7 @@ def _process_to_out(process: WorkspaceProcess) -> ProcessOut:
         exit_code=process.exit_code,
         run_count=process.run_count,
         kind=ProcessKind(process.kind or ProcessKind.PERSISTENT),
+        preview_url=get_runner_service().previews.url(process),
         started_at=process.started_at,
         ended_at=process.ended_at,
         updated_at=process.updated_at,

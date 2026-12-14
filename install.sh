@@ -40,7 +40,7 @@ LIBVIRT_PIN_COMMENT="# Set by the OpenCuria installer: works next to Docker."
 
 # What the installer creates inside the installation directory.
 INSTALL_ENTRIES=(.env .bootstrapped compose.yml Caddyfile secrets runner runner.new runner.old
-  push-proxy)
+  push-proxy compose.preview-ports.yml)
 # Runner settings that may move storage out of the default directories.
 RUNNER_PATH_KEYS=(RUNNER_QEMU_IMAGE_CACHE_DIR RUNNER_QEMU_DISK_DIR
   RUNNER_QEMU_SNAPSHOT_DIR RUNNER_STATE_DIR RUNNER_QEMU_SSH_KEY_PATH)
@@ -67,6 +67,9 @@ APNS_KEY_ID=""
 APNS_TEAM_ID=""
 FCM_KEY_FILE=""
 PUSH_APP_IDS=""
+PREVIEW_DOMAIN="" # --preview-domain: previews on <key>.<domain>
+PREVIEW_PORTS=""  # --preview-ports: previews on ports of the control plane's host
+PREVIEW_SET=0     # one of them (or --no-previews) was passed
 
 # Run state
 MODE="" # components to install or update: full, server, runner or proxy
@@ -148,6 +151,15 @@ Options:
   -y, --yes              Never prompt; fail when a required value is missing.
                          Required to uninstall without a terminal.
   -h, --help             Show this help
+
+Web previews of apps in workspaces (logged-in owners only; README "Web previews"):
+  --preview-domain NAME  Previews on <key>.NAME: point the DNS record *.NAME at
+                         this host. Each preview gets its HTTPS certificate on its
+                         first visit. NAME is the control plane's domain, one
+                         below it or (with HTTPS) a usercontent domain of its own
+  --preview-ports RANGE  Previews on these ports of the control plane's host
+                         instead, e.g. 8100-8199 (installations without a domain)
+  --no-previews          Turn web previews off
 
 Push proxy (relays end-to-end encrypted mobile push; needs the app's APNs/FCM keys):
   --proxy                Also install the push proxy with full or server, or add it
@@ -594,6 +606,9 @@ parse_args() {
       --apns-team-id) APNS_TEAM_ID="${2?--apns-team-id needs a value}" PROXY=1; shift ;;
       --fcm-key) FCM_KEY_FILE="${2?--fcm-key needs a value}" PROXY=1; shift ;;
       --push-app-ids) PUSH_APP_IDS="${2?--push-app-ids needs a value}" PROXY=1; shift ;;
+      --preview-domain) PREVIEW_DOMAIN="${2?--preview-domain needs a value}" PREVIEW_SET=1; shift ;;
+      --preview-ports) PREVIEW_PORTS="${2?--preview-ports needs a value}" PREVIEW_SET=1; shift ;;
+      --no-previews) PREVIEW_DOMAIN="" PREVIEW_PORTS="" PREVIEW_SET=1 ;;
       -y | --yes) ASSUME_YES=1 ;;
       -h | --help) usage; exit 0 ;;
       *) die "Unknown argument: $1 (see --help)" ;;
@@ -603,6 +618,9 @@ parse_args() {
   if [[ "${ACTION}" == proxy ]]; then PROXY=1; fi
   if [[ "${PROXY}" -eq 1 && ( "${ACTION}" == runner || "${ACTION}" == uninstall ) ]]; then
     die "--proxy adds the push proxy to full, server or update; the proxy action installs it on its own."
+  fi
+  if [[ -n "${PREVIEW_DOMAIN}" && -n "${PREVIEW_PORTS}" ]]; then
+    die "Pass --preview-domain or --preview-ports, not both."
   fi
   [[ "${VERSION}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid --version: ${VERSION}"
   # CI tags commit images with the short SHA.
@@ -753,6 +771,117 @@ collect_server_settings() {
       PASSWORD_GENERATED=1
     fi
     [[ "${#ADMIN_PASSWORD}" -ge 8 ]] || die "The admin password needs at least 8 characters."
+  fi
+}
+
+# The control plane's URL: configured, or the one this run installs.
+server_public_url() {
+  if [[ "${SERVER_ENV}" -eq 1 ]]; then
+    env_value "${INSTALL_DIR}/.env" PUBLIC_URL
+  else
+    public_url_for "${DOMAIN}"
+  fi
+}
+
+# Web previews (PREVIEW_DOMAIN or PREVIEW_PORTS in .env, compose.yml passes them
+# on): new control planes ask, updates keep the configured mode unless an
+# option changes it.
+collect_preview_settings() {
+  local env_file="${INSTALL_DIR}/.env" answer url host first last
+  if [[ "${PREVIEW_SET}" -eq 0 ]]; then
+    if [[ "${SERVER_ENV}" -eq 1 ]]; then
+      PREVIEW_DOMAIN="$(env_value "${env_file}" PREVIEW_DOMAIN)"
+      PREVIEW_PORTS="$(env_value "${env_file}" PREVIEW_PORTS)"
+    elif [[ "${TTY}" -eq 1 ]]; then
+      ask answer "Web previews of workspace apps: a domain NAME (DNS *.NAME to this host), ports such as 8100-8199, or empty for none"
+      if [[ "${answer}" =~ ^[0-9]+(-[0-9]+)?$ ]]; then
+        PREVIEW_PORTS="${answer}"
+      else
+        PREVIEW_DOMAIN="$(bare_domain "${answer}")"
+      fi
+    fi
+  fi
+  url="$(server_public_url)"
+  host="${url#*://}"
+  host="${host%%/*}"
+  host="${host%%:*}"
+  if [[ -n "${PREVIEW_PORTS}" ]]; then
+    [[ "${PREVIEW_PORTS}" =~ ^([0-9]{4,5})(-([0-9]{4,5}))?$ ]] ||
+      die "Invalid --preview-ports ${PREVIEW_PORTS}: use a range such as 8100-8199."
+    first="${BASH_REMATCH[1]}"
+    last="${BASH_REMATCH[3]:-${first}}"
+    ((first >= 1024 && first <= last && last <= 65535 && last - first < 1000)) ||
+      die "Invalid --preview-ports ${PREVIEW_PORTS}: up to 1000 ports between 1024 and 65535."
+    local port
+    for port in 8000 8080 8090; do
+      ((port < first || port > last)) ||
+        die "--preview-ports ${PREVIEW_PORTS} includes port ${port}, which the control plane uses."
+    done
+    PREVIEW_PORTS="${first}-${last}"
+  fi
+  if [[ -n "${PREVIEW_DOMAIN}" ]]; then
+    PREVIEW_DOMAIN="$(bare_domain "${PREVIEW_DOMAIN,,}")"
+    [[ "${PREVIEW_DOMAIN}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "${PREVIEW_DOMAIN}" == *.* ]] ||
+      die "Invalid --preview-domain: ${PREVIEW_DOMAIN}"
+    # Below a host name with a dot the previews share the web app's site (the
+    # backend's rule); any other domain is a site of its own.
+    local same_site=0
+    if [[ "${host}" == *.* && ! "${host}" =~ ^[0-9.]+$ &&
+      ( "${PREVIEW_DOMAIN}" == "${host}" || "${PREVIEW_DOMAIN}" == *".${host}" ) ]]; then
+      same_site=1
+    fi
+    if [[ "${url}" != https://* && "${same_site}" -eq 0 ]]; then
+      die "A preview domain outside ${host} needs HTTPS: its login cookie reaches the web app's iframe only as SameSite=None; Secure."
+    fi
+  fi
+}
+
+# The preview settings into .env, with the Compose file that publishes the
+# preview ports in port mode.
+apply_preview_settings() {
+  local env_file="${INSTALL_DIR}/.env" files="compose.yml"
+  install -m 644 "${SRC_DIR}/compose.preview-ports.yml" "${INSTALL_DIR}/"
+  set_env_value "${env_file}" PREVIEW_DOMAIN "${PREVIEW_DOMAIN}"
+  set_env_value "${env_file}" PREVIEW_PORTS "${PREVIEW_PORTS}"
+  if [[ -n "${PREVIEW_PORTS}" ]]; then files+=":compose.preview-ports.yml"; fi
+  set_env_value "${env_file}" COMPOSE_FILE "${files}"
+}
+
+# preview_site: the Caddy site of the web previews in .env, if any. Every preview
+# host reaches the backend, which picks the preview by host. On HTTPS each
+# preview host gets its certificate on its first visit (on_demand_tls in the
+# Caddyfile asks the backend whether the preview exists).
+preview_site() {
+  local env_file="${INSTALL_DIR}/.env" domain ports url host first last port
+  domain="$(env_value "${env_file}" PREVIEW_DOMAIN)"
+  ports="$(env_value "${env_file}" PREVIEW_PORTS)"
+  url="$(env_value "${env_file}" PUBLIC_URL)"
+  if [[ -n "${domain}" ]]; then
+    printf '\n# Web previews on %s, added by install.sh.\n' "${domain}"
+    if [[ "${url}" == https://* ]]; then
+      printf '*.%s {\n\ttls {\n\t\ton_demand\n\t}\n' "${domain}"
+      printf '\theader Strict-Transport-Security "max-age=31536000"\n'
+    else
+      printf 'http://*.%s {\n' "${domain}"
+    fi
+    printf '\treverse_proxy backend:8000\n}\n'
+  elif [[ -n "${ports}" ]]; then
+    host="${url#*://}"
+    host="${host%%/*}"
+    host="${host%%:*}"
+    first="${ports%-*}"
+    last="${ports#*-}"
+    local addresses=()
+    # Caddy site addresses name single ports; one site lists them all.
+    for ((port = first; port <= last; port++)); do
+      if [[ "${url}" == https://* ]]; then
+        addresses+=("https://${host}:${port}")
+      else
+        addresses+=("http://:${port}")
+      fi
+    done
+    printf '\n# Web previews on ports %s, added by install.sh.\n' "${ports}"
+    (IFS=,; printf '%s {\n\treverse_proxy backend:8000\n}\n' "${addresses[*]}") | sed 's/,/, /g'
   fi
 }
 
@@ -952,6 +1081,11 @@ summarize_plan() {
       info "Control plane in ${INSTALL_DIR}: $(public_url_for "${DOMAIN}")"
     fi
     [[ "${SERVER_READY}" -eq 1 ]] || info "Admin: ${ADMIN_EMAIL}"
+    if [[ -n "${PREVIEW_DOMAIN}" ]]; then
+      info "Web previews on <key>.${PREVIEW_DOMAIN} (DNS *.${PREVIEW_DOMAIN} to this host)"
+    elif [[ -n "${PREVIEW_PORTS}" ]]; then
+      info "Web previews on ports ${PREVIEW_PORTS} of this host"
+    fi
   fi
   if [[ "${WITH_PROXY}" -eq 1 ]]; then
     if [[ "${PROXY_NEW}" -eq 1 ]]; then
@@ -1008,6 +1142,11 @@ run_versioned_installer() {
   if [[ -n "${BACKEND_URL}" ]]; then args+=(--url "${BACKEND_URL}"); fi
   if [[ -n "${RUNNER_TOKEN}" ]]; then args+=(--token "${RUNNER_TOKEN}"); fi
   if [[ "${INSECURE_HTTP}" -eq 1 ]]; then args+=(--insecure-http); fi
+  if [[ -n "${PREVIEW_DOMAIN}" ]]; then args+=(--preview-domain "${PREVIEW_DOMAIN}"); fi
+  if [[ -n "${PREVIEW_PORTS}" ]]; then args+=(--preview-ports "${PREVIEW_PORTS}"); fi
+  if [[ "${PREVIEW_SET}" -eq 1 && -z "${PREVIEW_DOMAIN}${PREVIEW_PORTS}" ]]; then
+    args+=(--no-previews)
+  fi
   if [[ "${PROXY}" -eq 1 ]]; then
     args+=(--proxy)
     if [[ -n "${PROXY_DOMAIN}" ]]; then args+=(--proxy-domain "${PROXY_DOMAIN}"); fi
@@ -1082,6 +1221,7 @@ write_caddyfile() {
   local caddyfile="${INSTALL_DIR}/Caddyfile" tmp
   tmp="$(mktemp)"
   cat "${SRC_DIR}/Caddyfile" >"${tmp}"
+  preview_site >>"${tmp}"
   if [[ "${WITH_PROXY}" -eq 1 ]]; then
     {
       printf '\n# Push proxy on this host (%s), added by install.sh.\n' "$(push_dir)"
@@ -1116,7 +1256,6 @@ install_control_plane() {
   install -m 644 "${SRC_DIR}/compose.yml" "${INSTALL_DIR}/compose.yml"
   local caddyfile_before=""
   caddyfile_before="$(cat "${INSTALL_DIR}/Caddyfile" 2>/dev/null)" || true
-  write_caddyfile
   if [[ "${SERVER_ENV}" -eq 0 ]]; then
     write_server_env
   else
@@ -1125,6 +1264,8 @@ install_control_plane() {
       set_env_value "${INSTALL_DIR}/.env" PUSH_PROXY_URL "$(push_proxy_url)"
     fi
   fi
+  apply_preview_settings
+  write_caddyfile
   # Only a finished bootstrap marks the control plane as ready.
   [[ "${SERVER_READY}" -eq 1 ]] || rm -f "${INSTALL_DIR}/.bootstrapped"
 
@@ -1689,7 +1830,12 @@ install_or_update() {
     start_docker 1
     detect_docker
   fi
-  if with_server; then collect_server_settings; fi
+  if with_server; then
+    collect_server_settings
+    collect_preview_settings
+  elif [[ "${PREVIEW_SET}" -eq 1 ]]; then
+    die "Web previews belong to the control plane; this host runs none."
+  fi
   if [[ "${WITH_PROXY}" -eq 1 ]]; then collect_proxy_settings; fi
   if with_server || { [[ "${WITH_PROXY}" -eq 1 ]] && ! proxy_colocated; }; then
     check_ports_free
@@ -1731,6 +1877,11 @@ print_summary() {
       printf '  Password:  %s  (generated; store it now, it is not saved)\n' "${ADMIN_PASSWORD}"
     fi
     printf '  Files:     %s (docker compose ps|logs there)\n' "${INSTALL_DIR}"
+    if [[ -n "${PREVIEW_DOMAIN}" ]]; then
+      printf '  Previews:  %s://<key>.%s (owners only)\n' "${PUBLIC_URL%%://*}" "${PREVIEW_DOMAIN}"
+    elif [[ -n "${PREVIEW_PORTS}" ]]; then
+      printf '  Previews:  ports %s of this host (owners only)\n' "${PREVIEW_PORTS}"
+    fi
   fi
   if [[ "${WITH_PROXY}" -eq 1 ]]; then
     printf '  Push proxy: https://%s (docker compose ps|logs in %s)\n' "${PROXY_DOMAIN}" "$(push_dir)"
@@ -1747,6 +1898,13 @@ print_summary() {
   if with_server && [[ "${PUBLIC_URL}" == https://* ]]; then
     printf '  - HTTPS needs DNS for %s pointing here and ports 80/443 reachable.\n' \
       "${PUBLIC_URL#https://}"
+  fi
+  if with_server && [[ -n "${PREVIEW_DOMAIN}" ]]; then
+    printf '  - Previews need the DNS record *.%s pointing here; each preview gets\n' \
+      "${PREVIEW_DOMAIN}"
+    printf '    its certificate on its first visit.\n'
+  elif with_server && [[ -n "${PREVIEW_PORTS}" ]]; then
+    printf '  - Previews need ports %s reachable from your browsers.\n' "${PREVIEW_PORTS}"
   fi
   if [[ "${PROXY_NEW}" -eq 1 ]]; then
     printf '  - The push proxy needs DNS for %s pointing here and ports 80/443 reachable.\n' \

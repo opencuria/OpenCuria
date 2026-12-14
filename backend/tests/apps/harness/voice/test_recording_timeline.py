@@ -432,3 +432,71 @@ def test_the_header_of_an_app_recording_lists_its_events_file(
     assert "speech timing from the speech model" in text
     assert "Screen coordinates are pixels" in text
     assert "`pointer.json`, `events.json`, `metadata.json` next" in text
+
+
+async def test_preview_recording_timeline_names_pages_and_selectors(
+    monkeypatch, preview_recording
+) -> None:
+    """Web previews record pages, clicks with selectors, logs and requests."""
+    accessor = SimpleNamespace(write_file=AsyncMock())
+    monkeypatch.setattr(
+        "apps.harness.voice.service.create_harness_accessor",
+        AsyncMock(return_value=accessor),
+    )
+    await VoiceService().save_recording(
+        uuid.uuid4(), VoiceRecordingIn(**preview_recording)
+    )
+    written = {
+        call.args[0].rsplit("/", 1)[-1]: call.args[1]
+        for call in accessor.write_file.call_args_list
+    }
+    assert "events.json" in written
+    assert json.loads(written["metadata.json"])["preview"]["name"] == "web"
+    lines = written["timeline.md"].decode().splitlines()
+    assert lines[0] == "# Web preview recording: web (https://k3x7.preview.oc.test/)"
+    assert lines[3].startswith(
+        "Times are minutes:seconds from the start of the recording. Page "
+        "coordinates are CSS pixels"
+    )
+    assert "preview_show takes the selectors" in lines[3]
+    assert "Frames" not in lines[3]
+    assert "Desktop" not in lines[3]
+    button = 'button "Add" (testID add, selector [data-testid="add"])'
+    timeline = lines[lines.index("## Timeline") + 2 :]
+    assert timeline == [
+        '- 00:00.1  page  /todos  "My todos"  shows: Todos · Add',
+        '- 00:00.3  said (00:00.3\u201300:01.9)  "This button does nothing."',
+        f"- 00:00.5  pointer  {button}  at 60,90 on /todos",
+        f"- 00:00.9  click  {button}  at 61,91 on /todos",
+        "- 00:00.9  request  POST /api/todos → 500 (30 ms)",
+        "- 00:00.9  app error  TypeError: x is undefined",
+        f"- 00:01.0  release  {button}  at 61,91 on /todos",
+        "- 00:01.5  pointer left the page",
+    ]
+
+
+def test_page_elements_that_take_no_clicks_say_so(preview_recording: Recording):
+    preview_recording["pointers"][0]["element"] = {
+        "role": "h1",
+        "text": "Todos",
+        "interactive": False,
+    }
+    rendered = render_recording_timeline(
+        VoiceRecordingIn(**preview_recording), "/workspace/r", datetime.now(UTC)
+    )
+    assert 'pointer  h1 "Todos" (not clickable)  at 60,90 on /todos' in rendered
+
+
+@pytest.mark.parametrize(
+    ("path", "valid"),
+    [("/todos?filter=open", True), ("//evil.test", False), ("todos", False)],
+)
+def test_page_targets_name_paths_of_the_preview(
+    preview_recording: Recording, path: str, valid: bool
+) -> None:
+    preview_recording["pointers"][0]["target"]["path"] = path
+    if valid:
+        validate_recording(VoiceRecordingIn(**preview_recording))
+        return
+    with pytest.raises(ValueError, match="path of the preview"):
+        validate_recording(VoiceRecordingIn(**preview_recording))

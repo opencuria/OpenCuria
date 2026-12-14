@@ -1,0 +1,124 @@
+"""Opening previews for their owner and logging browsers into them."""
+
+from __future__ import annotations
+
+import uuid
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from asgiref.sync import async_to_sync
+
+from apps.previews.services import PreviewService
+from apps.runners.domain.previews import PreviewRef
+from apps.runners.models.workspaces import WorkspaceProcess
+from common.exceptions import ConflictError, NotFoundError
+from common.tickets import PREVIEW_TICKETS
+from tests.apps.previews.conftest import PREVIEW_DOMAIN, PreviewWorld
+
+pytestmark = pytest.mark.django_db
+
+
+def open_preview(world: PreviewWorld, process: str, user=None):
+    return async_to_sync(PreviewService().open)(
+        world.workspace.id,
+        process,
+        user=user or world.owner,
+        organization_id=world.org.id,
+    )
+
+
+def test_owners_open_previews_of_persistent_processes(preview_world):
+    api = WorkspaceProcess.objects.create(
+        workspace=preview_world.workspace, name="api", command="x", kind="persistent"
+    )
+    opened = open_preview(preview_world, "api")
+    assert opened.url == f"https://{opened.key}.{PREVIEW_DOMAIN}/"
+    assert (opened.process_id, opened.process_name) == (api.id, "api")
+    assert open_preview(preview_world, "api").key == opened.key
+
+
+def test_strangers_temps_and_disabled_previews_open_nothing(preview_world, settings):
+    with pytest.raises(NotFoundError):
+        open_preview(preview_world, "web", user=preview_world.stranger)
+    WorkspaceProcess.objects.create(
+        workspace=preview_world.workspace,
+        name="helper",
+        command="x",
+        kind="temp",
+        session_id=uuid.uuid4(),
+    )
+    with pytest.raises(NotFoundError):
+        open_preview(preview_world, "helper")
+    settings.PREVIEW_DOMAIN = ""
+    with pytest.raises(ConflictError, match="not set up"):
+        open_preview(preview_world, "web")
+
+
+def test_a_full_port_pool_is_a_conflict(preview_world, settings):
+    settings.PREVIEW_DOMAIN = ""
+    settings.PREVIEW_PORTS = "8100"
+    WorkspaceProcess.objects.create(
+        workspace=preview_world.workspace,
+        name="busy",
+        command="x",
+        kind="persistent",
+        preview_port=8100,
+    )
+    with pytest.raises(ConflictError, match="preview port"):
+        open_preview(preview_world, "web")
+
+
+def test_entry_urls_carry_a_single_use_ticket_to_the_preview(preview_world):
+    entry = PreviewService().entry(
+        preview_world.key,
+        "//evil.example/x",
+        user_id=preview_world.owner.id,
+        organization_id=preview_world.org.id,
+    )
+    url = urlsplit(entry.url)
+    assert (url.scheme, url.netloc, url.path) == (
+        "https",
+        preview_world.host,
+        "/__opencuria/auth",
+    )
+    query = parse_qs(url.query)
+    assert query["path"] == ["/"]
+    assert entry.expires_in == PREVIEW_TICKETS.ticket_max_age
+    target = PreviewService().find(PreviewRef(key=preview_world.key))
+    assert target is not None
+    assert PreviewService.redeem(target, query["ticket"][0]) == preview_world.owner.id
+    assert PreviewService.redeem(target, query["ticket"][0]) is None
+
+
+def test_entry_urls_are_only_for_the_owner_in_their_organization(preview_world):
+    service = PreviewService()
+    for user_id, org_id in (
+        (preview_world.stranger.id, preview_world.org.id),
+        (preview_world.owner.id, uuid.uuid4()),
+    ):
+        with pytest.raises(NotFoundError):
+            service.entry(
+                preview_world.key, "/", user_id=user_id, organization_id=org_id
+            )
+    with pytest.raises(NotFoundError):
+        service.entry(
+            "unknownkey234567",
+            "/",
+            user_id=preview_world.owner.id,
+            organization_id=preview_world.org.id,
+        )
+
+
+def test_cookies_log_in_the_owner_only(preview_world):
+    service = PreviewService()
+    target = service.find(PreviewRef(key=preview_world.key))
+    assert target is not None
+    header = service.login_cookie(target, preview_world.owner.id)
+    name, value = header.split(";", 1)[0].split("=", 1)
+    assert name == "__Host-opencuria_preview"
+    assert service.cookie_user(target, [(b"cookie", f"{name}={value}".encode())]) == (
+        preview_world.owner.id
+    )
+    assert service.cookie_user(target, []) is None
+    assert service.may_open(target, preview_world.owner.id, None)
+    assert not service.may_open(target, preview_world.stranger.id, None)

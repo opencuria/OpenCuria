@@ -15,9 +15,9 @@ from apps.runners.realtime import desktop_proxy, desktop_stream
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
-from apps.runners.services.desktop_tickets import issue_desktop_cookie
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
+from common.tickets import DESKTOP_TICKETS
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.support.workflows import mocked_repository
 
@@ -185,7 +185,7 @@ async def test_normal_terminal_input_dispatches(interaction_service):
 @pytest.mark.parametrize("scope_type", ["http", "websocket"])
 async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
     workspace_id = str(uuid.uuid4())
-    cookie = issue_desktop_cookie(workspace_id, 1)
+    cookie = DESKTOP_TICKETS.issue_cookie(str(workspace_id), 1)
     access = AsyncMock(return_value=True)
     monkeypatch.setattr(desktop_proxy, "_user_can_access_workspace", access)
     monkeypatch.setattr(

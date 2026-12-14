@@ -32,7 +32,8 @@ mkdir -p "${STUBS}" "${BIN}"
 
 # The installer re-runs the install.sh of the archive, here the one under test.
 mkdir -p "${WORK}/src/OpenCuria-main/runner/systemd"
-cp "${INSTALLER}" "${REPO_DIR}/compose.yml" "${REPO_DIR}/Caddyfile" "${WORK}/src/OpenCuria-main/"
+cp "${INSTALLER}" "${REPO_DIR}"/{compose.yml,compose.preview-ports.yml,Caddyfile} \
+  "${WORK}/src/OpenCuria-main/"
 cp "${REPO_DIR}/runner/.env.example" "${REPO_DIR}/runner/requirements.txt" \
   "${REPO_DIR}/runner/constraints.txt" "${WORK}/src/OpenCuria-main/runner/"
 cp "${REPO_DIR}/runner/systemd/opencuria-runner.service" \
@@ -83,6 +84,8 @@ source "${REPO_DIR}/scripts/test-install-lifecycle.sh"
 source "${REPO_DIR}/scripts/test-install-roles.sh"
 # shellcheck source=scripts/test-install-proxy.sh
 source "${REPO_DIR}/scripts/test-install-proxy.sh"
+# shellcheck source=scripts/test-install-previews.sh
+source "${REPO_DIR}/scripts/test-install-previews.sh"
 
 # -- runner ------------------------------------------------------------------------
 

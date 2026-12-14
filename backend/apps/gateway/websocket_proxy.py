@@ -21,8 +21,7 @@ from wsproto.events import (
 )
 from wsproto.utilities import ProtocolError
 
-from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from apps.mobile_apps.realtime.proxy import (
+from apps.gateway.proxy import (
     HEAD_TIMEOUT,
     MAX_CHUNK,
     ASGIMessage,
@@ -33,6 +32,7 @@ from apps.mobile_apps.realtime.proxy import (
     downstream_headers,
     upstream_headers,
 )
+from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 
 log = structlog.get_logger(__name__)
 
@@ -80,7 +80,7 @@ async def forward_websocket(
     upstream: Upstream,
     path: str,
 ) -> None:
-    """Bridge an app WebSocket to the process's WebSocket endpoint.
+    """Bridge a client WebSocket to the process's WebSocket endpoint.
 
     The caller has already received ``websocket.connect``.
 
@@ -122,22 +122,17 @@ async def forward_websocket(
 async def _handshake(
     events: AsyncIterator[Event], send: ASGISend, scope: ASGIMessage, upstream: Upstream
 ) -> bool:
-    """Complete the handshake toward the app with the process's answer."""
+    """Complete the handshake toward the client with the process's answer."""
     reject: RejectConnection | None = None
     body = b""
     async for event in events:
         if isinstance(event, AcceptConnection):
+            accepted, _ = downstream_headers(list(event.extra_headers), upstream, 101)
             await send(
                 {
                     "type": "websocket.accept",
                     "subprotocol": event.subprotocol,
-                    "headers": [
-                        (k, v)
-                        for k, v in downstream_headers(
-                            list(event.extra_headers), upstream
-                        )
-                        if k == b"set-cookie"
-                    ],
+                    "headers": [(k, v) for k, v in accepted if k == b"set-cookie"],
                 }
             )
             return True
@@ -152,11 +147,14 @@ async def _handshake(
     if reject is None:
         raise StreamClosedError("The process closed the connection.")
     if "websocket.http.response" in scope.get("extensions", {}):
+        rejected, _ = downstream_headers(
+            list(reject.headers), upstream, reject.status_code
+        )
         await send(
             {
                 "type": "websocket.http.response.start",
                 "status": reject.status_code,
-                "headers": downstream_headers(list(reject.headers), upstream),
+                "headers": rejected,
             }
         )
         await send({"type": "websocket.http.response.body", "body": body})
@@ -165,8 +163,8 @@ async def _handshake(
     return False
 
 
-async def _relay_from_app(socket: _UpstreamSocket, receive: ASGIReceive) -> None:
-    """Send the app's messages to the process until the app disconnects."""
+async def _relay_from_client(socket: _UpstreamSocket, receive: ASGIReceive) -> None:
+    """Send the client's messages to the process until the client disconnects."""
     while True:
         message = await receive()
         if message["type"] == "websocket.disconnect":
@@ -180,7 +178,7 @@ async def _relay_from_app(socket: _UpstreamSocket, receive: ASGIReceive) -> None
 
 
 class _ProcessRelay:
-    """Send the process's messages to the app; remember how it closed."""
+    """Send the process's messages to the client; remember how it closed."""
 
     def __init__(self, socket: _UpstreamSocket, send: ASGISend) -> None:
         self.socket = socket
@@ -226,7 +224,7 @@ async def _bridge(
     """Relay messages both ways until either side closes."""
     process = _ProcessRelay(socket, send)
     tasks = {
-        asyncio.create_task(_relay_from_app(socket, receive)),
+        asyncio.create_task(_relay_from_client(socket, receive)),
         asyncio.create_task(process.run(events)),
     }
     try:

@@ -22,6 +22,7 @@ vi.mock('@/views/ChatHomeView.vue', () => page)
 vi.mock('@/views/WorkspacesView.vue', () => page)
 vi.mock('@/views/ScheduledTasksView.vue', () => page)
 vi.mock('@/views/WorkspaceDetailView.vue', () => page)
+vi.mock('@/views/PreviewEntryView.vue', () => page)
 
 const { router } = await import('./index')
 
@@ -64,6 +65,16 @@ describe('router guard', () => {
     expect(await land('/workspaces/ws-1')).toBe('/login')
     expect(await land('/create-organization')).toBe('/login')
     expect(await land('/sso/callback')).toBe('/sso/callback')
+  })
+
+  it('keeps the way back of a preview that asks for a login', async () => {
+    await router.push('/preview/k3x7?path=%2Ftodos')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query['next']).toBe('/preview/k3x7?path=%2Ftodos')
+    // Signed in, the preview's entry page opens on its own (outside the layout).
+    Object.assign(auth, { isAuthenticated: true, hasOrganizations: true })
+    expect(await land('/preview/k3x7?path=%2Ftodos')).toBe('/preview/k3x7?path=%2Ftodos')
+    expect(router.currentRoute.value.matched.map((route) => route.name)).toEqual(['preview-entry'])
   })
 
   it('sends signed-in users away from guest pages', async () => {

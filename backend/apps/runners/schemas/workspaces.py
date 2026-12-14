@@ -224,6 +224,9 @@ class ProcessOut(Schema):
     exit_code: int | None = None
     run_count: int = 0
     kind: ProcessKind = ProcessKind.PERSISTENT
+    #: Web preview of a persistent process (``PREVIEW_DOMAIN``/``PREVIEW_PORTS``);
+    #: opening it needs the owner's login.
+    preview_url: str | None = None
     started_at: datetime
     ended_at: datetime | None = None
     updated_at: datetime

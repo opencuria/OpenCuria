@@ -48,9 +48,9 @@ test_full_install_with_proxy() {
 
 test_wizard_server_with_proxy() {
   make_push_keys
-  # Choice, domain, admin email, password, push domain, APNs key, key ID, team ID,
-  # Firebase key, app IDs, confirmation.
-  run_tty "2\noc.example.com\nadmin@example.com\n\npush.example.com\n${APNS_KEY}\n\nTEAM123456\n${FCM_KEY}\n\n\n" --proxy
+  # Choice, domain, admin email, password, web previews (none), push domain,
+  # APNs key, key ID, team ID, Firebase key, app IDs, confirmation.
+  run_tty "2\noc.example.com\nadmin@example.com\n\n\npush.example.com\n${APNS_KEY}\n\nTEAM123456\n${FCM_KEY}\n\n\n" --proxy
   expect_status 0
   expect_out "Push proxy in /opt/opencuria/push-proxy: https://push.example.com, for iOS and Android apps com.opencuria.mobile,com.opencuria.mobile.dev"
   expect_out "The control plane serves the push proxy's domain and sends mobile push through it"

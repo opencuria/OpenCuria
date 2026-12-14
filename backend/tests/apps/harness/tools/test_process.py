@@ -252,3 +252,38 @@ async def test_process_start_maps_windows_workdirs(fake_accessor) -> None:
             {"command": "npm start", "name": "web", "workdir": "D:\\web"},
             _ctx(fake_accessor),
         )
+
+
+class PreviewAccessor(FakeAccessor):
+    """A workspace whose persistent processes have web previews."""
+
+    async def process_start(self, launch: BackgroundProcessLaunch):
+        record = await super().process_start(launch)
+        if record["kind"] == "persistent":
+            record["preview_url"] = "https://k3x7.preview.test/"
+            self.processes[record["process_id"]]["preview_url"] = record["preview_url"]
+        return record
+
+
+async def test_web_apps_for_the_user_report_their_preview_url() -> None:
+    """With previews on, process_start(for_user=true) names the preview."""
+    accessor = PreviewAccessor()
+    result = await ProcessStartTool().execute(
+        {"command": "npm run dev", "name": "web", "for_user": True}, _ctx(accessor)
+    )
+    assert "Web preview for the user" in result.output
+    assert "https://k3x7.preview.test/" in result.output
+    assert result.metadata["preview_url"] == "https://k3x7.preview.test/"
+    listed = await ProcessListTool().execute({}, _ctx(accessor))
+    assert "preview=https://k3x7.preview.test/" in listed.output
+    work = await ProcessStartTool().execute(
+        {"command": "pytest -x", "name": "tests"}, _ctx(accessor)
+    )
+    assert "preview" not in work.output.lower()
+    assert work.metadata["preview_url"] is None
+
+
+def test_process_start_tells_agents_how_web_apps_reach_the_user() -> None:
+    description = ProcessStartTool().description
+    for rule in ("one port", "relative URLs", "localhost", "X-Forwarded-Host"):
+        assert rule in description

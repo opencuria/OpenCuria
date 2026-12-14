@@ -6418,6 +6418,96 @@
         "title": "PluginUpdateIn",
         "type": "object"
       },
+      "PreviewEntryIn": {
+        "description": "The page of the preview to land on.",
+        "properties": {
+          "path": {
+            "default": "/",
+            "maxLength": 2000,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "title": "PreviewEntryIn",
+        "type": "object"
+      },
+      "PreviewEntryOut": {
+        "description": "A single-use URL that logs the browser into the preview.",
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_in"
+        ],
+        "title": "PreviewEntryOut",
+        "type": "object"
+      },
+      "PreviewOpenIn": {
+        "description": "The persistent process whose preview to open.",
+        "properties": {
+          "process": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Process",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "process"
+        ],
+        "title": "PreviewOpenIn",
+        "type": "object"
+      },
+      "PreviewOut": {
+        "description": "A process's preview; its URL needs the owner's login.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "process_id": {
+            "format": "uuid",
+            "title": "Process Id",
+            "type": "string"
+          },
+          "process_name": {
+            "title": "Process Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "url",
+          "workspace_id",
+          "process_id",
+          "process_name"
+        ],
+        "title": "PreviewOut",
+        "type": "object"
+      },
       "ProcessKind": {
         "description": "Persistence scope of a workspace background process.",
         "enum": [
@@ -6490,6 +6580,17 @@
             ],
             "title": "Pid"
           },
+          "preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Url"
+          },
           "run_count": {
             "default": 0,
             "title": "Run Count",
@@ -6530,6 +6631,7 @@
           "exit_code",
           "run_count",
           "kind",
+          "preview_url",
           "started_at",
           "ended_at",
           "updated_at"
@@ -9473,7 +9575,7 @@
         "type": "object"
       },
       "VoiceAppEvent": {
-        "description": "A log line, error or backend request an open app reported.",
+        "description": "A log line, error, backend request or (web preview) page an app reported.\n\nA page event names the page's ``url`` path, its title as ``message`` and\nthe texts it shows.",
         "properties": {
           "duration_ms": {
             "anyOf": [
@@ -9492,7 +9594,8 @@
             "enum": [
               "log",
               "error",
-              "network"
+              "network",
+              "page"
             ],
             "title": "Kind",
             "type": "string"
@@ -9544,6 +9647,14 @@
             "le": 600000,
             "title": "T Ms",
             "type": "integer"
+          },
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Texts",
+            "type": "array"
           },
           "url": {
             "default": "",
@@ -9612,7 +9723,7 @@
         "type": "object"
       },
       "VoiceElement": {
-        "description": "The app control under a finger, or a file's line (role ``line``).",
+        "description": "The control under a finger or pointer, or a file's line (role ``line``).",
         "properties": {
           "bounds": {
             "anyOf": [
@@ -9662,6 +9773,12 @@
             "default": "",
             "maxLength": 40,
             "title": "Role",
+            "type": "string"
+          },
+          "selector": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Selector",
             "type": "string"
           },
           "test_id": {
@@ -9820,6 +9937,29 @@
         "title": "VoicePointer",
         "type": "object"
       },
+      "VoicePreviewContext": {
+        "description": "The web preview a preview recording shows.",
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "VoicePreviewContext",
+        "type": "object"
+      },
       "VoiceRecordingIn": {
         "description": "Manifest for opt-in pointing; screenshots arrive through file upload.",
         "properties": {
@@ -9874,6 +10014,16 @@
             "maxItems": 12000,
             "title": "Pointers",
             "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoicePreviewContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "raw_text": {
             "default": "",
@@ -10020,7 +10170,7 @@
         "type": "object"
       },
       "VoiceTarget": {
-        "description": "Original image pixels, a recorded desktop or app frame, or a text file.\n\nA file is a grid of characters: ``width`` is its longest line's length,\n``height`` its number of lines; pointer ``x``/``y`` are a zero-based column\nand line.",
+        "description": "Original image pixels, a recorded frame, a text file or a web page.\n\nA file is a grid of characters: ``width`` is its longest line's length,\n``height`` its number of lines; pointer ``x``/``y`` are a zero-based column\nand line. A page of a web preview is its visible area in CSS pixels;\n``path`` is the page's path on the preview.",
         "properties": {
           "height": {
             "maximum": 1000000,
@@ -10033,7 +10183,8 @@
               "image",
               "desktop",
               "app",
-              "file"
+              "file",
+              "page"
             ],
             "title": "Kind",
             "type": "string"
@@ -18417,6 +18568,191 @@
         "summary": "Release a plugin for the organization",
         "tags": [
           "plugins"
+        ]
+      }
+    },
+    "/api/v1/previews/": {
+      "post": {
+        "description": "Return the preview of a persistent process, assigning it on first use.",
+        "operationId": "apps_previews_api_open_preview",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewOpenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Open the web preview of a process",
+        "tags": [
+          "previews"
+        ]
+      }
+    },
+    "/api/v1/previews/tls/": {
+      "get": {
+        "description": "Answer the proxy's on-demand TLS question (Caddy's ``ask``).\n\n204 for the host of an existing preview, which then gets a certificate on\nits first visit; 404 for every other name.",
+        "operationId": "apps_previews_api_preview_certificate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Domain",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "Whether a preview host may get a TLS certificate",
+        "tags": [
+          "previews"
+        ]
+      }
+    },
+    "/api/v1/previews/{key}/entry/": {
+      "post": {
+        "description": "Return the URL that logs this browser into the preview at ``path``.\n\nIts ticket works once and for a minute; the preview then keeps the\nbrowser logged in with a cookie of its own host.",
+        "operationId": "apps_previews_api_preview_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewEntryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewEntryOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Issue a single-use entry URL of a preview",
+        "tags": [
+          "previews"
         ]
       }
     },

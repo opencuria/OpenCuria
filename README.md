@@ -72,6 +72,28 @@ proxy must append the client address to `X-Forwarded-For` and set
 through `/api/v1/workspace-files/`: allow request bodies of 500 MB there (nginx:
 `client_max_body_size 500m;`, `proxy_request_buffering off;`).
 
+## Web previews
+
+Web apps that agents start with `process_start(for_user=true)` open in the
+browser, next to the chat or in a tab of their own, for the workspace owner
+only (OpenCuria login). Every preview lives on its own origin; set one of:
+
+- `PREVIEW_DOMAIN` (`install.sh --preview-domain`): previews on
+  `<key>.<domain>`; point the DNS record `*.<domain>` at the server. Each
+  preview host gets its certificate on its first visit, so its random name
+  shows up in public certificate transparency logs. A domain on the web app's
+  host (`opencuria.example.com` itself or `preview.opencuria.example.com`)
+  shares its site; any other domain (HTTPS only) isolates previews completely.
+- `PREVIEW_PORTS` (`install.sh --preview-ports`, e.g. `8100-8199`): previews on
+  these ports of the web app's host, for installations without a domain.
+
+Without either, previews are off. Behind your own reverse proxy, send every
+preview host (or port) to the backend with its `Host` header, WebSocket
+upgrades and unbuffered responses, and issue preview certificates on demand:
+`GET /api/v1/previews/tls/?domain=HOST` answers 204 only for existing previews
+(Caddy's `on_demand_tls ask`). The backend chooses previews by host before any
+path, so preview hosts never reach OpenCuria's API.
+
 ## First workspace
 
 No image is built during installation. Once the runner is online, an admin builds

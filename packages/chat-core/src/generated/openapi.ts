@@ -1591,6 +1591,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/previews/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open the web preview of a process
+         * @description Return the preview of a persistent process, assigning it on first use.
+         */
+        post: operations["apps_previews_api_open_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/tls/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a preview host may get a TLS certificate
+         * @description Answer the proxy's on-demand TLS question (Caddy's ``ask``).
+         *
+         *     204 for the host of an existing preview, which then gets a certificate on
+         *     its first visit; 404 for every other name.
+         */
+        get: operations["apps_previews_api_preview_certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/{key}/entry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a single-use entry URL of a preview
+         * @description Return the URL that logs this browser into the preview at ``path``.
+         *
+         *     Its ticket works once and for a minute; the preview then keeps the
+         *     browser logged in with a cookie of its own host.
+         */
+        post: operations["apps_previews_api_preview_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/provider-config/": {
         parameters: {
             query?: never;
@@ -6132,6 +6198,62 @@ export interface components {
             slug?: string | null;
         };
         /**
+         * PreviewEntryIn
+         * @description The page of the preview to land on.
+         */
+        PreviewEntryIn: {
+            /**
+             * Path
+             * @default /
+             */
+            path?: string;
+        };
+        /**
+         * PreviewEntryOut
+         * @description A single-use URL that logs the browser into the preview.
+         */
+        PreviewEntryOut: {
+            /** Expires In */
+            expires_in: number;
+            /** Url */
+            url: string;
+        };
+        /**
+         * PreviewOpenIn
+         * @description The persistent process whose preview to open.
+         */
+        PreviewOpenIn: {
+            /** Process */
+            process: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * PreviewOut
+         * @description A process's preview; its URL needs the owner's login.
+         */
+        PreviewOut: {
+            /** Key */
+            key: string;
+            /**
+             * Process Id
+             * Format: uuid
+             */
+            process_id: string;
+            /** Process Name */
+            process_name: string;
+            /** Url */
+            url: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
          * ProcessKind
          * @description Persistence scope of a workspace background process.
          * @enum {string}
@@ -6164,6 +6286,8 @@ export interface components {
             name: string;
             /** Pid */
             pid: number | null;
+            /** Preview Url */
+            preview_url: string | null;
             /**
              * Run Count
              * @default 0
@@ -7473,7 +7597,10 @@ export interface components {
         };
         /**
          * VoiceAppEvent
-         * @description A log line, error or backend request an open app reported.
+         * @description A log line, error, backend request or (web preview) page an app reported.
+         *
+         *     A page event names the page's ``url`` path, its title as ``message`` and
+         *     the texts it shows.
          */
         VoiceAppEvent: {
             /** Duration Ms */
@@ -7482,7 +7609,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "log" | "error" | "network";
+            kind: "log" | "error" | "network" | "page";
             /** Level */
             level?: ("debug" | "info" | "warn" | "error") | null;
             /**
@@ -7499,6 +7626,8 @@ export interface components {
             status?: number | null;
             /** T Ms */
             t_ms: number;
+            /** Texts */
+            texts?: string[];
             /**
              * Url
              * @default
@@ -7542,7 +7671,7 @@ export interface components {
         };
         /**
          * VoiceElement
-         * @description The app control under a finger, or a file's line (role ``line``).
+         * @description The control under a finger or pointer, or a file's line (role ``line``).
          */
         VoiceElement: {
             /** Bounds */
@@ -7564,6 +7693,11 @@ export interface components {
              * @default
              */
             role?: string;
+            /**
+             * Selector
+             * @default
+             */
+            selector?: string;
             /**
              * Test Id
              * @default
@@ -7624,6 +7758,16 @@ export interface components {
             y?: number | null;
         };
         /**
+         * VoicePreviewContext
+         * @description The web preview a preview recording shows.
+         */
+        VoicePreviewContext: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+        };
+        /**
          * VoiceRecordingIn
          * @description Manifest for opt-in pointing; screenshots arrive through file upload.
          */
@@ -7647,6 +7791,7 @@ export interface components {
             frames: components["schemas"]["VoiceFrame"][];
             /** Pointers */
             pointers: components["schemas"]["VoicePointer"][];
+            preview?: components["schemas"]["VoicePreviewContext"] | null;
             /**
              * Raw Text
              * @default
@@ -7718,11 +7863,12 @@ export interface components {
         };
         /**
          * VoiceTarget
-         * @description Original image pixels, a recorded desktop or app frame, or a text file.
+         * @description Original image pixels, a recorded frame, a text file or a web page.
          *
          *     A file is a grid of characters: ``width`` is its longest line's length,
          *     ``height`` its number of lines; pointer ``x``/``y`` are a zero-based column
-         *     and line.
+         *     and line. A page of a web preview is its visible area in CSS pixels;
+         *     ``path`` is the page's path on the preview.
          */
         VoiceTarget: {
             /** Height */
@@ -7731,7 +7877,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "image" | "desktop" | "app" | "file";
+            kind: "image" | "desktop" | "app" | "file" | "page";
             /** Path */
             path: string;
             /** Width */
@@ -12963,6 +13109,130 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_open_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewOpenIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_preview_certificate: {
+        parameters: {
+            query?: {
+                domain?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_preview_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewEntryIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewEntryOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

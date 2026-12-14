@@ -6,7 +6,7 @@ export const MIN_PANEL_WIDTH = 320
 /** Largest share of the viewport the side panel may occupy. */
 export const MAX_PANEL_VIEWPORT_FRACTION = 3 / 5
 
-const SIDE_PANEL_TABS = ['git', 'desktop', 'terminal', 'files'] as const
+const SIDE_PANEL_TABS = ['git', 'desktop', 'preview', 'terminal', 'files'] as const
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number]
 
 function isPanelTab(value: unknown): value is SidePanelTab {

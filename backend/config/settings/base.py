@@ -25,8 +25,9 @@ OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
 
 # Each environment (development.py, production.py) defines what differs:
 # DEBUG, SECRET_KEY, CREDENTIAL_ENCRYPTION_KEY, MCP_OAUTH_* URLs,
-# PUSH_PROXY_URL, ALLOWED_HOSTS, DATABASES, STORAGES, SIO_CORS_ALLOWED_ORIGINS,
-# DESKTOP_COOKIE_SECURE and LOGGING. Settings modules never redefine a name.
+# PUSH_PROXY_URL, ALLOWED_HOSTS, PUBLIC_URL, CSRF_TRUSTED_ORIGINS, DATABASES,
+# STORAGES, SIO_CORS_ALLOWED_ORIGINS, DESKTOP_COOKIE_SECURE and LOGGING.
+# Settings modules never redefine a name.
 
 # Host names (or IP literals) of self-hosted model servers on private networks
 # that provider base URLs may use; every other provider host must be public.
@@ -35,6 +36,12 @@ PROVIDER_PRIVATE_HOSTS = [
     for host in os.getenv("PROVIDER_PRIVATE_HOSTS", "").split(",")
     if host.strip()
 ]
+
+# Web previews of workspace processes (README "Web previews"): a port range on
+# the host of PUBLIC_URL, or a domain whose subdomains are previews.
+# Neither turns previews off; apps.previews validates them on startup.
+PREVIEW_PORTS = os.getenv("PREVIEW_PORTS", "").strip()
+PREVIEW_DOMAIN = os.getenv("PREVIEW_DOMAIN", "").strip().lower().rstrip(".")
 
 # Voice input sends up to 8 MiB of compressed audio as base64 JSON. Keep the
 # request bounded while allowing ten-minute recordings and pointing manifests.
@@ -63,7 +70,9 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.plugins",
     "apps.mcp_app",
+    "apps.gateway",
     "apps.mobile_apps",
+    "apps.previews",
     "apps.workspace_files",
     "apps.licensing",
     # Composition root: process entry points (management commands) wiring the apps

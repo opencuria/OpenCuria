@@ -1,7 +1,8 @@
 /**
  * Binds the workspace's harness Socket.IO events to the harness store: live
  * deltas, todos, queues, subtasks, run status and gates. A reconnect
- * reconciles the active session from REST.
+ * reconciles the active session from REST. A finished `preview_show` call
+ * opens its web preview and points at the element.
  */
 import type {
   HarnessPermissionRequired,
@@ -10,8 +11,12 @@ import type {
   HarnessSubtaskStarted,
   ServerEvents,
 } from '@opencuria/chat-core/generated/realtimeFrontend'
+import type { HarnessPartDelta } from '@opencuria/chat-core/harness'
+import { previewShowRequest } from '@/lib/previewShow'
 import { onEvent, onReconnect, subscribeToWorkspace } from '@/services/socket'
 import { useHarnessStore } from '@/stores/harness'
+import { usePreviewsStore } from '@/stores/previews'
+import { useSidePanelStore } from '@/stores/sidePanel'
 
 type HarnessStore = ReturnType<typeof useHarnessStore>
 /** The server events that belong to one workspace. */
@@ -49,6 +54,14 @@ function onSessionStatus(harness: HarnessStore, data: HarnessSessionStatus): voi
     void harness.refreshPartsAfterIdle(data.session_id)
     void harness.fetchTodos(data.session_id)
   }
+}
+
+/** The agent shows an element of a web preview: open it next to the chat. */
+function showPreviewElement(workspaceId: string, delta: HarnessPartDelta): void {
+  const request = previewShowRequest(delta)
+  if (!request) return
+  usePreviewsStore().show(workspaceId, request)
+  useSidePanelStore().open('preview')
 }
 
 function onPermission(harness: HarnessStore, data: HarnessPermissionRequired): void {
@@ -126,6 +139,7 @@ export function useHarnessEvents(workspaceId: () => string) {
           messageId: data.message_id,
         })
         if (data.delta.compaction) void harness.fetchParts(data.session_id)
+        showPreviewElement(workspaceId(), data.delta)
       }),
       listen('harness.todo_updated', (data) => {
         harness.handleTodoUpdated(data.session_id, data.todos)

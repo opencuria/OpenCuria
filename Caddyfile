@@ -1,7 +1,16 @@
 # Bundled reverse proxy for compose.yml (profile "proxy"). An https:// PUBLIC_URL
 # gets a Let's Encrypt certificate and HSTS; http:// serves plain HTTP on port 80.
 # Caddy streams request bodies and upgrades WebSockets without extra settings.
-# install.sh appends the site of a push proxy on the same host (--proxy).
+# install.sh appends the sites of web previews (--preview-domain, --preview-ports)
+# and of a push proxy on the same host (--proxy).
+{
+	# A web preview's host gets its certificate on its first visit, if the
+	# backend knows the preview: made-up names never trigger a request.
+	on_demand_tls {
+		ask http://backend:8000/api/v1/previews/tls/
+	}
+}
+
 {$PUBLIC_URL} {
 	@https protocol https
 	header @https Strict-Transport-Security "max-age=31536000"

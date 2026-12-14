@@ -6,6 +6,7 @@ from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 
 from .base import ToolRegistry
 from .files import EditTool, ReadTool, WriteTool
+from .preview import PreviewShowTool
 from .process import (
     ProcessDeleteTool,
     ProcessGetTool,
@@ -22,7 +23,7 @@ from .webfetch import WebfetchTool
 
 
 def default_tool_registry(guest: GuestPlatform = LINUX_GUEST) -> ToolRegistry:
-    """Build a registry with all nine standard tools plus webfetch.
+    """Build a registry with the standard, process and preview tools.
 
     Tool descriptions match the guest OS of the workspace the run uses.
     """
@@ -45,6 +46,7 @@ def default_tool_registry(guest: GuestPlatform = LINUX_GUEST) -> ToolRegistry:
         ProcessStopTool(guest),
         ProcessRestartTool(),
         ProcessDeleteTool(),
+        PreviewShowTool(),
     ):
         registry.register(tool)
     return registry

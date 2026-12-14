@@ -187,6 +187,65 @@ class WorkspaceProcessRepository:
         )
 
     @staticmethod
+    def get_by_preview(
+        *, key: str | None = None, port: int | None = None
+    ) -> WorkspaceProcess | None:
+        """Fetch the persistent process a preview key or preview port names."""
+        if key is None and port is None:
+            return None
+        lookup: dict[str, object] = (
+            {"preview_key": key} if key is not None else {"preview_port": port}
+        )
+        return (
+            WorkspaceProcess.objects.filter(kind="persistent", **lookup)
+            .select_related("workspace", "workspace__runner")
+            .first()
+        )
+
+    @staticmethod
+    def set_preview_key(process_id: uuid.UUID, key: str) -> bool:
+        """Give a process without a preview key *key*; False if it had one."""
+        return bool(
+            WorkspaceProcess.objects.filter(
+                id=process_id, preview_key__isnull=True
+            ).update(preview_key=key)
+        )
+
+    @staticmethod
+    def claim_preview_port(process_id: uuid.UUID, ports: range) -> int | None:
+        """Give a process the lowest free preview port of *ports*.
+
+        When every port is taken, the port of the persistent process that
+        stopped longest ago moves over; None when all of them run. Ports
+        outside *ports* (a narrowed range) are released first.
+        """
+        with transaction.atomic():
+            WorkspaceProcess.objects.filter(preview_port__isnull=False).exclude(
+                preview_port__gte=ports.start, preview_port__lt=ports.stop
+            ).update(preview_port=None)
+            taken = set(
+                WorkspaceProcess.objects.select_for_update()
+                .filter(preview_port__isnull=False)
+                .values_list("preview_port", flat=True)
+            )
+            port = next((port for port in ports if port not in taken), None)
+            if port is None:
+                stale = (
+                    WorkspaceProcess.objects.select_for_update()
+                    .filter(preview_port__isnull=False)
+                    .exclude(status=ProcessStatus.RUNNING)
+                    .exclude(id=process_id)
+                    .order_by("updated_at")
+                    .first()
+                )
+                if stale is None:
+                    return None
+                port = stale.preview_port
+                WorkspaceProcess.objects.filter(id=stale.id).update(preview_port=None)
+            WorkspaceProcess.objects.filter(id=process_id).update(preview_port=port)
+            return port
+
+    @staticmethod
     def update_for_restart(process_id: uuid.UUID, run: ProcessRestart) -> int:
         """Reset a row for a new run on the same process id.
 

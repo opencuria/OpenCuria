@@ -7,9 +7,12 @@ can supply only byte-identical copies of its files, never its own HTML,
 scripts, headers or redirects. WebSocket connections carry the VNC stream.
 
 The viewer opens ``/ws/desktop/{workspace_id}/?ticket=…`` with a single-use
-ticket (``desktop_tickets``). Redeeming it sets the path-scoped HttpOnly
-``desktop_auth`` cookie that authenticates every later request. Access
-tokens are never accepted in URLs, and query strings never reach the guest.
+ticket (``common.tickets.DESKTOP_TICKETS``). Redeeming it sets the path-scoped
+HttpOnly ``desktop_auth`` cookie that authenticates every later request.
+Access tokens are never accepted in URLs, and query strings never reach the
+guest. The cookie is SameSite=Lax, so pages of the same site (web previews on
+the server's host or domain) would send it too: requests from any origin but
+the viewer's own or the web app's are refused (``common.origins``).
 """
 
 from __future__ import annotations
@@ -49,15 +52,11 @@ from apps.runners.realtime.kasmvnc_client import (
 )
 from apps.runners.realtime.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.desktop_tickets import (
-    DESKTOP_COOKIE_MAX_AGE_SECONDS,
-    issue_desktop_cookie,
-    read_desktop_cookie,
-    redeem_desktop_ticket,
-)
 from apps.runners.services.domains.desktop_sessions import DesktopProxyTarget
 from common import realtime
 from common.generated import realtime_runner as runner_events
+from common.origins import host_origin, origin_allowed, web_app_origins
+from common.tickets import DESKTOP_TICKETS
 
 logger = structlog.get_logger(__name__)
 
@@ -230,7 +229,7 @@ async def _authenticate(
     # A reloaded entry page keeps working while its cookie is valid.
     cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
     if cookie_value:
-        cookie_user_id = read_desktop_cookie(cookie_value, workspace_id)
+        cookie_user_id = DESKTOP_TICKETS.read_cookie(cookie_value, workspace_id)
         if cookie_user_id is not None:
             return _Viewer(str(cookie_user_id), fresh=False)
     return None
@@ -238,15 +237,23 @@ async def _authenticate(
 
 def _auth_cookie(workspace_id: str, user_id: str) -> str:
     """Return the path-scoped HttpOnly cookie that authenticates later requests."""
-    cookie_value = issue_desktop_cookie(workspace_id, int(user_id))
+    cookie_value = DESKTOP_TICKETS.issue_cookie(workspace_id, int(user_id))
     # The proxy in front decides the scheme, not this request's scope.
     secure = "; Secure" if settings.DESKTOP_COOKIE_SECURE else ""
     return (
         f"{_COOKIE_NAME}={cookie_value}; "
         f"Path=/ws/desktop/{workspace_id}/; "
-        f"Max-Age={DESKTOP_COOKIE_MAX_AGE_SECONDS}; "
+        f"Max-Age={DESKTOP_TICKETS.cookie_max_age}; "
         f"HttpOnly; SameSite=Lax{secure}"
     )
+
+
+def _trusted_origin(scope: DesktopScope) -> bool:
+    """Whether the viewer itself or the web app started the request."""
+    headers = list(scope.get("headers", []))
+    own = host_origin(dict(scope), headers)
+    allowed = web_app_origins() | ({own} if own else set[str]())
+    return origin_allowed(headers, allowed)
 
 
 async def _authorized_target(
@@ -281,6 +288,10 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
         return
     workspace_id = match.group("workspace_id")
     rest_path = match.group("rest")
+    if not _trusted_origin(scope):
+        logger.warning("desktop_proxy_foreign_origin", workspace_id=workspace_id)
+        await reject(scope, send, close_code=4003, status=403, body=b"Forbidden")
+        return
     query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
     viewer = await _authenticate(scope, workspace_id, rest_path, query_string)
     if viewer is None:
@@ -452,7 +463,7 @@ def _get_cookie_from_scope(scope: DesktopScope, name: str) -> str | None:
 @sync_to_async
 def _redeem_ticket(ticket: str, workspace_id: str) -> int | None:
     """Redeem a single-use desktop ticket and return its user ID."""
-    return redeem_desktop_ticket(ticket, workspace_id)
+    return DESKTOP_TICKETS.redeem_ticket(ticket, workspace_id)
 
 
 @sync_to_async

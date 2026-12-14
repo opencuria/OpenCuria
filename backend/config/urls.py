@@ -31,6 +31,7 @@ from apps.notifications.api import notification_router
 from apps.organizations.api.member_profile import member_profile_router
 from apps.organizations.api.organizations import org_router
 from apps.plugins.api import plugin_router, skill_router
+from apps.previews.api import preview_router
 from apps.runners.api.git import git_router
 from apps.runners.api.image_definitions import image_definition_router
 from apps.runners.api.images import (
@@ -118,6 +119,7 @@ api.add_router("/org-credential-services/", org_credential_service_router)
 api.add_router("/image-definitions/", image_definition_router)
 api.add_router("/plugins/", plugin_router)
 api.add_router("/apps/", app_router)
+api.add_router("/previews/", preview_router)
 
 urlpatterns = [
     path("api/v1/mcp-oauth/callback/", mcp_oauth_callback, name="mcp_oauth_callback"),

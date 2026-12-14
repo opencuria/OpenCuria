@@ -72,6 +72,26 @@ describe('LoginView', () => {
     expect(router.currentRoute.value.path).toBe('/')
   })
 
+  it('goes on to a preview that asked for the login, and nowhere else', async () => {
+    const auth = useAuthStore()
+    vi.spyOn(auth, 'login').mockResolvedValue(null)
+    auth.organizations = [{ id: 'o', name: 'O', slug: 'o', role: 'member', created_at: '' }]
+    for (const [next, landed] of [
+      ['/preview/k3x7?path=%2Ftodos', '/preview/k3x7?path=%2Ftodos'],
+      ['https://evil.example/preview/k3x7', '/'],
+      ['//evil.example', '/'],
+      ['/workspaces', '/'],
+    ] as const) {
+      const { router, wrapper } = await mountLogin()
+      await router.push({ path: '/login', query: { next } })
+      await wrapper.get('#email').setValue('me@example.com')
+      await wrapper.get('#password').setValue('secret')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe(landed)
+    }
+  })
+
   it('asks for both fields and shows a refused sign-in', async () => {
     const login = vi.spyOn(useAuthStore(), 'login').mockResolvedValue('Invalid credentials')
     const { wrapper } = await mountLogin()

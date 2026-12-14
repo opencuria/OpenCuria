@@ -5,7 +5,9 @@ import { ref } from 'vue'
 
 import HarnessProcessSheet from './HarnessProcessSheet.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
+import { usePreviewsStore } from '@/stores/previews'
 import { useProcessesStore } from '@/stores/processes'
+import { useSidePanelStore } from '@/stores/sidePanel'
 import { makeProcess } from '@/stores/processes.fixtures'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import * as workspacesApi from '@/services/workspaces.api'
@@ -46,6 +48,23 @@ describe('HarnessProcessSheet', () => {
     )
     expect(wrapper.find('[data-testid="composer-process-stop"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Force')
+  })
+
+  it('opens the web app of a process with a preview next to the chat', async () => {
+    const store = useProcessesStore()
+    store.processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: 'https://k3x7.preview.test/' }),
+      makeProcess({ id: 'process-2', name: 'worker' }),
+      makeProcess({ id: 'process-3', name: 'tmp', kind: 'temp', preview_url: 'https://x/' }),
+    ]
+    const wrapper = mountSheet()
+    const buttons = wrapper.findAll('[data-testid="composer-process-preview"]')
+    expect(buttons).toHaveLength(1)
+    await buttons[0]?.trigger('click')
+    expect(usePreviewsStore().selected['workspace-1']).toBe('web')
+    expect(useSidePanelStore().activeTab).toBe('preview')
+    expect(useSidePanelStore().isOpen).toBe(true)
+    expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
   it('shows Not started and only start/delete for imported process definitions', () => {

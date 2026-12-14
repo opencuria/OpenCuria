@@ -245,3 +245,72 @@ def shown_recording(recording: Recording) -> Recording:
         ],
     )
     return recording
+
+
+@pytest.fixture
+def preview_recording(recording: Recording) -> Recording:
+    """Webapp: a web preview with a page, a hover, a click, a log and a request."""
+    page = {"kind": "page", "path": "/todos", "width": 1024, "height": 700}
+    add = {
+        "role": "button",
+        "text": "Add",
+        "test_id": "add",
+        "selector": '[data-testid="add"]',
+        "interactive": True,
+        "bounds": [40, 80, 90, 32],
+    }
+    recording.update(
+        duration_ms=3000,
+        text="This button does nothing.",
+        segments=[
+            {"start_ms": 300, "end_ms": 1900, "text": "This button does nothing."}
+        ],
+        frames=[],
+        pointers=[
+            {
+                "t_ms": 500,
+                "event": "move",
+                "x": 60,
+                "y": 90,
+                "target": page,
+                "element": add,
+            },
+            {
+                "t_ms": 900,
+                "event": "down",
+                "x": 61,
+                "y": 91,
+                "target": page,
+                "element": add,
+            },
+            {
+                "t_ms": 1000,
+                "event": "up",
+                "x": 61,
+                "y": 91,
+                "target": page,
+                "element": add,
+            },
+            {"t_ms": 1500, "event": "leave"},
+        ],
+        events=[
+            {
+                "t_ms": 100,
+                "kind": "page",
+                "url": "/todos",
+                "message": "My todos",
+                "texts": ["Todos", "Add"],
+            },
+            {
+                "t_ms": 950,
+                "kind": "network",
+                "method": "POST",
+                "url": "/api/todos",
+                "status": 500,
+                "duration_ms": 30,
+            },
+            {"t_ms": 980, "kind": "error", "message": "TypeError: x is undefined"},
+        ],
+        preview={"name": "web", "url": "https://k3x7.preview.oc.test/"},
+    )
+    return recording

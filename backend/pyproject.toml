@@ -33,7 +33,8 @@ containers = ["apps"]
 exhaustive = true
 layers = [
   "mcp_app",
-  "mobile_apps | notifications | scheduled_tasks | workspace_files",
+  "mobile_apps | notifications | previews | scheduled_tasks | workspace_files",
+  "gateway",
   "harness",
   "runners",
   "licensing | plugins",
@@ -215,6 +216,35 @@ layers = [
   "services",
   "schemas",
   "media_types",
+]
+
+[[tool.importlinter.contracts]]
+# The gateway's services resolve backends; the forwarding modules carry
+# HTTP and WebSockets to them; addresses name processes. No persistence.
+name = "gateway layers"
+type = "layers"
+containers = ["apps.gateway"]
+exhaustive = true
+layers = [
+  "apps",
+  "services | websocket_proxy",
+  "proxy",
+  "addresses",
+]
+
+[[tool.importlinter.contracts]]
+# policy: what the ingress enforces on requests and responses (cookies,
+# headers, the bridge script); no persistence of its own.
+name = "previews layers"
+type = "layers"
+containers = ["apps.previews"]
+exhaustive = true
+layers = [
+  "apps",
+  "api | realtime",
+  "services",
+  "schemas",
+  "policy",
 ]
 
 [[tool.importlinter.contracts]]
@@ -440,7 +470,7 @@ containers = ["apps.harness.tools"]
 exhaustive = true
 layers = [
   "invocation",
-  "desktop | files | process | question | shell | skill | subagents | todos | webfetch",
+  "desktop | files | preview | process | question | shell | skill | subagents | todos | webfetch",
   "base",
   "file_diffs | file_locks | spill | truncate",
 ]
@@ -552,8 +582,8 @@ layers = [
   "domains",
   "capture",
   "disposition | recreate | storage | workspace_configuration | workspace_reads",
-  "image_definitions | image_versions | infra | inventory_inspection | operation_results | workspace_capacity",
-  "activity | catalog | deletion | desktop_tickets | image_recipes | image_retention | ports | process_lookup | qemu_resources | runner_diagnostics | session_state | windows_activation | workspace_admission | workspace_plugin_runtime",
+  "image_definitions | image_versions | infra | inventory_inspection | operation_results | previews | workspace_capacity",
+  "activity | catalog | deletion | image_recipes | image_retention | ports | process_lookup | qemu_resources | runner_diagnostics | session_state | windows_activation | workspace_admission | workspace_plugin_runtime",
 ]
 
 [[tool.importlinter.contracts]]
@@ -1125,6 +1155,8 @@ strict = [
   "apps/notifications/schemas.py",
   "apps/notifications/services",
   "apps/notifications/vapid.py",
+  "apps/gateway",
+  "apps/previews",
   "apps/mobile_apps/__init__.py",
   "apps/mobile_apps/api.py",
   "apps/mobile_apps/apps.py",

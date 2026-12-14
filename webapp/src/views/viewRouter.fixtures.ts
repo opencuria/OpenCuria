@@ -11,6 +11,7 @@ export async function signInRouter(path: string) {
       { path: '/login', component: Page },
       { path: '/create-organization', component: Page },
       { path: '/sso/callback', component: Page },
+      { path: '/preview/:key', component: Page },
     ],
   })
   await router.push(path)

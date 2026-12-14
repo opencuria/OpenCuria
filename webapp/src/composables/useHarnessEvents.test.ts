@@ -51,6 +51,11 @@ const harness = reactive({
 })
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 
+const previews = vi.hoisted(() => ({ show: vi.fn() }))
+vi.mock('@/stores/previews', () => ({ usePreviewsStore: () => previews }))
+const sidePanel = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('@/stores/sidePanel', () => ({ useSidePanelStore: () => sidePanel }))
+
 /** Deliver a server event as the socket would. */
 function emit<E extends keyof ServerEvents>(event: E, data: ServerEvents[E]): void {
   const handler = socket.handlers.get(event)
@@ -111,6 +116,22 @@ describe('useHarnessEvents', () => {
     expect(harness.fetchParts).not.toHaveBeenCalled()
     emit('harness.part_updated', { ...TURN, delta: { compaction: true } })
     expect(harness.fetchParts).toHaveBeenCalledWith('s1')
+  })
+
+  it('opens the preview at the element a finished preview_show call names', () => {
+    connect()
+    const shown = { process: 'web', selector: '#save', text: '', note: 'Here', path: '/a' }
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: { state: 'running', display: { preview_show: shown } },
+    })
+    expect(previews.show).not.toHaveBeenCalled()
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: { state: 'completed', display: { preview_show: shown } },
+    })
+    expect(previews.show).toHaveBeenCalledWith('ws-1', shown)
+    expect(sidePanel.open).toHaveBeenCalledWith('preview')
   })
 
   it('loads a server-opened turn and refreshes parts and todos when a run ends', () => {

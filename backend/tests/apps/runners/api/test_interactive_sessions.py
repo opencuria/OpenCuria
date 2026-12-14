@@ -15,7 +15,7 @@ from apps.runners.api import interactive_sessions as interactive_sessions_api
 from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import RunnerStatus
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.desktop_tickets import redeem_desktop_ticket
+from common.tickets import DESKTOP_TICKETS
 from tests.apps.runners.factories import (
     api_client,
     create_member,
@@ -284,8 +284,8 @@ def test_desktop_tickets_are_issued_to_the_owner_only(
     ticket = response.json()["ticket"]
     assert response.json()["expires_in"] == 60
     other = create_workspace(runner=workspace.runner, created_by=owner)
-    assert redeem_desktop_ticket(ticket, str(other.id)) is None
-    assert redeem_desktop_ticket(ticket, str(workspace.id)) == owner.id
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(other.id)) is None
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == owner.id
 
 
 @pytest.mark.parametrize(

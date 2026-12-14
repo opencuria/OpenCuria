@@ -86,6 +86,17 @@ def _validate_frames(payload: VoiceRecordingIn, root: str) -> set[str]:
     return frames
 
 
+def _safe_page_path(path: str) -> str:
+    """Check the path of a web preview's page (``/todos?x=1``)."""
+    if (
+        not path.startswith("/")
+        or path.startswith("//")
+        or any(ord(char) < 32 for char in path)
+    ):
+        raise ValueError("Page targets name a path of the preview")
+    return path
+
+
 def _validate_pointer_target(pointer: VoicePointer, frames: set[str]) -> None:
     """Check that a pointer's coordinates and element lie on its target."""
     target = pointer.target
@@ -93,7 +104,10 @@ def _validate_pointer_target(pointer: VoicePointer, frames: set[str]) -> None:
         if pointer.x is not None or pointer.y is not None:
             raise ValueError("Pointer coordinates require an image target")
         return
-    _safe_workspace_path(target.path)
+    if target.kind == "page":
+        _safe_page_path(target.path)
+    else:
+        _safe_workspace_path(target.path)
     if target.kind in {"desktop", "app"} and target.path not in frames:
         raise ValueError("Desktop pointers must reference a recorded frame")
     if pointer.x is None or pointer.y is None:
@@ -519,6 +533,7 @@ class VoiceService:
         pointers = {
             "schema_version": 1,
             "coordinate_space": "original-image-pixels",
+            "page_coordinates": "css-pixels-of-the-visible-area",
             "file_coordinates": "zero-based-column-and-line",
             "sample_interval_ms": 100,
             "unchanged_positions_omitted": True,
@@ -544,7 +559,9 @@ class VoiceService:
             ("transcript.json", transcript),
             ("pointer.json", pointers),
         ]
-        if payload.app is not None or payload.events:
+        if payload.preview is not None:
+            metadata["preview"] = payload.preview.model_dump()
+        if payload.app is not None or payload.preview is not None or payload.events:
             metadata["app"] = payload.app.model_dump() if payload.app else None
             metadata["events_path"] = f"{root}/events.json"
             files.append(

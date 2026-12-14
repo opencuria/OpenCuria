@@ -1,4 +1,4 @@
-"""Forwarding app requests to a workspace process (HTTP, streaming, WebSocket).
+"""Forwarding HTTP requests to a workspace process (headers, streaming, errors).
 
 A real local aiohttp server plays the workspace process; a socket-backed
 byte stream stands in for the runner's workspace TCP stream.
@@ -12,19 +12,20 @@ import json
 import httpcore
 import pytest
 
-from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from apps.mobile_apps.gateway_protocol import BackendAddress
-from apps.mobile_apps.realtime import proxy
-from apps.mobile_apps.realtime.proxy import (
+from apps.gateway import proxy
+from apps.gateway.proxy import (
     ASGIMessage,
     GatewayError,
+    Headers,
     Upstream,
     UpstreamError,
     forward_http,
+    rewrite_location,
     send_error,
     upstream_headers,
 )
-from tests.apps.mobile_apps.realtime.upstream_fixtures import APP, upstream_for
+from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
+from tests.apps.gateway.upstream_fixtures import BASE, upstream_for
 
 
 async def call_http(
@@ -61,7 +62,7 @@ async def test_request_reaches_the_process_as_a_local_call(workspace_process):
         query=b"page=2",
         headers=[
             (b"host", b"10.0.2.2:8000"),
-            (b"x-opencuria-app-session", b"secret-token"),
+            (b"x-forwarded-host", b"spoofed.example"),
             (b"authorization", b"Bearer app-own-token"),
             (b"content-type", b"application/json"),
             (b"content-length", b"11"),
@@ -76,9 +77,9 @@ async def test_request_reaches_the_process_as_a_local_call(workspace_process):
     headers = {k.lower(): v for k, v in request["headers"].items()}
     assert headers["host"] == f"localhost:{workspace_process.port}"
     assert headers["x-forwarded-host"] == "api.opencuria.local"
-    # The app's own credentials pass, OpenCuria's session never does.
+    assert headers["x-forwarded-proto"] == "http"
+    # The client's own credentials pass.
     assert headers["authorization"] == "Bearer app-own-token"
-    assert "x-opencuria-app-session" not in headers
 
     start = sent[0]
     assert start["status"] == 200
@@ -99,8 +100,69 @@ async def test_redirects_and_cookies_stay_on_the_backend(workspace_process):
     sent = await call_http(upstream_for(workspace_process.port), path="/login")
     headers = dict(sent[0]["headers"])
     assert sent[0]["status"] == 302
-    assert headers[b"location"] == f"{APP}/api/80/home".encode()
-    assert headers[b"set-cookie"] == f"sid=42; HttpOnly; Path={APP}/api/80/".encode()
+    assert headers[b"location"] == f"{BASE}/home".encode()
+    assert headers[b"set-cookie"] == f"sid=42; HttpOnly; Path={BASE}/".encode()
+
+
+async def test_an_upstream_at_the_root_keeps_paths_and_host_only_cookies(
+    workspace_process,
+):
+    upstream = upstream_for(
+        workspace_process.port, public_host="k3x7.preview.test", base_path=""
+    )
+    sent = await call_http(upstream, path="/login")
+    headers = dict(sent[0]["headers"])
+    assert headers[b"location"] == b"/home"
+    assert headers[b"set-cookie"] == b"sid=42; HttpOnly; Path=/"
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("/next?a=1", f"{BASE}/next?a=1"),
+        ("http://localhost:3000/x#top", f"{BASE}/x#top"),
+        ("//127.0.0.1:3000/x", f"{BASE}/x"),
+        # Other hosts and ports only map where the ingress locates them.
+        ("http://localhost:9000/x", "/located/localhost/9000/x"),
+        ("https://example.com/x", "https://example.com/x"),
+        ("mailto:x@example.com", "mailto:x@example.com"),
+        ("http://[bad/x", "http://[bad/x"),
+    ],
+)
+def test_redirects_map_the_process_and_what_the_ingress_locates(location, expected):
+    def locate(host: str, port: int) -> str | None:
+        return f"/located/{host}/{port}" if host == "localhost" else None
+
+    upstream = upstream_for(3000, locate=locate)
+    assert rewrite_location(location, upstream) == expected
+
+
+async def test_ingress_filters_adjust_headers_and_rewrite_bodies(workspace_process):
+    seen: list[int] = []
+
+    def requests(headers: Headers) -> Headers:
+        return [*headers, (b"x-filtered", b"yes")]
+
+    async def upper(chunks):
+        async for chunk in chunks:
+            yield chunk.upper()
+
+    def responses(status: int, headers: Headers):
+        seen.append(status)
+        kept = [(k, v) for k, v in headers if k != b"content-length"]
+        return [*kept, (b"x-policy", b"on")], upper
+
+    upstream = upstream_for(
+        workspace_process.port, request_filter=requests, response_filter=responses
+    )
+    sent = await call_http(upstream, path="/chunks")
+
+    assert seen == [200]
+    assert (b"x-policy", b"on") in sent[0]["headers"]
+    assert body_of(sent) == b"ONE,TWO,THREE"
+    sent = await call_http(upstream, path="/echo")
+    request = workspace_process.requests[-1]
+    assert {k.lower(): v for k, v in request["headers"].items()}["x-filtered"] == "yes"
 
 
 async def test_app_disconnect_closes_the_event_stream(workspace_process):
@@ -134,15 +196,13 @@ async def test_unreachable_process_raises_before_answering():
     async def refused() -> WorkspaceByteStream:
         raise StreamClosedError("connect failed: [Errno 111] Connection refused")
 
-    upstream = Upstream(
-        open_stream=refused, port=3000, address=BackendAddress("api", 80), app_path=APP
-    )
+    upstream = Upstream(open_stream=refused, port=3000, public_host="api.test")
     with pytest.raises(UpstreamError, match="Connection refused"):
         await call_http(upstream, path="/")
 
 
 def test_upstream_headers_frame_chunked_bodies():
-    upstream = upstream_for(3000, BackendAddress("api", 8080))
+    upstream = upstream_for(3000, public_host="api.opencuria.local:8080")
     headers, has_body = upstream_headers(
         [(b"transfer-encoding", b"chunked"), (b"x-forwarded-for", b"1.2.3.4")],
         upstream,
@@ -169,6 +229,18 @@ async def test_errors_are_json_with_retry_hints_and_websocket_denials():
         {"type": "websocket", "extensions": {}}, send, GatewayError(503, "x", "busy")
     )
     assert sent == [{"type": "websocket.close", "code": 1013}]
+
+    sent.clear()
+    await send_error(
+        {"type": "http"},
+        send,
+        GatewayError(404, "Gone", "gone"),
+        extra_headers=[(b"x-robots-tag", b"noindex")],
+        document=b"<p>Gone</p>",
+    )
+    assert (b"content-type", b"text/html; charset=utf-8") in sent[0]["headers"]
+    assert (b"x-robots-tag", b"noindex") in sent[0]["headers"]
+    assert sent[1]["body"] == b"<p>Gone</p>"
 
 
 async def test_workspace_backend_refuses_local_sockets():

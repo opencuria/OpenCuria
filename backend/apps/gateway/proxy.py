@@ -5,11 +5,14 @@ Each upstream connection is a workspace-local TCP stream through the runner
 WebSockets with wsproto (:mod:`.websocket_proxy`). The process sees requests
 as if a client in the workspace called ``http://localhost:<port>``: ``Host``
 is rewritten (dev servers often only accept localhost) and
-``X-Forwarded-Host`` names the host the app used. Redirects and cookies are
-mapped back into the gateway path of the backend, so clients follow them
-without knowing the mapping. Bodies stream in both directions, so server-sent
-events and large downloads work; a client disconnect closes the upstream
-connection.
+``X-Forwarded-Host``/``-Proto`` name the host and scheme the client used.
+Redirects and cookies are mapped back under the upstream's base path, so
+clients follow them without knowing the mapping. Bodies stream in both
+directions, so server-sent events and large downloads work; a client
+disconnect closes the upstream connection.
+
+Ingresses (the mobile app gateway, web previews) describe each request's
+target as an :class:`Upstream`; its filters add what only they need.
 """
 
 from __future__ import annotations
@@ -28,12 +31,6 @@ import structlog
 from typing_extensions import override
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from apps.mobile_apps.gateway_protocol import (
-    BACKEND_DOMAIN,
-    SESSION_HEADER,
-    BackendAddress,
-    is_label,
-)
 from common.public_egress import TcpOnlyBackend, TcpTarget
 
 log = structlog.get_logger(__name__)
@@ -43,6 +40,20 @@ ASGIMessage = dict[str, Any]
 ASGIReceive = Callable[[], Awaitable[ASGIMessage]]
 ASGISend = Callable[[ASGIMessage], Awaitable[None]]
 StreamOpener = Callable[[], Awaitable[WorkspaceByteStream]]
+#: HTTP headers as ASGI and httpcore carry them (lowercase names).
+Headers = list[tuple[bytes, bytes]]
+#: Rewrites a response body while it streams.
+BodyFilter = Callable[[AsyncIterator[bytes]], AsyncIterator[bytes]]
+#: Maps a redirect target ``host``, ``port`` to the public path prefix of that
+#: backend; None leaves the URL as it is.
+Locator = Callable[[str, int], str | None]
+
+
+#: Adjusts a response's mapped headers (status, headers) and may rewrite its
+#: body; WebSocket handshake answers pass through it as well.
+ResponseFilter = Callable[[int, Headers], tuple[Headers, BodyFilter | None]]
+#: Adjusts the mapped request headers for the process.
+RequestFilter = Callable[[Headers], Headers]
 
 #: Connection-level headers never forwarded in either direction.
 HOP_BY_HOP = frozenset(
@@ -66,9 +77,8 @@ _REQUEST_DROPPED = HOP_BY_HOP | {
     b"x-forwarded-for",
     b"x-forwarded-host",
     b"x-forwarded-proto",
-    SESSION_HEADER.encode(),
 }
-_LOOPBACK_HOSTS = frozenset(
+LOOPBACK_HOSTS = frozenset(
     {
         "localhost",
         "127.0.0.1",
@@ -83,19 +93,21 @@ HEAD_TIMEOUT = 300.0
 
 @dataclass(frozen=True)
 class Upstream:
-    """One request's target: a port in the workspace and its gateway paths."""
+    """One request's target: a port in the workspace and where clients see it."""
 
     open_stream: StreamOpener
     #: Port inside the workspace.
     port: int
-    address: BackendAddress
-    #: Gateway path of the app (``/ws/app-backends/<app_id>``).
-    app_path: str
-
-    @property
-    def base_path(self) -> str:
-        """Gateway path that maps to ``http://<address.host>/``."""
-        return f"{self.app_path}/{self.address.label}/{self.address.port}"
+    #: Host (with port) the client called; ``X-Forwarded-Host``.
+    public_host: str
+    #: Path on the public host that maps to ``/`` of the process.
+    base_path: str = ""
+    #: Scheme the client called; ``X-Forwarded-Proto``.
+    public_scheme: str = "http"
+    #: Redirect targets beyond the process's own loopback port.
+    locate: Locator | None = None
+    request_filter: RequestFilter | None = None
+    response_filter: ResponseFilter | None = None
 
 
 class UpstreamError(Exception):
@@ -105,11 +117,9 @@ class UpstreamError(Exception):
 # -- Header mapping ------------------------------------------------------
 
 
-def upstream_headers(
-    headers: list[tuple[bytes, bytes]], upstream: Upstream
-) -> tuple[list[tuple[bytes, bytes]], bool]:
+def upstream_headers(headers: Headers, upstream: Upstream) -> tuple[Headers, bool]:
     """Request headers for the process and whether the request has a body."""
-    out = [(b"host", f"localhost:{upstream.port}".encode())]
+    out: Headers = [(b"host", f"localhost:{upstream.port}".encode())]
     length = chunked = False
     for name, value in headers:
         lower = name.lower()
@@ -122,13 +132,15 @@ def upstream_headers(
         out.append((lower, value))
     if chunked and not length:
         out.append((b"transfer-encoding", b"chunked"))
-    out.append((b"x-forwarded-host", upstream.address.host.encode()))
-    out.append((b"x-forwarded-proto", b"http"))
+    out.append((b"x-forwarded-host", upstream.public_host.encode()))
+    out.append((b"x-forwarded-proto", upstream.public_scheme.encode()))
+    if upstream.request_filter is not None:
+        out = upstream.request_filter(out)
     return out, length or chunked
 
 
 def rewrite_location(value: str, upstream: Upstream) -> str:
-    """Map a redirect target into the gateway when it points at a backend."""
+    """Map a redirect target under the base path when it points at a backend."""
     if value.startswith("/") and not value.startswith("//"):
         return upstream.base_path + value
     try:
@@ -142,24 +154,14 @@ def rewrite_location(value: str, upstream: Upstream) -> str:
     rest = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     rest += f"#{parts.fragment}" if parts.fragment else ""
     target_port = port or (443 if parts.scheme in ("https", "wss") else 80)
-    gateway = _gateway_path(host, target_port, upstream)
-    return value if gateway is None else gateway + rest
-
-
-def _gateway_path(host: str, port: int, upstream: Upstream) -> str | None:
-    """Return the gateway path of a backend address; None for other hosts."""
-    if host in _LOOPBACK_HOSTS:
-        if port == upstream.port:
-            return upstream.base_path
-        return f"{upstream.app_path}/{upstream.address.label}/{port}"
-    suffix = f".{BACKEND_DOMAIN}"
-    if host.endswith(suffix) and is_label(host[: -len(suffix)]):
-        return f"{upstream.app_path}/{host[: -len(suffix)]}/{port}"
-    return None
+    if host in LOOPBACK_HOSTS and target_port == upstream.port:
+        return upstream.base_path + rest
+    base = upstream.locate(host, target_port) if upstream.locate else None
+    return value if base is None else base + rest
 
 
 def rewrite_set_cookie(value: str, upstream: Upstream) -> str:
-    """Scope a cookie to its backend's gateway path (host-only, like a browser)."""
+    """Scope a cookie under the base path of its backend (host-only)."""
     name_value, *attributes = value.split(";")
     kept: list[str] = []
     path = "/"
@@ -183,14 +185,15 @@ _RESPONSE_REWRITES: dict[bytes, Callable[[str, Upstream], str]] = {
 
 
 def downstream_headers(
-    headers: list[tuple[bytes, bytes]], upstream: Upstream
-) -> list[tuple[bytes, bytes]]:
-    """Response headers for the app, with redirects and cookies mapped.
+    headers: Headers, upstream: Upstream, status: int = 200
+) -> tuple[Headers, BodyFilter | None]:
+    """Response headers for the client, with redirects and cookies mapped.
 
     Reverse proxies in front of OpenCuria must not buffer responses, or event
-    streams arrive late: ``X-Accel-Buffering: no`` tells nginx so.
+    streams arrive late: ``X-Accel-Buffering: no`` tells nginx so. The
+    upstream's response filter has the last word and may rewrite the body.
     """
-    out: list[tuple[bytes, bytes]] = []
+    out: Headers = []
     for name, value in headers:
         lower = name.lower()
         if lower in HOP_BY_HOP:
@@ -204,7 +207,9 @@ def downstream_headers(
         out.append((lower, mapped))
     if all(name != b"x-accel-buffering" for name, _ in out):
         out.append((b"x-accel-buffering", b"no"))
-    return out
+    if upstream.response_filter is None:
+        return out, None
+    return upstream.response_filter(status, out)
 
 
 def error_body(message: str, code: str) -> bytes:
@@ -222,17 +227,30 @@ class GatewayError:
     retry_after: int | None = None
 
 
-async def send_error(scope: ASGIMessage, send: ASGISend, error: GatewayError) -> None:
+async def send_error(
+    scope: ASGIMessage,
+    send: ASGISend,
+    error: GatewayError,
+    *,
+    extra_headers: Headers | None = None,
+    document: bytes | None = None,
+) -> None:
     """Refuse an HTTP request or WebSocket handshake with a gateway error.
 
-    WebSockets get the same HTTP answer when the server supports denial
-    responses, otherwise a close code (1013 "try again later" for 503).
+    The body is the JSON error, or *document* (HTML) for browsers that
+    navigated. WebSockets get the same HTTP answer when the server supports
+    denial responses, otherwise a close code (1013 "try again later" for 503).
     """
     status, message, code = error.status, error.message, error.code
+    content_type = b"application/json" if document is None else b"text/html"
     headers = [
-        (b"content-type", b"application/json"),
+        (
+            b"content-type",
+            content_type + (b"" if document is None else b"; charset=utf-8"),
+        ),
         (b"cache-control", b"no-store"),
         (b"x-opencuria-error", code.encode()),
+        *(extra_headers or []),
     ]
     if error.retry_after is not None:
         headers.append((b"retry-after", str(error.retry_after).encode()))
@@ -243,8 +261,9 @@ async def send_error(scope: ASGIMessage, send: ASGISend, error: GatewayError) ->
     else:
         await send({"type": "websocket.close", "code": 1013 if status == 503 else 1011})
         return
+    body = error_body(message, code) if document is None else document
     await send({"type": f"{prefix}.start", "status": status, "headers": headers})
-    await send({"type": f"{prefix}.body", "body": error_body(message, code)})
+    await send({"type": f"{prefix}.body", "body": body})
 
 
 # -- httpcore over workspace streams --------------------------------------
@@ -329,7 +348,7 @@ class _WorkspaceBackend(TcpOnlyBackend):
 
 
 class _ClientGoneError(Exception):
-    """The app closed its request before the response was complete."""
+    """The client closed its request before the response was complete."""
 
 
 async def _await_disconnect(receive: ASGIReceive) -> None:
@@ -399,7 +418,7 @@ async def forward_http(
                 asyncio.create_task(pool.handle_async_request(request)), watching
             )
             if response is None:
-                return  # The app went away before the process answered.
+                return  # The client went away before the process answered.
             try:
                 await _stream_response(response, send, upstream, watching)
             finally:
@@ -440,17 +459,19 @@ async def _stream_response(
     upstream: Upstream,
     watching: asyncio.Task[None],
 ) -> None:
-    """Send the response to the app until it is complete or the app leaves."""
-    await send(
-        {
-            "type": "http.response.start",
-            "status": response.status,
-            "headers": downstream_headers(list(response.headers), upstream),
-        }
+    """Send the response to the client until it is complete or it leaves."""
+    headers, body_filter = downstream_headers(
+        list(response.headers), upstream, response.status
     )
+    await send(
+        {"type": "http.response.start", "status": response.status, "headers": headers}
+    )
+    chunks = response.aiter_stream()
+    if body_filter is not None:
+        chunks = body_filter(chunks)
 
     async def pump() -> None:
-        async for chunk in response.aiter_stream():
+        async for chunk in chunks:
             await send({"type": "http.response.body", "body": chunk, "more_body": True})
         await send({"type": "http.response.body", "body": b""})
 
@@ -461,5 +482,5 @@ async def _stream_response(
         pumping.cancel()
         await asyncio.gather(pumping, return_exceptions=True)
     if not pumping.cancelled() and pumping.exception():
-        # The response already started: the connection to the app breaks.
-        log.info("app_backend_response_aborted", error=str(pumping.exception()))
+        # The response already started: the connection to the client breaks.
+        log.info("gateway_response_aborted", error=str(pumping.exception()))

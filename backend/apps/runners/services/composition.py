@@ -42,6 +42,7 @@ from .infra.session_store import SessionStoreService
 from .infra.task_dispatch import TaskDispatchService
 from .operation_results import apply_result
 from .ports import CredentialResolver, HarnessGateway, RunnerRepositories
+from .previews import PreviewRegistry
 from .session_state import InteractiveSessionState
 
 if TYPE_CHECKING:
@@ -125,8 +126,13 @@ class RunnerService:
         self.process_state = ProcessStateService(
             repositories, infra, rpc=self.process_rpc
         )
+        self.previews = PreviewRegistry(processes=repositories.processes)
         self.process_manager = ProcessManagerService(
-            repositories, infra, rpc=self.process_rpc, state=self.process_state
+            repositories,
+            infra,
+            rpc=self.process_rpc,
+            state=self.process_state,
+            previews=self.previews,
         )
         self.stream_transport = StreamTransportService(
             workspaces=repositories.workspaces,

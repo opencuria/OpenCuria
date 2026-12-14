@@ -355,6 +355,24 @@ class WorkspaceProcess(models.Model):
             "processes (scope of the temp name + cleanup hook target)."
         ),
     )
+    preview_key: models.CharField[str | None, str | None] = models.CharField(
+        max_length=32,
+        null=True,
+        blank=True,
+        unique=True,
+        help_text=(
+            "Random key of the persistent process's web preview (its host "
+            "name with PREVIEW_DOMAIN); never derived from names."
+        ),
+    )
+    preview_port: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            unique=True,
+            help_text="Port of the web preview from PREVIEW_PORTS (port mode).",
+        )
+    )
     started_at = creation_timestamp()
     ended_at = optional_timestamp()
     updated_at = update_timestamp()

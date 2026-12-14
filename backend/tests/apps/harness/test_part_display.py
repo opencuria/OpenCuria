@@ -314,3 +314,26 @@ def test_published_app_projection_offers_the_install():
         output="Error: No dist/metadata.json found.",
     )
     assert "app" not in failed
+
+
+@pytest.mark.parametrize("tool", ["preview_show", "mcp__opencuria__preview_show"])
+def test_preview_show_projection_names_the_element_to_point_at(tool):
+    from apps.harness.part_display import build_part_display
+
+    arguments = json.dumps(
+        {"process": "web", "selector": "#save", "note": "Here\nit is", "path": "/a"}
+    )
+    display = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": arguments}
+    )
+    assert display["preview_show"] == {
+        "process": "web",
+        "selector": "#save",
+        "text": "",
+        "note": "Here it is",
+        "path": "/a",
+    }
+    unnamed = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": {"text": "x"}}
+    )
+    assert "preview_show" not in unnamed

@@ -4,7 +4,8 @@
  * the right of the workspace chat.
  *
  * Hosts the Git (productive backend integration), Desktop (live
- * preview), Terminal and Files tabs. The panel is a full-height column:
+ * view), Preview (web apps of the workspace, once one has a preview),
+ * Terminal and Files tabs. The panel is a full-height column:
  * its tab bar spans the full panel width at the top (same bg-card surface
  * as the content), so the chat header buttons always sit left of the
  * panel. Closing happens via the
@@ -17,6 +18,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
 import { usePointerDrag } from '@/composables/usePointerDrag'
+import { useProcessesStore } from '@/stores/processes'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useWorkspaceLayoutStore } from '@/stores/workspaceLayout'
 import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
@@ -24,6 +26,7 @@ import type { SidePanelTab } from '@/lib/sidePanel'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import {
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   GitBranch,
@@ -36,6 +39,7 @@ import {
 
 const WorkspaceTerminal = defineAsyncComponent(() => import('./WorkspaceTerminal.vue'))
 const SidePanelDesktop = defineAsyncComponent(() => import('./SidePanelDesktop.vue'))
+const SidePanelPreview = defineAsyncComponent(() => import('./SidePanelPreview.vue'))
 const FileExplorerPanel = defineAsyncComponent(
   () => import('@/components/files/FileExplorerPanel.vue'),
 )
@@ -55,14 +59,33 @@ const emit = defineEmits<{ 'close-chat': []; 'move-chat': [] }>()
 
 const sidePanel = useSidePanelStore()
 const layout = useWorkspaceLayoutStore()
+const processes = useProcessesStore()
 const chatOnRight = computed(() => props.chatOpen && !props.chatOnLeft)
 
-const tabs = [
+const allTabs = [
   { id: 'git', label: 'Git', icon: GitBranch },
   { id: 'desktop', label: 'Desktop', icon: Monitor },
+  { id: 'preview', label: 'Preview', icon: AppWindow },
   { id: 'terminal', label: 'Terminal', icon: TerminalSquare },
   { id: 'files', label: 'Files', icon: FolderTree },
 ] as const
+
+// The Preview tab needs to know the workspace's web apps.
+watch(
+  () => props.workspaceId,
+  (workspaceId) => {
+    if (workspaceId) void processes.fetchProcesses(workspaceId)
+  },
+  { immediate: true },
+)
+
+/** The Preview tab appears once a web app of the workspace has a preview. */
+const tabs = computed(() => {
+  const previews =
+    sidePanel.activeTab === 'preview' ||
+    processes.processesFor(props.workspaceId).some((process) => process.preview_url)
+  return allTabs.filter((tab) => tab.id !== 'preview' || previews)
+})
 
 // Lazily mount tab contents on first activation, then keep them alive.
 const mountedTabs = ref<Set<SidePanelTab>>(new Set())
@@ -199,6 +222,12 @@ function onResizeKeydown(event: KeyboardEvent): void {
       <SidePanelDesktop
         v-if="mountedTabs.has('desktop')"
         v-show="sidePanel.activeTab === 'desktop'"
+        :workspace-id="props.workspaceId"
+        class="h-full"
+      />
+      <SidePanelPreview
+        v-if="mountedTabs.has('preview')"
+        v-show="sidePanel.activeTab === 'preview'"
         :workspace-id="props.workspaceId"
         class="h-full"
       />

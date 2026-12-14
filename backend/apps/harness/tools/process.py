@@ -97,6 +97,9 @@ def _status_line(record: _Record) -> str:
     run_count = record.get("run_count")
     if run_count is not None:
         parts.append(f"run={run_count}")
+    preview_url = record.get("preview_url")
+    if preview_url:
+        parts.append(f"preview={preview_url}")
     command = str(record.get("command", "") or "")
     if command:
         parts.append(command)
@@ -140,9 +143,14 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
     description = (
         "Start a background process for your work; it is stopped when "
         "this run finishes. Set for_user=true only when the user should "
-        "keep using it after you finish. The name is the identity per "
-        "workspace (same name restarts in place). Returns id, pid, and "
-        "log path; status via process_get, logs via read."
+        "keep using it after you finish; for a web app the result then "
+        "names its preview URL when web previews are on. Web apps for the "
+        "user: serve frontend and backend on one port (a dev-server proxy "
+        "if needed), use relative URLs and never a hard-coded localhost, "
+        "listening on localhost is enough, and build absolute URLs from "
+        "X-Forwarded-Host. The name is the identity per workspace (same "
+        "name restarts in place). Returns id, pid, and log path; status "
+        "via process_get, logs via read."
     )
     args_schema = ProcessStartArgs
 
@@ -194,8 +202,15 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
             if run_count > 1
             else f"Started background process {process_id} (pid {pid})."
         )
+        preview_url = str(record.get("preview_url") or "")
+        preview = (
+            f" Web preview for the user (after their OpenCuria login): {preview_url}"
+            if preview_url
+            else ""
+        )
+        follow_up = _FOLLOW_UP.format(log_path=log_path)
         return ToolResult(
-            output=f"{started}{lifetime_hint} {_FOLLOW_UP.format(log_path=log_path)}",
+            output=f"{started}{lifetime_hint}{preview} {follow_up}",
             metadata={
                 "process_id": process_id,
                 "pid": pid,
@@ -204,6 +219,7 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
                 "name": str(record.get("name", "") or name),
                 "run_count": run_count,
                 "kind": str(record.get("kind", "") or kind),
+                "preview_url": preview_url or None,
             },
         )
 

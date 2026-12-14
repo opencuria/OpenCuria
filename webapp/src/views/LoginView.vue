@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -13,7 +13,14 @@ import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
+
+/** Where to go after the login: back to a preview that asked, else home. */
+function afterLogin(): string {
+  const next = route.query['next']
+  return typeof next === 'string' && /^\/preview\/[a-z0-9]+(\?|$)/.test(next) ? next : '/'
+}
 
 const email = ref('')
 const password = ref('')
@@ -33,7 +40,7 @@ async function handleLogin() {
     return
   }
   connectSocket()
-  void router.push(authStore.hasOrganizations ? '/' : '/create-organization')
+  void router.push(authStore.hasOrganizations ? afterLogin() : '/create-organization')
 }
 
 async function loadProviders() {

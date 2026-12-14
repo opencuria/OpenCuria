@@ -36,6 +36,10 @@ PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "").strip()
 
 ALLOWED_HOSTS = ["*"]
 
+# The Vite dev server of the web app; it proxies the API on the same origin.
+PUBLIC_URL = os.getenv("PUBLIC_URL", "http://127.0.0.1:5173").strip().rstrip("/")
+CSRF_TRUSTED_ORIGINS = [PUBLIC_URL, "http://localhost:5173", "http://127.0.0.1:5173"]
+
 # SQLite for local development
 DATABASES = {
     "default": {

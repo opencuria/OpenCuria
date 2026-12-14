@@ -5,7 +5,9 @@ Timeline patch preview contract: ``display.preview`` is at most four objects
 the browser should render these lines directly and never parse full diffs here.
 Question calls expose bounded ``display.question_rows`` so the timeline
 need not send potentially large tool input/output fields. Published apps
-expose ``display.app`` so clients can offer the install in the transcript.
+expose ``display.app`` so clients can offer the install in the transcript;
+``preview_show`` calls expose ``display.preview_show`` (process, selector,
+text, note, path) so the web app can point at the element in the preview.
 """
 
 from __future__ import annotations
@@ -29,6 +31,9 @@ PATCH_PREVIEW_LINES = 4
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 #: The built-in OpenCuria MCP tool that sends an app to the user's phone.
 APP_PUBLISH_TOOL = mcp_tool_name("opencuria", "mcp", "app_publish")
+#: The harness tool that points the user at an element of a web preview
+#: (bridged engines may prefix it).
+PREVIEW_SHOW_TOOL = "preview_show"
 
 
 def _short(value: object, limit: int = DISPLAY_TEXT_LIMIT) -> str:
@@ -69,6 +74,21 @@ def _published_app(output: object) -> dict[str, Any] | None:
         "name": _short(result.get("name")),
         "version": version if isinstance(version, int) else None,
         "version_name": _short(result.get("version_name"), 64),
+    }
+
+
+def _preview_show(args: dict[str, Any]) -> dict[str, str] | None:
+    """Bounded element reference of a ``preview_show`` call's arguments."""
+    arguments = _json_object(args.get("arguments"))
+    process = _short(arguments.get("process"), 255)
+    if not process:
+        return None
+    return {
+        "process": process,
+        "selector": _short(arguments.get("selector"), 500),
+        "text": _short(arguments.get("text"), 200),
+        "note": _short(arguments.get("note"), 200),
+        "path": _short(arguments.get("path"), 2000),
     }
 
 
@@ -271,6 +291,10 @@ def _tool_display(fields: _Fields) -> dict[str, Any]:
         app = _published_app(fields.output)
         if app:
             display["app"] = app
+    elif tool_name.endswith(PREVIEW_SHOW_TOOL):
+        shown = _preview_show(fields.args)
+        if shown:
+            display["preview_show"] = shown
     return display
 
 

@@ -23,11 +23,7 @@ from apps.runners.realtime.desktop_proxy import (
     inject_kasm_idle_guard,
 )
 from apps.runners.realtime.desktop_stream import DesktopScope, ServerEvent
-from apps.runners.services.desktop_tickets import (
-    issue_desktop_cookie,
-    issue_desktop_ticket,
-    read_desktop_cookie,
-)
+from common.tickets import DESKTOP_TICKETS
 from tests.apps.runners.factories import create_member, create_user
 from tests.support.rendered_logs import SECRET, rendered_logs
 
@@ -109,7 +105,7 @@ def _scope(
 ) -> DesktopScope:
     headers: list[tuple[bytes, bytes]] = []
     if cookie:
-        value = issue_desktop_cookie(workspace_id, 1)
+        value = DESKTOP_TICKETS.issue_cookie(str(workspace_id), 1)
         headers.append((b"cookie", f"desktop_auth={value}".encode()))
     return {
         "type": kind,
@@ -175,7 +171,7 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
         AsyncMock(return_value=TARGET),
     )
     monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
-    ticket = issue_desktop_ticket(workspace.id, member.id)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace.id), member.id)
 
     events = await _call_http(
         _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
@@ -336,7 +332,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     workspace_id = str(uuid.uuid4())
     client_id = str(uuid.uuid4())
     _authorize(monkeypatch)
-    ticket = issue_desktop_ticket(workspace_id, 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)
     scope = _scope(
         workspace_id,
         "/",
@@ -371,7 +367,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     ]
     cookie = headers[b"set-cookie"].decode()
     value = cookie.split(";", 1)[0].removeprefix("desktop_auth=")
-    assert read_desktop_cookie(value, workspace_id) == 1
+    assert DESKTOP_TICKETS.read_cookie(value, workspace_id) == 1
     assert f"Path=/ws/desktop/{workspace_id}/" in cookie
     assert "HttpOnly" in cookie
     assert "Secure" in cookie
@@ -389,7 +385,7 @@ async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     _runner_sio(monkeypatch, _runner_answer(b"<html></html>"))
-    ticket = issue_desktop_ticket(workspace_id, 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)
     scope = _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
     scope["scheme"] = scheme
 
@@ -416,7 +412,7 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     if credential == "ticket":
-        query = f"ticket={issue_desktop_ticket(workspace_id, 1)}"
+        query = f"ticket={DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)}"
     else:
         user = request.getfixturevalue("user")
         query = f"token={get_auth_backend().generate_tokens(user).access_token}"
@@ -435,6 +431,47 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
         assert sent[0]["status"] == 401
     else:
         assert sent == [{"type": "websocket.close", "code": 4001}]
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "allowed"),
+    [
+        (None, b"opencuria.test", True),
+        (b"https://opencuria.test", b"opencuria.test", True),
+        # The web app's origin (PUBLIC_URL) behind a proxy that rewrote Host.
+        (b"http://127.0.0.1:5173", b"127.0.0.1:8000", True),
+        # A web preview on the same site, a foreign site, an opaque origin.
+        (b"https://k3x7.opencuria.test", b"opencuria.test", False),
+        (b"http://opencuria.test:8101", b"opencuria.test", False),
+        (b"https://evil.example", b"opencuria.test", False),
+        (b"null", b"opencuria.test", False),
+    ],
+)
+async def test_websockets_with_the_cookie_only_come_from_the_viewer_or_web_app(
+    monkeypatch, settings, origin, host, allowed
+):
+    """SameSite=Lax sends desktop_auth from same-site previews: Origin decides."""
+    settings.PUBLIC_URL = "http://127.0.0.1:5173"
+    workspace_id = str(uuid.uuid4())
+    _authorize(monkeypatch)
+    proxied = AsyncMock()
+    monkeypatch.setattr("apps.runners.realtime.desktop_proxy.proxy_websocket", proxied)
+    scope = _scope(workspace_id, "/", kind="websocket")
+    headers = list(scope.get("headers", []))
+    headers += [(b"host", host), (b"x-forwarded-proto", b"https")]
+    if origin is not None:
+        headers.append((b"origin", origin))
+    scope["headers"] = headers
+    sent: list[Mapping[str, object]] = []
+
+    async def send(message: ServerEvent) -> None:
+        sent.append(message)
+
+    await desktop_proxy_app(scope, AsyncMock(), send)
+
+    assert proxied.await_count == (1 if allowed else 0)
+    if not allowed:
+        assert sent == [{"type": "websocket.close", "code": 4003}]
 
 
 def test_viewer_guard_is_injected_once_before_the_kasm_bundle():

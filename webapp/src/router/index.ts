@@ -19,6 +19,13 @@ export const router = createRouter({
       meta: { guest: true },
     },
     {
+      // A web preview opened without its login gets a fresh ticket here.
+      path: '/preview/:key',
+      name: 'preview-entry',
+      component: () => import('@/views/PreviewEntryView.vue'),
+      meta: { requiresAuth: true, requiresOrg: true },
+    },
+    {
       path: '/create-organization',
       name: 'create-organization',
       component: () => import('@/views/CreateOrganizationView.vue'),
@@ -92,7 +99,9 @@ router.beforeEach(async (to) => {
 
   if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
-  return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
+  if (!to.matched.some((r) => r.meta.requiresAuth)) return undefined
+  // A preview's way back survives the login (LoginView goes on to it).
+  return to.name === 'preview-entry' ? { path: '/login', query: { next: to.fullPath } } : '/login'
 })
 
 /** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */

@@ -1,4 +1,4 @@
-"""Forwarding app WebSockets to a workspace process.
+"""Forwarding client WebSockets to a workspace process.
 
 A real local aiohttp server plays the workspace process; a socket-backed
 byte stream stands in for the runner's workspace TCP stream.
@@ -19,10 +19,10 @@ from wsproto.events import (
     TextMessage,
 )
 
+from apps.gateway.proxy import MAX_CHUNK, ASGIMessage, UpstreamError
+from apps.gateway.websocket_proxy import _UpstreamSocket, forward_websocket
 from apps.harness.access.base import WorkspaceByteStream
-from apps.mobile_apps.realtime.proxy import MAX_CHUNK, ASGIMessage, UpstreamError
-from apps.mobile_apps.realtime.websocket_proxy import _UpstreamSocket, forward_websocket
-from tests.apps.mobile_apps.realtime.upstream_fixtures import upstream_for
+from tests.apps.gateway.upstream_fixtures import upstream_for
 
 
 async def test_websocket_messages_flow_both_ways(workspace_process):

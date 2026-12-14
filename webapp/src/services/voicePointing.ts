@@ -2,8 +2,10 @@
  * Synchronized, workspace-scoped visual references for a voice recording.
  *
  * Observation is passive and starts with every dictation; it only produces a
- * result once the speaker actually points at a workspace image or desktop.
- * Desktop frames are captured lazily from the first pointer on the desktop.
+ * result once the speaker actually points at a workspace image, the desktop
+ * or a web preview. Desktop frames are captured lazily from the first pointer
+ * on the desktop. A web preview's bridge reports its pages, pointer and
+ * clicks (with the element under them), logs and requests instead of frames.
  */
 import { shallowRef } from 'vue'
 import { workspaceFiles } from '@/services/workspaceFiles'
@@ -19,23 +21,40 @@ import {
   FrameCadence,
   PointerTimeline,
   VISUAL_FRAME_INTERVAL_MS,
+  VISUAL_MAX_APP_EVENTS,
   VISUAL_MAX_PENDING_UPLOADS,
   VISUAL_MAX_TOTAL_BYTES,
   VISUAL_SAMPLE_INTERVAL_MS,
+  appRecordingEvent,
   frameAt,
   imagePixel,
+  isPagePath,
   isWorkspacePath,
+  pointerElement,
   recordingFrameName,
   recordingFramesDirectory,
+  type AppRecordingEvent,
   type PointerSample,
   type PointingResult,
+  type PreviewRecordingContext,
 } from '@opencuria/chat-core/visualRecording'
+import { isRecord } from '@opencuria/chat-core/records'
 
 export const activePointingWorkspace = shallowRef<string | null>(null)
 export const pointingError = shallowRef<string | null>(null)
 /** True once the active recording has linked a pointer or frame to an image/desktop. */
 export const pointingEngaged = shallowRef(false)
 const desktops = new Map<string, () => HTMLIFrameElement | null>()
+
+/** A web preview on screen: its iframe, its origin and what recordings name it. */
+export interface PointingPreview {
+  iframe: HTMLIFrameElement
+  /** Only messages of this origin count. */
+  origin: string
+  context: PreviewRecordingContext
+}
+
+const previews = new Map<string, () => PointingPreview | null>()
 let activeOwner: symbol | null = null
 // The centered hotspot keeps recorded coordinates at the laser's bright core.
 const LASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -65,6 +84,25 @@ function imagePoint(image: HTMLImageElement, point: { x: number; y: number }) {
     { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
     { width: image.naturalWidth, height: image.naturalHeight },
   )
+}
+
+/** Register the web preview a workspace shows next to the chat. */
+export function registerPointingPreview(
+  workspaceId: string,
+  preview: () => PointingPreview | null,
+): () => void {
+  previews.set(workspaceId, preview)
+  return () => {
+    if (previews.get(workspaceId) === preview) previews.delete(workspaceId)
+  }
+}
+
+/** Whether an iframe is laid out and shown (not a hidden side panel tab). */
+function shownFrame(iframe: HTMLIFrameElement): boolean {
+  const rect = iframe.getBoundingClientRect()
+  const style = getComputedStyle(iframe)
+  const shown = style.visibility !== 'hidden' && style.display !== 'none'
+  return rect.width > 1 && rect.height > 1 && shown
 }
 
 interface Point {
@@ -110,11 +148,33 @@ function desktopPointOf(data: object): DesktopPoint | null {
   return within(x, width) && within(y, height) ? { x, y, width, height } : null
 }
 
+/** A valid pointer report of a preview's bridge: its event and resolved point. */
+function pageReport(
+  data: Record<string, unknown>,
+): { event: DesktopPointerReport['event']; point: ResolvedPoint } | null {
+  const event = data['event']
+  const path = data['url']
+  const [width, height, x, y] = ['width', 'height', 'x', 'y'].map((key) => data[key])
+  if (!isPointerKind(event) || typeof path !== 'string' || !isPagePath(path)) return null
+  if (!validDimension(width) || !validDimension(height)) return null
+  if (!within(x, width) || !within(y, height)) return null
+  const element = pointerElement(isRecord(data['element']) ? data['element'] : null)
+  return {
+    event,
+    point: { x, y, target: { kind: 'page', path, width, height }, ...(element ? { element } : {}) },
+  }
+}
+
 /** One pointing recording; see `startPointing`. */
 class PointingSession implements PointingRecording {
   private readonly owner: symbol
   private readonly pointers = new PointerTimeline()
   private readonly frames: PointingResult['frames'] = []
+  private readonly events: AppRecordingEvent[] = []
+  private observedPreview: PointingPreview | null = null
+  private previewContext: PreviewRecordingContext | null = null
+  /** The last point a web preview reported; the 100 ms samples repeat it. */
+  private pagePoint: ResolvedPoint | null = null
   private readonly frameSizes = new Map<string, FrameSize>()
   private readonly abort = new AbortController()
   // Stopping keeps in-flight frame uploads; only cancelling aborts them.
@@ -171,6 +231,7 @@ class PointingSession implements PointingRecording {
     document.addEventListener('pointerout', this.onOut, true)
     window.addEventListener('blur', this.onBlur)
     window.addEventListener('message', this.desktopPointer)
+    window.addEventListener('message', this.previewMessage)
     document.addEventListener('visibilitychange', this.visibility)
     queueMicrotask(this.capture)
   }
@@ -230,10 +291,91 @@ class PointingSession implements PointingRecording {
       iframe.dataset['voiceWorkspace'] !== this.workspaceId
     )
       return null
-    const rect = iframe.getBoundingClientRect()
-    const style = getComputedStyle(iframe)
-    const shown = style.visibility !== 'hidden' && style.display !== 'none'
-    return rect.width > 1 && rect.height > 1 && shown ? iframe : null
+    return shownFrame(iframe) ? iframe : null
+  }
+
+  private observePreview(preview: PointingPreview, enabled: boolean): void {
+    try {
+      preview.iframe.contentWindow?.postMessage(
+        { type: 'opencuria:preview-observe', sessionId: this.recordingId, enabled },
+        preview.origin,
+      )
+    } catch {
+      /* A navigating preview is asked again on the next observation. */
+    }
+  }
+
+  /** Keep the preview on screen observed (its pages reload the bridge). */
+  private syncPreview(): void {
+    const candidate = previews.get(this.workspaceId)?.() ?? null
+    const preview = candidate && shownFrame(candidate.iframe) ? candidate : null
+    const previous = this.observedPreview
+    if (previous && previous.iframe !== preview?.iframe) {
+      this.observePreview(previous, false)
+      this.pagePoint = null
+    }
+    this.observedPreview = preview
+    if (preview) this.observePreview(preview, true)
+  }
+
+  /** The preview's message data, when it is one of ours for this recording. */
+  private previewData(event: MessageEvent): Record<string, unknown> | null {
+    const preview = this.observedPreview
+    const data: unknown = event.data
+    if (!preview) return null
+    if (event.source !== preview.iframe.contentWindow || event.origin !== preview.origin)
+      return null
+    return isRecord(data) && data['sessionId'] === this.recordingId ? data : null
+  }
+
+  private readonly previewMessage = (event: MessageEvent): void => {
+    if (this.stopped || this.failure) return
+    const data = this.previewData(event)
+    if (!data) return
+    const kind = data['type']
+    if (kind === 'opencuria:preview-pointer') this.pagePointer(data)
+    else if (kind === 'opencuria:preview-event' && isRecord(data['event']))
+      this.keepEvent(data['event'], data['event']['t'])
+    else if (kind === 'opencuria:preview-page')
+      this.keepEvent(
+        { kind: 'page', url: data['url'], message: data['title'], texts: data['texts'] },
+        data['observed_at'],
+      )
+  }
+
+  private keepEvent(fields: Record<string, unknown>, observedAt: unknown): void {
+    const t_ms = this.reportTime(observedAt)
+    if (t_ms === null || this.events.length >= VISUAL_MAX_APP_EVENTS) return
+    const event = appRecordingEvent({ ...fields, t_ms })
+    if (event) this.events.push(event)
+  }
+
+  /** A pointer on the preview's page: the element under it names what it is. */
+  private pagePointer(data: Record<string, unknown>): void {
+    const t_ms = this.reportTime(data['observed_at'])
+    if (t_ms === null) return
+    if (data['event'] === 'leave') {
+      this.leave()
+      return
+    }
+    const report = pageReport(data)
+    if (report) this.keepPagePoint(report.event, report.point, t_ms)
+  }
+
+  private keepPagePoint(
+    event: DesktopPointerReport['event'],
+    point: ResolvedPoint,
+    t_ms: number,
+  ): void {
+    const previous = this.pagePoint
+    if (event !== 'move' || previous?.x !== point.x || previous.y !== point.y) this.audioActivity()
+    this.lastPoint = null
+    this.desktopPoint = null
+    this.showImageCursor(null)
+    this.pagePoint = point
+    this.previewContext = this.observedPreview?.context ?? this.previewContext
+    // The 100 ms samples repeat the point; presses are kept as they come.
+    if (event !== 'move') this.sample(event, t_ms)
   }
 
   private syncViewer(): HTMLIFrameElement | null {
@@ -284,6 +426,7 @@ class PointingSession implements PointingRecording {
       this.showImageCursor(null)
       return this.desktopTarget(this.desktopPoint, t_ms)
     }
+    if (this.pagePoint) return this.pagePoint
     const resolved = this.lastPoint ? this.imageTarget(this.lastPoint) : NO_POINT
     if (!resolved.target) this.showImageCursor(null)
     return resolved
@@ -307,6 +450,7 @@ class PointingSession implements PointingRecording {
     const moved = last?.x !== event.clientX || last.y !== event.clientY
     if (event.type !== 'pointermove' || moved) this.audioActivity()
     this.desktopPoint = null
+    this.pagePoint = null
     this.lastPoint = { x: event.clientX, y: event.clientY }
     if (event.type === 'pointerdown') this.sample('down')
     else if (event.type === 'pointerup') this.sample('up')
@@ -316,6 +460,7 @@ class PointingSession implements PointingRecording {
   private leave(): void {
     this.lastPoint = null
     this.desktopPoint = null
+    this.pagePoint = null
     this.lastDesktopPosition = null
     this.showImageCursor(null)
     this.sample('leave')
@@ -327,7 +472,8 @@ class PointingSession implements PointingRecording {
 
   private readonly onBlur = (): void => {
     // Focusing an iframe blurs the parent window without leaving the desktop.
-    if (document.activeElement !== this.observedViewer) this.leave()
+    const focused = document.activeElement
+    if (focused !== this.observedViewer && focused !== this.observedPreview?.iframe) this.leave()
   }
 
   private readonly visibility = (): void => {
@@ -389,6 +535,7 @@ class PointingSession implements PointingRecording {
   /** Renew viewer observation; capture frames only after the desktop was pointed at. */
   private readonly capture = (): void => {
     if (this.captureBlocked()) return
+    this.syncPreview()
     const iframe = this.syncViewer()
     if (!this.desktopRequested || this.pendingCapture || !iframe) return
     // Observation stays live at 500 ms, independently of the capture cadence.
@@ -468,9 +615,12 @@ class PointingSession implements PointingRecording {
     document.removeEventListener('pointerout', this.onOut, true)
     window.removeEventListener('blur', this.onBlur)
     window.removeEventListener('message', this.desktopPointer)
+    window.removeEventListener('message', this.previewMessage)
     document.removeEventListener('visibilitychange', this.visibility)
     if (this.observedViewer) this.observe(this.observedViewer, false)
     this.observedViewer = null
+    if (this.observedPreview) this.observePreview(this.observedPreview, false)
+    this.observedPreview = null
     if (activeOwner === this.owner) {
       activePointingWorkspace.value = null
       activeOwner = null
@@ -486,7 +636,12 @@ class PointingSession implements PointingRecording {
     if (this.failure && this.visual()) throw this.failure
     // Plain dictation: nothing was pointed at, so nothing visual is attached.
     if (!this.engaged) return null
-    return { pointers: this.pointers.result(), frames: this.frames }
+    const preview = this.previewContext
+    return {
+      pointers: this.pointers.result(),
+      frames: this.frames,
+      ...(preview ? { events: this.events, preview } : {}),
+    }
   }
 
   cancel(): void {
@@ -498,7 +653,7 @@ class PointingSession implements PointingRecording {
 }
 
 /**
- * Observe image and iframe pointers without intercepting desktop interaction.
+ * Observe image, desktop and preview pointers without intercepting them.
  * `stop()` resolves to `null` when nothing was pointed at during the recording.
  */
 export function startPointing(

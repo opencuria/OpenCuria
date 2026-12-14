@@ -15,6 +15,7 @@ from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.repositories.processes import NewProcess, ProcessRestart
 from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
+from apps.runners.services.previews import PreviewRegistry
 from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -72,6 +73,7 @@ class ProcessManagerService:
         *,
         rpc: ProcessRpc,
         state: ProcessStateService,
+        previews: PreviewRegistry | None = None,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
         self.processes = repositories.processes
@@ -80,6 +82,7 @@ class ProcessManagerService:
         self.ownership = infra.ownership
         self.rpc = rpc
         self.state = state
+        self.previews = previews or PreviewRegistry(processes=repositories.processes)
 
     @staticmethod
     def _clean_process_name(name: str | None) -> str:
@@ -194,6 +197,7 @@ class ProcessManagerService:
         refreshed, log_path = await self._launch_run(workspace_id, runner, run)
         if refreshed is None:
             raise ConflictError(f"Process record {run.process_id} vanished after start")
+        refreshed = await sync_to_async(self.previews.ensure)(refreshed)
         self.frontend_bus.push_process_status(
             ProcessStatusUpdate(
                 workspace_id=str(workspace_id),
@@ -410,7 +414,7 @@ class ProcessManagerService:
         refreshed, log_path = await self._launch_run(
             workspace_id, workspace.runner, run
         )
-        process = refreshed or current
+        process = await sync_to_async(self.previews.ensure)(refreshed or current)
         self.frontend_bus.push_process_status(
             ProcessStatusUpdate(
                 workspace_id=str(workspace_id),

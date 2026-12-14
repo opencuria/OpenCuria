@@ -19,10 +19,10 @@ from apps.runners.exceptions import (
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
-from apps.runners.services.desktop_tickets import issue_desktop_ticket
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
+from common.tickets import DESKTOP_TICKETS
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -229,7 +229,7 @@ class DesktopSessionsService:
         await sync_to_async(self.workspace_access.get_workspace_for_user)(
             workspace_id, user=user, organization_id=organization_id
         )
-        return issue_desktop_ticket(workspace_id, user.id)
+        return DESKTOP_TICKETS.issue_ticket(str(workspace_id), user.id)
 
     def get_desktop_proxy_target(self, workspace_id: str) -> DesktopProxyTarget | None:
         """Return the connected runner serving the workspace's active desktop."""

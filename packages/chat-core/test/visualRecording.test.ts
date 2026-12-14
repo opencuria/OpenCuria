@@ -5,6 +5,7 @@ import {
   VISUAL_FRAME_INTERVAL_MS,
   appRecordingEvent,
   frameTexts,
+  isPagePath,
   isWorkspacePath,
   pointerElement,
   recordingFramePath,
@@ -183,6 +184,54 @@ describe("visual recordings", () => {
     expect(input.events).toHaveLength(1);
     expect(input.app?.name).toBe("Todo Demo");
     expect(input.cleanup_warning).toBe("");
+  });
+});
+
+describe("web preview recordings", () => {
+  it("keeps pages with their texts, selectors and pointers without frames", () => {
+    expect(
+      appRecordingEvent({
+        t_ms: 5,
+        kind: "page",
+        url: "/todos?token=abc#top",
+        message: "My todos",
+        texts: ["Todos", "Todos", "Add"],
+      }),
+    ).toEqual({
+      t_ms: 5,
+      kind: "page",
+      url: "/todos?token=…",
+      message: "My todos",
+      texts: ["Todos", "Add"],
+    });
+    expect(
+      appRecordingEvent({ t_ms: 5, kind: "page", url: "//evil.test/x" }),
+    ).toBeNull();
+    expect(pointerElement({ selector: ` [data-testid="add"] ` })).toEqual({
+      selector: '[data-testid="add"]',
+    });
+    const page: PointerTarget = {
+      kind: "page",
+      path: "/todos",
+      width: 1024,
+      height: 700,
+    };
+    const input = visualRecordingInput({
+      recordingId: ID,
+      durationMs: 2_000,
+      transcript: { text: "", segments: [], timing: "approximate" },
+      result: {
+        pointers: [{ t_ms: 10, event: "down", x: 3, y: 4, target: page }],
+        frames: [],
+        preview: { name: "web", url: "https://k3x7.preview.test/" },
+      },
+    });
+    expect(input.pointers).toHaveLength(1);
+    expect(input.preview?.name).toBe("web");
+    expect(isPagePath("/a b")).toBe(true);
+    expect(isPagePath("todos")).toBe(false);
+    expect(isPagePath("/a\nb")).toBe(false);
+    expect(isPagePath(null)).toBe(false);
   });
 });
 

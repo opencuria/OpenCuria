@@ -84,6 +84,11 @@ CSRF_TRUSTED_ORIGINS = os.getenv(
     os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173"),
 ).split(",")
 
+# The web app's origin (compose: PUBLIC_URL), where previews send logins.
+PUBLIC_URL = (
+    os.getenv("PUBLIC_URL", "").strip() or CSRF_TRUSTED_ORIGINS[0].strip()
+).rstrip("/")
+
 # Compose sets CSRF_TRUSTED_ORIGINS to PUBLIC_URL; the proxy terminates TLS.
 DESKTOP_COOKIE_SECURE = all(
     origin.strip().startswith("https://") for origin in CSRF_TRUSTED_ORIGINS

@@ -28,11 +28,11 @@ from apps.runners.schemas.workspaces import (
     TerminalStartOut,
 )
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.tickets import DESKTOP_TICKETS
 
 from .common import (
     Answer,
@@ -148,7 +148,7 @@ async def issue_desktop_ticket(
     except NotFoundError as e:
         return error_status(404, e)
     return Status(
-        200, DesktopTicketOut(ticket=ticket, expires_in=DESKTOP_TICKET_MAX_AGE_SECONDS)
+        200, DesktopTicketOut(ticket=ticket, expires_in=DESKTOP_TICKETS.ticket_max_age)
     )
 
 

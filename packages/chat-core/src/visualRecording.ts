@@ -1,7 +1,7 @@
 /**
  * Visual references synchronized with a voice recording, shared by the
- * webapp (workspace images and the desktop) and the mobile app (images, text
- * files and the screen of an open app). Clients observe pointers and capture
+ * webapp (workspace images, the desktop and web previews) and the mobile app
+ * (images, text files and the screen of an open app). Clients observe pointers and capture
  * frames; this module keeps the rules: limits, frame cadence, which pointer
  * samples are worth keeping, coordinates in target units and the manifest the
  * server stores next to the transcript (`backend/apps/harness/voice/schemas.py`).
@@ -14,13 +14,14 @@ import {
 } from "./voiceInput";
 
 /**
- * What a pointer refers to: original image pixels, a recorded frame's pixels
- * or a text file. A file is a grid of characters: `width` is its longest
- * line's length, `height` its number of lines, and a pointer's `x`/`y` are a
- * zero-based column and line.
+ * What a pointer refers to: original image pixels, a recorded frame's pixels,
+ * a text file or a page of a web preview. A file is a grid of characters:
+ * `width` is its longest line's length, `height` its number of lines, and a
+ * pointer's `x`/`y` are a zero-based column and line. A page is its visible
+ * area in CSS pixels; `path` is the page's path on the preview.
  */
 export interface PointerTarget {
-  kind: "image" | "desktop" | "app" | "file";
+  kind: "image" | "desktop" | "app" | "file" | "page";
   path: string;
   width: number;
   height: number;
@@ -37,10 +38,12 @@ export interface PointerElement {
   label?: string;
   /** Visible text, shortened. */
   text?: string;
-  /** React Native `testID`. */
+  /** React Native `testID`, or a web page's `data-testid`. */
   test_id?: string;
-  /** Native view class, e.g. `ReactTextView`. */
+  /** Native view class, e.g. `ReactTextView`, or a web page's tag. */
   type?: string;
+  /** CSS selector of a web page's element (the agent's `preview_show`). */
+  selector?: string;
   /** The element (or an ancestor) reacts to taps. */
   interactive?: boolean;
   /** `[x, y, width, height]` in frame pixels. */
@@ -74,10 +77,13 @@ export interface RecordingFrame {
   texts?: string[];
 }
 
-/** Something an open app reported while it was recorded. */
+/**
+ * Something an open app reported while it was recorded; for a web preview
+ * also each `page` it showed (`url` its path, `message` its title).
+ */
 export interface AppRecordingEvent {
   t_ms: number;
-  kind: "log" | "error" | "network";
+  kind: "log" | "error" | "network" | "page";
   level?: "debug" | "info" | "warn" | "error";
   message?: string;
   method?: string;
@@ -85,6 +91,8 @@ export interface AppRecordingEvent {
   url?: string;
   status?: number;
   duration_ms?: number;
+  /** Visible texts of a page, in reading order. */
+  texts?: string[];
 }
 
 /** The app an app recording shows. */
@@ -93,6 +101,13 @@ export interface AppRecordingContext {
   name: string;
   version?: string;
   platform: "android" | "ios";
+}
+
+/** The web preview a preview recording shows. */
+export interface PreviewRecordingContext {
+  /** The process the preview belongs to. */
+  name: string;
+  url: string;
 }
 
 /** `[x, y, width, height]` in target units (pixels; columns and lines). */
@@ -116,6 +131,7 @@ export interface PointingResult {
   views?: RecordingView[];
   events?: AppRecordingEvent[];
   app?: AppRecordingContext;
+  preview?: PreviewRecordingContext;
 }
 
 /** Transcript fields the server stores with a recording. */
@@ -526,7 +542,7 @@ function clip(value: unknown, length: number): string | undefined {
 
 /** Text fields of an element description with their length limits. */
 const ELEMENT_TEXTS: readonly [
-  key: "role" | "label" | "text" | "test_id" | "type",
+  key: "role" | "label" | "text" | "test_id" | "type" | "selector",
   limit: number,
 ][] = [
   ["role", 40],
@@ -534,6 +550,7 @@ const ELEMENT_TEXTS: readonly [
   ["text", VISUAL_MAX_TEXT_LENGTH],
   ["test_id", 120],
   ["type", 80],
+  ["selector", 200],
 ];
 
 function isCoordinate(value: unknown): value is number {
@@ -602,7 +619,7 @@ function redactedUrl(url: string): string {
   return `${base}?${keys.join("&")}`.slice(0, 500);
 }
 
-const APP_EVENT_KINDS = ["log", "error", "network"] as const;
+const APP_EVENT_KINDS = ["log", "error", "network", "page"] as const;
 const APP_EVENT_LEVELS = ["debug", "info", "warn", "error"] as const;
 
 /** `value` when it is one of `options`. */
@@ -626,10 +643,41 @@ export function appRecordingEvent(
   if (level) result.level = level;
   const message = clip(event.message, VISUAL_MAX_MESSAGE_LENGTH);
   if (message) result.message = message;
-  if (kind !== "network") return message ? result : null;
+  return kindFields(result, event);
+}
+
+/** The fields of the event's kind; null when it lacks what its kind needs. */
+function kindFields(
+  result: AppRecordingEvent,
+  event: Partial<Record<keyof AppRecordingEvent, unknown>>,
+): AppRecordingEvent | null {
+  if (result.kind === "page") return pageFields(result, event);
+  if (result.kind !== "network") return result.message ? result : null;
   addRequestFields(result, event);
   // A request is known by its URL.
   return result.url ? result : null;
+}
+
+/** Path and texts of a page event; null without a path on the preview. */
+function pageFields(
+  result: AppRecordingEvent,
+  event: Partial<Record<keyof AppRecordingEvent, unknown>>,
+): AppRecordingEvent | null {
+  const path = typeof event.url === "string" ? event.url : "";
+  if (!isPagePath(path)) return null;
+  result.url = redactedUrl(path);
+  const texts = frameTexts(Array.isArray(event.texts) ? event.texts : []);
+  if (texts.length) result.texts = texts;
+  return result;
+}
+
+/** Whether `path` is a path on a preview's own origin (`/todos?x=1`). */
+export function isPagePath(path: string | null | undefined): path is string {
+  if (!path?.startsWith("/") || path.startsWith("//")) return false;
+  for (let index = 0; index < path.length; index++) {
+    if (path.charCodeAt(index) < 0x20) return false;
+  }
+  return path.length <= 2048;
 }
 
 /** Method, redacted URL, status and duration of a network event. */
@@ -666,6 +714,7 @@ export function visualRecordingInput(input: {
   views: RecordingView[];
   events: AppRecordingEvent[];
   app?: AppRecordingContext;
+  preview?: PreviewRecordingContext;
 } {
   const { transcript, result } = input;
   const duration = voiceRecordingDuration(input.durationMs);
@@ -677,13 +726,14 @@ export function visualRecordingInput(input: {
       .sort((a, b) => a.t_ms - b.t_ms);
   const frames = within(result.frames).slice(0, VISUAL_MAX_FRAMES);
   const framePaths = new Set(frames.map((frame) => frame.path));
-  // A pointer on a recorded surface needs its frame; images and files
-  // stand alone.
+  // A pointer on a recorded surface needs its frame; images, files and
+  // pages stand alone.
   const pointers = within(result.pointers).filter(
     (pointer) =>
       !pointer.target ||
       pointer.target.kind === "image" ||
       pointer.target.kind === "file" ||
+      pointer.target.kind === "page" ||
       framePaths.has(pointer.target.path),
   );
   return {
@@ -703,5 +753,6 @@ export function visualRecordingInput(input: {
     views: within(result.views ?? []).slice(0, VISUAL_MAX_VIEWS),
     events: within(result.events ?? []).slice(0, VISUAL_MAX_APP_EVENTS),
     ...(result.app ? { app: result.app } : {}),
+    ...(result.preview ? { preview: result.preview } : {}),
   };
 }

@@ -1,4 +1,4 @@
-"""Tests for the views the app services read from runner records."""
+"""Tests for the views the gateway reads from runner records."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.mobile_apps.services.ports import ProcessView, process_view
+from apps.gateway.services.ports import ProcessView, process_view
 
 
 def test_process_views_copy_the_fields_by_name() -> None:

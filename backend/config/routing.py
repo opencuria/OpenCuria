@@ -1,9 +1,10 @@
 """ASGI routing of the backend process, served by ``config.asgi``.
 
 Combines Django HTTP, Socket.IO for runners and frontend clients, desktop
-WebSocket streams, streamed workspace file transfers and the gateway from
-published apps to the processes of their workspace. Importing this module
-needs a configured Django (``config.asgi`` sets it up first).
+WebSocket streams, streamed workspace file transfers, the gateway from
+published apps to the processes of their workspace and, chosen by host
+before any path, web previews. Importing this module needs a configured
+Django (``config.asgi`` sets it up first).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from django.core.asgi import get_asgi_application
 
 from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX
 from apps.mobile_apps.realtime.gateway import app_backend_gateway
+from apps.previews.realtime.ingress import is_preview_request, preview_ingress
 from apps.runners.realtime.desktop_proxy import desktop_proxy_app
 from apps.runners.realtime.frontend_socket import register_frontend_handlers
 from apps.runners.realtime.sio_server import create_sio_app
@@ -30,6 +32,7 @@ log = structlog.get_logger(__name__)
 ASGIApp = Callable[..., Awaitable[None]]
 
 django_asgi: ASGIApp = get_asgi_application()
+preview_asgi: ASGIApp = preview_ingress
 sio_asgi = create_sio_app(register_frontend_handlers)
 
 #: Path prefixes of the apps besides Django, which serves everything else.
@@ -67,6 +70,10 @@ async def application(
     """Route API traffic; only transport infrastructure shares this lifetime."""
     if scope["type"] == "lifespan":
         await _lifespan(receive, send)
+        return
+    # A preview host is the workspace app's: no OpenCuria path exists there.
+    if is_preview_request(dict(scope)):
+        await preview_asgi(scope, receive, send)
         return
     path = scope["path"]
     route = next(

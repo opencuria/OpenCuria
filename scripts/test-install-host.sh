@@ -82,7 +82,7 @@ case "${group}" in
         ;;
       exec)
         if [[ "$*" == *"caddy reload"* ]]; then
-          grep -q '^[a-z0-9.-]* {$' Caddyfile || { echo "Error: adapting config" >&2; exit 1; }
+          grep -qE '^[^#[:space:]].* [{]$' Caddyfile || { echo "Error: adapting config" >&2; exit 1; }
           echo "$*" >>"${FAKE}/caddy_reloads"
         else
           echo "$*" >>"${FAKE}/bootstrap"

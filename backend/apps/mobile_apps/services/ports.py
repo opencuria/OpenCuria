@@ -1,36 +1,19 @@
-"""What the app services need from the runners and from a workspace.
+"""What the app services need from a workspace beyond the gateway's ports.
 
-Narrow ports instead of the whole runner service and workspace accessor:
-the services depend only on the calls they make, and tests substitute
-small doubles. The runner service and ``WorkspaceAccessor`` satisfy them.
+Narrow ports instead of the whole workspace accessor: the services depend
+only on the calls they make, and tests substitute small doubles.
+``WorkspaceAccessor`` and ``WorkspaceExportReader`` satisfy them.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
-from operator import attrgetter
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from apps.harness.access.base import ExecResult, WorkspaceByteStream
+from apps.gateway.services.ports import GuestCommands
 from apps.harness.access.file_types import FileContent
 from apps.mobile_apps.services.export import ExportFiles
-from common.workspace_lifecycle import WorkspaceLaunches, WorkspaceOwners
-
-
-class GuestCommands(Protocol):
-    """Runs a command in the workspace and returns its buffered result."""
-
-    def exec_wait(
-        self,
-        command: list[str],
-        *,
-        workdir: str = ...,
-        timeout: float | None = None,
-    ) -> Awaitable[ExecResult]:
-        """Run *command*; the timeout is the runner-side deadline."""
-        ...
 
 
 class BuildFiles(GuestCommands, Protocol):
@@ -40,105 +23,6 @@ class BuildFiles(GuestCommands, Protocol):
         self, path: str, max_size: int | None = None
     ) -> Awaitable[FileContent]:
         """Transfer one file of the workspace."""
-        ...
-
-
-class GatewayShell(GuestCommands, Protocol):
-    """Probes listening ports and opens TCP streams (``AppBackendService``)."""
-
-    def open_tcp(
-        self, host: str, port: int, *, timeout: float | None = None
-    ) -> Awaitable[WorkspaceByteStream]:
-        """Open a byte stream to *host*:*port* inside the workspace."""
-        ...
-
-
-class WorkspaceAvailability(Protocol):
-    """Whether a workspace can serve now (no other operation owns it)."""
-
-    def is_workspace_available(self, workspace_id: uuid.UUID, /) -> bool:
-        """Whether the workspace is free for traffic."""
-        ...
-
-
-@dataclass(frozen=True)
-class ProcessView:
-    """A workspace process record as the app services read it."""
-
-    id: uuid.UUID
-    name: str
-    kind: str
-    status: str
-    pid: int | None
-    exit_code: int | None
-    log_path: str
-
-
-_PROCESS_FIELDS = attrgetter(
-    "id", "name", "kind", "status", "pid", "exit_code", "log_path"
-)
-
-
-def process_view(record: object) -> ProcessView:
-    """Copy the fields the app services read from a runner process record.
-
-    Runner models stay inside the runners app; the record is read by name.
-    """
-    return ProcessView(*_PROCESS_FIELDS(record))
-
-
-class WorkspaceProcesses(Protocol):
-    """The workspace's background processes (records read by field name)."""
-
-    async def list_processes(
-        self,
-        workspace_id: uuid.UUID,
-        /,
-        *,
-        kinds: tuple[str, ...] | None = None,
-        live: bool = True,
-    ) -> Sequence[object]:
-        """Return the workspace's process records."""
-        ...
-
-    async def get_process(
-        self, workspace_id: uuid.UUID, id_or_name: uuid.UUID | str, /
-    ) -> object:
-        """Return one process record."""
-        ...
-
-    async def restart_process(
-        self, workspace_id: uuid.UUID, id_or_name: uuid.UUID | str, /
-    ) -> object:
-        """Restart a process and return its record."""
-        ...
-
-
-class ProcessRunners(Protocol):
-    """The runner services that list a workspace's processes."""
-
-    @property
-    def process_manager(self) -> WorkspaceProcesses:
-        """Workspace processes."""
-        ...
-
-
-class GatewayRunners(ProcessRunners, Protocol):
-    """The runner services the app backend gateway calls."""
-
-    @property
-    def workspace_access(self) -> WorkspaceOwners:
-        """Workspace ownership checks."""
-        ...
-
-    @property
-    def workspace_lifecycle(self) -> WorkspaceLaunches:
-        """Workspace start and activity."""
-        ...
-
-    @property
-    def ownership(self) -> WorkspaceAvailability:
-        """Workspace operation ownership."""
         ...
 
 
@@ -154,5 +38,3 @@ class ExportSource(Protocol):
 
 #: Opens the build files of a workspace by id.
 BuildFilesFactory = Callable[[str], Awaitable[BuildFiles]]
-#: Opens the gateway's shell into a workspace by id.
-GatewayShellFactory = Callable[[str], Awaitable[GatewayShell]]

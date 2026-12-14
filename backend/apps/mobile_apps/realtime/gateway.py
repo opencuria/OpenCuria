@@ -2,9 +2,9 @@
 
 ``/ws/app-backends/<app_id>/<label>/<port>/<path>`` carries what the app sent
 to ``http://<label>.opencuria.local:<port>/<path>``: the OpenCuria mobile app
-rewrites those requests and adds the app session token. HTTP requests and
-WebSockets are authorized and resolved by :class:`AppBackendService` and
-forwarded by :mod:`.proxy`.
+rewrites those requests and adds the app session token. The token yields a
+grant for the app's workspace (:class:`AppBackendService`); resolving and
+forwarding HTTP requests and WebSockets are the gateway's (``apps.gateway``).
 """
 
 from __future__ import annotations
@@ -14,25 +14,33 @@ import re
 
 import structlog
 
-from apps.mobile_apps.gateway_protocol import (
-    GATEWAY_PREFIX,
-    SESSION_HEADER,
-    BackendAddress,
-    gateway_path,
-    parse_address,
-)
-from apps.mobile_apps.realtime.proxy import (
+from apps.gateway.addresses import ProcessAddress
+from apps.gateway.proxy import (
+    LOOPBACK_HOSTS,
     ASGIMessage,
     ASGIReceive,
     ASGISend,
     GatewayError,
+    Headers,
+    Locator,
     Upstream,
     UpstreamError,
     forward_http,
     send_error,
 )
-from apps.mobile_apps.realtime.websocket_proxy import forward_websocket
-from apps.mobile_apps.services.backends import BackendError, get_app_backend_service
+from apps.gateway.services.backends import BackendError, get_backend_service
+from apps.gateway.websocket_proxy import forward_websocket
+from apps.mobile_apps.gateway_protocol import (
+    BACKEND_DOMAIN,
+    GATEWAY_PREFIX,
+    SESSION_HEADER,
+    BackendAddress,
+    backend_path,
+    gateway_path,
+    is_label,
+    parse_address,
+)
+from apps.mobile_apps.services.backends import AppBackendService
 from common.exceptions import ServiceError
 
 log = structlog.get_logger(__name__)
@@ -49,6 +57,29 @@ def _header(scope: ASGIMessage, name: bytes) -> str:
         if key.lower() == name:
             return value.decode("latin-1")
     return ""
+
+
+def _without_session(headers: Headers) -> Headers:
+    """Drop the app session token: it stays with the gateway."""
+    return [(name, value) for name, value in headers if name != _SESSION_HEADER]
+
+
+def backend_locator(app_id: str, address: BackendAddress, own_port: int) -> Locator:
+    """Map redirects to other backends of the app into their gateway paths.
+
+    Loopback ports besides the process's own are other ports of the same
+    process; ``<label>.opencuria.local`` hosts are other processes.
+    """
+    app_path = gateway_path(app_id)
+    suffix = f".{BACKEND_DOMAIN}"
+
+    def locate(host: str, port: int) -> str | None:
+        if host in LOOPBACK_HOSTS and port != own_port:
+            return f"{app_path}/{address.label}/{port}"
+        label = host[: -len(suffix)] if host.endswith(suffix) else ""
+        return f"{app_path}/{label}/{port}" if is_label(label) else None
+
+    return locate
 
 
 async def app_backend_gateway(
@@ -70,18 +101,22 @@ async def app_backend_gateway(
         await send_error(scope, send, GatewayError(404, str(exc), "backend_not_found"))
         return
     path = (match["rest"] or b"/").decode("latin-1")
-    service = get_app_backend_service()
+    service = get_backend_service()
     try:
-        claims = service.verify_session(_header(scope, _SESSION_HEADER), app_id)
-        target = await service.resolve(claims, address)
+        grant = await AppBackendService().grant(_header(scope, _SESSION_HEADER), app_id)
+        target = await service.resolve(
+            grant, ProcessAddress(address.label, address.explicit_port)
+        )
     except (BackendError, ServiceError) as exc:
         await send_error(scope, send, _refusal(exc, app_id, address))
         return
     upstream = Upstream(
         open_stream=functools.partial(service.open_stream, target, websocket=websocket),
         port=target.port,
-        address=address,
-        app_path=gateway_path(app_id),
+        public_host=address.host,
+        base_path=backend_path(app_id, address),
+        locate=backend_locator(app_id, address, target.port),
+        request_filter=_without_session,
     )
     forward = forward_websocket if websocket else forward_http
     try:

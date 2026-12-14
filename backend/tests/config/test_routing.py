@@ -105,6 +105,36 @@ async def test_workspace_file_streams_have_their_own_app(calls: Recorded) -> Non
     assert calls == [("files", path)]
 
 
+@pytest.mark.parametrize(
+    ("host", "app"),
+    [
+        ("abcdefghijk23456.preview.oc.test", "preview"),
+        ("ABCDEFGHIJK23456.preview.oc.test", "preview"),
+        ("oc.test", "django"),
+        ("preview.oc.test", "django"),
+        ("not-a-key.preview.oc.test", "django"),
+    ],
+)
+async def test_preview_hosts_go_to_the_preview_ingress_before_any_path(
+    calls: Recorded,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    host: str,
+    app: str,
+) -> None:
+    """A preview's host is its app's: even /api paths reach the preview."""
+    settings.PUBLIC_URL = "https://oc.test"
+    settings.PREVIEW_DOMAIN = "preview.oc.test"
+    settings.PREVIEW_PORTS = ""
+    monkeypatch.setattr(routing, "preview_asgi", _recorder("preview", calls))
+    scope = _http("/api/v1/workspaces/")
+    scope["headers"] = [(b"host", host.encode())]
+
+    await routing.application(scope, _receive, _send)
+
+    assert calls == [(app, "/api/v1/workspaces/")]
+
+
 async def _lifespan(messages: list[ASGIReceiveEvent]) -> list[ASGISendEvent]:
     incoming: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue()
     for message in messages:
