@@ -62,7 +62,9 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
       # End-to-end encrypted push proxy for the mobile app; empty turns push off.
       PUSH_PROXY_URL: ${PUSH_PROXY_URL-https://push.opencuria.dev}
-      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # The proxy reaches the backend as "backend" too: Caddy asks
+      # http://backend:8000 whether a web preview gets a certificate.
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1},backend
       PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL is required}
       # Web previews (README "Web previews"): a domain whose subdomains are
       # previews or a port range; neither turns them off.

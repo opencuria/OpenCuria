@@ -1,15 +1,21 @@
-"""Production settings fail closed on weak secrets and use the shared Redis."""
+"""Production settings fail closed on weak secrets and use the shared Redis.
+
+They also admit the hosts the bundled compose setup sends requests under.
+"""
 
 from __future__ import annotations
 
+import re
 import secrets
 import subprocess
+from urllib.parse import urlsplit
 
 import pytest
 from cryptography.fernet import Fernet
 
-from tests.config.interpreter_fixtures import run_python
+from tests.config.interpreter_fixtures import BACKEND_DIR, run_python
 
+REPOSITORY = BACKEND_DIR.parent
 STRONG_SECRET = secrets.token_urlsafe(48)
 
 
@@ -89,3 +95,46 @@ def test_production_caches_in_the_shared_redis() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "redis://cache:6379/4"
+
+
+def _compose_allowed_hosts(env_value: str | None) -> str:
+    """Return DJANGO_ALLOWED_HOSTS as compose.yml hands it to the backend."""
+    compose = (REPOSITORY / "compose.yml").read_text(encoding="utf-8")
+    line = re.search(r"^\s+DJANGO_ALLOWED_HOSTS: (.+)$", compose, re.MULTILINE)
+    assert line is not None, "compose.yml passes no DJANGO_ALLOWED_HOSTS"
+    # Compose interpolation of ${NAME:-default} from the installation's .env.
+    return re.sub(
+        r"\$\{DJANGO_ALLOWED_HOSTS:-([^}]*)\}",
+        lambda default: env_value or default[1],
+        line[1],
+    )
+
+
+@pytest.mark.parametrize("env_value", [None, "cp.example.com,127.0.0.1"])
+def test_the_bundled_proxy_may_ask_whether_a_preview_gets_a_certificate(
+    env_value: str | None,
+) -> None:
+    """Caddy asks over the compose network, under the backend's service name.
+
+    A host Django refuses answers 400, and Caddy then gets no certificate.
+    """
+    caddyfile = (REPOSITORY / "Caddyfile").read_text(encoding="utf-8")
+    ask = re.search(r"^\s*ask (\S+)$", caddyfile, re.MULTILINE)
+    assert ask is not None, "the Caddyfile asks nobody before on-demand certificates"
+    host = urlsplit(ask[1]).hostname
+    assert host, ask[1]
+    result = run_python(
+        "from django.conf import settings; "
+        "from django.http.request import validate_host; "
+        f"print(validate_host({host!r}, settings.ALLOWED_HOSTS), "
+        "'cp.example.com' in settings.ALLOWED_HOSTS)",
+        DJANGO_SETTINGS_MODULE="config.settings.production",
+        DJANGO_SECRET_KEY=STRONG_SECRET,
+        CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        MCP_OAUTH_CALLBACK_URL="https://cp.example.com/api/v1/mcp-oauth/callback/",
+        MCP_OAUTH_FRONTEND_RETURN_URL="https://cp.example.com/",
+        DJANGO_ALLOWED_HOSTS=_compose_allowed_hosts(env_value),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True", str(env_value is not None)]
