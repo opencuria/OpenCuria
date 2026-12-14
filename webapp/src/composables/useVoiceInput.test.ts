@@ -6,6 +6,7 @@ import { fileToBase64 } from '@/lib/chatUpload'
 import { monitorVoiceAudio } from '@/lib/voiceAudio'
 import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
 import { buildVoiceTranscript } from '@opencuria/client/types/voice.fixtures'
 import { present } from '@/components/queries.fixtures'
@@ -243,6 +244,63 @@ describe('useVoiceInput microphone lifecycle', () => {
     expect(getUserMedia).toHaveBeenCalledOnce()
     expect(transcribeVoice).toHaveBeenCalledTimes(2)
     expect(onResult).toHaveBeenCalledOnce()
+  })
+
+  it('names the server reason, not the connection, while a failing speech service is retried', async () => {
+    vi.mocked(transcribeVoice).mockRejectedValueOnce(
+      new ApiRequestError(502, 'Speech provider could not be reached', 'voice_provider_error'),
+    )
+    const { voice, onResult } = create()
+    await voice.start(options)
+    now = 1000
+    const stopping = voice.stop()
+    await settle()
+    expect(voice.state.value).toBe('processing')
+    expect(voice.waiting.value).toEqual({
+      offline: false,
+      message: 'Speech provider could not be reached. Trying again…',
+    })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await stopping
+    expect(transcribeVoice).toHaveBeenCalledTimes(2)
+    expect(onResult).toHaveBeenCalledOnce()
+    expect(voice.waiting.value).toBeNull()
+  })
+
+  it.for([
+    [true, 'OpenCuria could not be reached. Trying again… The recording is kept.'],
+    [false, 'Waiting for connection… The recording is kept.'],
+  ] as const)(
+    'keeps a recording whose upload failed (browser online: %s) until the network returns',
+    async ([onLine, message]) => {
+      vi.stubGlobal('navigator', { onLine, mediaDevices: { getUserMedia } })
+      vi.mocked(transcribeVoice).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const { voice, onResult } = create()
+      await voice.start(options)
+      now = 1000
+      const stopping = voice.stop()
+      await settle()
+      expect(voice.state.value).toBe('processing')
+      expect(voice.waiting.value).toEqual({ offline: true, message })
+      globalThis.dispatchEvent(new Event('online'))
+      await stopping
+      expect(transcribeVoice).toHaveBeenCalledTimes(2)
+      expect(onResult).toHaveBeenCalledOnce()
+      expect(voice.waiting.value).toBeNull()
+    },
+  )
+
+  it('transcribes right away although the browser claims to be offline', async () => {
+    vi.stubGlobal('navigator', { onLine: false, mediaDevices: { getUserMedia } })
+    const { voice, onResult } = create()
+    await voice.start(options)
+    now = 1000
+    const stopping = voice.stop()
+    await settle()
+    expect(transcribeVoice).toHaveBeenCalledOnce()
+    await stopping
+    expect(onResult).toHaveBeenCalledExactlyOnceWith('Clean text.', undefined)
+    expect(voice.waiting.value).toBeNull()
   })
 
   it('does not duplicate paid provider requests when retry is triggered twice', async () => {

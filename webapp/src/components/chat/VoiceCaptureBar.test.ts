@@ -75,15 +75,33 @@ describe('VoiceCaptureBar', () => {
       true,
     )
     expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
-    voiceCaptureControls.value = controls({ state: 'processing', waiting: true })
+    const offline = 'Waiting for connection… The recording is kept.'
+    voiceCaptureControls.value = controls({
+      state: 'processing',
+      waiting: { offline: true, message: offline },
+    })
     await nextTick()
-    expect(wrapper.get('[data-testid="voice-waiting"]').text()).toMatch(/Waiting for connection/)
+    expect(wrapper.get('[data-testid="voice-waiting"]').text()).toBe(offline)
+    expect(wrapper.get('[data-testid="voice-waiting"]').attributes('title')).toBe(offline)
     expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
     voiceCaptureControls.value = controls({ state: 'error' })
     await nextTick()
     expect(wrapper.text()).toContain('Review it in the composer')
     expect(wrapper.find('[aria-label="Stop and send"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="Discard recording"]').exists()).toBe(true)
+  })
+
+  it('shows why a reachable server is retried instead of blaming the connection', () => {
+    voiceCaptureControls.value = controls({
+      state: 'processing',
+      waiting: { offline: false, message: 'Speech provider could not be reached. Trying again…' },
+    })
+    const wrapper = mountBar(true)
+    const waiting = wrapper.get('[data-testid="voice-waiting"]')
+    expect(waiting.text()).toBe('Speech provider could not be reached. Trying again…')
+    expect(waiting.text()).not.toContain('connection')
+    expect(waiting.find('svg.lucide-cloud-off').exists()).toBe(false)
+    expect(waiting.find('svg.lucide-rotate-ccw').exists()).toBe(true)
   })
 
   it('draws the newest microphone levels and wires the three actions', async () => {
