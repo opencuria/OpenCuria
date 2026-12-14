@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Organization } from "@opencuria/client/types/account";
 import { isUnreachable } from "../../offline/connectivity";
+import { readWhenUnlocked } from "../../platform/keychainLock";
 import type { NativeAuthSession } from "../../platform/storage";
 import { errorMessage } from "../errors";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
@@ -140,10 +141,12 @@ class SessionActions {
    */
   readonly restore = (): (() => void) => {
     let alive = true;
+    const stop = new AbortController();
     const generation = ++this.handles.generationRef.current;
     const live = () => alive && this.isCurrent(generation);
-    void savedSession
-      .load()
+    // Started in the background on a locked phone, the app waits for the
+    // keychain instead of showing the sign-in as if there were none.
+    void readWhenUnlocked(() => savedSession.load(), stop.signal)
       .then(async (saved) => {
         if (!live()) return;
         const session = saved && this.withNormalizedServer(saved, live);
@@ -159,6 +162,7 @@ class SessionActions {
       });
     return () => {
       alive = false;
+      stop.abort();
     };
   };
 

@@ -1,7 +1,20 @@
 import * as SecureStore from "expo-secure-store";
 import { SerialQueue } from "./serialQueue";
 
-const AUTH_SESSION_KEY = "opencuria.auth-session.v1";
+/**
+ * Readable after the first unlock and never restored onto another device:
+ * iOS launches or prewarms the app in the background on a locked phone, and
+ * a session readable only while unlocked then looked signed out.
+ */
+const AUTH_SESSION_KEY = "opencuria.auth-session.v2";
+const AUTH_SESSION_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
+/**
+ * Older versions' record, readable only while unlocked. A keychain update
+ * keeps an item's accessibility, so it moves to the new key when read.
+ */
+const LEGACY_AUTH_SESSION_KEY = "opencuria.auth-session.v1";
 
 /** Only authentication session metadata; never persist passwords or login forms. */
 export interface NativeAuthSession {
@@ -15,13 +28,18 @@ export interface NativeAuthSession {
 
 export interface SecureStoreAdapter {
   getItemAsync(key: string): Promise<string | null>;
-  setItemAsync(key: string, value: string): Promise<void>;
+  setItemAsync(
+    key: string,
+    value: string,
+    options?: SecureStore.SecureStoreOptions,
+  ): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
 }
 
 /**
  * Minimal serialized secure session storage. Logout invalidates older queued
- * saves and reads; all native SecureStore errors intentionally propagate.
+ * saves and reads; native SecureStore errors intentionally propagate, except
+ * when moving an older version's record (it stays readable where it is).
  */
 export class NativeSessionStorage {
   private readonly queue = new SerialQueue();
@@ -32,7 +50,7 @@ export class NativeSessionStorage {
   async load(): Promise<NativeAuthSession | null> {
     const generation = this.generation;
     return this.queue.run(async () => {
-      const raw = await this.store.getItemAsync(AUTH_SESSION_KEY);
+      const raw = await this.readRecord();
       if (generation !== this.generation || raw === null) return null;
       let parsed: unknown;
       try {
@@ -50,7 +68,11 @@ export class NativeSessionStorage {
     const serialized = JSON.stringify(validateSession(session));
     await this.queue.run(async () => {
       if (generation !== this.generation) return;
-      await this.store.setItemAsync(AUTH_SESSION_KEY, serialized);
+      await this.store.setItemAsync(
+        AUTH_SESSION_KEY,
+        serialized,
+        AUTH_SESSION_OPTIONS,
+      );
     });
   }
 
@@ -58,7 +80,30 @@ export class NativeSessionStorage {
     // Increment synchronously so a queued write is skipped. A native write
     // already in flight is followed by deletion in this serialized queue.
     this.generation += 1;
-    await this.queue.run(() => this.store.deleteItemAsync(AUTH_SESSION_KEY));
+    await this.queue.run(async () => {
+      await this.store.deleteItemAsync(AUTH_SESSION_KEY);
+      await this.store.deleteItemAsync(LEGACY_AUTH_SESSION_KEY);
+    });
+  }
+
+  /** The stored record; an older version's moves to the current key. */
+  private async readRecord(): Promise<string | null> {
+    const raw = await this.store.getItemAsync(AUTH_SESSION_KEY);
+    if (raw !== null) return raw;
+    const legacy = await this.store.getItemAsync(LEGACY_AUTH_SESSION_KEY);
+    if (legacy === null) return null;
+    try {
+      // Written before the old one is removed: a crash keeps the sign-in.
+      await this.store.setItemAsync(
+        AUTH_SESSION_KEY,
+        legacy,
+        AUTH_SESSION_OPTIONS,
+      );
+      await this.store.deleteItemAsync(LEGACY_AUTH_SESSION_KEY);
+    } catch {
+      /* The old record still holds the sign-in; the next start moves it. */
+    }
+    return legacy;
   }
 }
 

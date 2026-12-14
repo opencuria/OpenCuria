@@ -43,7 +43,7 @@ jest.mock("../../offline/connectivity", () => ({
 type SessionValue = ReturnType<typeof useSession>;
 
 const mockCreateClient = jest.mocked(createClient);
-const SESSION_KEY = "opencuria.auth-session.v1";
+const SESSION_KEY = "opencuria.auth-session.v2";
 
 const orgA = {
   id: "org-a",
@@ -233,12 +233,14 @@ describe("SessionScope", () => {
     expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
       SESSION_KEY,
       expect.stringContaining('"accessToken":"access"'),
+      expect.anything(),
     );
     expect(latest().user?.email).toBe("user@example.test");
     // The account id lets installed apps open while the server is offline.
     expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(
       SESSION_KEY,
       expect.stringContaining('"userId":7'),
+      expect.anything(),
     );
     expect(first.connect).toHaveBeenCalled();
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY } from "expo-secure-store";
 import { NativeSessionStorage, type NativeAuthSession } from "./storage";
 
 afterEach(() => {
@@ -23,7 +24,10 @@ function memoryStore() {
   };
 }
 
-const KEY = "opencuria.auth-session.v1";
+const KEY = "opencuria.auth-session.v2";
+const LEGACY_KEY = "opencuria.auth-session.v1";
+/** Readable on a locked phone after its first unlock; never on another device. */
+const OPTIONS = { keychainAccessible: AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
 describe("NativeSessionStorage", () => {
   const session = {
@@ -42,9 +46,50 @@ describe("NativeSessionStorage", () => {
     const logout = storage.clear();
     await Promise.all([oldSave, logout]);
     expect(await storage.load()).toBeNull();
-    expect(store.deleteItemAsync).toHaveBeenCalledOnce();
+    // An older version's record goes too.
+    expect(store.deleteItemAsync.mock.calls).toEqual([[KEY], [LEGACY_KEY]]);
     // The signed-out session never reaches the keychain, not even briefly.
     expect(store.setItemAsync).toHaveBeenCalledOnce();
+    expect(store.setItemAsync).toHaveBeenCalledWith(
+      KEY,
+      JSON.stringify(session),
+      OPTIONS,
+    );
+  });
+
+  it("moves an older version's record to the key readable after the first unlock", async () => {
+    const store = memoryStore();
+    await store.setItemAsync(LEGACY_KEY, JSON.stringify(session));
+    store.setItemAsync.mockClear();
+    const storage = new NativeSessionStorage(store);
+    expect(await storage.load()).toEqual(session);
+    expect(store.setItemAsync).toHaveBeenCalledWith(
+      KEY,
+      JSON.stringify(session),
+      OPTIONS,
+    );
+    expect(store.deleteItemAsync).toHaveBeenCalledWith(LEGACY_KEY);
+    expect(await storage.load()).toEqual(session);
+    expect(store.getItemAsync).not.toHaveBeenLastCalledWith(LEGACY_KEY);
+  });
+
+  it("keeps the older record and the sign-in when moving it fails", async () => {
+    const store = memoryStore();
+    await store.setItemAsync(LEGACY_KEY, JSON.stringify(session));
+    store.setItemAsync.mockRejectedValueOnce(new Error("Keychain full"));
+    const storage = new NativeSessionStorage(store);
+    expect(await storage.load()).toEqual(session);
+    expect(store.deleteItemAsync).not.toHaveBeenCalled();
+    // The next start moves it.
+    expect(await storage.load()).toEqual(session);
+    expect(store.deleteItemAsync).toHaveBeenCalledWith(LEGACY_KEY);
+  });
+
+  it("lets a locked keychain's error through, so the caller can wait for it", async () => {
+    const store = memoryStore();
+    const locked = new Error("User interaction is not allowed.");
+    store.getItemAsync.mockRejectedValueOnce(locked);
+    await expect(new NativeSessionStorage(store).load()).rejects.toBe(locked);
   });
 
   it("loads nothing for a read that a logout overtook", async () => {

@@ -6,6 +6,7 @@ import {
 } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
 import * as SecureStore from "expo-secure-store";
+import { AppState, type AppStateStatus } from "react-native";
 import { mockClient } from "../../settings/testUtils";
 import {
   orgA,
@@ -38,7 +39,7 @@ jest.mock("../../offline/offlineStore", () => ({
   }),
 }));
 
-const SESSION_KEY = "opencuria.auth-session.v1";
+const SESSION_KEY = "opencuria.auth-session.v2";
 const unreachable = () => new TypeError("Network request failed");
 const answered = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
@@ -168,6 +169,61 @@ describe("restoring the saved sign-in", () => {
       expect(broken.handles.values.error).toBe("Keychain locked");
     });
     expect(broken.handles.values.booting).toBe(false);
+  });
+
+  describe("on a phone locked when the app starts in the background", () => {
+    // jest's AppState is not "active": the app runs in the background.
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    const locked = () =>
+      new Error(
+        "Calling the 'getValueWithKeyAsync' function has failed\n→ Caused by: KeyChainException: User interaction is not allowed.",
+      );
+
+    beforeEach(() => {
+      listeners.clear();
+      jest
+        .spyOn(AppState, "addEventListener")
+        .mockImplementation((_, listener) => {
+          listeners.add(listener);
+          return {
+            remove: () => {
+              listeners.delete(listener);
+            },
+          };
+        });
+      saveSessionInStore(signedIn());
+      jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(locked());
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("keeps booting without an error and restores once the app is opened", async () => {
+      const { handles } = setup();
+      await waitFor(() => {
+        expect(listeners.size).toBe(1);
+      });
+      expect(handles.values).toMatchObject({ booting: true, error: null });
+      expect(made).toHaveLength(0);
+      act(() => {
+        for (const listener of [...listeners]) listener("active");
+      });
+      await waitFor(() => {
+        expect(handles.values.booting).toBe(false);
+      });
+      expect(handles.values).toMatchObject({ user: profile, error: null });
+      expect(listeners.size).toBe(0);
+    });
+
+    it("stops waiting when the provider unmounts", async () => {
+      const { hook } = setup();
+      await waitFor(() => {
+        expect(listeners.size).toBe(1);
+      });
+      hook.unmount();
+      expect(listeners.size).toBe(0);
+    });
   });
 
   it("shows saved data when the server cannot be reached, else the reason", async () => {

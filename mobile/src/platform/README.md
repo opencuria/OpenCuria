@@ -12,3 +12,8 @@ own app config, permission copy or the auth lifecycle.
   file with one `PUT`; the server renames instead of overwriting.
 - `storage.ts`: `NativeSessionStorage` keeps tokens, server URL and organization in
   one SecureStore record, never a password. `clear()` cannot be undone by an older save.
+  The record is readable after the first unlock and stays on this device; older
+  versions' record (readable only while unlocked) moves to it when read.
+- `keychainLock.ts`: iOS starts or prewarms the app in the background on a locked
+  phone, where the keychain refuses reads. `readWhenUnlocked()` reads again once
+  the app is in the foreground instead of reporting the error.
