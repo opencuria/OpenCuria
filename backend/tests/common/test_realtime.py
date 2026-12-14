@@ -178,12 +178,20 @@ def test_without_a_redis_url_events_stay_in_the_process(monkeypatch) -> None:
     assert type(server.manager) is socketio.AsyncManager
 
 
-def test_packets_announcing_too_many_attachments_are_rejected() -> None:
+@pytest.mark.parametrize("count", [9, 10, 1000000])
+def test_packets_announcing_too_many_attachments_are_rejected(count: int) -> None:
+    """Rejected above the cap, whether python-socketio or the packet says so."""
     placeholder = '{"_placeholder":true,"num":0}'
-    with pytest.raises(ValueError, match="1000000 attachments"):
-        realtime.BoundedPacket(encoded_packet=f'51000000-/frontend,["e",{placeholder}]')
-    with pytest.raises(ValueError, match="9 attachments"):
-        realtime.BoundedPacket(encoded_packet=f'59-/frontend,["e",{placeholder}]')
+    with pytest.raises(ValueError, match="attachments"):
+        realtime.BoundedPacket(encoded_packet=f'5{count}-/frontend,["e",{placeholder}]')
+
+
+def test_packets_within_the_attachment_cap_decode() -> None:
+    placeholder = '{"_placeholder":true,"num":0}'
+    most = realtime.BoundedPacket(
+        encoded_packet=f'5{realtime.MAX_BINARY_ATTACHMENTS}-/frontend,["e",{placeholder}]'
+    )
+    assert most.attachment_count == realtime.MAX_BINARY_ATTACHMENTS
     accepted = realtime.BoundedPacket(
         encoded_packet=f'51-/frontend,["e",{placeholder}]'
     )

@@ -49,9 +49,15 @@ class BoundedPacket(socketio.packet.Packet):
     closing the whole connection; the emitting caller gets ``ValueError``.
     """
 
+    #: python-socketio 5.20+ checks the cap while it reads the count.
+    max_binary_attachment_count = MAX_BINARY_ATTACHMENTS
+
     @override
     def decode(self, encoded_packet: str | bytes) -> int:
-        """Decode like python-socketio, then enforce the attachment cap."""
+        """Decode like python-socketio, then enforce the attachment cap.
+
+        The own check covers python-socketio releases without the cap.
+        """
         attachments = super().decode(encoded_packet)
         if attachments and attachments > MAX_BINARY_ATTACHMENTS:
             raise ValueError(f"Socket.IO packet announces {attachments} attachments")
