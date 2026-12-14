@@ -12,7 +12,7 @@ const LOCKED_KEYCHAIN = "User interaction is not allowed";
 const FOREGROUND_RETRY_MS = [250, 500, 1_000, 2_000];
 
 /** Whether `error` says the keychain is locked, not that its item is broken. */
-export function isKeychainLocked(error: unknown): boolean {
+function isKeychainLocked(error: unknown): boolean {
   return error instanceof Error && error.message.includes(LOCKED_KEYCHAIN);
 }
 

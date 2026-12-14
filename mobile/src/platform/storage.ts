@@ -14,7 +14,7 @@ const AUTH_SESSION_OPTIONS: SecureStore.SecureStoreOptions = {
  * Older versions' record, readable only while unlocked. A keychain update
  * keeps an item's accessibility, so it moves to the new key when read.
  */
-const LEGACY_AUTH_SESSION_KEY = "opencuria.auth-session.v1";
+const PREVIOUS_AUTH_SESSION_KEY = "opencuria.auth-session.v1";
 
 /** Only authentication session metadata; never persist passwords or login forms. */
 export interface NativeAuthSession {
@@ -82,7 +82,7 @@ export class NativeSessionStorage {
     this.generation += 1;
     await this.queue.run(async () => {
       await this.store.deleteItemAsync(AUTH_SESSION_KEY);
-      await this.store.deleteItemAsync(LEGACY_AUTH_SESSION_KEY);
+      await this.store.deleteItemAsync(PREVIOUS_AUTH_SESSION_KEY);
     });
   }
 
@@ -90,20 +90,20 @@ export class NativeSessionStorage {
   private async readRecord(): Promise<string | null> {
     const raw = await this.store.getItemAsync(AUTH_SESSION_KEY);
     if (raw !== null) return raw;
-    const legacy = await this.store.getItemAsync(LEGACY_AUTH_SESSION_KEY);
-    if (legacy === null) return null;
+    const previous = await this.store.getItemAsync(PREVIOUS_AUTH_SESSION_KEY);
+    if (previous === null) return null;
     try {
       // Written before the old one is removed: a crash keeps the sign-in.
       await this.store.setItemAsync(
         AUTH_SESSION_KEY,
-        legacy,
+        previous,
         AUTH_SESSION_OPTIONS,
       );
-      await this.store.deleteItemAsync(LEGACY_AUTH_SESSION_KEY);
+      await this.store.deleteItemAsync(PREVIOUS_AUTH_SESSION_KEY);
     } catch {
       /* The old record still holds the sign-in; the next start moves it. */
     }
-    return legacy;
+    return previous;
   }
 }
 

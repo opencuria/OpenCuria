@@ -1,5 +1,5 @@
 import { AppState, type AppStateStatus } from "react-native";
-import { isKeychainLocked, readWhenUnlocked } from "./keychainLock";
+import { readWhenUnlocked } from "./keychainLock";
 
 /** expo-secure-store's error for a keychain closed on a locked phone. */
 const locked = () =>
@@ -41,14 +41,6 @@ function enter(state: AppStateStatus) {
 
 /** Lets pending promise callbacks run. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-describe("isKeychainLocked", () => {
-  it("tells a locked keychain from other failures", () => {
-    expect(isKeychainLocked(locked())).toBe(true);
-    expect(isKeychainLocked(new Error("Keychain full"))).toBe(false);
-    expect(isKeychainLocked("User interaction is not allowed.")).toBe(false);
-  });
-});
 
 describe("readWhenUnlocked", () => {
   it("reads once when the keychain is open", async () => {
@@ -106,6 +98,7 @@ describe("readWhenUnlocked", () => {
     const read = jest.fn<Promise<string>, []>(() => Promise.reject(error));
     await expect(readWhenUnlocked(read)).rejects.toBe(error);
     expect(read).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
   });
 
   it("stops waiting when aborted", async () => {
