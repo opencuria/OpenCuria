@@ -319,9 +319,49 @@ test_installer_of_target_version_does_the_work() {
   expect_no_out "OpenCuria is ready."
   expect_no_path /opt/opencuria/.env
   local src
-  src="$(sed -n 's/^archive source: //p' <<<"${OUT}")"
+  src="$(out_value 'archive source')"
   [[ -n "${src}" ]] || fail "archive installer got no source directory"
   expect_no_path "${src}"
+  # sudo-rs resumes only the process it started when a terminal read stops it.
+  expect_replaced yes
+}
+
+test_target_installer_on_a_terminal_replaces_the_bootstrap() {
+  touch "${FAKE}/alt_source"
+  run_tty '' server --dev --domain oc.example.com --admin-email admin@example.com
+  expect_status 0
+  expect_replaced yes
+  expect_no_path "$(out_value 'archive source')"
+  expect_no_out "cannot remove its download"
+}
+
+test_older_target_installer_without_terminal_runs_as_child() {
+  touch "${FAKE}/old_source"
+  run server --dev --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 0
+  expect_out "archive installer: server --dir /opt/opencuria --version dev"
+  expect_replaced no
+  expect_no_path "$(out_value 'archive source')"
+}
+
+test_older_target_installer_on_a_terminal_keeps_its_download() {
+  touch "${FAKE}/old_source"
+  run_tty '' server --dev --domain oc.example.com --admin-email admin@example.com
+  expect_status 0
+  expect_replaced yes
+  local src
+  src="$(out_value 'archive source')"
+  expect_out "The installer of dev cannot remove its download; delete ${src} when it is done."
+  expect_path "${src}"
+  rm -rf "${src}"
+}
+
+test_interrupt_removes_the_download() {
+  touch "${FAKE}/pull_interrupted"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 1
+  expect_out "Interrupted during: Pulling images."
+  expect_no_out "OpenCuria is ready."
 }
 
 test_full_commit_sha_selects_the_short_sha_image() {

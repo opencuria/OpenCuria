@@ -1,6 +1,7 @@
 # Sourced by test-install.sh: stub commands of the fake host (Docker, libvirt,
 # systemd, apt, curl and process tools). State lives below ${FAKE}; every call
-# is appended to ${FAKE}/calls. Needs STUBS, BIN, SOURCE_TGZ and ALT_SOURCE_TGZ.
+# is appended to ${FAKE}/calls. Needs STUBS, BIN and SOURCE_TGZ, ALT_SOURCE_TGZ and
+# OLD_SOURCE_TGZ.
 # shellcheck shell=bash
 
 stub() { cat >"${STUBS}/$1"; chmod +x "${STUBS}/$1"; ln -sf "${STUBS}/$1" "${BIN}/$1"; }
@@ -37,7 +38,11 @@ case "${group}" in
     [[ "${PWD}" != */push-proxy ]] || project=opencuria-push
     echo "compose[${project}] ${sub} $*" >>"${FAKE}/calls"
     case "${sub}" in
-      pull) [[ ! -f "${FAKE}/pull_fails" ]] || { echo "pull access denied" >&2; exit 1; } ;;
+      pull)
+        # Ctrl-C: SIGINT to the installer's process group.
+        [[ ! -f "${FAKE}/pull_interrupted" ]] || { kill -INT 0; exit 130; }
+        [[ ! -f "${FAKE}/pull_fails" ]] || { echo "pull access denied" >&2; exit 1; }
+        ;;
       up)
         if [[ "${project}" == opencuria-push ]]; then
           [[ -s secrets/handle_keys ]] ||
@@ -330,7 +335,15 @@ case "${url}" in
     [[ ! -f "${FAKE}/backend_down" ]] || { echo "curl: (7) Failed to connect" >&2; exit 7; } ;;
   */api/v1/auth/login/) cat >/dev/null ;;
   https://get.docker.com) echo "ln -sf '${STUBS}/docker' '${BIN}/docker'" ;;
-  *) if [[ -f "${FAKE}/alt_source" ]]; then cat "${ALT_SOURCE_TGZ}"; else cat "${SOURCE_TGZ}"; fi ;;
+  *)
+    if [[ -f "${FAKE}/old_source" ]]; then
+      cat "${OLD_SOURCE_TGZ}"
+    elif [[ -f "${FAKE}/alt_source" ]]; then
+      cat "${ALT_SOURCE_TGZ}"
+    else
+      cat "${SOURCE_TGZ}"
+    fi
+    ;;
 esac
 EOF
 rm -f "${BIN}/docker" # installed per test

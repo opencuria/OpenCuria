@@ -1130,7 +1130,12 @@ fetch_source() {
 
 # The installer of the version being installed does the work, so installer,
 # compose.yml and runner always come from one commit. It reuses this download
-# (OPENCURIA_INSTALLER_SOURCE) and this shell removes it afterwards.
+# (OPENCURIA_INSTALLER_SOURCE) and replaces this shell: when reading the terminal
+# stops a process, sudo-rs (Ubuntu 26.04) resumes only the one it started, so a
+# child's prompts would hang. It then removes the download itself
+# (OPENCURIA_INSTALLER_REMOVE_SOURCE). Older installers cannot: without a terminal
+# they run as a child and this shell removes the download; with one they replace
+# this shell too and leave their download behind.
 run_versioned_installer() {
   local args=() status=0
   step "Fetching OpenCuria ${VERSION}"
@@ -1157,18 +1162,28 @@ run_versioned_installer() {
     if [[ -n "${PUSH_APP_IDS}" ]]; then args+=(--push-app-ids "${PUSH_APP_IDS}"); fi
   fi
   if [[ "${ASSUME_YES}" -eq 1 ]]; then args+=(--yes); fi
+  export OPENCURIA_INSTALLER_SOURCE="${SRC_DIR}"
+  if grep -q OPENCURIA_INSTALLER_REMOVE_SOURCE "${SRC_DIR}/install.sh"; then
+    OPENCURIA_INSTALLER_REMOVE_SOURCE=1 exec bash "${SRC_DIR}/install.sh" "${args[@]}"
+  fi
+  if [[ "${TTY}" -eq 1 ]]; then
+    warn "The installer of ${VERSION} cannot remove its download; delete ${SRC_DIR} when it is done."
+    exec bash "${SRC_DIR}/install.sh" "${args[@]}"
+  fi
   # Ctrl-C reaches both shells; the versioned installer reports it.
   trap : INT TERM
-  OPENCURIA_INSTALLER_SOURCE="${SRC_DIR}" bash "${SRC_DIR}/install.sh" "${args[@]}" ||
-    status=$?
+  bash "${SRC_DIR}/install.sh" "${args[@]}" || status=$?
   exit "${status}"
 }
 
+# Run on the bootstrap's download; with OPENCURIA_INSTALLER_REMOVE_SOURCE=1 it is
+# this run's to remove (cleanup), after success, failure and Ctrl-C alike.
 use_installer_source() {
   local dir="${OPENCURIA_INSTALLER_SOURCE:-}"
   [[ -n "${dir}" ]] || return 0
   source_tree "${dir}" || die "OPENCURIA_INSTALLER_SOURCE=${dir} is not an OpenCuria source tree."
   SRC_DIR="${dir}"
+  if [[ "${OPENCURIA_INSTALLER_REMOVE_SOURCE:-}" == 1 ]]; then WORK_DIR="${dir}"; fi
 }
 
 # -- control plane ---------------------------------------------------------------

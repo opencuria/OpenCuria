@@ -32,9 +32,10 @@ add_workspace() { # add_workspace ID STATE
   touch "/var/lib/opencuria/disks/$1.qcow2"
 }
 
-run() { # run ARGS...: no terminal
+run() { # run ARGS...: no terminal, in a session and process group of its own
   set +e
-  OUT="$(PATH="${INSTALLER_PATH}" bash "${INSTALLER}" "$@" 2>&1 </dev/null)"
+  OUT="$(PATH="${INSTALLER_PATH}" TMPDIR="${INSTALL_TMP}" \
+    setsid -w bash "${STARTER}" "${INSTALLER}" "$@" 2>&1 </dev/null)"
   STATUS=$?
   set -e
 }
@@ -43,10 +44,25 @@ run_tty() { # run_tty INPUT ARGS...: answers INPUT on a terminal
   local input="$1"
   shift
   set +e
-  OUT="$(printf '%b' "${input}" |
-    PATH="${INSTALLER_PATH}" script -qec "bash ${INSTALLER} $*" /dev/null 2>&1)"
+  OUT="$(printf '%b' "${input}" | PATH="${INSTALLER_PATH}" TMPDIR="${INSTALL_TMP}" \
+    script -qec "bash ${STARTER} ${INSTALLER} $*" /dev/null 2>&1)"
   STATUS=$?
   set -e
+}
+
+out_value() { sed -n "s/^$1: //p" <<<"${OUT}" | tr -d '\r' | tail -n 1; } # out_value LABEL
+
+# expect_replaced yes|no: the archive's installer ran as the process that started
+# the bootstrap (exec), or as its child.
+expect_replaced() {
+  local started ran
+  started="$(out_value 'bootstrap pid')" ran="$(out_value 'archive pid')"
+  [[ -n "${started}" && -n "${ran}" ]] || { fail "no process IDs in the output"; return 0; }
+  if [[ "$1" == yes ]]; then
+    [[ "${ran}" == "${started}" ]] || fail "the archive's installer ran as a child (${ran} of ${started})"
+  else
+    [[ "${ran}" != "${started}" ]] || fail "the archive's installer replaced the bootstrap"
+  fi
 }
 
 fail() {

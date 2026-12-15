@@ -44,17 +44,31 @@ cp "${REPO_DIR}"/push-proxy/{compose.yml,compose.colocated.yml,Caddyfile} \
 tar -czf "${WORK}/source.tar.gz" -C "${WORK}/src" OpenCuria-main
 export SOURCE_TGZ="${WORK}/source.tar.gz"
 
-# Another version whose installer only reports how it was called (FAKE/alt_source).
+# Another version whose installer only reports how it was called (FAKE/alt_source)
+# and, like install.sh, removes the download it is handed.
 mkdir -p "${WORK}/alt/OpenCuria-main"
 cp -r "${WORK}/src/OpenCuria-main/runner" "${REPO_DIR}/compose.yml" "${WORK}/alt/OpenCuria-main/"
 cat >"${WORK}/alt/OpenCuria-main/install.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'archive installer: %s\n' "$*"
 printf 'archive source: %s\n' "${OPENCURIA_INSTALLER_SOURCE}"
+printf 'archive pid: %s\n' "$$"
+[[ "${OPENCURIA_INSTALLER_REMOVE_SOURCE:-}" != 1 ]] || rm -rf "${OPENCURIA_INSTALLER_SOURCE}"
 EOF
 cp -r "${WORK}/src/OpenCuria-main/push-proxy" "${WORK}/alt/OpenCuria-main/"
 tar -czf "${WORK}/alt.tar.gz" -C "${WORK}/alt" OpenCuria-main
-export ALT_SOURCE_TGZ="${WORK}/alt.tar.gz"
+# The same from before installers removed their download (FAKE/old_source).
+sed -i '/OPENCURIA_INSTALLER_REMOVE_SOURCE/d' "${WORK}/alt/OpenCuria-main/install.sh"
+tar -czf "${WORK}/old.tar.gz" -C "${WORK}/alt" OpenCuria-main
+export ALT_SOURCE_TGZ="${WORK}/alt.tar.gz" OLD_SOURCE_TGZ="${WORK}/old.tar.gz"
+
+# Starts the installer the way sudo does and names the process it starts.
+STARTER="${WORK}/start.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "bootstrap pid: %s\n" "$$"' 'exec bash "$@"' \
+  >"${STARTER}"
+# Every temporary file of the installer goes here; a test must leave it empty.
+INSTALL_TMP="${WORK}/tmp"
+mkdir -p "${INSTALL_TMP}"
 
 # shellcheck source=scripts/test-install-host.sh
 source "${REPO_DIR}/scripts/test-install-host.sh"
@@ -97,6 +111,9 @@ for test in "${TESTS[@]}"; do
   : >"${FAKE}/calls"
   before="${FAILURES}"
   "${test}"
+  leftovers="$(find "${INSTALL_TMP}" -mindepth 1 -maxdepth 1)"
+  [[ -z "${leftovers}" ]] || fail "temporary files left behind: ${leftovers//$'\n'/ }"
+  find "${INSTALL_TMP}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   if [[ "${FAILURES}" -eq "${before}" ]]; then printf '  ok   %s\n' "${test}"; fi
 done
 printf '\n%s tests, %s failures\n' "${#TESTS[@]}" "${FAILURES}"
