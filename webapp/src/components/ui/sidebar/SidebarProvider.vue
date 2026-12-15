@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * The wrapper wraps the whole app, so it carries no `:has()` utility (upstream:
+ * `has-data-[variant=inset]:bg-sidebar`): every DOM change would make the browser
+ * search the whole document for it.
+ */
 import type { HTMLAttributes, Ref } from 'vue'
 import { defaultDocument, useEventListener, useMediaQuery, useVModel } from '@vueuse/core'
 import { TooltipProvider } from 'reka-ui'
@@ -85,12 +90,7 @@ provideSidebarContext({
         '--sidebar-width': SIDEBAR_WIDTH,
         '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
       }"
-      :class="
-        cn(
-          'group/sidebar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full',
-          props.class,
-        )
-      "
+      :class="cn('group/sidebar-wrapper flex min-h-svh w-full', props.class)"
       v-bind="$attrs"
     >
       <slot />

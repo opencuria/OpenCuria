@@ -8,11 +8,14 @@
  * actions (unstage all; discard all, stage all) and file rows hover
  * actions (stage/unstage, discard) — discards always ask first. Clicking a
  * row opens the working diff in the main area (staged vs unstaged aware).
+ * Both groups form one list of equally tall rows of which only the rows in
+ * view are rendered, so thousands of changes stay cheap.
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import type { GitFileChange } from '@opencuria/chat-core/gitTypes'
 import { useGitStore } from '@/stores/git'
+import { useRowWindow } from '@/composables/useRowWindow'
 import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogContent,
@@ -86,10 +89,60 @@ function confirmDiscard(): void {
 
 const stagedOpen = ref(true)
 const changesOpen = ref(true)
+
+// --- Rows (headers, files, empty notes) rendered in a window ---
+
+/** Height of every row in px (`h-6`). */
+const ROW_HEIGHT = 24
+/** The list's top padding (`p-1`). */
+const LIST_PADDING = 4
+
+type ChangeGroup = 'staged' | 'changes'
+type ChangeRow =
+  | { key: string; kind: 'header'; group: ChangeGroup }
+  | { key: string; kind: 'empty'; group: ChangeGroup }
+  | { key: string; kind: 'file'; group: ChangeGroup; change: GitFileChange }
+
+function groupRows(group: ChangeGroup, open: boolean, changes: GitFileChange[]): ChangeRow[] {
+  const header: ChangeRow = { key: `${group}-header`, kind: 'header', group }
+  if (!open) return [header]
+  if (changes.length === 0) return [header, { key: `${group}-empty`, kind: 'empty', group }]
+  return [
+    header,
+    ...changes.map(
+      (change): ChangeRow => ({ key: `${group}:${change.path}`, kind: 'file', group, change }),
+    ),
+  ]
+}
+
+const rows = computed(() => [
+  ...groupRows('staged', stagedOpen.value, store.stagedChanges),
+  ...groupRows('changes', changesOpen.value, store.unstagedChanges),
+])
+
+const sectionRoot = ref<HTMLElement | null>(null)
+const rowWindow = useRowWindow({
+  count: computed(() => rows.value.length),
+  rowHeight: ROW_HEIGHT,
+  root: sectionRoot,
+  offset: LIST_PADDING,
+})
+const visibleRows = computed(() => {
+  const { start, end } = rowWindow.range.value
+  return rows.value.slice(start, end)
+})
+
+function toggleGroup(group: ChangeGroup): void {
+  if (group === 'staged') stagedOpen.value = !stagedOpen.value
+  else changesOpen.value = !changesOpen.value
+}
+
+onMounted(rowWindow.attachScrollTracking)
+onUnmounted(rowWindow.detachScrollTracking)
 </script>
 
 <template>
-  <div class="flex h-full flex-col" data-testid="git-changes-section">
+  <div ref="sectionRoot" class="flex h-full flex-col" data-testid="git-changes-section">
     <GitCommitBox />
 
     <!-- Merge in progress banner -->
@@ -124,138 +177,135 @@ const changesOpen = ref(true)
     <!-- Change groups -->
     <ScrollArea class="min-h-0 flex-1">
       <div class="p-1">
-        <Collapsible v-model:open="stagedOpen">
-          <div class="group/header flex items-center gap-1 rounded-md px-1 py-0.5">
-            <CollapsibleTrigger
+        <div :style="{ height: `${rowWindow.topSpacerHeight.value}px` }" aria-hidden="true" />
+        <template v-for="row in visibleRows" :key="row.key">
+          <div
+            v-if="row.kind === 'header'"
+            class="group/header flex h-6 items-center gap-1 rounded-md px-1"
+          >
+            <button
+              type="button"
               class="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-foreground"
-              data-testid="git-staged-trigger"
+              :aria-expanded="row.group === 'staged' ? stagedOpen : changesOpen"
+              :data-testid="row.group === 'staged' ? 'git-staged-trigger' : 'git-changes-trigger'"
+              @click="toggleGroup(row.group)"
             >
-              <ChevronDown v-if="stagedOpen" :size="12" class="shrink-0 text-muted-foreground" />
-              <ChevronDown v-else :size="12" class="shrink-0 -rotate-90 text-muted-foreground" />
-              Staged Changes
+              <ChevronDown
+                :size="12"
+                class="shrink-0 text-muted-foreground"
+                :class="{
+                  '-rotate-90': !(row.group === 'staged' ? stagedOpen : changesOpen),
+                }"
+              />
+              {{ row.group === 'staged' ? 'Staged Changes' : 'Changes' }}
               <span class="text-muted-foreground">
-                {{ store.stagedChanges.length }}
+                {{
+                  row.group === 'staged' ? store.stagedChanges.length : store.unstagedChanges.length
+                }}
               </span>
-            </CollapsibleTrigger>
-            <Button
-              v-if="store.stagedChanges.length > 0"
-              variant="ghost"
-              size="icon-sm"
-              class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
-              title="Unstage All Changes"
-              data-testid="git-unstage-all"
-              @click="void store.unstageAll()"
-            >
-              <Minus :size="12" />
-            </Button>
-          </div>
-          <CollapsibleContent>
-            <GitFileRow
-              v-for="change in store.stagedChanges"
-              :key="change.path"
-              :path="change.path"
-              :status="change.status"
-              :selected="store.viewingDiffPath === change.path && store.viewingDiffStaged !== false"
-              copyable
-              data-testid="git-staged-file"
-              @click="void store.openDiff(change.path, true)"
-            >
+            </button>
+            <template v-if="row.group === 'staged'">
               <Button
+                v-if="store.stagedChanges.length > 0"
                 variant="ghost"
                 size="icon-sm"
-                class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                title="Unstage Changes"
-                data-testid="git-unstage-file"
-                @click.stop="void store.unstage(change.path)"
+                class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
+                title="Unstage All Changes"
+                data-testid="git-unstage-all"
+                @click="void store.unstageAll()"
               >
                 <Minus :size="12" />
               </Button>
-            </GitFileRow>
-            <p
-              v-if="store.stagedChanges.length === 0"
-              class="px-2 py-1 text-[11px] text-muted-foreground"
-            >
-              No staged changes
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-
-        <Collapsible v-model:open="changesOpen" class="mt-1">
-          <div class="group/header flex items-center gap-1 rounded-md px-1 py-0.5">
-            <CollapsibleTrigger
-              class="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-foreground"
-              data-testid="git-changes-trigger"
-            >
-              <ChevronDown v-if="changesOpen" :size="12" class="shrink-0 text-muted-foreground" />
-              <ChevronDown v-else :size="12" class="shrink-0 -rotate-90 text-muted-foreground" />
-              Changes
-              <span class="text-muted-foreground">
-                {{ store.unstagedChanges.length }}
-              </span>
-            </CollapsibleTrigger>
-            <Button
-              v-if="store.bulkUnstagedPaths.length > 0"
-              variant="ghost"
-              size="icon-sm"
-              class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
-              title="Discard All Changes"
-              data-testid="git-discard-all"
-              @click="askDiscardAll"
-            >
-              <Undo2 :size="12" />
-            </Button>
-            <Button
-              v-if="store.unstagedChanges.length > 0"
-              variant="ghost"
-              size="icon-sm"
-              class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
-              title="Stage All Changes"
-              data-testid="git-stage-all"
-              @click="void store.stageAll()"
-            >
-              <Plus :size="12" />
-            </Button>
-          </div>
-          <CollapsibleContent>
-            <GitFileRow
-              v-for="change in store.unstagedChanges"
-              :key="change.path"
-              :path="change.path"
-              :status="change.status"
-              :selected="store.viewingDiffPath === change.path && store.viewingDiffStaged !== true"
-              copyable
-              data-testid="git-changed-file"
-              @click="void store.openDiff(change.path, false)"
-            >
+            </template>
+            <template v-else>
               <Button
+                v-if="store.bulkUnstagedPaths.length > 0"
                 variant="ghost"
                 size="icon-sm"
-                class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                title="Discard Changes"
-                data-testid="git-discard-file"
-                @click.stop="askDiscard(change.path)"
+                class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
+                title="Discard All Changes"
+                data-testid="git-discard-all"
+                @click="askDiscardAll"
               >
                 <Undo2 :size="12" />
               </Button>
               <Button
+                v-if="store.unstagedChanges.length > 0"
                 variant="ghost"
                 size="icon-sm"
-                class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                title="Stage Changes"
-                data-testid="git-stage-file"
-                @click.stop="void store.stage(change.path)"
+                class="h-5 w-5 opacity-0 transition-opacity group-hover/header:opacity-100"
+                title="Stage All Changes"
+                data-testid="git-stage-all"
+                @click="void store.stageAll()"
               >
                 <Plus :size="12" />
               </Button>
-            </GitFileRow>
-            <p
-              v-if="store.unstagedChanges.length === 0"
-              class="px-2 py-1 text-[11px] text-muted-foreground"
+            </template>
+          </div>
+          <p
+            v-else-if="row.kind === 'empty'"
+            class="flex h-6 items-center px-2 text-[11px] text-muted-foreground"
+          >
+            {{ row.group === 'staged' ? 'No staged changes' : 'No changes' }}
+          </p>
+          <GitFileRow
+            v-else-if="row.kind === 'file' && row.group === 'staged'"
+            class="h-6"
+            :path="row.change.path"
+            :status="row.change.status"
+            :selected="
+              store.viewingDiffPath === row.change.path && store.viewingDiffStaged !== false
+            "
+            copyable
+            data-testid="git-staged-file"
+            @click="void store.openDiff(row.change.path, true)"
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              title="Unstage Changes"
+              data-testid="git-unstage-file"
+              @click.stop="void store.unstage(row.change.path)"
             >
-              No changes
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
+              <Minus :size="12" />
+            </Button>
+          </GitFileRow>
+          <GitFileRow
+            v-else-if="row.kind === 'file'"
+            class="h-6"
+            :path="row.change.path"
+            :status="row.change.status"
+            :selected="
+              store.viewingDiffPath === row.change.path && store.viewingDiffStaged !== true
+            "
+            copyable
+            data-testid="git-changed-file"
+            @click="void store.openDiff(row.change.path, false)"
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              title="Discard Changes"
+              data-testid="git-discard-file"
+              @click.stop="askDiscard(row.change.path)"
+            >
+              <Undo2 :size="12" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+              title="Stage Changes"
+              data-testid="git-stage-file"
+              @click.stop="void store.stage(row.change.path)"
+            >
+              <Plus :size="12" />
+            </Button>
+          </GitFileRow>
+        </template>
+        <div :style="{ height: `${rowWindow.bottomSpacerHeight.value}px` }" aria-hidden="true" />
       </div>
     </ScrollArea>
 

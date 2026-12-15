@@ -206,7 +206,8 @@ export const monacoEditorOptions: Monaco.editor.IStandaloneEditorConstructionOpt
   padding: { top: 12, bottom: 20 },
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  smoothScrolling: true,
+  // Smooth scrolling renders an animation per wheel step and lags behind the wheel.
+  smoothScrolling: false,
   renderWhitespace: 'selection',
   wordWrap: 'off',
   fixedOverflowWidgets: true,

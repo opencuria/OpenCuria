@@ -38,7 +38,8 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Check, ChevronDown, GitBranch, GitBranchPlus, Loader2 } from '@lucide/vue'
-import { findScrollViewport, useGitGraphWindow } from '@/composables/useGitGraphWindow'
+import { useGitGraphWindow } from '@/composables/useGitGraphWindow'
+import { findScrollViewport } from '@/composables/useScrollViewport'
 import GitBranchDialog from './GitBranchDialog.vue'
 import GitDeleteBranchDialog from './GitDeleteBranchDialog.vue'
 import GitDropStashDialog from './GitDropStashDialog.vue'
@@ -120,19 +121,19 @@ const isUnborn = computed(
 const isBusy = computed(() => store.busyOperation !== null)
 const hoveredHash = ref<string | null>(null)
 
-/** True when the row at `hash` is a synthetic stash node. */
-function nodeIsStash(hash: string): boolean {
-  return commits.value.some((c) => c.hash === hash && c.stash != null)
-}
-
-/** Selector for a synthetic stash node hash (null for real commits). */
-function stashSelectorForHash(hash: string): string | null {
-  return commits.value.find((c) => c.hash === hash)?.stash?.selector ?? null
-}
+/** Selectors of the synthetic stash rows by hash (rendering looks them up per node). */
+const stashSelectors = computed(
+  () =>
+    new Map(
+      commits.value.flatMap<[string, string]>((commit) =>
+        commit.stash ? [[commit.hash, commit.stash.selector]] : [],
+      ),
+    ),
+)
 
 /** Graph nodes of stash rows and of the current commit are drawn hollow. */
 function isHollow(node: { hash: string; isCurrent: boolean }): boolean {
-  return node.isCurrent || nodeIsStash(node.hash)
+  return node.isCurrent || stashSelectors.value.has(node.hash)
 }
 
 function onEscape(event: KeyboardEvent): void {
@@ -397,7 +398,7 @@ watch(
             :stroke-width="isHollow(node) ? 2 : 1"
             class="pointer-events-auto cursor-pointer"
             :data-testid="`git-graph-node-${node.hash}`"
-            :data-stash="nodeIsStash(node.hash) ? stashSelectorForHash(node.hash) : undefined"
+            :data-stash="stashSelectors.get(node.hash)"
             @mouseenter="hoveredHash = node.hash"
             @mouseleave="hoveredHash = null"
             @click.stop="void store.toggleCommitDetails(node.hash)"

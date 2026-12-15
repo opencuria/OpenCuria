@@ -165,6 +165,32 @@ describe('GitChangesSection', () => {
     expect(wrapper.find('[data-testid="git-merge-in-progress"]').exists()).toBe(true)
   })
 
+  it('renders only the rows in view and collapses either group', async () => {
+    const changes = Array.from({ length: 300 }, (_, index) =>
+      makeRawChange(`src/file${String(index)}.ts`),
+    )
+    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot({ changes })])
+    const store = await initStore()
+    const wrapper = mountSection()
+    await nextTick()
+
+    expect(store.unstagedChanges).toHaveLength(300)
+    const rows = wrapper.findAll('[data-testid="git-changed-file"]')
+    expect(rows.length).toBeGreaterThan(10)
+    expect(rows.length).toBeLessThan(50)
+    expect(wrapper.text()).toContain('No staged changes')
+
+    const staged = wrapper.get('[data-testid="git-staged-trigger"]')
+    expect(staged.attributes('aria-expanded')).toBe('true')
+    await staged.trigger('click')
+    expect(staged.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.text()).not.toContain('No staged changes')
+
+    await wrapper.get('[data-testid="git-changes-trigger"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="git-changed-file"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="git-changes-trigger"]').text()).toContain('300')
+  })
+
   it('asks for confirmation before discarding a change', async () => {
     const store = await initStore()
     const wrapper = mountSection()

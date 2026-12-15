@@ -9,6 +9,7 @@ import {
   gitPushRemote,
   gitRefTagsByHash,
   isValidStashSelector,
+  keepLoadedGitHistory,
   mergeGitHistoryPage,
   normalizeCommitDetails,
   normalizeRepoSnapshot,
@@ -448,6 +449,56 @@ describe("history pages", () => {
       50,
     );
     expect(kept.stashes).toBe(current.stashes);
+  });
+
+  it("keeps the loaded pages while a reloaded first page is unchanged", () => {
+    const loaded = mergeGitHistoryPage(
+      current,
+      {
+        ok: true,
+        repo_path: current.path,
+        commits: [{ hash: "c1" }],
+        has_more: false,
+        history_skip: 2,
+        history_limit: 2,
+      },
+      2,
+      2,
+    );
+    const reloaded = onBranch(
+      {},
+      { commits: [{ hash: "c3" }, { hash: "c2" }] },
+    );
+    const kept = keepLoadedGitHistory(loaded, reloaded);
+    expect(kept.commits.map((c) => c.hash)).toEqual(["c3", "c2", "c1"]);
+    expect(kept.commits[0]).toBe(reloaded.commits[0]);
+    expect([kept.hasMore, kept.historySkip, kept.historyLimit]).toEqual([
+      false,
+      2,
+      2,
+    ]);
+    expect(kept.changes).toBe(reloaded.changes);
+  });
+
+  it.for([
+    ["a new commit", [{ hash: "c4" }, { hash: "c3" }]],
+    ["a rewritten history", [{ hash: "c3" }, { hash: "cx" }]],
+    ["an empty history", []],
+  ] as const)("starts over from the reloaded page after %s", ([, commits]) => {
+    const loaded = onBranch(
+      {},
+      { commits: [{ hash: "c3" }, { hash: "c2" }, { hash: "c1" }] },
+    );
+    const reloaded = onBranch({}, { commits: [...commits] });
+    expect(keepLoadedGitHistory(loaded, reloaded)).toBe(reloaded);
+  });
+
+  it("takes a reloaded page that is as long as the loaded history", () => {
+    const reloaded = onBranch(
+      {},
+      { commits: [{ hash: "c3" }, { hash: "c2" }] },
+    );
+    expect(keepLoadedGitHistory(current, reloaded)).toBe(reloaded);
   });
 
   it("keys commit details per repository", () => {
