@@ -11,6 +11,9 @@ import pytest
 from django.test import Client
 
 from apps.plugins.models import Plugin, WorkspacePluginActivation
+from apps.runners.api import images as images_api
+from apps.runners.api import interactive_sessions as interactive_sessions_api
+from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.workspaces import Workspace
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.factories import (
@@ -21,8 +24,10 @@ from tests.apps.runners.factories import (
     create_runner,
     create_workspace,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(workspaces_api, images_api, interactive_sessions_api)
 
 #: Each route a member may reach and the sharing levels that let them.
 ROUTES = [

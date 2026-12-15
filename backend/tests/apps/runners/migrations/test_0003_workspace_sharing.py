@@ -54,24 +54,12 @@ def test_rows_inserted_without_a_sharing_are_private(runner, user):
     workspace = create_workspace(
         runner=runner, created_by=user, sharing=WorkspaceSharing.USE
     )
-    table = Workspace._meta.db_table
-    with connection.cursor() as cursor:
-        columns = [
-            column.name
-            for column in connection.introspection.get_table_description(
-                cursor, table
-            )
-            if column.name not in {"id", "sharing"}
-        ]
-        names = ", ".join(connection.ops.quote_name(name) for name in columns)
-        copy_id = uuid.uuid4()
-        cursor.execute(
-            f"INSERT INTO {table} (id, {names}) "  # noqa: S608 -- introspected names
-            f"SELECT %s, {names} FROM {table} WHERE id = %s",
-            [
-                Workspace._meta.pk.get_db_prep_value(copy_id, connection),
-                Workspace._meta.pk.get_db_prep_value(workspace.id, connection),
-            ],
-        )
+    # The model as it was before the migration inserts rows without the column.
+    before = MigrationExecutor(connection).loader.project_state(BEFORE)
+    previous_model = before.apps.get_model("runners", "Workspace")
+    row = previous_model.objects.values().get(id=workspace.id)
+    copy_id = uuid.uuid4()
+
+    previous_model.objects.create(**{**row, "id": copy_id})
 
     assert Workspace.objects.get(id=copy_id).sharing == WorkspaceSharing.PRIVATE
