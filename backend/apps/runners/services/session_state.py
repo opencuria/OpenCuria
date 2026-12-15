@@ -32,6 +32,8 @@ class TerminalRoute:
     workspace_id: str
     runner_id: str | None
     owners: set[str] = field(default_factory=set[str])
+    #: The member who started it; only their clients see and drive it.
+    user_id: str | None = None
 
 
 @dataclass

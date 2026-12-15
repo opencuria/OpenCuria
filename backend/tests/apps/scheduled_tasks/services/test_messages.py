@@ -53,7 +53,7 @@ class FakeRunner(RunnerStub):
         return Launch(self.status)
 
     @override
-    def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):
+    def has_active_access(self, user_id, workspace_id, /, *, organization_id, access):
         return self.owner
 
     @override

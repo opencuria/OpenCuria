@@ -291,6 +291,31 @@ async def test_connect_mcp_opens_the_turn_and_returns_its_execution_access() -> 
     assert logs == []
 
 
+@pytest.mark.parametrize(("user_id", "scoped"), [(42, "42"), (None, "")])
+async def test_connect_mcp_scopes_the_run_to_the_member_who_started_it(
+    user_id: int | None, scoped: str
+) -> None:
+    """OpenCuria's own tools act for the run's member; system runs for the owner."""
+    setup = TurnSetup(
+        turn=_turn(),
+        agent_name="build",
+        computer_options=SETTINGS.copy(),
+        plugin_runtime=PluginRuntime(),
+        user_id=user_id,
+    )
+    runtime = RecordingRuntime()
+
+    await turn_setup.connect_mcp(
+        runtime,
+        setup,
+        FakeAccessor(),
+        harness_tools.default_tool_registry(),
+        _prepared(setup.workspace_id),
+    )
+
+    assert runtime.scope.user_id == scoped
+
+
 async def test_connect_mcp_requires_computer_use_only_for_its_specialist() -> None:
     runtime = RecordingRuntime()
     runtime.computer_use_error = McpServerHealthError("Computer Use is unavailable")

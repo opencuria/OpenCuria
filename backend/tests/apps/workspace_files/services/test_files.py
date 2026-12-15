@@ -12,13 +12,16 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from asgiref.sync import sync_to_async
 
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
 from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.models.workspaces import Workspace
 from apps.workspace_files.services import files as file_services
 from apps.workspace_files.services import tokens, transfers
 from apps.workspace_files.services.files import GitFileSide, WorkspaceFileService
 from apps.workspace_files.services.transfers import FileAccessError
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.workspace_files.conftest import FileWorld, png_bytes
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -565,3 +568,45 @@ async def test_downloads_stop_working_for_former_owners(file_world):
         )
     )
     assert error.code == "file_not_found"
+
+
+async def share(world: FileWorld, sharing: WorkspaceSharing) -> None:
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        sharing=sharing
+    )
+
+
+async def test_members_use_files_of_workspaces_shared_for_use(file_world):
+    (file_world.root / "a.txt").write_text("shared")
+    member = {"user": file_world.stranger, "organization_id": file_world.org.id}
+    await share(file_world, WorkspaceSharing.PREVIEWS)
+    refused = await refusal(
+        file_world.service.links(
+            file_world.workspace.id, ["/workspace/a.txt"], **member
+        )
+    )
+    assert (refused.status, refused.code) == (404, "workspace_not_found")
+
+    await share(file_world, WorkspaceSharing.USE)
+    found = await file_world.service.links(
+        file_world.workspace.id, ["/workspace/a.txt"], **member
+    )
+    (link,) = found.files
+    url = link.content_url or link.download_url
+    claims = tokens.verify_token(url.split("/")[3], "read")
+    assert claims is not None
+    assert claims.user_id == file_world.stranger.id
+    assert (
+        await read_body(await file_world.service.open_content(claims, byte_range=None))
+        == b"shared"
+    )
+
+    # Revoking the share ends the member's links at their next request.
+    await share(file_world, WorkspaceSharing.PREVIEWS)
+    error = await refusal(file_world.service.open_content(claims, byte_range=None))
+    assert (error.status, error.code) == (404, "file_not_found")
+    owners = await read_claims(file_world, "/workspace/a.txt")
+    assert (
+        await read_body(await file_world.service.open_content(owners, byte_range=None))
+        == b"shared"
+    )

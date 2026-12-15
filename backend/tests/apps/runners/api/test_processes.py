@@ -14,6 +14,7 @@ from apps.runners.api import processes as process_api
 from apps.runners.enums import ProcessStatus
 from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services.composition import RunnerService
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.factories import api_client
 
 pytestmark = pytest.mark.django_db
@@ -216,3 +217,82 @@ def test_users_can_stop_a_running_temp_by_id(client, rpc, workspace):
     process.refresh_from_db()
     assert process.status == ProcessStatus.KILLED
     assert client.get(_url(workspace)).json() == []
+
+
+def _shared_with(workspace, sharing: str) -> None:
+    workspace.sharing = sharing
+    workspace.save(update_fields=["sharing"])
+
+
+def _previewed(workspace) -> WorkspaceProcess:
+    """A running persistent process with a web preview."""
+    return WorkspaceProcess.objects.create(
+        workspace=workspace,
+        name="web",
+        command="SECRET_TOKEN=abc npm run dev",
+        workdir="/app",
+        status=ProcessStatus.RUNNING,
+        pid=4242,
+        log_path="/workspace/.opencuria/processes/web.log",
+        preview_key="previewkey234567",
+    )
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_previews_members_see_previewed_processes_without_details(
+    colleague, organization, rpc, workspace, process, live
+):
+    """Commands, directories, pids and logs stay with members who may use it."""
+    _shared_with(workspace, WorkspaceSharing.PREVIEWS)
+    previewed = _previewed(workspace)
+    _temp(workspace)
+    client = api_client(colleague, organization, PROCESSES)
+
+    response = client.get(_url(workspace, "?live=true" if live else ""))
+
+    assert response.status_code == 200
+    [row] = response.json()
+    assert (row["id"], row["name"], row["status"]) == (
+        str(previewed.id),
+        "web",
+        ProcessStatus.RUNNING,
+    )
+    assert (row["command"], row["workdir"], row["pid"], row["log_path"]) == (
+        "",
+        "",
+        None,
+        "",
+    )
+    assert "SECRET_TOKEN" not in response.content.decode()
+    rpc.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("method", "suffix"), CONTROLS[2:])
+def test_previews_members_cannot_control_processes(
+    colleague, organization, rpc, workspace, method, suffix
+):
+    _shared_with(workspace, WorkspaceSharing.PREVIEWS)
+    previewed = _previewed(workspace)
+    client = api_client(colleague, organization, PROCESSES)
+
+    response = getattr(client, method)(_url(workspace, suffix, previewed.id))
+
+    assert response.status_code == 404
+    rpc.assert_not_awaited()
+    assert WorkspaceProcess.objects.filter(id=previewed.id).exists()
+
+
+def test_members_who_use_a_workspace_see_process_details(
+    colleague, organization, rpc, workspace
+):
+    _shared_with(workspace, WorkspaceSharing.USE)
+    previewed = _previewed(workspace)
+    client = api_client(colleague, organization, PROCESSES)
+
+    [row] = client.get(_url(workspace)).json()
+
+    assert (row["id"], row["command"], row["pid"]) == (
+        str(previewed.id),
+        previewed.command,
+        4242,
+    )

@@ -22,11 +22,14 @@ from common.generated import realtime_frontend as protocol
 from common.realtime import (
     drop_frontend,
     register_frontend,
+    shared_workspace_room,
     subscribe_frontend,
     unsubscribe_frontend,
     user_room,
+    workspace_room,
 )
 from common.realtime_contract import parse_payload
+from common.workspace_sharing import WorkspaceAccess
 
 P = TypeVar("P")
 
@@ -41,30 +44,30 @@ ConflictReply = Callable[[P, ConflictError], Awaitable[None]]
 
 
 @sync_to_async
-def _frontend_user_can_access_workspace(user_id: int, workspace_id: str) -> bool:
-    """Return whether a frontend user may access a workspace.
-
-    Same rule as the REST API: members may only access their own workspaces.
-    """
-    return get_runner_service().workspace_access.can_user_access_workspace(
-        user_id, workspace_id
-    )
+def _frontend_user_access(user_id: int, workspace_id: str) -> WorkspaceAccess | None:
+    """Return what a frontend user may do in a workspace (the REST rule)."""
+    return get_runner_service().workspace_access.user_access(user_id, workspace_id)
 
 
-async def _ensure_frontend_workspace_access(
+async def _frontend_workspace_access(
     sio: socketio.AsyncServer,
     sid: str,
     workspace_id: str,
-) -> bool:
-    """Validate that the connected frontend user can access *workspace_id*."""
+) -> WorkspaceAccess | None:
+    """Return the access of the connected user if they may use *workspace_id*.
+
+    Workspace events, terminals and files need the ``use`` access; members
+    who may only open previews get None like strangers.
+    """
     if not workspace_id:
-        return False
+        return None
     session = await sio.get_session(sid, namespace=NAMESPACE)
     user_id = session.get("user_id") if session else None
     if not user_id:
         logger.warning("frontend_event_rejected", reason="no user", sid=sid)
-        return False
-    if not await _frontend_user_can_access_workspace(int(user_id), workspace_id):
+        return None
+    access = await _frontend_user_access(int(user_id), workspace_id)
+    if access is None or not access.allows(WorkspaceAccess.USE):
         logger.warning(
             "frontend_event_rejected",
             reason="workspace access",
@@ -72,8 +75,24 @@ async def _ensure_frontend_workspace_access(
             user_id=user_id,
             workspace_id=workspace_id,
         )
-        return False
-    return True
+        return None
+    return access
+
+
+async def _ensure_frontend_workspace_access(
+    sio: socketio.AsyncServer,
+    sid: str,
+    workspace_id: str,
+) -> bool:
+    """Validate that the connected frontend user may use *workspace_id*."""
+    return await _frontend_workspace_access(sio, sid, workspace_id) is not None
+
+
+def _events_room(workspace_id: str, access: WorkspaceAccess) -> str:
+    """Return the room a client with *access* watches a workspace in."""
+    if access == WorkspaceAccess.OWNER:
+        return workspace_room(workspace_id)
+    return shared_workspace_room(workspace_id)
 
 
 def _on(
@@ -234,9 +253,12 @@ def _subscribe_handler(
 
     async def subscribe(sid: str, data: protocol.WorkspaceSubscription) -> None:
         workspace_id = data["workspace_id"]
-        if not await _ensure_frontend_workspace_access(sio, sid, workspace_id):
+        access = await _frontend_workspace_access(sio, sid, workspace_id)
+        if access is None:
             return
-        await sio.enter_room(sid, f"workspace:{workspace_id}", namespace=NAMESPACE)
+        await sio.enter_room(
+            sid, _events_room(workspace_id, access), namespace=NAMESPACE
+        )
         subscribe_frontend(sid, workspace_id)
         logger.debug("frontend_subscribed", sid=sid, workspace_id=workspace_id)
 
@@ -250,9 +272,8 @@ def _unsubscribe_handler(
 
     async def unsubscribe(sid: str, data: protocol.WorkspaceSubscription) -> None:
         workspace_id = data["workspace_id"]
-        if not await _ensure_frontend_workspace_access(sio, sid, workspace_id):
-            return
-        await sio.leave_room(sid, f"workspace:{workspace_id}", namespace=NAMESPACE)
+        for room in (workspace_room(workspace_id), shared_workspace_room(workspace_id)):
+            await sio.leave_room(sid, room, namespace=NAMESPACE)
         unsubscribe_frontend(sid, workspace_id)
         await get_runner_service().terminal_sessions.release_frontend_terminals(
             sid, workspace_id
@@ -275,6 +296,7 @@ def _terminal_input(sio: socketio.AsyncServer) -> Handler[protocol.TerminalInput
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
             data=data["data"],
+            sid=sid,
         )
 
     return terminal_input
@@ -291,6 +313,7 @@ def _terminal_resize(sio: socketio.AsyncServer) -> Handler[protocol.TerminalResi
             terminal_id=data["terminal_id"],
             cols=data.get("cols", 80),
             rows=data.get("rows", 24),
+            sid=sid,
         )
 
     return terminal_resize
@@ -305,6 +328,7 @@ def _terminal_close(sio: socketio.AsyncServer) -> Handler[protocol.TerminalClose
         await get_runner_service().terminal_sessions.forward_terminal_close(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
+            sid=sid,
         )
 
     return terminal_close

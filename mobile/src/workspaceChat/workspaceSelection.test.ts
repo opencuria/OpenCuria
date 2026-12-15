@@ -40,6 +40,9 @@ const stopped = buildWorkspace({ id: "stopped", status: "stopped" });
 const busy = buildWorkspace({ id: "busy", has_active_session: true });
 const idle = buildWorkspace({ id: "idle" });
 const deleting = buildWorkspace({ id: "deleting", status: "deleting" });
+// Shared by its owner for web previews only, which mobile does not show.
+const previewed = buildWorkspace({ id: "previewed", access: "previews" });
+const used = buildWorkspace({ id: "used", access: "use", status: "stopped" });
 
 describe("nextWorkspace", () => {
   it("keeps the workspace shown, else picks an idle running one, else any listed", () => {
@@ -52,6 +55,12 @@ describe("nextWorkspace", () => {
   it("shows only the locked workspace, and none once it is on its way out", () => {
     expect(nextWorkspace([idle, stopped], "idle", "stopped")).toBe(stopped);
     expect(nextWorkspace([idle, deleting], null, "deleting")).toBeNull();
+  });
+
+  it("never shows a workspace shared for previews only", () => {
+    expect(nextWorkspace([previewed, used], "previewed", null)).toBe(used);
+    expect(nextWorkspace([previewed], null, null)).toBeNull();
+    expect(nextWorkspace([previewed, idle], null, "previewed")).toBeNull();
   });
 });
 
@@ -118,5 +127,10 @@ describe("workspaceScopeKey", () => {
     expect(workspaceScopeKey([idle, busy], null)).toBe("busy\0idle");
     expect(workspaceScopeKey([idle, busy], "idle")).toBe("idle");
     expect(workspaceScopeKey([busy], "idle")).toBe("");
+  });
+
+  it("skips workspaces shared for previews only, whose events never come", () => {
+    expect(workspaceScopeKey([previewed, used], null)).toBe("used");
+    expect(workspaceScopeKey([previewed], "previewed")).toBe("");
   });
 });

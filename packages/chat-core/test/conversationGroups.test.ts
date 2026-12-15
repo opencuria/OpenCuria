@@ -398,4 +398,20 @@ describe("selectSidebarWorkspaces", () => {
       "stopped-with-chat",
     ]);
   });
+
+  it("leaves out workspaces shared for previews only", () => {
+    const previews = workspace({ id: "previews", access: "previews" });
+    const shared = workspace({ id: "shared", access: "use" });
+    const chats = [conversation({ workspace_id: "previews" })];
+
+    expect(
+      selectSidebarWorkspaces([previews, shared], chats).map((row) => row.id),
+    ).toEqual(["shared"]);
+    expect(isConversationWorkspaceEligible(previews)).toBe(false);
+    expect(
+      groupConversationsByWorkspace([previews, shared], chats).map(
+        (group) => group.workspaceId,
+      ),
+    ).toEqual(["shared"]);
+  });
 });

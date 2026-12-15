@@ -76,6 +76,8 @@ class RunScope:
     mode: str = ""
     #: Desktop lease owner and default turn id; a fresh id when empty.
     owner_id: str = ""
+    #: The member who started the run; the built-in server acts for them.
+    user_id: str = ""
 
 
 _NO_SCOPE = RunScope()
@@ -154,6 +156,7 @@ def _run_context(scope: RunScope, owner_id: str) -> dict[str, object]:
         **dict(scope.runtime_options),
         # The run's mode; the built-in server never grants a looser one.
         "mode": scope.mode,
+        "user_id": scope.user_id,
     }
 
 

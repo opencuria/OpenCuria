@@ -14,8 +14,11 @@ from apps.mcp_app.tools import plugins as plugins_tools
 from apps.mcp_app.tools import workspaces as workspaces_tools
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
+from apps.runners.models.workspaces import Workspace
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.mcp_app.conftest import fails, ok, tools_of
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -332,3 +335,31 @@ async def test_enable_plugin_in_a_workspace(world):
     disabled = await ok(ctx, "plugin_set_active", plugin="Docs helper", active=False)
     assert disabled["enabled"] is False
     assert disabled["current_workspace"] is True
+
+
+def _manager(world) -> User:
+    """A member who manages the world's workspace, shared with them."""
+    Workspace.objects.filter(id=world.workspace.id).update(
+        sharing=WorkspaceSharing.MANAGE
+    )
+    return create_member(world.org)
+
+
+async def test_a_shared_workspaces_plugins_stay_its_owners_choice(world):
+    member = world.ctx(user=await sync_to_async(_manager)(world))
+
+    refused = await fails(member, "plugin_create", name="Mine", enable=True)
+    # A refused enable leaves no plugin behind.
+    assert not await sync_to_async(Plugin.objects.filter(name="Mine").exists)()
+    kept = await ok(member, "plugin_create", name="Mine", enable=False)
+    listed = await fails(member, "plugin_list", workspace="billing-api")
+    toggled = await fails(
+        member, "plugin_set_active", plugin="Mine", active=True, workspace="billing-api"
+    )
+
+    assert "workspace" not in kept
+    for error in (refused, listed, toggled):
+        assert "shares it with you for management" in error
+        assert error.endswith("this needs its owner.")
+    detail = await ok(world.ctx(), "workspace_get", workspace="billing-api")
+    assert "Mine" not in [plugin["name"] for plugin in detail["plugins"]]

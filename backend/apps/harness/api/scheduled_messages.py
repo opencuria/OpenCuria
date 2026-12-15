@@ -55,7 +55,7 @@ async def _scheduling_session(
 ) -> HarnessSession:
     """Return an owned session whose scheduled messages the caller may manage."""
     caller = await sync_to_async(common.member)(request)
-    session = await sync_to_async(common.owned_session)(
+    session = await sync_to_async(common.usable_session)(
         request, caller.org_id, session_id
     )
     common.require_session_owner(session, caller.user)

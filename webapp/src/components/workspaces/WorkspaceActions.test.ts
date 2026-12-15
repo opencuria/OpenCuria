@@ -177,4 +177,19 @@ describe('WorkspaceActions menu', () => {
     expect(document.body.textContent).not.toContain('Reset workspace')
     expect(menuItem('Capture image').exists()).toBe(true)
   })
+  it('shows no controls to members who may not manage the workspace', () => {
+    for (const access of ['previews', 'use'] as const) {
+      const { wrapper } = mountActions({ access })
+      expect(wrapper.find('button[title="More workspace actions"]').exists()).toBe(false)
+      expect(wrapper.find('button[title="Stop workspace"]').exists()).toBe(false)
+    }
+  })
+  it('lets managers run the lifecycle but leaves image captures to the owner', async () => {
+    const { wrapper } = mountActions({ access: 'manage', base_image: null })
+    expect(wrapper.find('button[title="Stop workspace"]').exists()).toBe(true)
+    await openMenu(wrapper)
+    expect(menuItem('Edit workspace').attributes('data-disabled')).toBeUndefined()
+    expect(document.body.textContent).not.toContain('Capture image')
+    expect(menuItem('Remove workspace').exists()).toBe(true)
+  })
 })

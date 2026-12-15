@@ -16,6 +16,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.enums import RunnerStatus
+from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.disk_usage import WorkspaceDiskUsage
 from apps.runners.repositories.workspace_configuration import (
@@ -25,6 +26,7 @@ from apps.runners.repositories.workspace_configuration import (
 from apps.runners.schemas.workspaces import ImageVersionRefOut
 from common.guest_os import WINDOWS, normalize_guest_os
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, access_level
 
 from .image_versions import ImageVersionService
 
@@ -74,12 +76,18 @@ class WorkspaceReadService:
         related = self.repository.load_relations(workspace, include_pending_image=False)
         return self._summary_values(related)
 
-    def describe(self, workspace: Workspace) -> dict[str, Any]:
+    def describe(self, workspace: Workspace, *, viewer_id: int) -> dict[str, Any]:
         """Describe an already-authorized workspace without exposing secrets."""
-        return self.describe_many([workspace])[0]
+        return self.describe_many([workspace], viewer_id=viewer_id)[0]
 
-    def describe_many(self, workspaces: list[Workspace]) -> list[dict[str, Any]]:
-        """Describe authorized workspaces with bounded metadata query counts."""
+    def describe_many(
+        self, workspaces: list[Workspace], *, viewer_id: int
+    ) -> list[dict[str, Any]]:
+        """Describe authorized workspaces to *viewer_id* with bounded query counts.
+
+        The owner's credentials, plugins and license stay with the owner;
+        members see what the workspace is shared for.
+        """
         if not workspaces:
             return []
         workspace_ids = [workspace.id for workspace in workspaces]
@@ -110,9 +118,33 @@ class WorkspaceReadService:
             windows_licenses=licenses,
         )
         return [
-            self._describe(workspace, related[workspace.id], batch)
+            {
+                **self._describe(workspace, related[workspace.id], batch),
+                **self._viewer_values(workspace, related[workspace.id], viewer_id),
+            }
             for workspace in workspaces
         ]
+
+    @staticmethod
+    def _viewer_values(
+        workspace: Workspace, related: WorkspaceReadRelations, viewer_id: int
+    ) -> dict[str, Any]:
+        """Return the viewer's access and hide the owner's own selections."""
+        access = access_level(
+            sharing=workspace.sharing,
+            owner_id=workspace.created_by_id,
+            user_id=viewer_id,
+        )
+        if access is None:
+            raise WorkspaceNotFoundError(str(workspace.id))
+        values: dict[str, Any] = {
+            "sharing": workspace.sharing,
+            "access": access,
+            "owner_label": related.owner_label,
+        }
+        if access != WorkspaceAccess.OWNER:
+            values.update(credential_ids=[], plugin_ids=[], windows_license=None)
+        return values
 
     def _describe(
         self,

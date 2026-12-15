@@ -269,7 +269,11 @@ class _NativeRun:
         mcp_runtime = mcp_runtime_module.McpRuntime()
         self.mcp_runtime = mcp_runtime
         setup = TurnSetup(
-            self.turn, self.agent_key, computer_options, self.ports.plugin_runtime
+            self.turn,
+            self.agent_key,
+            computer_options,
+            self.ports.plugin_runtime,
+            user_id=self.run_context.get("initiated_by_id"),
         )
         accessor = await connect_mcp(mcp_runtime, setup, accessor, tools, mcp_snapshot)
         skill_catalog = SkillCatalog(mcp_snapshot.snapshot.skill_entries)

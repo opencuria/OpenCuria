@@ -549,8 +549,8 @@ class SessionLifecycle:
         deleted_ids = await sync_to_async(ports.sessions.list_descendant_ids)(
             session.id
         )
-        owner_id = (
-            await sync_to_async(ports.sessions.workspace_owner_id)(session.id)
+        recipient_id = (
+            await sync_to_async(ports.sessions.recipient_id)(session.id)
             if session.parent_id is None
             else None
         )
@@ -562,7 +562,9 @@ class SessionLifecycle:
         await session_hosts.close_sessions(deleted_ids, reason="chat_deleted")
         if session.parent_id is None:
             await ports.conversation_events.emit(session.workspace_id)
-        if owner_id is not None:
+        if recipient_id is not None:
             await sync_to_async(ports.conversation_events.deleted)(
-                session_id, organization_id=session.organization_id, owner_id=owner_id
+                session_id,
+                organization_id=session.organization_id,
+                recipient_id=recipient_id,
             )

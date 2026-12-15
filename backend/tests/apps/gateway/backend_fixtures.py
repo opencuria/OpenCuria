@@ -9,6 +9,7 @@ from typing import TypeVar
 
 from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.runners.repositories.workspaces import WorkspaceLaunchState
+from common.workspace_sharing import WorkspaceAccess
 
 T = TypeVar("T")
 
@@ -48,12 +49,22 @@ def process(
 
 
 class FakeRunners:
-    """The runner service as the backend service uses it."""
+    """The runner service as the backend service uses it.
 
-    def __init__(self, *processes, status="running", owner=True, available=True):
+    *access* is what the grant's user may do in the workspace (None: nothing).
+    """
+
+    def __init__(
+        self,
+        *processes,
+        status="running",
+        access: WorkspaceAccess | None = WorkspaceAccess.OWNER,
+        available=True,
+    ):
         self.processes = list(processes)
         self.state = WorkspaceLaunchState(status, None, "online", True, None)
-        self.owner = owner
+        self.access = access
+        self.access_checks: list[tuple[int, uuid.UUID, uuid.UUID, WorkspaceAccess]] = []
         self.available = available
         self.resumed: list[uuid.UUID] = []
         self.restarted: list[uuid.UUID] = []
@@ -62,8 +73,17 @@ class FakeRunners:
         self.workspace_access = self.workspace_lifecycle = self
         self.ownership = self.process_manager = self
 
-    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):
-        return self.owner
+    def has_active_access(
+        self,
+        user_id: int,
+        workspace_id: uuid.UUID,
+        /,
+        *,
+        organization_id: uuid.UUID,
+        access: WorkspaceAccess,
+    ) -> bool:
+        self.access_checks.append((user_id, workspace_id, organization_id, access))
+        return self.access is not None and self.access.allows(access)
 
     def get_workspace_launch_state(self, workspace_id):
         return self.state

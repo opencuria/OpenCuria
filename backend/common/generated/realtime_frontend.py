@@ -501,6 +501,12 @@ Control-plane lifecycle status of a workspace (REST WorkspaceStatus).
 """
 
 
+WorkspaceSharing: TypeAlias = Literal['private', 'previews', 'use', 'manage']
+"""
+How far the owner shares a workspace with its organization's members (REST WorkspaceSharing).
+"""
+
+
 WorkspaceOperation: TypeAlias = Literal[
     'creating',
     'starting',
@@ -597,6 +603,15 @@ class WorkspaceStatusChanged(TypedDict):
     status: WorkspaceStatus
     credentials_present: NotRequired[bool]
     task_id: NotRequired[str]
+
+
+class WorkspaceSharingChanged(TypedDict):
+    """
+    The owner changed how far a workspace is shared; clients reload it and their access to it.
+    """
+
+    workspace_id: str
+    sharing: WorkspaceSharing
 
 
 class HarnessPartDelta(TypedDict):
@@ -696,6 +711,7 @@ class ServerEventEmitter(Protocol):
 
 
 WORKSPACE_STATUS_CHANGED: Final = ServerEvent[WorkspaceStatusChanged]("workspace:status_changed", WorkspaceStatusChanged)
+WORKSPACE_SHARING_CHANGED: Final = ServerEvent[WorkspaceSharingChanged]("workspace:sharing_changed", WorkspaceSharingChanged)
 WORKSPACE_OPERATION_CHANGED: Final = ServerEvent[WorkspaceOperationChanged]("workspace:operation_changed", WorkspaceOperationChanged)
 WORKSPACE_DISK_USAGE_CHANGED: Final = ServerEvent[WorkspaceDiskUsageChanged]("workspace:disk_usage_changed", WorkspaceDiskUsageChanged)
 WORKSPACE_ERROR: Final = ServerEvent[WorkspaceError]("workspace:error", WorkspaceError)
@@ -727,6 +743,7 @@ HARNESS_SUBTASK_FINISHED: Final = ServerEvent[HarnessSubtaskFinished]("harness.s
 #: Events the backend emits to clients of the /frontend namespace.
 SERVER_EVENTS: Final = (
     WORKSPACE_STATUS_CHANGED,
+    WORKSPACE_SHARING_CHANGED,
     WORKSPACE_OPERATION_CHANGED,
     WORKSPACE_DISK_USAGE_CHANGED,
     WORKSPACE_ERROR,

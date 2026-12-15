@@ -26,6 +26,8 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
+from apps.runners.models.workspaces import Workspace
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.harness.support.fakes import FakeProvider, drop_emit, text_step
 from tests.apps.harness.support.helpers import api_client
 from tests.support.routes import served_by
@@ -158,6 +160,39 @@ def test_list_conversations_scoped_to_owned_workspaces(
     assert response.status_code == 200
     workspace_ids = {row["workspace_id"] for row in response.json()}
     assert workspace_ids == {str(conv_setup["owned"].id)}
+
+
+@pytest.mark.parametrize(
+    ("sharing", "listed"),
+    [
+        (WorkspaceSharing.PREVIEWS, False),
+        (WorkspaceSharing.USE, True),
+        (WorkspaceSharing.MANAGE, True),
+    ],
+)
+def test_list_conversations_covers_workspaces_shared_for_use(
+    conv_setup, fake_harness_service, sharing, listed
+):
+    """Workspaces shared with the caller for use list their chats too."""
+    for workspace, prompt in (("owned", "mine"), ("foreign", "theirs")):
+        fake_harness_service.create_session(
+            NewSession(
+                workspace_id=conv_setup[workspace].id,
+                organization_id=conv_setup["org"].id,
+                prompt=prompt,
+            ),
+        )
+    Workspace.objects.filter(id=conv_setup["foreign"].id).update(sharing=sharing)
+    client = api_client(
+        user=conv_setup["owner"], org=conv_setup["org"], permissions=READ
+    )
+    response = client.get("/api/v1/harness/conversations/")
+    assert response.status_code == 200
+    workspace_ids = {row["workspace_id"] for row in response.json()}
+    expected = {conv_setup["owned"].id} | (
+        {conv_setup["foreign"].id} if listed else set()
+    )
+    assert workspace_ids == {str(workspace_id) for workspace_id in expected}
 
 
 def test_list_conversations_requires_harness_read(conv_setup, fake_harness_service):

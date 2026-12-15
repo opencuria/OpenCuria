@@ -18,6 +18,13 @@ export type WorkspaceStatus =
   | "deleted"
   | "delete_failed";
 /**
+ * How far the owner shares a workspace with its organization's members (REST WorkspaceSharing).
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceSharing".
+ */
+export type WorkspaceSharing = "private" | "previews" | "use" | "manage";
+/**
  * Blocking lifecycle operation running against a workspace (REST WorkspaceOperation).
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
@@ -74,6 +81,7 @@ export interface FrontendProtocol {
  */
 export interface ServerEvents {
   "workspace:status_changed": WorkspaceStatusChanged;
+  "workspace:sharing_changed": WorkspaceSharingChanged;
   "workspace:operation_changed": WorkspaceOperationChanged;
   "workspace:disk_usage_changed": WorkspaceDiskUsageChanged;
   "workspace:error": WorkspaceError;
@@ -113,6 +121,16 @@ export interface WorkspaceStatusChanged {
   status: WorkspaceStatus;
   credentials_present?: boolean;
   task_id?: string;
+}
+/**
+ * The owner changed how far a workspace is shared; clients reload it and their access to it.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceSharingChanged".
+ */
+export interface WorkspaceSharingChanged {
+  workspace_id: string;
+  sharing: WorkspaceSharing;
 }
 /**
  * The running lifecycle operation of a workspace changed.
@@ -782,6 +800,7 @@ export interface DesktopSummary {
 /** Every server to client event name of the catalogue. */
 export const SERVER_EVENT_NAMES = [
   "workspace:status_changed",
+  "workspace:sharing_changed",
   "workspace:operation_changed",
   "workspace:disk_usage_changed",
   "workspace:error",

@@ -16,11 +16,12 @@ from common.generated import realtime_frontend, realtime_runner
 
 @pytest.fixture
 def transport(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Isolate the process singleton and both subscription indexes."""
-    server = SimpleNamespace(emit=AsyncMock())
+    """Isolate the process singleton, the client users and subscription indexes."""
+    server = SimpleNamespace(emit=AsyncMock(), close_room=AsyncMock())
     monkeypatch.setattr(realtime._server, "server", server)
     monkeypatch.setattr(realtime, "_frontend_subscriptions", defaultdict(set))
     monkeypatch.setattr(realtime, "_frontend_sid_workspaces", defaultdict(set))
+    monkeypatch.setattr(realtime, "_frontend_users", {})
     return server
 
 
@@ -76,7 +77,7 @@ async def test_workspace_room_publication_does_not_require_local_subscriptions(
     transport.emit.assert_awaited_once_with(
         "workspace:status_changed",
         payload,
-        to="workspace:workspace",
+        to=["workspace:workspace", "workspace:workspace:shared"],
         namespace="/frontend",
     )
 
@@ -104,27 +105,102 @@ async def test_room_delivery_failure_does_not_abort_later_publication(transport)
     await realtime.emit_to_frontend(event, {"workspace_id": "one"}, "one")
     await realtime.emit_to_frontend(event, {"workspace_id": "two"}, "two")
     assert [call.kwargs["to"] for call in transport.emit.await_args_list] == [
-        "workspace:one",
-        "workspace:two",
+        ["workspace:one", "workspace:one:shared"],
+        ["workspace:two", "workspace:two:shared"],
     ]
 
 
 @pytest.mark.asyncio
-async def test_owner_events_reach_the_workspace_room_and_the_user_room(transport):
-    """One emit to both rooms: a client in both receives the event once."""
+async def test_user_events_reach_both_workspace_rooms_and_every_user_room(
+    transport,
+):
+    """One emit to every room: a client in several receives the event once."""
     payload: realtime_frontend.WorkspaceStatusChanged = {
         "workspace_id": "workspace",
         "status": "creating",
     }
     await realtime.emit_to_frontend(
-        realtime_frontend.WORKSPACE_STATUS_CHANGED, payload, "workspace", user_id="7"
+        realtime_frontend.WORKSPACE_STATUS_CHANGED,
+        payload,
+        "workspace",
+        user_ids=("7", "8"),
     )
     transport.emit.assert_awaited_once_with(
         "workspace:status_changed",
         payload,
-        to=["workspace:workspace", "user:7"],
+        to=["workspace:workspace", "workspace:workspace:shared", "user:7", "user:8"],
         namespace="/frontend",
     )
+
+
+def test_owners_and_members_watch_a_workspace_in_separate_rooms():
+    assert realtime.workspace_room("ws") == "workspace:ws"
+    assert realtime.shared_workspace_room("ws") == "workspace:ws:shared"
+    assert realtime.user_room("7") == "user:7"
+
+
+@pytest.mark.asyncio
+async def test_client_events_reach_only_the_named_clients(transport):
+    payload: realtime_frontend.TerminalOutput = {
+        "workspace_id": "workspace",
+        "terminal_id": "terminal",
+        "data": "ls\r\n",
+    }
+    await realtime.emit_to_clients(
+        realtime_frontend.TERMINAL_OUTPUT, payload, {"sid-a"}
+    )
+    transport.emit.assert_awaited_once_with(
+        "terminal:output", payload, to=["sid-a"], namespace="/frontend"
+    )
+
+
+@pytest.mark.asyncio
+async def test_client_events_without_clients_emit_nothing(transport):
+    await realtime.emit_to_clients(
+        realtime_frontend.TERMINAL_OUTPUT,
+        {"workspace_id": "workspace", "terminal_id": "terminal", "data": "x"},
+        (),
+    )
+    transport.emit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_client_delivery_failure_is_swallowed(transport):
+    transport.emit.side_effect = RuntimeError("connection lost")
+    await realtime.emit_to_clients(
+        realtime_frontend.TERMINAL_OUTPUT,
+        {"workspace_id": "workspace", "terminal_id": "terminal", "data": "x"},
+        ["sid-a"],
+    )
+    transport.emit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_closing_the_shared_room_keeps_the_owner_subscriptions(transport):
+    """Members leave the workspace everywhere; the owner's clients stay."""
+    realtime.register_frontend("owner-tab", "1")
+    realtime.register_frontend("member-tab", "2")
+    realtime.register_frontend("other-member-tab", "3")
+    for sid in ("owner-tab", "member-tab", "other-member-tab"):
+        realtime.subscribe_frontend(sid, "workspace")
+    realtime.subscribe_frontend("member-tab", "elsewhere")
+
+    await realtime.close_shared_workspace_room("workspace", owner_id="1")
+
+    transport.close_room.assert_awaited_once_with(
+        "workspace:workspace:shared", namespace="/frontend"
+    )
+    assert realtime._frontend_subscriptions["workspace"] == {"owner-tab"}
+    assert realtime._frontend_sid_workspaces["member-tab"] == {"elsewhere"}
+    assert realtime.workspace_subscribers("workspace", "2") == set()
+    assert realtime.workspace_subscribers("workspace", "1") == {"owner-tab"}
+
+
+@pytest.mark.asyncio
+async def test_closing_the_shared_room_of_an_unwatched_workspace(transport):
+    await realtime.close_shared_workspace_room("workspace", owner_id="1")
+    transport.close_room.assert_awaited_once()
+    assert "workspace" not in realtime._frontend_subscriptions
 
 
 def test_frame_limit_is_the_contract_limit_uvicorn_enforces() -> None:

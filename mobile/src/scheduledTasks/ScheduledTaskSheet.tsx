@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { isScheduleRunActive } from "@opencuria/chat-core/scheduledTasks";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   ScheduledTask,
@@ -262,8 +263,11 @@ function useTaskActions(props: ScheduledTaskSheetProps) {
 function TaskSheet(props: ScheduledTaskSheetProps): React.JSX.Element {
   const { task, client, catalog, onClose } = props;
   const now = useNow();
+  // Schedules run chats: the user's workspaces and those shared for use.
   const available = props.workspaces.filter(
-    (workspace) => !HIDDEN_WORKSPACES.has(workspace.status),
+    (workspace) =>
+      !HIDDEN_WORKSPACES.has(workspace.status) &&
+      workspaceAllows(workspace, "use"),
   );
   const editor = useTaskForm({ ...props, available });
   const { form } = editor;

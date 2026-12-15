@@ -23,6 +23,7 @@ from apps.runners.services.domains.workspace_provisioning import (
     WorkspaceRequest,
 )
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 
 from .workspace_views import (
     pick_image,
@@ -90,10 +91,13 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             }
         ),
         description="""
-            List the user's workspaces (isolated VMs in which agents work), newest
-            first, with status (creating, running, stopped, failed), whether an
-            agent is currently working in it (agent_running) and the base image.
-            Use workspace_get for attached plugins, credentials, chats and schedules.
+            List the user's workspaces (isolated VMs in which agents work) and those
+            other members share with them, newest first, with status (creating,
+            running, stopped, failed), whether an agent is currently working in it
+            (agent_running) and the base image. Shared ones name their owner and
+            the user's access: previews, use (chats, Git, desktop, terminal,
+            files) or manage (also start, stop, edit, delete). Use workspace_get
+            for attached plugins, credentials, chats and schedules.
         """,
     )
 )
@@ -120,7 +124,10 @@ async def workspace_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     """Get workspace details (the ``workspace_get`` tool)."""
 
     def build() -> dict[str, Any]:
-        return workspace_details(ctx, resolve.workspace(ctx, args["workspace"]))
+        return workspace_details(
+            ctx,
+            resolve.workspace(ctx, args["workspace"], access=WorkspaceAccess.PREVIEWS),
+        )
 
     return await sync_to_async(build)()
 
@@ -146,7 +153,7 @@ async def workspace_options(ctx: ToolContext, _args: dict[str, Any]) -> dict[str
     return await sync_to_async(workspace_options_view)(ctx)
 
 
-def _settled(workspace: resolve.OwnedWorkspace) -> bool:
+def _settled(workspace: resolve.VisibleWorkspace) -> bool:
     """Whether the workspace runs or failed, with no operation in flight."""
     return not workspace.active_operation and workspace.status in {
         WorkspaceStatus.RUNNING.value,
@@ -156,8 +163,10 @@ def _settled(workspace: resolve.OwnedWorkspace) -> bool:
 
 def _summary_of(
     ctx: ToolContext, workspace_id: uuid.UUID
-) -> tuple[resolve.OwnedWorkspace, dict[str, Any]]:
-    workspace = resolve.workspace(ctx, str(workspace_id))
+) -> tuple[resolve.VisibleWorkspace, dict[str, Any]]:
+    workspace = resolve.workspace(
+        ctx, str(workspace_id), access=WorkspaceAccess.PREVIEWS
+    )
     return workspace, workspace_summary(workspace)
 
 
@@ -200,7 +209,9 @@ def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
         return None
     try:
         if "workspace" in args:
-            workspace = resolve.workspace(ctx, args["workspace"])
+            workspace = resolve.workspace(
+                ctx, args["workspace"], access=WorkspaceAccess.OWNER
+            )
             where = f"workspace '{workspace.name}'"
             attached = {
                 credential.id
@@ -223,6 +234,30 @@ def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
     if not added:
         return None
     return f"attach credentials {_quoted(added)} to {where}"
+
+
+#: What members may do at each sharing level, as approvals name it.
+_SHARED_FOR = {
+    WorkspaceSharing.PREVIEWS: "its previews",
+    WorkspaceSharing.USE: "its chats, Git, desktop, terminal and files",
+    WorkspaceSharing.MANAGE: "everything but sharing, credentials and plugins",
+}
+
+
+def _update_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Sharing a workspace further and attaching new credentials need approval.
+
+    Members then reach what runs in the workspace, its credentials included.
+    """
+    reasons = [_credentials_approval(ctx, args)]
+    sharing = args.get("sharing")
+    if sharing in _SHARED_FOR:
+        reasons.append(
+            f"share workspace '{args['workspace']}' with every member of the "
+            f"organization ({_SHARED_FOR[WorkspaceSharing(sharing)]})"
+        )
+    found = [reason for reason in reasons if reason]
+    return " and ".join(found) if found else None
 
 
 @tool(
@@ -328,16 +363,25 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
                 **RESOURCES,
                 "desktop_width": integer("Desktop width in pixels.", minimum=640),
                 "desktop_height": integer("Desktop height in pixels.", minimum=480),
+                "sharing": enum(
+                    list(WorkspaceSharing.values),
+                    "Share with every member of the organization: 'previews' "
+                    "(open its web previews), 'use' (also chats, Git, desktop, "
+                    "terminal, files) or 'manage' (also start, stop, edit, "
+                    "delete); 'private' stops sharing. Owner only.",
+                ),
             },
             ("workspace",),
         ),
         description="""
             Rename a workspace, replace its enabled plugins or attached credentials,
-            or change its resources and desktop size. Only the fields you pass
-            change. Resource changes apply on the next start; credential changes
-            are synced into a running workspace.
+            change its resources and desktop size, or share it with the
+            organization's members. Only the fields you pass change. Resource
+            changes apply on the next start; credential changes are synced into a
+            running workspace. Members who manage a shared workspace cannot
+            change its sharing, credentials or plugins.
         """,
-        approval=_credentials_approval,
+        approval=_update_approval,
     )
 )
 async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -347,7 +391,9 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         raise ToolError("Pass at least one field to change besides workspace.")
 
     def plan() -> dict[str, Any]:
-        workspace = resolve.workspace(ctx, args["workspace"])
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.MANAGE
+        )
         credential_ids = (
             resolve.credential_ids(ctx, args["credentials"])
             if "credentials" in args
@@ -371,13 +417,19 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
             plugin_ids=prepared["plugin_ids"],
             resources=(args.get("vcpus"), args.get("memory_mb"), args.get("disk_gb")),
             desktop=(args.get("desktop_width"), args.get("desktop_height")),
+            sharing=WorkspaceSharing(args["sharing"]) if "sharing" in args else None,
         ),
         user=ctx.user,
         organization_id=ctx.organization_id,
     )
 
     def result() -> dict[str, Any]:
-        data = workspace_details(ctx, resolve.workspace(ctx, str(updated.workspace.id)))
+        data = workspace_details(
+            ctx,
+            resolve.workspace(
+                ctx, str(updated.workspace.id), access=WorkspaceAccess.PREVIEWS
+            ),
+        )
         sync_status = updated.credential_sync_status
         if sync_status not in ("not_required", "synced"):
             data["credential_sync"] = compact(
@@ -410,7 +462,9 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
 )
 async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """Start workspace (the ``workspace_start`` tool)."""
-    workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
+    workspace = await sync_to_async(resolve.workspace)(
+        ctx, args["workspace"], access=WorkspaceAccess.MANAGE
+    )
     status = workspace.status
     if status == WorkspaceStatus.STOPPED.value and not workspace.active_operation:
         await get_runner_service().workspace_lifecycle.resume_workspace(workspace.id)
@@ -443,7 +497,9 @@ async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
 )
 async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """Stop workspace (the ``workspace_stop`` tool)."""
-    workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
+    workspace = await sync_to_async(resolve.workspace)(
+        ctx, args["workspace"], access=WorkspaceAccess.MANAGE
+    )
     if workspace.status != WorkspaceStatus.STOPPED.value:
         await get_runner_service().workspace_lifecycle.stop_workspace(workspace.id)
     _stopped, data = await sync_to_async(_summary_of)(ctx, workspace.id)
@@ -465,7 +521,9 @@ async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
 )
 async def workspace_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """Delete workspace (the ``workspace_delete`` tool)."""
-    workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
+    workspace = await sync_to_async(resolve.workspace)(
+        ctx, args["workspace"], access=WorkspaceAccess.MANAGE
+    )
     await get_runner_service().workspace_lifecycle.remove_workspace(workspace.id)
     return {
         "workspace_id": workspace.id,

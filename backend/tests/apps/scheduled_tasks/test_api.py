@@ -9,10 +9,12 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.scheduled_tasks import api as scheduled_tasks_api
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
 from tests.support.routes import served_by
@@ -202,6 +204,50 @@ def test_patch_moves_schedule_to_another_owned_workspace(
     )
     assert denied.status_code == 404, denied.content
     assert client.get(url).json()["workspace_id"] == str(other.id)
+
+
+@pytest.mark.parametrize(
+    ("sharing", "status"),
+    [
+        (WorkspaceSharing.PRIVATE, 404),
+        (WorkspaceSharing.PREVIEWS, 404),
+        (WorkspaceSharing.USE, 201),
+        (WorkspaceSharing.MANAGE, 201),
+    ],
+)
+def test_members_schedule_work_in_workspaces_shared_for_use(
+    schedule_api_setup, monkeypatch, sharing, status
+):
+    from apps.harness.services import HarnessService
+
+    monkeypatch.setattr(
+        HarnessService,
+        "validate_provider_for_run",
+        lambda self, organization_id, session, provider=None: "openrouter/test",
+    )
+    org, _owner, member, workspace = schedule_api_setup
+    Workspace.objects.filter(id=workspace.id).update(sharing=sharing)
+    client = schedule_client(
+        member,
+        org,
+        [APIKeyPermission.HARNESS_READ.value, APIKeyPermission.HARNESS_RUN.value],
+    )
+
+    response = client.post(
+        "/api/v1/scheduled-tasks/",
+        data={
+            "name": "Member review",
+            "workspace_id": str(workspace.id),
+            "prompt": "Review changes",
+        },
+        content_type="application/json",
+    )
+
+    assert response.status_code == status, response.content
+    tasks = ScheduledTask.objects.filter(workspace_id=workspace.id)
+    assert list(tasks.values_list("owner_id", flat=True)) == (
+        [member.id] if status == 201 else []
+    )
 
 
 def test_create_requires_harness_run_permission(schedule_api_setup):

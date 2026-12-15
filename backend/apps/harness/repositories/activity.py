@@ -20,6 +20,8 @@ _SESSION_FIELDS = (
     "status",
     "workspace__name",
     "workspace__created_by_id",
+    "workspace__sharing",
+    "created_by_id",
 )
 _ASSISTANT_FIELDS = ("id", "completed_at", "finish", "error")
 
@@ -85,7 +87,11 @@ class ConversationActivityRepository:
 
     @staticmethod
     def busy_roots(org_id: uuid.UUID, user_id: int) -> list[HarnessSession]:
-        """Load owned busy roots with their latest assistant completion time."""
+        """Load busy roots the user started or whose workspace they own.
+
+        Each comes with its latest assistant completion time; the service
+        keeps those the user hears about.
+        """
         latest = (
             HarnessMessage.objects.filter(session_id=OuterRef("pk"), role="assistant")
             .order_by("-position")
@@ -95,9 +101,9 @@ class ConversationActivityRepository:
             HarnessSession.objects.select_related("workspace")
             .only(*_SESSION_FIELDS)
             .filter(
+                Q(created_by_id=user_id) | Q(workspace__created_by_id=user_id),
                 organization_id=org_id,
                 workspace__runner__organization_id=org_id,
-                workspace__created_by_id=user_id,
                 parent__isnull=True,
                 status="busy",
             )
@@ -109,11 +115,12 @@ class ConversationActivityRepository:
     def finished_unread_roots(
         org_id: uuid.UUID, user_id: int, since: datetime
     ) -> list[HarnessSession]:
-        """Load owned roots whose latest assistant turn completed after *since*.
+        """Load roots whose latest assistant turn completed after *since*.
 
-        Roots read after that turn completed are left out. Each root is
-        annotated with the turn's completion time, finish reason and error,
-        most recent first.
+        Like :meth:`busy_roots`, the roots the user started or whose
+        workspace they own. Roots read after that turn completed are left
+        out. Each root is annotated with the turn's completion time, finish
+        reason and error, most recent first.
         """
         latest = HarnessMessage.objects.filter(
             session_id=OuterRef("pk"), role="assistant"
@@ -122,9 +129,9 @@ class ConversationActivityRepository:
             HarnessSession.objects.select_related("workspace")
             .only(*_SESSION_FIELDS)
             .filter(
+                Q(created_by_id=user_id) | Q(workspace__created_by_id=user_id),
                 organization_id=org_id,
                 workspace__runner__organization_id=org_id,
-                workspace__created_by_id=user_id,
                 parent__isnull=True,
             )
             .annotate(

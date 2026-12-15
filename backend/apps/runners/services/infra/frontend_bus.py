@@ -13,11 +13,17 @@ import structlog
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
-from apps.runners.domain.lifecycle_values import realtime_operation, realtime_status
+from apps.organizations.services import OrganizationService
+from apps.runners.domain.lifecycle_values import (
+    realtime_operation,
+    realtime_sharing,
+    realtime_status,
+)
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
 from common.generated import realtime_frontend as events
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, shared_with_members
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -73,35 +79,35 @@ class FrontendBusService:
         data: P,
         workspace_id: str,
         *,
-        owner_id: str | None = None,
+        user_ids: tuple[str, ...] = (),
     ) -> None:
         """
         Schedule a Socket.IO emit to subscribed frontend clients.
 
-        With *owner_id* every client of the workspace owner receives it too.
-        Since service methods are called synchronously (via sync_to_async),
-        this schedules the async emit on the running event loop.
+        Every client of the users in *user_ids* receives it too. Since service
+        methods are called synchronously (via sync_to_async), this schedules
+        the async emit on the running event loop.
         """
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             transaction.on_commit(
                 lambda: self._emit_frontend_event(
-                    event, copy.copy(data), workspace_id, owner_id
+                    event, copy.copy(data), workspace_id, user_ids
                 )
             )
         else:
-            self._emit_frontend_event(event, data, workspace_id, owner_id)
+            self._emit_frontend_event(event, data, workspace_id, user_ids)
 
     def _emit_frontend_event(
         self,
         event: events.ServerEvent[P],
         data: P,
         workspace_id: str,
-        owner_id: str | None = None,
+        user_ids: tuple[str, ...] = (),
     ) -> None:
         """Deliver an event only after its originating transaction committed."""
-        recipients = {"user_id": owner_id} if owner_id else {}
+        recipients = {"user_ids": user_ids} if user_ids else {}
         try:
             try:
                 loop = asyncio.get_running_loop()
@@ -213,8 +219,9 @@ class FrontendBusService:
     ) -> None:
         """Forward workspace status and credential presence to the frontend.
 
-        The owner's clients receive it even without a subscription, so their
-        workspace lists pick up workspaces created or changed elsewhere.
+        Everyone who sees the workspace receives it even without a
+        subscription, so their workspace lists pick up workspaces created or
+        changed elsewhere.
         """
         payload: events.WorkspaceStatusChanged = {
             "workspace_id": str(workspace.id),
@@ -227,8 +234,58 @@ class FrontendBusService:
             events.WORKSPACE_STATUS_CHANGED,
             payload,
             str(workspace.id),
-            owner_id=str(workspace.created_by_id),
+            user_ids=self._viewers(workspace, workspace.sharing),
         )
+
+    async def announce_sharing(self, workspace: Workspace, previous: str) -> None:
+        """Apply a committed sharing change to live clients.
+
+        Members who may no longer use the workspace leave its events on every
+        server process at once; everyone who saw or now sees it reloads it.
+        Terminals, desktops and links re-check access on their next use.
+        """
+        if shared_with_members(
+            previous, WorkspaceAccess.USE
+        ) and not shared_with_members(workspace.sharing, WorkspaceAccess.USE):
+            await realtime.close_shared_workspace_room(
+                str(workspace.id), owner_id=str(workspace.created_by_id)
+            )
+        await sync_to_async(self.forward_sharing_change)(workspace, previous)
+
+    def forward_sharing_change(self, workspace: Workspace, previous: str) -> None:
+        """Tell everyone who saw or now sees the workspace that its sharing changed.
+
+        Their clients reload the workspace and their access to it.
+        """
+        payload: events.WorkspaceSharingChanged = {
+            "workspace_id": str(workspace.id),
+            "sharing": realtime_sharing(workspace.sharing),
+        }
+        viewers = self._viewers(workspace, previous) + self._viewers(
+            workspace, workspace.sharing
+        )
+        self.forward_to_frontend(
+            events.WORKSPACE_SHARING_CHANGED,
+            payload,
+            str(workspace.id),
+            user_ids=tuple(dict.fromkeys(viewers)),
+        )
+
+    @staticmethod
+    def _viewers(workspace: Workspace, sharing: str) -> tuple[str, ...]:
+        """Return the owner and, when shared at *sharing*, every active member.
+
+        Private workspaces need no query: new workspaces are reported from
+        async code.
+        """
+        owner = str(workspace.created_by_id)
+        if not shared_with_members(sharing, WorkspaceAccess.PREVIEWS):
+            return (owner,)
+        members = OrganizationService().list_active_members(
+            workspace.runner.organization_id
+        )
+        ids = (str(member.user_id) for member in members)
+        return (owner, *(user_id for user_id in ids if user_id != owner))
 
     def push_process_status(self, update: ProcessStatusUpdate) -> None:
         """Forward a background-process status change to the frontend."""

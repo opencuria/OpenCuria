@@ -112,12 +112,12 @@ def test_reads_and_deletions_reach_consumers_despite_failures(
     session, organization = uuid.UUID(int=4), uuid.UUID(int=5)
     service = ConversationEvents()
     service.read(session)
-    service.deleted(session, organization_id=organization, owner_id=7)
+    service.deleted(session, organization_id=organization, recipient_id=7)
     assert signals == [
         ("read", {"session_id": session}),
         (
             "deleted",
-            {"session_id": session, "organization_id": organization, "owner_id": 7},
+            {"session_id": session, "organization_id": organization, "recipient_id": 7},
         ),
     ]
     mine = [(name, kw) for name, kw in logged if "broken" in kw["receiver"]]

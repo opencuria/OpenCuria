@@ -279,11 +279,12 @@ describe("useMainActions", () => {
   const running = buildWorkspace({ id: "w1", status: "running" });
   const stopped = buildWorkspace({ id: "w2", status: "stopped" });
   const removed = buildWorkspace({ id: "w3", status: "deleted" });
+  const previewed = buildWorkspace({ id: "w4", access: "previews" });
 
   function actionsHost(overrides: Partial<Host> = {}): Host {
     return {
       client: null,
-      workspaces: [running, stopped, removed],
+      workspaces: [running, stopped, removed, previewed],
       offline: false,
       conversations: [],
       openConversation: jest.fn(),
@@ -316,7 +317,7 @@ describe("useMainActions", () => {
     expect(offline.openConversation).toHaveBeenCalledWith(unknown);
   });
 
-  it("opens a scheduled run's chat unless its workspace is gone", () => {
+  it("opens a scheduled run's chat unless its workspace is gone or unshared", () => {
     const chat = actionsHost();
     const { openRunChat } = actions(chat);
     openRunChat("w2", "s9");
@@ -327,8 +328,10 @@ describe("useMainActions", () => {
     expect(chat.setError).toHaveBeenCalledWith(null);
     openRunChat("w3", "s9");
     openRunChat("missing", "s9");
+    openRunChat("w4", "s9");
     expect(chat.requestNavigation).toHaveBeenCalledTimes(1);
     expect(mockToasts).toEqual([
+      expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
       expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
       expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
     ]);
@@ -461,6 +464,12 @@ describe("toolsAvailable", () => {
       },
       {
         workspace: { ...ready, status: "stopped" as const },
+        offline: false,
+        isTransitioning: false,
+      },
+      // Shared for its web previews only.
+      {
+        workspace: { ...ready, access: "previews" as const },
         offline: false,
         isTransitioning: false,
       },

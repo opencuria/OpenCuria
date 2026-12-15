@@ -27,16 +27,20 @@ from .common import Answer, service_error, validation_error
 process_router = Router(tags=["workspaces"])
 
 
-def _process_to_out(process: WorkspaceProcess) -> ProcessOut:
-    """Map a WorkspaceProcess ORM instance to ProcessOut."""
+def _process_to_out(process: WorkspaceProcess, *, detailed: bool = True) -> ProcessOut:
+    """Map a WorkspaceProcess ORM instance to ProcessOut.
+
+    Without *detailed*, the command, working directory, pid and log stay
+    hidden (members who may only open previews).
+    """
     return ProcessOut(
         id=process.id,
         workspace_id=process.workspace_id,
         name=process.name,
-        command=process.command,
-        workdir=process.workdir,
-        pid=process.pid,
-        log_path=process.log_path,
+        command=process.command if detailed else "",
+        workdir=process.workdir if detailed else "",
+        pid=process.pid if detailed else None,
+        log_path=process.log_path if detailed else "",
         status=ProcessStatus(process.status),
         exit_code=process.exit_code,
         run_count=process.run_count,
@@ -62,7 +66,9 @@ async def list_processes(
     listing may reflect state up to one heartbeat interval ago. Pass
     ``?live=true`` to force a runner reconciliation (for explicit refreshes).
     Users see all persistent processes plus running temp processes; finished
-    temps stay in the DB but are hidden here.
+    temps stay in the DB but are hidden here. Members a workspace is shared
+    with for previews only see the processes with a preview, without their
+    commands, pids and logs.
     """
     if not check_api_key_permission(
         request, APIKeyPermission.WORKSPACES_PROCESSES_READ
@@ -73,13 +79,19 @@ async def list_processes(
     org_id = get_organization_id(request)
     service = ProcessControlService(get_runner_service())
     try:
-        processes = await service.list_processes(
+        listing = await service.list_processes(
             workspace_id,
             user=authenticated_user(request),
             organization_id=org_id,
             live=live,
         )
-        return Status(200, [_process_to_out(process) for process in processes])
+        return Status(
+            200,
+            [
+                _process_to_out(process, detailed=listing.detailed)
+                for process in listing.processes
+            ],
+        )
     except NotFoundError as e:
         return error_status(404, e)
 

@@ -20,6 +20,7 @@ from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
+from common.workspace_sharing import WorkspaceAccess
 
 from .models import ScheduledTask, ScheduledTaskRun
 from .schemas import (
@@ -170,13 +171,18 @@ def _run_out(run: ScheduledTaskRun) -> ScheduledTaskRunOut:
     )
 
 
-async def _owned_workspace_id(
+async def _usable_workspace_id(
     request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID
 ) -> uuid.UUID:
     """Return *workspace_id* once the caller may schedule work in it."""
     workspace = await sync_to_async(
         get_runner_service().workspace_access.get_workspace_for_user
-    )(workspace_id, user=authenticated_user(request), organization_id=org_id)
+    )(
+        workspace_id,
+        user=authenticated_user(request),
+        organization_id=org_id,
+        access=WorkspaceAccess.USE,
+    )
     return workspace.id
 
 
@@ -206,7 +212,7 @@ async def create_scheduled_task(
         return scope
 
     async def create() -> Status[ScheduledTaskOut]:
-        workspace_id = await _owned_workspace_id(request, scope, payload.workspace_id)
+        workspace_id = await _usable_workspace_id(request, scope, payload.workspace_id)
         task = await sync_to_async(_service().create)(
             organization_id=scope,
             owner_id=authenticated_user(request).id,
@@ -258,7 +264,7 @@ async def patch_scheduled_task(
     async def update() -> Status[ScheduledTaskOut]:
         task = await caller.task(task_id)
         workspace_id = (
-            await _owned_workspace_id(
+            await _usable_workspace_id(
                 request, caller.organization_id, payload.workspace_id
             )
             if payload.workspace_id is not None

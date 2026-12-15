@@ -2,6 +2,7 @@
 import { useEffect, useMemo } from "react";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useNotifications } from "../notifications/NotificationContext";
@@ -14,7 +15,7 @@ import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { useAppsWidgetRequests } from "../widgets/AppsWidgetProvider";
-import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/workspaceSelection";
+import { isListed } from "../workspaceChat/workspaceSelection";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import { workspacePickerActions } from "../workspaces/workspacePresentation";
 
@@ -204,10 +205,10 @@ export function useMainActions(
     setDrawerError(null);
     chat.openConversation(row);
   };
-  /** A scheduled run's chat; its workspace may have been removed since. */
+  /** A scheduled run's chat; its workspace may be removed or unshared since. */
   const openRunChat = (runWorkspaceId: string, sessionId: string) => {
     const owner = workspaces.find((item) => item.id === runWorkspaceId);
-    if (!owner || HIDDEN_WORKSPACE_STATES.has(owner.status)) {
+    if (!owner || !isListed(owner)) {
       showToast({
         title: "Chat unavailable",
         message: "The workspace of this run is no longer available.",
@@ -288,7 +289,10 @@ export function newChatWorkspace(
   };
 }
 
-/** Git, Desktop, Terminal and Files need the workspace's VM and runner. */
+/**
+ * Git, Desktop, Terminal and Files need the workspace's VM and runner, and
+ * its use: workspaces shared for previews only offer no tools.
+ */
 export function toolsAvailable(
   chat: Pick<WorkspaceChat, "workspace" | "offline" | "isTransitioning">,
 ): boolean {
@@ -296,6 +300,7 @@ export function toolsAvailable(
   return (
     !chat.offline &&
     workspace?.status === "running" &&
+    workspaceAllows(workspace, "use") &&
     workspace.runner_online &&
     !chat.isTransitioning
   );

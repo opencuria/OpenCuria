@@ -24,6 +24,7 @@ import {
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
+import { isOwnWorkspace, workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 
@@ -60,6 +61,10 @@ const isRunnerOfflineState = computed(
 const actions = computed(() =>
   getWorkspaceActionAvailability(props.workspace, isTransitioning.value),
 )
+/** Members it is shared with for less than management get no controls at all. */
+const manages = computed(() => workspaceAllows(props.workspace, 'manage'))
+/** Captured images belong to the owner. */
+const owns = computed(() => isOwnWorkspace(props.workspace))
 
 const canStop = computed(() => !isRunnerOfflineState.value && props.workspace.status === 'running')
 const canResume = computed(() => isRunnerOfflineState.value || props.workspace.status === 'stopped')
@@ -128,7 +133,11 @@ function handleRecreate(e: Event): void {
 </script>
 
 <template>
-  <div v-if="workspace.status !== 'deleted'" class="flex shrink-0 items-center gap-1" @click.stop>
+  <div
+    v-if="workspace.status !== 'deleted' && manages"
+    class="flex shrink-0 items-center gap-1"
+    @click.stop
+  >
     <Button
       v-if="isTransitioning && !workspace.intervention_required"
       variant="ghost"
@@ -196,7 +205,7 @@ function handleRecreate(e: Event): void {
           Edit workspace
         </DropdownMenuItem>
         <DropdownMenuItem
-          v-if="canCaptureImage"
+          v-if="canCaptureImage && owns"
           :title="captureTitle"
           :disabled="!actions.capture"
           @select="handleCaptureImage"

@@ -81,6 +81,8 @@ class TurnSetup:
     agent_name: str
     computer_options: ComputerUseSettings
     plugin_runtime: WorkspacePluginRuntimeService
+    #: The member who started the run; OpenCuria's own tools act for them.
+    user_id: int | None = None
 
     @property
     def session_id(self) -> str:
@@ -149,6 +151,7 @@ async def connect_mcp(
             runtime_options=dict(setup.computer_options),
             mode=setup.turn["session"].mode,
             owner_id=setup.turn_id,
+            user_id="" if setup.user_id is None else str(setup.user_id),
         ),
         core_tool_names=tools.names(),
     )

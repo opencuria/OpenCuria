@@ -3,7 +3,7 @@ import { isNewChatModelMissing } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type { NavigationState } from "./chatNavigator";
-import { HIDDEN_WORKSPACE_STATES, isChatReady } from "./workspaceSelection";
+import { isChatReady, isListed } from "./workspaceSelection";
 
 /** What the chat screen's flags are derived from. */
 export interface ChatFlagInput {
@@ -30,13 +30,13 @@ function isNavigationReady({ chat, navigation }: ChatFlagInput): boolean {
   );
 }
 
-/** No usable workspace yet: the empty chat shows the first-run guide. */
+/**
+ * No usable workspace yet (previews-only shares are none): the empty chat
+ * shows the first-run guide.
+ */
 function needsSetup(input: ChatFlagInput): boolean {
   if (input.lockedWorkspaceId || input.offline || input.loading) return false;
-  return (
-    !input.workspacesError &&
-    input.workspaces.every((item) => HIDDEN_WORKSPACE_STATES.has(item.status))
-  );
+  return !input.workspacesError && !input.workspaces.some(isListed);
 }
 
 /** The workspace runs and takes chat messages (never offline). */

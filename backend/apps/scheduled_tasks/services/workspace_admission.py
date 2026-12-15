@@ -1,4 +1,8 @@
-"""Bring a schedule owner's workspace into a clean running state for unattended work."""
+"""Bring a schedule's workspace into a clean running state for unattended work.
+
+The schedule's member must still own the workspace or have it shared with
+them for use (``common.workspace_sharing``).
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ from apps.runners.services.composition import get_runner_service
 from apps.scheduled_tasks.services.ports import LaunchRunners
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 log = structlog.get_logger(__name__)
 
@@ -36,7 +41,7 @@ class _Owner:
 
 @dataclass(frozen=True)
 class _LaunchState:
-    """Committed lifecycle facts of a workspace and whether its owner owns it."""
+    """Committed lifecycle facts of a workspace and whether the member may use it."""
 
     status: str | None
     active_operation: str | None
@@ -59,7 +64,7 @@ _RESUME_TIMEOUT = WorkspaceSkip(
 
 
 def _ownership_skip(state: _LaunchState) -> WorkspaceSkip | None:
-    """Refuse a workspace its owner lost or whose lifecycle is unresolved."""
+    """Refuse a workspace the member lost or whose lifecycle is unresolved."""
     if not state.owned or not state.owner_is_active:
         return _UNAVAILABLE
     if state.current_task_id and not state.active_operation:
@@ -128,10 +133,11 @@ class WorkspaceAdmission:
         facts = await sync_to_async(
             runner.workspace_lifecycle.get_workspace_launch_state
         )(owner.workspace_id)
-        owned = await sync_to_async(runner.workspace_access.is_active_workspace_owner)(
+        owned = await sync_to_async(runner.workspace_access.has_active_access)(
             owner.owner_id,
             owner.workspace_id,
             organization_id=owner.organization_id,
+            access=WorkspaceAccess.USE,
         )
         return _LaunchState(
             facts.status,

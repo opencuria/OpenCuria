@@ -22,6 +22,7 @@ from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.services.composition import RunnerService
+from common.workspace_sharing import WorkspaceAccess
 from tests.apps.runners.factories import (
     api_client,
     build_version_fields,
@@ -255,14 +256,22 @@ def test_former_member_loses_access_to_own_workspaces(workspace, owner, organiza
     from apps.runners.exceptions import WorkspaceNotFoundError
 
     access = RunnerService(sio_server=None).workspace_access
-    lookup = {"user": owner, "organization_id": organization.id}
-    assert access.get_workspace_for_user(workspace.id, **lookup) == workspace
+
+    def lookup() -> object:
+        return access.get_workspace_for_user(
+            workspace.id,
+            user=owner,
+            organization_id=organization.id,
+            access=WorkspaceAccess.OWNER,
+        )
+
+    assert lookup() == workspace
     client = api_client(owner, organization, READ)
 
     Membership.objects.filter(user=owner, organization=organization).delete()
 
     with pytest.raises(WorkspaceNotFoundError):
-        access.get_workspace_for_user(workspace.id, **lookup)
+        lookup()
     assert client.get(f"/api/v1/workspaces/{workspace.id}/").status_code == 404
 
 
@@ -293,7 +302,7 @@ def test_missing_permission_is_forbidden(workspace, owner, organization):
 def test_other_users_workspaces_are_not_found(
     request, workspace, owner, organization, actor, method, suffix, payload, permission
 ):
-    """Workspaces are private to their owner, also for organization admins."""
+    """Private workspaces stay with their owner, also for organization admins."""
     client = api_client(request.getfixturevalue(actor), organization, [permission])
     kwargs = (
         {}

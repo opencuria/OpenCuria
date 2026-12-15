@@ -15,7 +15,9 @@ from apps.harness.repositories.messages import HarnessMessageRepository as Messa
 from apps.harness.repositories.parts import HarnessPartRepository as Parts
 from apps.harness.repositories.sessions import EditedRunOptions
 from apps.harness.repositories.sessions import HarnessSessionRepository as Sessions
-from tests.apps.runners.factories import create_workspace
+from apps.runners.models.workspaces import Workspace
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import create_member, create_workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -156,11 +158,35 @@ def test_lookups_by_id_and_workspace(tree, other_tree) -> None:
 
     assert Sessions.get_by_id(session.id) == session
     assert Sessions.get_by_id(uuid.uuid4()) is None
-    assert Sessions.workspace_owner_id(session.id) == tree.workspace.created_by_id
-    assert Sessions.workspace_owner_id(uuid.uuid4()) is None
+    assert Sessions.recipient_id(session.id) == tree.workspace.created_by_id
+    assert Sessions.recipient_id(uuid.uuid4()) is None
     assert Sessions.get_for_workspace(session.id, tree.workspace.id) == session
     assert Sessions.get_for_workspace(foreign.id, tree.workspace.id) is None
     assert Sessions.list_for_workspace(tree.workspace.id) == [session]
+
+
+@pytest.mark.parametrize(
+    ("sharing", "starter_hears"),
+    [
+        (WorkspaceSharing.PRIVATE, False),
+        (WorkspaceSharing.PREVIEWS, False),
+        (WorkspaceSharing.USE, True),
+        (WorkspaceSharing.MANAGE, True),
+    ],
+)
+def test_recipient_is_the_starter_while_the_share_covers_use(
+    tree, sharing: WorkspaceSharing, starter_hears: bool
+) -> None:
+    owner_id = tree.workspace.created_by_id
+    member = create_member(tree.workspace.runner.organization)
+    mine = tree.session(created_by_id=owner_id)
+    theirs = tree.session(created_by_id=member.id)
+    Workspace.objects.filter(id=tree.workspace.id).update(sharing=sharing)
+
+    assert Sessions.recipient_id(mine.id) == owner_id
+    assert Sessions.recipient_id(theirs.id) == (
+        member.id if starter_hears else owner_id
+    )
 
 
 def test_depth_counts_valid_ancestors_only(tree, other_tree) -> None:

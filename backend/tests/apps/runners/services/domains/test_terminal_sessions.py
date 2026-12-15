@@ -17,8 +17,10 @@ from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.terminal_sessions import TerminalSessionsService
 from apps.runners.services.ports import RunnerRepositories
+from apps.runners.services.session_state import TerminalRoute
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 from tests.apps.runners.support.workflows import mocked_repository
 
 USER = "user-1"
@@ -37,7 +39,13 @@ def frontends(monkeypatch):
 
 
 @pytest.fixture
-def terminals(frontends):
+def use_check() -> Mock:
+    """Whether a terminal's starter may still use its workspace (yes by default)."""
+    return Mock(return_value=True)
+
+
+@pytest.fixture
+def terminals(frontends, use_check, monkeypatch):
     runner = SimpleNamespace(id=uuid.uuid4(), is_online=True, sid="runner-sid")
     workspace = SimpleNamespace(
         id=uuid.uuid4(),
@@ -68,6 +76,11 @@ def terminals(frontends):
     task_rows.get_by_id.side_effect = tasks.get
     task_rows.create.side_effect = create_task
     service.runner_transport.emit_to_runner = AsyncMock()
+    monkeypatch.setattr(
+        service.terminal_sessions,
+        "workspace_access",
+        Mock(can_user_access_workspace=use_check),
+    )
     return service, workspace, frontends
 
 
@@ -176,7 +189,10 @@ async def test_a_terminal_nobody_can_use_is_closed_at_once(
     (event, payload), kwargs = frontends.emit.await_args
     assert event == "workspace:error"
     assert payload["workspace_id"] == workspace_id
-    assert kwargs["to"] == f"workspace:{workspace_id}"
+    assert kwargs["to"] == [
+        f"workspace:{workspace_id}",
+        f"workspace:{workspace_id}:shared",
+    ]
 
 
 @pytest.mark.asyncio
@@ -219,7 +235,7 @@ async def test_runner_close_drops_route_and_forwards_reason(terminals):
     frontends.emit.assert_awaited_with(
         "terminal:closed",
         {"workspace_id": workspace_id, "terminal_id": "t1", "reason": "idle"},
-        to=f"workspace:{workspace_id}",
+        to=["tab"],
         namespace="/frontend",
     )
 
@@ -231,7 +247,7 @@ async def test_client_close_stops_renewal_immediately(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await _sessions(service).forward_terminal_close(workspace_id, "t1")
+    await _sessions(service).forward_terminal_close(workspace_id, "t1", sid="tab")
     service.runner_transport.emit_to_runner.reset_mock()
     await _sessions(service).renew_terminal_leases(workspace.runner)
 
@@ -303,6 +319,147 @@ async def test_forged_terminal_started_is_ignored(terminals, forgery):
     service.tasks.complete.assert_not_called()
 
 
+# -- Shared workspaces ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_terminal_events_reach_only_the_clients_that_started_it(terminals):
+    """Members watching the same workspace never see another member's shell."""
+    service, workspace, frontends = terminals
+    workspace_id = str(workspace.id)
+    runner_id = str(workspace.runner.id)
+    _connect("tab", USER, workspace_id)
+    _connect("member-tab", OTHER_USER, workspace_id)
+    await _open(service, workspace, client_id="tab")
+    sessions = _sessions(service)
+    await sessions.handle_terminal_output(workspace_id, "t1", "eA==", runner_id)
+    await sessions.handle_terminal_closed(workspace_id, "t1", runner_id)
+
+    assert [
+        (call.args[0], call.kwargs["to"]) for call in frontends.emit.await_args_list
+    ] == [
+        ("terminal:started", ["tab"]),
+        ("terminal:output", ["tab"]),
+        ("terminal:closed", ["tab"]),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intruder", ["member-tab", "unknown-tab"])
+async def test_only_the_clients_that_started_a_terminal_drive_it(terminals, intruder):
+    service, workspace, _ = terminals
+    workspace_id = str(workspace.id)
+    _connect("tab", USER, workspace_id)
+    _connect("member-tab", OTHER_USER, workspace_id)
+    await _open(service, workspace, client_id="tab")
+    sessions = _sessions(service)
+
+    await sessions.forward_terminal_input(workspace_id, "t1", "id\n", sid=intruder)
+    await sessions.forward_terminal_resize(workspace_id, "t1", 120, 40, sid=intruder)
+    await sessions.forward_terminal_close(workspace_id, "t1", sid=intruder)
+    assert _runner_events(service) == []
+    assert "t1" in service.session_store.state.terminals
+
+    await sessions.forward_terminal_input(workspace_id, "t1", "ls\n", sid="tab")
+    await sessions.forward_terminal_resize(workspace_id, "t1", 120, 40, sid="tab")
+    await sessions.forward_terminal_close(workspace_id, "t1", sid="tab")
+    assert [event for event, _ in _runner_events(service)] == [
+        "terminal:input",
+        "terminal:resize",
+        "terminal:close",
+    ]
+    assert service.session_store.state.terminals == {}
+
+
+@pytest.mark.asyncio
+async def test_a_terminal_is_driven_only_within_its_workspace(terminals):
+    service, workspace, _ = terminals
+    _connect("tab", USER, str(workspace.id))
+    await _open(service, workspace, client_id="tab")
+    other_workspace = str(uuid.uuid4())
+    sessions = _sessions(service)
+
+    await sessions.forward_terminal_input(other_workspace, "t1", "ls\n", sid="tab")
+    await sessions.forward_terminal_resize(other_workspace, "t1", 80, 24, sid="tab")
+    await sessions.forward_terminal_close(other_workspace, "t1", sid="tab")
+
+    assert _runner_events(service) == []
+    assert "t1" in service.session_store.state.terminals
+
+
+@pytest.mark.asyncio
+async def test_any_client_may_close_a_terminal_the_backend_lost(terminals):
+    """Without a route (lost on a restart) the close still reaches the runner."""
+    service, workspace, _ = terminals
+    workspace_id = str(workspace.id)
+
+    await _sessions(service).forward_terminal_close(
+        workspace_id, "lost", sid="some-tab"
+    )
+
+    assert _runner_events(service) == [
+        ("terminal:close", {"workspace_id": workspace_id, "terminal_id": "lost"})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_lease_renewal_drops_terminals_of_members_who_lost_access(
+    terminals, use_check
+):
+    service, workspace, _ = terminals
+    workspace_id = str(workspace.id)
+    _connect("owner-tab", USER, workspace_id)
+    _connect("member-tab", OTHER_USER, workspace_id)
+    await _open(service, workspace, client_id="owner-tab", terminal="owner-shell")
+    await _open(
+        service,
+        workspace,
+        client_id="member-tab",
+        user_id=OTHER_USER,
+        terminal="member-shell",
+    )
+    use_check.side_effect = lambda user_id, _workspace_id, *, access: user_id == USER
+    service.runner_transport.emit_to_runner.reset_mock()
+
+    await _sessions(service).renew_terminal_leases(workspace.runner)
+
+    service.runner_transport.emit_to_runner.assert_awaited_once_with(
+        workspace.runner,
+        "terminal:renew",
+        {"terminals": [{"terminal_id": "owner-shell", "workspace_id": workspace_id}]},
+    )
+    assert set(service.session_store.state.terminals) == {"owner-shell"}
+    use_check.assert_any_call(OTHER_USER, workspace_id, access=WorkspaceAccess.USE)
+    # The dropped terminal no longer reaches its former member.
+    await _sessions(service).forward_terminal_input(
+        workspace_id, "member-shell", "ls\n", sid="member-tab"
+    )
+    assert [event for event, _ in _runner_events(service)] == ["terminal:renew"]
+
+
+@pytest.mark.asyncio
+async def test_lease_renewal_without_any_permitted_starter_renews_nothing(
+    terminals, use_check
+):
+    service, workspace, _ = terminals
+    workspace_id = str(workspace.id)
+    _connect("tab", USER, workspace_id)
+    await _open(service, workspace, client_id="tab")
+    # A route without a known starter can never be renewed either.
+    service.session_store.state.terminals["orphan"] = TerminalRoute(
+        workspace_id=workspace_id,
+        runner_id=str(workspace.runner.id),
+        owners={"tab"},
+    )
+    use_check.return_value = False
+    service.runner_transport.emit_to_runner.reset_mock()
+
+    await _sessions(service).renew_terminal_leases(workspace.runner)
+
+    service.runner_transport.emit_to_runner.assert_not_awaited()
+    assert service.session_store.state.terminals == {}
+
+
 # -- Socket.IO adapter ---------------------------------------------------------
 
 
@@ -314,11 +471,6 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
     frontend_socket.register_frontend_handlers(server)
     server.leave_room = AsyncMock()
     server.get_session = AsyncMock(return_value={"user_id": "123"})
-    monkeypatch.setattr(
-        frontend_socket,
-        "_frontend_user_can_access_workspace",
-        AsyncMock(return_value=True),
-    )
     service = SimpleNamespace(
         terminal_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())
     )

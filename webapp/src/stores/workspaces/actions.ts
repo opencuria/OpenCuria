@@ -31,6 +31,7 @@ function updatePayload(data: WorkspaceUpdateInput): WorkspaceUpdateInput {
     ...(data.qemu_disk_size_gb !== undefined ? { qemu_disk_size_gb: data.qemu_disk_size_gb } : {}),
     ...(data.desktop_width !== undefined ? { desktop_width: data.desktop_width } : {}),
     ...(data.desktop_height !== undefined ? { desktop_height: data.desktop_height } : {}),
+    ...(data.sharing != null ? { sharing: data.sharing } : {}),
   }
 }
 
@@ -108,6 +109,7 @@ function applyWorkspaceUpdate(
     workspace.qemu_disk_size_gb = updated.qemu_disk_size_gb
     workspace.desktop_width = updated.desktop_width
     workspace.desktop_height = updated.desktop_height
+    workspace.sharing = updated.sharing
   })
 }
 

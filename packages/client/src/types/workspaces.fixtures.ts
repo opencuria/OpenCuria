@@ -45,6 +45,9 @@ export function buildWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     delete_requested_at: null,
     delete_started_at: null,
     created_by_id: 1,
+    sharing: "private",
+    access: "owner",
+    owner_label: "Ada Lovelace",
     created_at: AT,
     updated_at: AT,
     last_activity_at: AT,
@@ -72,6 +75,7 @@ export function buildWorkspaceUpdateResult(
     credential_sync_detail: null,
     intervention_required: false,
     lifecycle_diagnostic: "",
+    sharing: "private",
     updated_at: AT,
     ...overrides,
   };

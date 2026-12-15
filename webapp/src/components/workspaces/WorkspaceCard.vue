@@ -18,6 +18,7 @@ import WorkspaceImageInstanceDialog from './WorkspaceImageInstanceDialog.vue'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
 import ImageVersionBadge from '@/components/images/ImageVersionBadge.vue'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
+import WorkspaceSharedMark from './WorkspaceSharedMark.vue'
 import UsageMeter from '@/components/common/UsageMeter.vue'
 
 const props = withDefaults(
@@ -146,12 +147,15 @@ const disk = computed(() => {
             <Container :size="18" />
           </div>
           <div class="min-w-0 flex-1">
-            <h3
-              class="truncate text-sm font-semibold leading-5 text-foreground"
-              :title="workspace.name"
-            >
-              {{ workspace.name }}
-            </h3>
+            <div class="flex min-w-0 items-center gap-1.5">
+              <h3
+                class="truncate text-sm font-semibold leading-5 text-foreground"
+                :title="workspace.name"
+              >
+                {{ workspace.name }}
+              </h3>
+              <WorkspaceSharedMark :workspace="workspace" />
+            </div>
             <ImageVersionBadge :workspace="workspace" @update="openRecreate(true)" />
           </div>
         </div>

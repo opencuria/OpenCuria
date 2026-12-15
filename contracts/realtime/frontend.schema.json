@@ -13,6 +13,9 @@
         "workspace:status_changed": {
           "$ref": "#/$defs/WorkspaceStatusChanged"
         },
+        "workspace:sharing_changed": {
+          "$ref": "#/$defs/WorkspaceSharingChanged"
+        },
         "workspace:operation_changed": {
           "$ref": "#/$defs/WorkspaceOperationChanged"
         },
@@ -123,6 +126,7 @@
         "workspace:disk_usage_changed",
         "workspace:error",
         "workspace:operation_changed",
+        "workspace:sharing_changed",
         "workspace:status_changed"
       ],
       "additionalProperties": false
@@ -1614,6 +1618,22 @@
         "status"
       ]
     },
+    "WorkspaceSharingChanged": {
+      "type": "object",
+      "description": "The owner changed how far a workspace is shared; clients reload it and their access to it.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "sharing": {
+          "$ref": "#/$defs/WorkspaceSharing"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "sharing"
+      ]
+    },
     "WorkspaceSubscription": {
       "type": "object",
       "description": "Join or leave the event room of a workspace.",
@@ -1638,6 +1658,16 @@
         "deleting",
         "deleted",
         "delete_failed"
+      ]
+    },
+    "WorkspaceSharing": {
+      "type": "string",
+      "description": "How far the owner shares a workspace with its organization's members (REST WorkspaceSharing).",
+      "enum": [
+        "private",
+        "previews",
+        "use",
+        "manage"
       ]
     },
     "WorkspaceOperation": {

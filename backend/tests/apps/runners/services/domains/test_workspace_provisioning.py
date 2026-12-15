@@ -101,7 +101,7 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
         "credentials_present": False,
         "task_id": str(task.id),
     }
-    assert announced.kwargs == {"user_id": str(user.id)}
+    assert announced.kwargs == {"user_ids": (str(user.id),)}
 
 
 async def test_create_without_a_runner_session_keeps_the_durable_intent(

@@ -1,8 +1,16 @@
 /**
  * The sections of the workspace detail sheet: status with quick actions,
- * name, plugins and credentials, resources and removal.
+ * name, sharing, plugins and credentials, resources and removal. Members see
+ * only what their access to a shared workspace lets them do.
  */
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
+import {
+  isOwnWorkspace,
+  sharedByLabel,
+  sharingReachesCredentials,
+  workspaceAllows,
+  WORKSPACE_SHARING_OPTIONS,
+} from "@opencuria/chat-core/workspaceAccess";
 import type { WorkspaceSettingsForm } from "@opencuria/chat-core/workspaceCreation";
 import type { QemuResourceLimits } from "@opencuria/chat-core/workspaceCreation";
 import type { WorkspaceSelectionSummary } from "@opencuria/chat-core/workspaceConfiguration";
@@ -16,7 +24,9 @@ import type {
 import { desktopSizeRow, resourceRows } from "./workspaceFormSections";
 import {
   autoStopLabel,
+  availableImageUpdate,
   canRecreate,
+  powerAction,
   resetActionTitle,
   statusTextTone,
   workspaceImageLabel,
@@ -62,38 +72,29 @@ function resetAction(
   ];
 }
 
+/** Chat, start or stop, capture and reset, as far as the access goes. */
 function quickActions({
   workspace,
   state,
   canOpenChat,
 }: DetailContext): NativeFormQuickAction[] {
-  const running = workspace.status === "running" && workspace.runner_online;
+  const chat: NativeFormQuickAction = {
+    id: "open",
+    title: "Chat",
+    symbol: "bubble.left.fill",
+    disabled: !canOpenChat,
+  };
+  const capture: NativeFormQuickAction = {
+    id: "capture",
+    title: "Capture",
+    symbol: "camera",
+    disabled: !state.actions.capture,
+  };
+  const power = powerAction(workspace, state);
   return [
-    {
-      id: "open",
-      title: "Chat",
-      symbol: "bubble.left.fill",
-      disabled: !canOpenChat,
-    },
-    running
-      ? {
-          id: "stop",
-          title: "Stop",
-          symbol: "stop.fill",
-          disabled: !state.actions.stop,
-        }
-      : {
-          id: "start",
-          title: "Start",
-          symbol: "play.fill",
-          disabled: !state.actions.start,
-        },
-    {
-      id: "capture",
-      title: "Capture",
-      symbol: "camera",
-      disabled: !state.actions.capture,
-    },
+    ...(workspaceAllows(workspace, "use") ? [chat] : []),
+    ...(power ? [power] : []),
+    ...(isOwnWorkspace(workspace) ? [capture] : []),
     ...resetAction(workspace, state),
   ];
 }
@@ -128,7 +129,7 @@ function problemRows(workspace: Workspace): NativeFormRow[] {
 
 function imageRows(workspace: Workspace): NativeFormRow[] {
   const system = workspaceSystem(workspace);
-  const base = workspace.base_image;
+  const update = availableImageUpdate(workspace);
   return [
     {
       kind: "value",
@@ -147,13 +148,13 @@ function imageRows(workspace: Workspace): NativeFormRow[] {
           },
         ]
       : []),
-    ...(base?.update_available && !workspace.pending_base_image
+    ...(update
       ? [
           {
             kind: "value" as const,
             id: "update",
             label: "Update",
-            value: `v${String(base.latest_version ?? "?")} available`,
+            value: `v${String(update.latest_version ?? "?")} available`,
             tone: "accent" as const,
           },
         ]
@@ -219,7 +220,11 @@ function headerSection(context: DetailContext): NativeFormSection {
         kind: "header",
         id: "workspace-header",
         title: workspace.name,
-        subtitle: [state.label, autoStopLabel(workspace)]
+        subtitle: [
+          state.label,
+          sharedByLabel(workspace),
+          autoStopLabel(workspace),
+        ]
           .filter(Boolean)
           .join(" · "),
         subtitleTone: statusTextTone(state.tone),
@@ -233,13 +238,77 @@ function headerSection(context: DetailContext): NativeFormSection {
   };
 }
 
-function settingsSections({
+/** How far the owner shares the workspace, with what members then reach. */
+function sharingSection({
   form,
   edit,
   editable,
-  summary,
-  limits,
-}: DetailContext): NativeFormSection[] {
+}: DetailContext): NativeFormSection {
+  const current = WORKSPACE_SHARING_OPTIONS.find(
+    (option) => option.value === form.sharing,
+  );
+  return {
+    id: "sharing",
+    rows: [
+      {
+        kind: "picker",
+        id: "sharing-level",
+        label: "Sharing",
+        value: form.sharing,
+        groups: [
+          {
+            options: WORKSPACE_SHARING_OPTIONS.map(({ value, label }) => ({
+              value,
+              label,
+            })),
+          },
+        ],
+        onChange: (value) => {
+          const chosen = WORKSPACE_SHARING_OPTIONS.find(
+            (option) => option.value === value,
+          );
+          if (chosen) edit({ sharing: chosen.value });
+        },
+        disabled: !editable,
+      },
+    ],
+    footer: [
+      current?.description,
+      sharingReachesCredentials(form.sharing)
+        ? "They work with its credentials and plugins."
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  };
+}
+
+/** Sharing, plugins and credentials: the owner's alone. */
+function ownerSections(context: DetailContext): NativeFormSection[] {
+  if (!isOwnWorkspace(context.workspace)) return [];
+  const { summary } = context;
+  return [
+    sharingSection(context),
+    {
+      id: "access",
+      rows: [
+        {
+          kind: "link",
+          id: "access-link",
+          title: "Plugins & Credentials",
+          symbol: "puzzlepiece.extension",
+          subtitle: summary ? (summary.issue ?? summary.text) : "Loading…",
+          subtitleTone: summary?.issue ? "warning" : "muted",
+          busy: !summary,
+          route: ACCESS_ROUTE,
+        },
+      ],
+    },
+  ];
+}
+
+function settingsSections(context: DetailContext): NativeFormSection[] {
+  const { form, edit, editable, limits } = context;
   return [
     {
       id: "general",
@@ -260,21 +329,7 @@ function settingsSections({
         ? undefined
         : "Settings can be changed while the workspace is running or stopped and its runner is online.",
     },
-    {
-      id: "access",
-      rows: [
-        {
-          kind: "link",
-          id: "access-link",
-          title: "Plugins & Credentials",
-          symbol: "puzzlepiece.extension",
-          subtitle: summary ? (summary.issue ?? summary.text) : "Loading…",
-          subtitleTone: summary?.issue ? "warning" : "muted",
-          busy: !summary,
-          route: ACCESS_ROUTE,
-        },
-      ],
-    },
+    ...ownerSections(context),
     {
       id: "resources",
       title: "Resources",
@@ -327,12 +382,25 @@ function removeSection({
   };
 }
 
-/** Every section of the sheet's root page. */
+/**
+ * Every section of the sheet's root page. Settings and removal need the
+ * management of the workspace; mobile has no previews, so a workspace shared
+ * for them only points to the web app.
+ */
 export function detailSections(context: DetailContext): NativeFormSection[] {
+  const { workspace } = context;
   return [
     headerSection(context),
-    { id: "status", title: "Status", rows: statusRows(context) },
-    ...settingsSections(context),
-    removeSection(context),
+    {
+      id: "status",
+      title: "Status",
+      rows: statusRows(context),
+      footer: workspaceAllows(workspace, "use")
+        ? undefined
+        : "Open its web previews in the web app.",
+    },
+    ...(workspaceAllows(workspace, "manage")
+      ? [...settingsSections(context), removeSection(context)]
+      : []),
   ];
 }

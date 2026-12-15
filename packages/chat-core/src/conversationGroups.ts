@@ -1,8 +1,9 @@
 import type { HarnessConversation } from "./harness";
 import { nonEmpty } from "./text";
+import { type WorkspaceAccessInput, workspaceAllows } from "./workspaceAccess";
 
 /** Fields needed for navigation, independent of either client's full DTO. */
-export interface ConversationWorkspace {
+export interface ConversationWorkspace extends WorkspaceAccessInput {
   id: string;
   name: string;
   status: string;
@@ -194,6 +195,7 @@ export function selectSidebarWorkspaces<W extends ConversationWorkspace>(
   return [...workspaces]
     .filter((workspace) => {
       if (HIDDEN_WORKSPACE_STATUSES.has(workspace.status)) return false;
+      if (!workspaceAllows(workspace, "use")) return false;
       if (workspaceIdsWithChats.has(workspace.id)) return true;
       return isLiveWorkspace(workspace) || isOperatingWorkspace(workspace);
     })
@@ -208,12 +210,16 @@ export function selectSidebarWorkspaces<W extends ConversationWorkspace>(
     .slice(0, limit);
 }
 
-/** Capture/recovery and the open stopped workspace retain history navigation. */
+/**
+ * Capture/recovery and the open stopped workspace retain history navigation.
+ * Workspaces shared for previews only have no chats to navigate.
+ */
 export function isConversationWorkspaceEligible(
   workspace: ConversationWorkspace,
   activeWorkspaceId: string | null = null,
 ): boolean {
   if (HIDDEN_WORKSPACE_STATUSES.has(workspace.status)) return false;
+  if (!workspaceAllows(workspace, "use")) return false;
   return (
     workspace.status === "running" ||
     (workspace.status === "stopped" && workspace.id === activeWorkspaceId) ||

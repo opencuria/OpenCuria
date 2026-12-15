@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+)
 
 
 class AdminRoleRequiredError(ServiceError):
@@ -60,6 +65,20 @@ class WorkspaceNotFoundError(NotFoundError):
 
     def __init__(self, identifier: str) -> None:
         super().__init__(resource="Workspace", identifier=identifier)
+
+
+class WorkspaceOwnerRequiredError(AuthenticationError):
+    """Raised when a member changes what only the workspace owner may change.
+
+    Members who manage a shared workspace never share it further nor touch
+    the owner's credentials and plugins.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Only the workspace owner can change its sharing, credentials and plugins"
+        )
+        self.code = "owner_required"
 
 
 class WorkspaceStateError(ConflictError):

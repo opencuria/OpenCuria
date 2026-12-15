@@ -15,6 +15,7 @@ from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.locking import lock_runner
 from common.exceptions import NotFoundError
+from common.user_labels import owner_label
 
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
@@ -85,6 +86,8 @@ class WorkspaceReadRelations:
     base_image: ImageInstance | None
     pending_base_image: ImageInstance | None
     base_image_definition_name: str | None
+    #: Display name of the owner, never an email (``common.user_labels``).
+    owner_label: str = ""
 
 
 class WorkspaceReadRepository:
@@ -98,6 +101,7 @@ class WorkspaceReadRepository:
         prefetch_related_objects(
             workspaces,
             "runner__organization",
+            "created_by",
             "base_image_instance__origin_definition",
             "pending_base_image_instance",
         )
@@ -129,4 +133,5 @@ class WorkspaceReadRepository:
                 else None
             ),
             base_image_definition_name=getattr(definition, "name", None),
+            owner_label=owner_label(getattr(workspace, "created_by", None)),
         )

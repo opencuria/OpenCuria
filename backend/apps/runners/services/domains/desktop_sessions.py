@@ -25,6 +25,7 @@ from common.generated.realtime_runner import JsonObject
 from common.tickets import DESKTOP_TICKETS
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -143,7 +144,10 @@ class DesktopSessionsService:
     ) -> Workspace:
         """Apply shared REST and proxy workspace authorization."""
         workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
         self.ownership.ensure_workspace_available(workspace)
         if not workspace.runner.is_online:
@@ -173,7 +177,10 @@ class DesktopSessionsService:
         Returns the ids of the aborted agent sessions.
         """
         workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
         await sync_to_async(self.ownership.ensure_workspace_available)(workspace)
         return await self.harness().abort_busy_computeruse(workspace.id)
@@ -227,7 +234,10 @@ class DesktopSessionsService:
         workspace access when redeeming it and on every later request.
         """
         await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
         return DESKTOP_TICKETS.issue_ticket(str(workspace_id), user.id)
 

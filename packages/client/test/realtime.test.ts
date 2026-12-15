@@ -257,6 +257,44 @@ describe("realtime and file transfers", () => {
     client.realtime.dispose();
   });
 
+  it("asks again for the events of a held workspace whose sharing changed", () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    client.realtime.subscribeWorkspace("shared");
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.connect();
+    const joins = () =>
+      socket.emitted.filter(
+        (item) => item.event === "frontend:subscribe_workspace",
+      );
+    expect(joins()).toHaveLength(1);
+
+    socket.trigger("workspace:sharing_changed", {
+      workspace_id: "shared",
+      sharing: "use",
+    });
+    socket.trigger("workspace:sharing_changed", {
+      workspace_id: "not-held",
+      sharing: "use",
+    });
+    socket.trigger("workspace:sharing_changed", null);
+
+    expect(joins()).toEqual([
+      {
+        event: "frontend:subscribe_workspace",
+        data: { workspace_id: "shared" },
+      },
+      {
+        event: "frontend:subscribe_workspace",
+        data: { workspace_id: "shared" },
+      },
+    ]);
+    client.realtime.dispose();
+  });
+
   it("normalizes the actual runner find DTO object entries to trusted full workspace paths", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {

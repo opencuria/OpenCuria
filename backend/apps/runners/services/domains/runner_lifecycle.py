@@ -298,15 +298,15 @@ class RunnerLifecycleService:
     ) -> set[str] | None:
         """Return workspaces whose VM metrics *user* may see; ``None``: all.
 
-        Organization admins see every VM of the runner; members only their
-        own workspaces, which are private to their owners.
+        Organization admins see every VM of the runner; members the
+        workspaces they see: their own and those shared with them.
         """
         if OrganizationService().get_user_role(user, organization_id) == "admin":
             return None
         return {
             str(workspace.id)
             for workspace in self.workspaces.list_for_scope(
-                runner_id=runner_id, organization_id=organization_id, user=user
+                runner_id=runner_id, organization_id=organization_id, visible_to=user
             )
         }
 
@@ -346,11 +346,15 @@ class RunnerLifecycleService:
         self,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user: User | None = None,
+        visible_to: User | None = None,
     ) -> list[Workspace]:
-        """Return workspaces filtered by org and owner."""
+        """Return workspaces of an org, those *visible_to* a member when given.
+
+        A member sees their own workspaces and those shared with the
+        organization; the caller checks the membership.
+        """
         workspaces = self.workspaces.list_for_scope(
-            runner_id=runner_id, organization_id=organization_id, user=user
+            runner_id=runner_id, organization_id=organization_id, visible_to=visible_to
         )
         self._populate_workspace_activity(workspaces)
         return workspaces

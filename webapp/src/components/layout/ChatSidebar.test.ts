@@ -9,6 +9,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { present } from '@/components/queries.fixtures'
+import { subscribeToWorkspace } from '@/services/socket'
 
 enableAutoUnmount(afterEach)
 
@@ -252,6 +253,31 @@ describe('ChatSidebar', () => {
     expect(workspaceStore.handleStatusChanged).toHaveBeenCalledExactlyOnceWith(status)
     expect(workspaceStore.handleOperationChanged).toHaveBeenCalledExactlyOnceWith(operation)
     expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+  })
+
+  it('follows only workspaces it may use and reloads when a share changes', () => {
+    conversationStore.uniqueWorkspaceIds = []
+    const shared = {
+      ...present(workspaceStore.workspaces[0]),
+      id: 'ws-previews',
+      name: 'Shared',
+      status: 'running',
+      runner_online: true,
+      last_activity_at: new Date().toISOString(),
+      has_active_session: false,
+      access: 'previews' as const,
+    }
+    workspaceStore.workspaces = [...workspaceStore.workspaces, shared]
+    mountSidebar()
+    const followed = vi.mocked(subscribeToWorkspace).mock.calls.map(([id]) => id)
+    expect(followed).toContain('ws-1')
+    expect(followed).not.toContain('ws-previews')
+
+    workspaceStore.fetchWorkspaces.mockClear()
+    conversationStore.fetchConversations.mockClear()
+    socketHandlers.get('workspace:sharing_changed')?.({ workspace_id: 'ws-9', sharing: 'use' })
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+    expect(conversationStore.fetchConversations).toHaveBeenCalledOnce()
   })
 
   it('shows action-required chats at the top and in their workspace', () => {

@@ -44,6 +44,7 @@ from apps.runners.services.composition import get_runner_service
 from common.exceptions import ServiceError
 from common.workspace_lifecycle import WorkspaceOperation
 from common.workspace_lifecycle import WorkspaceStatus as Status
+from common.workspace_sharing import WorkspaceAccess
 
 log = structlog.get_logger(__name__)
 
@@ -129,12 +130,13 @@ class BackendGrant:
     """What an ingress authenticated: a user who may reach a workspace.
 
     The grant is checked again on every request: the workspace must still
-    exist and belong to the user as an active member of the organization.
+    exist, and the user, still an active member of the organization, must
+    own it or have it shared with them (previews are enough).
     """
 
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
-    owner_id: int
+    user_id: int
 
 
 @dataclass(frozen=True)
@@ -341,11 +343,14 @@ class WorkspaceBackendService:
         return self._locks.setdefault(key, asyncio.Lock())
 
     async def _authorized_workspace(self, grant: BackendGrant) -> uuid.UUID:
-        if not await sync_to_async(
-            self._runners().workspace_access.is_active_workspace_owner
-        )(grant.owner_id, grant.workspace_id, organization_id=grant.organization_id):
+        if not await sync_to_async(self._runners().workspace_access.has_active_access)(
+            grant.user_id,
+            grant.workspace_id,
+            organization_id=grant.organization_id,
+            access=WorkspaceAccess.PREVIEWS,
+        ):
             raise BackendError(
-                "The workspace no longer exists or is not yours.",
+                "The workspace no longer exists or is not shared with you.",
                 status=404,
                 code="backend_workspace_not_found",
             )

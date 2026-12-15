@@ -308,4 +308,58 @@ describe("WorkspaceDetailSheet", () => {
     fireEvent.press(screen.getByTestId("access-link"));
     expect(screen.getByTestId("workspace-access-page")).toBeTruthy();
   });
+
+  it("lets the owner change the sharing and sends only that change", async () => {
+    const { client } = renderDetail(api);
+    expect(screen.getByText("Only you can see it.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Chats and tools" }));
+    expect(
+      screen.getByText(
+        "Members can also use its chats, Git, desktop, terminal and files. They work with its credentials and plugins.",
+      ),
+    ).toBeTruthy();
+    await actAsync(() => {
+      fireEvent.press(save());
+    });
+    expect(client.workspaces.update).toHaveBeenCalledWith(api.id, {
+      name: "api",
+      credential_ids: [],
+      plugin_ids: [],
+      sharing: "use",
+    });
+  });
+
+  it("lets a member who manages it rename it, but not share or equip it", async () => {
+    const managed = {
+      ...api,
+      access: "manage" as const,
+      sharing: "manage" as const,
+    };
+    const { client } = renderDetail(managed);
+    expect(screen.queryByTestId("sharing-level")).toBeNull();
+    expect(screen.queryByTestId("access-link")).toBeNull();
+    expect(screen.queryByTestId("workspace-header-capture")).toBeNull();
+    expect(screen.getByText("Running · Shared by Ada Lovelace")).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText("Name"), "api-shared");
+    await actAsync(() => {
+      fireEvent.press(save());
+    });
+    expect(client.workspaces.update).toHaveBeenCalledWith(api.id, {
+      name: "api-shared",
+    });
+  });
+
+  it("shows a member who uses it its status and chat, without settings", () => {
+    const { onOpenChat } = renderDetail({
+      ...api,
+      access: "use",
+      sharing: "use",
+    });
+    expect(screen.queryByTestId("workspace-save")).toBeNull();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(screen.queryByTestId("remove")).toBeNull();
+    expect(screen.queryByTestId("workspace-header-stop")).toBeNull();
+    fireEvent.press(quick("open"));
+    expect(onOpenChat).toHaveBeenCalledTimes(1);
+  });
 });

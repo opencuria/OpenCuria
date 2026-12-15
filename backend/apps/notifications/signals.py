@@ -28,11 +28,11 @@ def conversation_deleted_by_user(
     *,
     session_id: uuid.UUID,
     organization_id: uuid.UUID,
-    owner_id: int,
+    recipient_id: int,
     **_signal: object,
 ) -> None:
     """Take a deleted conversation off the Live Activity."""
-    NotificationOutbox().record_deleted(session_id, organization_id, owner_id)
+    NotificationOutbox().record_deleted(session_id, organization_id, recipient_id)
 
 
 def connect() -> None:

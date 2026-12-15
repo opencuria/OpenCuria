@@ -1,10 +1,11 @@
 """Open web previews and log browsers into them.
 
-The web app opens a persistent process's preview for its owner and fetches
-entry URLs: ``<preview>/__opencuria/auth?ticket=…`` with a single-use ticket
-(``common.tickets.PREVIEW_TICKETS``). The ingress redeems it for a cookie of
-that preview host only and checks the cookie, the origin and the owner on
-every later request.
+The web app opens a persistent process's preview for the workspace owner and
+the members it is shared with (previews are the lowest sharing level) and
+fetches entry URLs: ``<preview>/__opencuria/auth?ticket=…`` with a single-use
+ticket (``common.tickets.PREVIEW_TICKETS``). The ingress redeems it for a
+cookie of that preview host only and checks the cookie, the origin and the
+user's access on every later request.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from apps.runners.services.composition import get_runner_service
 from apps.runners.services.previews import PreviewTarget
 from common.exceptions import ConflictError, NotFoundError
 from common.tickets import PREVIEW_TICKETS
+from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -61,7 +63,7 @@ class PreviewEntry:
 
 
 class PreviewService:
-    """Previews for their workspace's owner: opening, entry and login."""
+    """Previews for whoever may open them: opening, entry and login."""
 
     def __init__(
         self,
@@ -80,15 +82,19 @@ class PreviewService:
         user: User,
         organization_id: uuid.UUID,
     ) -> OpenedPreview:
-        """Give the owner's persistent process its preview and return it.
+        """Give a persistent process its preview and return it.
 
         Raises:
-            NotFoundError: Unknown, foreign or temporary process.
+            NotFoundError: Unknown, foreign or temporary process, or a
+                workspace not shared with the user.
             ConflictError: Previews are off, or no preview port is free.
         """
         runners = self._runners()
         await sync_to_async(runners.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.PREVIEWS,
         )
         if not self.configuration().enabled:
             raise ConflictError("Web previews are not set up on this server.")
@@ -111,14 +117,14 @@ class PreviewService:
     def entry(
         self, label: str, path: str, *, user_id: int, organization_id: uuid.UUID
     ) -> PreviewEntry:
-        """Return a single-use URL that logs the owner into the preview at *path*.
+        """Return a single-use URL that logs the user into the preview at *path*.
 
         *label* names the preview (its key) or one of its port views
         (``<key>-<port>``). The URL's origin comes from the preview, never
         from the caller.
 
         Raises:
-            NotFoundError: For unknown previews and previews of others.
+            NotFoundError: For unknown previews and those the user may not open.
         """
         ref = parse_label(label)
         target = None if ref is None else self.find(ref)
@@ -169,14 +175,14 @@ class PreviewService:
     def may_open(
         self, target: PreviewTarget, user_id: int, organization_id: uuid.UUID | None
     ) -> bool:
-        """Whether *user_id* owns the preview's workspace as an active member."""
+        """Whether *user_id*, an active member, may open the workspace's previews."""
         if organization_id is not None and organization_id != target.organization_id:
             return False
-        return (
-            target.owner_id == user_id
-            and self._runners().workspace_access.is_active_workspace_owner(
-                user_id, target.workspace_id, organization_id=target.organization_id
-            )
+        return self._runners().workspace_access.has_active_access(
+            user_id,
+            target.workspace_id,
+            organization_id=target.organization_id,
+            access=WorkspaceAccess.PREVIEWS,
         )
 
     @staticmethod

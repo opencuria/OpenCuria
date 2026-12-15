@@ -314,6 +314,18 @@ export class RealtimeClient {
       if (reconnect)
         for (const callback of [...this.reconnectListeners]) callback();
     });
+    // A changed share may grant a held workspace's events: ask again (the
+    // server checks the access; members who lost it were already removed).
+    socket.on("workspace:sharing_changed", (data: unknown) => {
+      if (socket !== this.socket || this.disposed) return;
+      const workspaceId = (data as { workspace_id?: unknown } | null)
+        ?.workspace_id;
+      if (
+        typeof workspaceId === "string" &&
+        this.workspaceOwners.has(workspaceId)
+      )
+        this.emitRoom("frontend:subscribe_workspace", workspaceId);
+    });
     socket.on("disconnect", () => {
       if (socket === this.socket)
         this.interrupt(

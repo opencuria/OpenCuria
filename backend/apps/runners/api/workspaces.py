@@ -14,7 +14,7 @@ from apps.accounts.models import APIKeyPermission
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.services import OrganizationService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
-from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceOwnerRequiredError
 from apps.runners.models.workspaces import Task
 from apps.runners.schemas.workspaces import (
     TaskOut,
@@ -41,17 +41,18 @@ from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 from common.workspace_lifecycle import WorkspaceOperation
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 
 from .common import (
     Answer,
-    get_owned_workspace,
-    get_owned_workspace_async,
+    get_workspace_with,
+    get_workspace_with_async,
     require_org_membership_async,
     service_error,
     validation_error,
 )
 
-#: A lifecycle step a workspace route starts for an owned workspace.
+#: A lifecycle step a workspace route starts for a workspace the caller manages.
 LifecycleStep = Callable[[WorkspaceLifecycleService, uuid.UUID], Awaitable[Task]]
 
 workspace_router = Router(tags=["workspaces"])
@@ -65,11 +66,13 @@ def _operation(value: str | None) -> WorkspaceOperation | None:
 async def _start_step(
     request: HttpRequest, workspace_id: uuid.UUID, step: LifecycleStep
 ) -> Answer[Task]:
-    """Start *step* on the caller's workspace and answer its task."""
+    """Start *step* on a workspace the caller manages and answer its task."""
     org_id = get_organization_id(request)
     lifecycle = get_runner_service().workspace_lifecycle
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.MANAGE
+        )
         return Status(202, await step(lifecycle, workspace_id))
     except (NotFoundError, ConflictError) as e:
         return service_error(e)
@@ -81,18 +84,22 @@ async def _start_step(
 def list_workspaces(
     request: HttpRequest, runner_id: uuid.UUID | None = None
 ) -> Answer[list[WorkspaceOut]]:
-    """Return workspaces for the user in the active organization."""
+    """Return the caller's workspaces and those shared with them in the org."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_READ.value)
     org_id = get_organization_id(request)
     user = authenticated_user(request)
     OrganizationService().require_membership(user, org_id)
     workspaces = get_runner_service().runner_lifecycle.list_workspaces(
-        runner_id=runner_id, organization_id=org_id, user=user
+        runner_id=runner_id, organization_id=org_id, visible_to=user
     )
     reads = WorkspaceReadService()
     return Status(
-        200, [WorkspaceOut(**data) for data in reads.describe_many(workspaces)]
+        200,
+        [
+            WorkspaceOut(**data)
+            for data in reads.describe_many(workspaces, viewer_id=user.id)
+        ],
     )
 
 
@@ -196,8 +203,13 @@ def get_workspace(
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_READ.value)
     org_id = get_organization_id(request)
     try:
-        workspace = get_owned_workspace(request, org_id, workspace_id)
-        return Status(200, WorkspaceOut(**WorkspaceReadService().describe(workspace)))
+        workspace = get_workspace_with(
+            request, org_id, workspace_id, WorkspaceAccess.PREVIEWS
+        )
+        described = WorkspaceReadService().describe(
+            workspace, viewer_id=authenticated_user(request).id
+        )
+        return Status(200, WorkspaceOut(**described))
     except NotFoundError as e:
         return error_status(404, e)
 
@@ -208,8 +220,10 @@ async def _apply_edit(
     workspace_id: uuid.UUID,
     payload: WorkspaceUpdateIn,
 ) -> WorkspaceUpdateOut:
-    """Apply a settings edit to the caller's workspace and describe the result."""
-    await get_owned_workspace_async(request, org_id, workspace_id)
+    """Apply a settings edit to a workspace the caller manages; describe it."""
+    await get_workspace_with_async(
+        request, org_id, workspace_id, WorkspaceAccess.MANAGE
+    )
     update = await get_runner_service().workspace_lifecycle.update_workspace(
         workspace_id,
         WorkspaceEdit(
@@ -222,11 +236,14 @@ async def _apply_edit(
                 payload.qemu_disk_size_gb,
             ),
             desktop=(payload.desktop_width, payload.desktop_height),
+            sharing=payload.sharing,
         ),
         user=authenticated_user(request),
         organization_id=org_id,
     )
     workspace = update.workspace
+    # The owner's credentials and plugins stay hidden from members.
+    owner = workspace.created_by_id == authenticated_user(request).id
     persisted_plugin_ids = await sync_to_async(
         WorkspacePluginService().list_workspace_plugin_ids_many
     )([workspace.id])
@@ -240,8 +257,8 @@ async def _apply_edit(
         active_operation=_operation(workspace.active_operation),
         intervention_required=workspace.intervention_required,
         lifecycle_diagnostic=workspace.lifecycle_diagnostic,
-        credential_ids=credential_ids[workspace.id],
-        plugin_ids=persisted_plugin_ids[workspace.id],
+        credential_ids=credential_ids[workspace.id] if owner else [],
+        plugin_ids=persisted_plugin_ids[workspace.id] if owner else [],
         credential_sync_status=update.credential_sync_status,
         credential_sync_detail=update.credential_sync_detail,
         credentials_present=workspace.credentials_present,
@@ -250,6 +267,7 @@ async def _apply_edit(
         qemu_disk_size_gb=workspace.qemu_disk_size_gb,
         desktop_width=workspace.desktop_width,
         desktop_height=workspace.desktop_height,
+        sharing=WorkspaceSharing(workspace.sharing),
     )
 
 
@@ -267,7 +285,11 @@ async def _apply_edit(
 async def update_workspace(
     request: HttpRequest, workspace_id: uuid.UUID, payload: WorkspaceUpdateIn
 ) -> Answer[WorkspaceUpdateOut]:
-    """Update mutable workspace metadata."""
+    """Update mutable workspace metadata.
+
+    Members who manage a shared workspace change its name, resources and
+    desktop; only the owner changes sharing, credentials and plugins (403).
+    """
     denied = _scopes_missing(
         request,
         APIKeyPermission.WORKSPACES_UPDATE,
@@ -279,7 +301,7 @@ async def update_workspace(
     org_id = get_organization_id(request)
     try:
         return Status(200, await _apply_edit(request, org_id, workspace_id, payload))
-    except (NotFoundError, ConflictError) as e:
+    except (NotFoundError, ConflictError, WorkspaceOwnerRequiredError) as e:
         return service_error(e)
     except ValueError as e:
         return validation_error(e)
@@ -349,7 +371,9 @@ async def recreate_workspace(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.MANAGE
+        )
         workspace, task = await service.workspace_lifecycle.recreate_workspace(
             workspace_id,
             payload.image_id,

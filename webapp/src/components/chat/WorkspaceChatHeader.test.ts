@@ -83,6 +83,20 @@ describe('WorkspaceChatHeader', () => {
     expect(wrapper.emitted('stop-workspace')).toEqual([[]])
   })
 
+  it('shows workspace actions only to the owner and members who manage it', () => {
+    const shared = (access: 'use' | 'manage') => ({
+      workspace: { ...makeWorkspace(), access, owner_label: 'Ada' },
+    })
+    const user = mountHeader(shared('use'))
+    expect(user.find('[data-testid="workspace-chat-header-more"]').exists()).toBe(false)
+    expect(user.get('[data-testid="workspace-shared-mark"]').attributes('title')).toBe(
+      'Shared by Ada',
+    )
+    const manager = mountHeader(shared('manage'))
+    expect(manager.find('[data-testid="workspace-chat-header-stop"]').exists()).toBe(true)
+    expect(manager.find('[data-testid="workspace-chat-header-capture-image"]').exists()).toBe(false)
+  })
+
   it('shows a start action in the overflow menu for a stopped workspace', async () => {
     const stopped = makeWorkspace()
     stopped.status = 'stopped'

@@ -237,17 +237,32 @@ def test_the_builtin_scope_and_oauth_binding_need_their_ids() -> None:
     connection = stdio_connection("srv", timeout=5)
     connection.workspace_id, connection.organization_id = uuid.uuid4(), uuid.uuid4()
     connection.oauth_credential_id = uuid.uuid4()
-    connection.run_context = {"session_id": "chat", "mode": "plan"}
+    connection.run_context = {"session_id": "chat", "mode": "plan", "user_id": "42"}
 
     target = connection.transport_target()
 
     assert target.builtin is not None
-    assert (target.builtin.session_id, target.builtin.mode) == ("chat", "plan")
+    assert (
+        target.builtin.session_id,
+        target.builtin.mode,
+        target.builtin.user_id,
+    ) == ("chat", "plan", "42")
     assert target.http is not None
     assert target.http.oauth is not None
     assert target.http.oauth.credential_id == connection.oauth_credential_id
     connection.organization_id = None
     assert connection.transport_target().builtin is None
+
+
+def test_the_builtin_scope_without_a_run_user_acts_for_the_owner() -> None:
+    connection = stdio_connection("srv", timeout=5)
+    connection.workspace_id, connection.organization_id = uuid.uuid4(), uuid.uuid4()
+    connection.run_context = {"session_id": "chat", "mode": "build", "user_id": None}
+
+    target = connection.transport_target()
+
+    assert target.builtin is not None
+    assert target.builtin.user_id == ""
 
 
 def test_model_tools_follow_the_exposure_policy() -> None:

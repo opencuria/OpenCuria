@@ -25,6 +25,7 @@ import type { CaptureTargetFieldsApi } from '@/components/images/captureTargetFi
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
 import { NEW_IMAGE } from '@opencuria/chat-core/imageVersions'
+import { isOwnWorkspace } from '@opencuria/chat-core/workspaceAccess'
 
 const workspaceStore = useWorkspaceStore()
 const runnerStore = useRunnerStore()
@@ -37,9 +38,11 @@ const selectedWorkspaceId = ref('')
 const submitting = ref(false)
 const fields = ref<CaptureTargetFieldsApi | null>(null)
 
+/** Captured images belong to the workspace owner: only own workspaces qualify. */
 const snappableWorkspaces = computed(() =>
   workspaceStore.workspaces.filter((w) => {
     return (
+      isOwnWorkspace(w) &&
       !w.intervention_required &&
       !workspaceStore.isWorkspaceTransitioning(w.id) &&
       (w.status === 'running' || !w.credentials_present) &&
@@ -50,7 +53,10 @@ const snappableWorkspaces = computed(() =>
 
 const blockedByCredentials = computed(() =>
   workspaceStore.workspaces.some(
-    (w) => w.credentials_present && (w.status === 'running' || w.status === 'stopped'),
+    (w) =>
+      isOwnWorkspace(w) &&
+      w.credentials_present &&
+      (w.status === 'running' || w.status === 'stopped'),
   ),
 )
 

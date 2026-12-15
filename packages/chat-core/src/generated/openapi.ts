@@ -562,8 +562,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List harness conversations across owned workspaces
-         * @description Return root sessions across the caller's workspaces in the org.
+         * List harness conversations across the workspaces the caller uses
+         * @description Return root sessions across the workspaces the caller may use in the org.
+         *
+         *     These are the caller's workspaces and those shared with them for use.
          */
         get: operations["apps_harness_api_conversations_list_harness_conversations"];
         put?: never;
@@ -626,7 +628,9 @@ export interface paths {
         post?: never;
         /**
          * Delete a harness session
-         * @description Delete a session, aborting any active run first (owner-scoped).
+         * @description Delete a session, aborting any active run first.
+         *
+         *     Its starter deletes it, and so do members who manage its workspace.
          */
         delete: operations["apps_harness_api_sessions_delete_harness_session"];
         options?: never;
@@ -2215,7 +2219,7 @@ export interface paths {
         };
         /**
          * List workspaces
-         * @description Return workspaces for the user in the active organization.
+         * @description Return the caller's workspaces and those shared with them in the org.
          */
         get: operations["apps_runners_api_workspaces_list_workspaces"];
         put?: never;
@@ -2254,6 +2258,9 @@ export interface paths {
         /**
          * Update a workspace
          * @description Update mutable workspace metadata.
+         *
+         *     Members who manage a shared workspace change its name, resources and
+         *     desktop; only the owner changes sharing, credentials and plugins (403).
          */
         patch: operations["apps_runners_api_workspaces_update_workspace"];
         trace?: never;
@@ -2713,7 +2720,9 @@ export interface paths {
          *     listing may reflect state up to one heartbeat interval ago. Pass
          *     ``?live=true`` to force a runner reconciliation (for explicit refreshes).
          *     Users see all persistent processes plus running temp processes; finished
-         *     temps stay in the DB but are hidden here.
+         *     temps stay in the DB but are hidden here. Members a workspace is shared
+         *     with for previews only see the processes with a preview, without their
+         *     commands, pids and logs.
          */
         get: operations["apps_runners_api_processes_list_processes"];
         put?: never;
@@ -8116,6 +8125,15 @@ export interface components {
             seats?: number | null;
         };
         /**
+         * WorkspaceAccess
+         * @description What one user may do in a workspace; each level includes the ones before.
+         *
+         *     The owner alone shares the workspace, chooses its credentials and plugins
+         *     (their own secrets) and captures images from it (images they own).
+         * @enum {string}
+         */
+        WorkspaceAccess: "previews" | "use" | "manage" | "owner";
+        /**
          * WorkspaceCreateIn
          * @description Request schema for creating a workspace.
          */
@@ -8256,6 +8274,8 @@ export interface components {
          * @description Response schema for a workspace.
          */
         WorkspaceOut: {
+            /** @default owner */
+            access: components["schemas"]["WorkspaceAccess"];
             active_operation: components["schemas"]["WorkspaceOperation"] | null;
             /** Auto Stop At */
             auto_stop_at: string | null;
@@ -8341,6 +8361,11 @@ export interface components {
             lifecycle_diagnostic: string;
             /** Name */
             name: string;
+            /**
+             * Owner Label
+             * @default
+             */
+            owner_label: string;
             pending_base_image: components["schemas"]["ImageVersionRefOut"] | null;
             /**
              * Plugin Ids
@@ -8368,6 +8393,8 @@ export interface components {
              * @default false
              */
             runner_online: boolean;
+            /** @default private */
+            sharing: components["schemas"]["WorkspaceSharing"];
             status: components["schemas"]["WorkspaceStatus"];
             /**
              * Updated At
@@ -8405,6 +8432,12 @@ export interface components {
             workspace_id: string;
         };
         /**
+         * WorkspaceSharing
+         * @description How far the owner shares a workspace with its organization's members.
+         * @enum {string}
+         */
+        WorkspaceSharing: "private" | "previews" | "use" | "manage";
+        /**
          * WorkspaceStatus
          * @description Control-plane workspace state; separate from observed guest power state.
          * @enum {string}
@@ -8431,6 +8464,7 @@ export interface components {
             qemu_memory_mb?: number | null;
             /** Qemu Vcpus */
             qemu_vcpus?: number | null;
+            sharing?: components["schemas"]["WorkspaceSharing"] | null;
         };
         /**
          * WorkspaceUpdateOut
@@ -8494,6 +8528,8 @@ export interface components {
             qemu_memory_mb: number;
             /** Qemu Vcpus */
             qemu_vcpus: number;
+            /** @default private */
+            sharing: components["schemas"]["WorkspaceSharing"];
             /**
              * Updated At
              * Format: date-time

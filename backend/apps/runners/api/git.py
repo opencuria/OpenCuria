@@ -23,8 +23,9 @@ from apps.runners.services.composition import get_runner_service
 from common.api_errors import api_key_permission_denied
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.workspace_sharing import WorkspaceAccess
 
-from .common import get_owned_workspace_async, validation_error
+from .common import get_workspace_with_async, validation_error
 
 #: A runner answer relayed intact, or a service error.
 RunnerResult = Mapping[str, object]
@@ -61,10 +62,12 @@ async def _relay(
     workspace_id: uuid.UUID,
     call: Callable[[], Awaitable[RunnerResult]],
 ) -> GitAnswer:
-    """Relay the runner answer of *call* once the caller owns the workspace."""
+    """Relay the runner answer of *call* once the caller may use the workspace."""
     org_id = get_organization_id(request)
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.USE
+        )
         return _git_result_to_response(await call())
     except RUNNER_CALL_ERRORS as exc:
         return git_error_to_response(exc)

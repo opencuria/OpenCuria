@@ -65,6 +65,8 @@ function followUpdates({
     realtime.on("harness.conversations_changed", schedule),
     realtime.on("workspace:status_changed", schedule),
     realtime.on("workspace:operation_changed", schedule),
+    // A changed share adds, removes or limits workspaces and their chats.
+    realtime.on("workspace:sharing_changed", schedule),
     realtime.on("runner:online", schedule),
     realtime.on("runner:offline", schedule),
     realtime.on("workspace:error", (event) => {

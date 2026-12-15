@@ -24,6 +24,7 @@ from common.api_errors import api_key_permission_denied
 from common.exceptions import ServiceError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.workspace_sharing import WorkspaceAccess
 
 commit_message_router = Router(tags=["workspaces-git"])
 
@@ -76,7 +77,12 @@ async def git_commit_message(
     try:
         await sync_to_async(
             get_runner_service().workspace_access.get_workspace_for_user
-        )(workspace_id, user=user, organization_id=org_id)
+        )(
+            workspace_id,
+            user=user,
+            organization_id=org_id,
+            access=WorkspaceAccess.USE,
+        )
         message = await CommitMessageService().generate(
             workspace_id=workspace_id,
             repo_path=payload.repo_path,

@@ -35,6 +35,8 @@ describe("captured images", () => {
             name: "busy",
             active_operation: "capturing_image",
           }),
+          // Images belong to the workspace's owner, who captures them.
+          workspace({ id: "w3", name: "shared", access: "manage" }),
         ],
       },
     });

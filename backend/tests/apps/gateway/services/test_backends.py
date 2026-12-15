@@ -14,6 +14,7 @@ from apps.gateway.services.backends import (
     BackendGrant,
     WorkspaceBackendService,
 )
+from common.workspace_sharing import WorkspaceAccess
 from tests.apps.gateway.backend_fixtures import (
     ALIVE,
     DEAD,
@@ -26,9 +27,7 @@ from tests.apps.gateway.backend_fixtures import (
     ready,
 )
 
-GRANT = BackendGrant(
-    workspace_id=uuid.uuid4(), organization_id=uuid.uuid4(), owner_id=7
-)
+GRANT = BackendGrant(workspace_id=uuid.uuid4(), organization_id=uuid.uuid4(), user_id=7)
 API = ProcessAddress("api")
 
 
@@ -202,12 +201,32 @@ async def test_port_that_never_listens_is_retryable(monkeypatch):
     assert "port 5000" in waiting.value.message
 
 
-async def test_grants_reach_only_workspaces_their_user_still_owns():
-    service = service_for(FakeRunners(process(), owner=False), FakeWorkspace(ALIVE))
+async def test_grants_reach_only_workspaces_their_user_still_may_reach():
+    runners = FakeRunners(process(), access=None)
+    service = service_for(runners, FakeWorkspace(ALIVE))
     with pytest.raises(BackendError) as foreign:
         await service.resolve(GRANT, API)
     assert foreign.value.status == 404
     assert foreign.value.code == "backend_workspace_not_found"
+    assert runners.access_checks == [
+        (
+            GRANT.user_id,
+            GRANT.workspace_id,
+            GRANT.organization_id,
+            WorkspaceAccess.PREVIEWS,
+        )
+    ]
+
+
+async def test_grants_reach_workspaces_shared_with_their_user_for_previews():
+    api = process()
+    runners = FakeRunners(api, access=WorkspaceAccess.PREVIEWS)
+    service = service_for(runners, FakeWorkspace(ALIVE))
+
+    target = await service.resolve(GRANT, API)
+
+    assert (target.process_id, target.workspace_id) == (api.id, GRANT.workspace_id)
+    assert [check[0] for check in runners.access_checks] == [GRANT.user_id]
 
 
 async def test_websocket_budget_refuses_instead_of_queueing(monkeypatch):
@@ -349,7 +368,7 @@ async def test_app_ports_are_ports_of_processes_opencuria_started():
 
 
 async def test_app_ports_need_the_grant_and_a_running_process():
-    service = service_for(FakeRunners(owner=False), FakeWorkspace(APPS))
+    service = service_for(FakeRunners(access=None), FakeWorkspace(APPS))
     with pytest.raises(BackendError) as foreign:
         await service.resolve_port(GRANT, 8000)
     assert foreign.value.status == 404

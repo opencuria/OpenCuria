@@ -34,12 +34,13 @@ from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.workspace_sharing import WorkspaceAccess
 
 from .common import (
     Answer,
     Body,
     RawAnswer,
-    get_owned_workspace_async,
+    get_workspace_with_async,
     require_org_membership_async,
     service_error,
 )
@@ -250,7 +251,10 @@ async def create_workspace_image_instance(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        # Captured images belong to the workspace owner.
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.OWNER
+        )
         workspace, task = await service.image_lifecycle.create_image_instance(
             workspace_id=workspace_id,
             name=payload.name,

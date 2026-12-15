@@ -16,9 +16,11 @@ from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.domains.process_manager import ProcessLaunch
+from apps.runners.services.session_state import TerminalRoute
 from common.exceptions import ConflictError
 from common.tickets import DESKTOP_TICKETS
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.support.workflows import mocked_repository
 
 
@@ -38,9 +40,18 @@ def interaction_service():
         status=WorkspaceStatus.RUNNING,
         active_operation="capturing_image",
         current_task_id=uuid.uuid4(),
+        sharing=WorkspaceSharing.PRIVATE,
         runner=SimpleNamespace(id=uuid.uuid4(), is_online=True),
     )
     workspaces.get_by_id.return_value = workspace
+    # The client "tab" started the terminals the requests below drive.
+    for terminal_id in ("terminal", "term"):
+        service.terminal_sessions.state.terminals[terminal_id] = TerminalRoute(
+            workspace_id=str(workspace.id),
+            runner_id=str(workspace.runner.id),
+            owners={"tab"},
+            user_id="1",
+        )
     service.runner_transport.emit_to_runner = AsyncMock()
     service.runner_transport.call_runner = AsyncMock()
     return service, workspace
@@ -88,12 +99,14 @@ async def test_capture_blocks_interactive_dispatch(
         }
         if method in {"start_desktop", "stop_desktop"}:
             kwargs.update(viewer_client_id=uuid.uuid4(), intent_revision=1)
+    elif method.startswith("forward_terminal"):
+        kwargs = {"sid": "tab"}
     sessions = (
         service.terminal_sessions if "terminal" in method else service.desktop_sessions
     )
     with pytest.raises(ConflictError):
         await getattr(sessions, method)(workspace_id, *args, **kwargs)
-    if kwargs:
+    if "user" in kwargs:
         service.desktop_sessions._viewer_rpc.assert_not_awaited()
     service.runner_transport.emit_to_runner.assert_not_awaited()
     service.runner_transport.call_runner.assert_not_awaited()
@@ -176,7 +189,7 @@ async def test_normal_terminal_input_dispatches(interaction_service):
     workspace.active_operation = ""
     workspace.current_task_id = None
     await service.terminal_sessions.forward_terminal_input(
-        str(workspace.id), "term", "ok"
+        str(workspace.id), "term", "ok", sid="tab"
     )
     service.runner_transport.emit_to_runner.assert_awaited_once()
 

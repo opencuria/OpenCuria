@@ -64,7 +64,7 @@ def list_harness_sessions(
         return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     org_id = get_organization_id(request)
     try:
-        common.owned_workspace_id(request, org_id, workspace_id)
+        common.usable_workspace_id(request, org_id, workspace_id)
         return Status(200, _workspace_sessions(workspace_id))
     except NotFoundError as exc:
         return common.error_answer(exc)
@@ -97,7 +97,7 @@ def _create_session(
     org_id = get_organization_id(request)
     return service.create_session(
         NewSession(
-            workspace_id=common.owned_workspace_id(request, org_id, workspace_id),
+            workspace_id=common.usable_workspace_id(request, org_id, workspace_id),
             organization_id=org_id,
             prompt=payload.prompt,
             agent_name=payload.agent_name or "build",
@@ -295,7 +295,7 @@ async def fork_harness_session(
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
-        session = await sync_to_async(common.owned_session)(
+        session = await sync_to_async(common.usable_session)(
             request, caller.org_id, session_id
         )
         forked = await ConversationService().fork_session(
@@ -360,7 +360,7 @@ def _rename(
     request: HttpRequest, caller: common.Member, session_id: uuid.UUID, title: str
 ) -> HarnessSessionOut:
     """Rename an owned session."""
-    session = common.owned_session(request, caller.org_id, session_id)
+    session = common.usable_session(request, caller.org_id, session_id)
     if not (title or "").strip():
         raise ValueError("title must not be empty")
     return common.session_out(SessionSettingsService().update_title(session.id, title))
@@ -393,14 +393,20 @@ async def patch_harness_session(
 async def delete_harness_session(
     request: HttpRequest, session_id: uuid.UUID
 ) -> Answer[None]:
-    """Delete a session, aborting any active run first (owner-scoped)."""
+    """Delete a session, aborting any active run first.
+
+    Its starter deletes it, and so do members who manage its workspace.
+    """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)
+        await sync_to_async(common.require_session_removal)(
+            request, caller.org_id, call.session
+        )
         await call.service.delete_session(call.session.id)
-    except (NotFoundError, ConflictError) as exc:
+    except (NotFoundError, ConflictError, AuthenticationError) as exc:
         return common.error_answer(exc)
     return Status(204, None)
 

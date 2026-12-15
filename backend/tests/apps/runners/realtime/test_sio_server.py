@@ -17,7 +17,7 @@ from apps.runners.models.runners import (
     RunnerSystemMetrics,
 )
 from apps.runners.realtime import frontend_socket, sio_server
-from apps.runners.realtime.frontend_socket import _frontend_user_can_access_workspace
+from apps.runners.realtime.frontend_socket import _frontend_user_access
 from apps.runners.repositories.lifecycle import (
     NewTask,
     OperationRepository,
@@ -27,6 +27,7 @@ from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from tests.apps.runners.factories import create_member, create_user, create_workspace
 
 
@@ -149,18 +150,23 @@ async def test_lifecycle_completion_requires_bound_result(
 
 # Async ORM calls use separate connections and need committed fixture data.
 @pytest.mark.django_db(transaction=True)
-async def test_frontend_workspace_access_is_owner_scoped(workspace, organization):
+async def test_frontend_workspace_access_follows_the_sharing(workspace, organization):
     owner = create_member(organization, workspace.created_by)
     admin = create_member(organization, role=MembershipRole.ADMIN)
     # Owning a workspace without organization membership grants nothing.
     outsider = create_workspace(runner=workspace.runner, created_by=create_user())
-    can_access = _frontend_user_can_access_workspace
+    access_of = _frontend_user_access
 
-    assert await can_access(owner.id, str(workspace.id)) is True
-    assert await can_access(admin.id, str(workspace.id)) is False
-    assert await can_access(outsider.created_by_id, str(outsider.id)) is False
-    assert await can_access(owner.id, "not-a-uuid") is False
-    assert await can_access(owner.id, str(uuid.uuid4())) is False
+    assert await access_of(owner.id, str(workspace.id)) == WorkspaceAccess.OWNER
+    assert await access_of(admin.id, str(workspace.id)) is None
+    assert await access_of(outsider.created_by_id, str(outsider.id)) is None
+    assert await access_of(owner.id, "not-a-uuid") is None
+    assert await access_of(owner.id, str(uuid.uuid4())) is None
+
+    workspace.sharing = WorkspaceSharing.USE
+    await workspace.asave(update_fields=["sharing"])
+    assert await access_of(admin.id, str(workspace.id)) == WorkspaceAccess.USE
+    assert await access_of(owner.id, str(workspace.id)) == WorkspaceAccess.OWNER
 
 
 @pytest.mark.django_db(transaction=True)

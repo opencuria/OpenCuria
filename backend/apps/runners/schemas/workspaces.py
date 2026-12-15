@@ -19,6 +19,7 @@ from apps.runners.domain.provisioning import validate_repository_urls
 from apps.runners.enums import ProcessKind, ProcessStatus, TaskStatus, TaskType
 from common.guest_os import GuestOs
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 
 
 class ImageVersionRefOut(Schema):
@@ -70,6 +71,12 @@ class WorkspaceOut(Schema):
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
     created_by_id: int
+    #: How far the owner shares the workspace with the organization's members.
+    sharing: WorkspaceSharing = WorkspaceSharing.PRIVATE
+    #: What the requesting user may do in it; each level includes the ones before.
+    access: WorkspaceAccess = WorkspaceAccess.OWNER
+    #: The owner's display name (never an email).
+    owner_label: str = ""
     last_activity_at: datetime
     auto_stop_timeout_minutes: int | None = None
     auto_stop_at: datetime | None = None
@@ -149,6 +156,8 @@ class WorkspaceUpdateIn(Schema):
     qemu_disk_size_gb: int | None = None
     desktop_width: int | None = None
     desktop_height: int | None = None
+    #: Only the owner shares a workspace.
+    sharing: WorkspaceSharing | None = None
 
     @field_validator("desktop_width")
     @classmethod
@@ -186,6 +195,7 @@ class WorkspaceUpdateOut(Schema):
     qemu_disk_size_gb: int
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+    sharing: WorkspaceSharing = WorkspaceSharing.PRIVATE
 
 
 class WorkspaceCreateOut(Schema):

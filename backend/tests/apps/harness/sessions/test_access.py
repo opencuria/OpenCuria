@@ -122,3 +122,32 @@ def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None
     SessionAccessService.require_user_promptable(parent.parent_id)
     with pytest.raises(ValueError, match="subagent"):
         SessionAccessService.require_user_promptable(child.parent_id)
+
+
+@pytest.mark.parametrize(
+    ("starter_id", "user_id", "manages", "allowed", "asked"),
+    [
+        (7, 7, False, True, False),
+        (7, "7", False, True, False),
+        (7, 8, True, True, True),
+        (7, 8, False, False, True),
+        (None, 8, True, True, True),
+        (None, 8, False, False, True),
+    ],
+)
+def test_a_chat_is_removed_by_its_starter_or_who_manages_the_workspace(
+    starter_id: int | None, user_id: object, manages: bool, allowed: bool, asked: bool
+) -> None:
+    """Members who use a shared workspace delete their own chats only."""
+    session = HarnessSession(id=uuid.uuid4(), created_by_id=starter_id)
+    manages_workspace = Mock(return_value=manages)
+    if allowed:
+        SessionAccessService.require_removal(
+            session, user_id=user_id, manages_workspace=manages_workspace
+        )
+    else:
+        with pytest.raises(AuthenticationError, match="started this chat"):
+            SessionAccessService.require_removal(
+                session, user_id=user_id, manages_workspace=manages_workspace
+            )
+    assert manages_workspace.called is asked

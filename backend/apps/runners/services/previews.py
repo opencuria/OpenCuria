@@ -44,8 +44,6 @@ class PreviewTarget:
     process_name: str
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
-    #: The workspace owner; only they open its previews.
-    owner_id: int
     #: The workspace port a port view shows; None for the process's pages.
     view: int | None = None
 
@@ -129,6 +127,5 @@ class PreviewRegistry:
             process_name=process.name,
             workspace_id=workspace.id,
             organization_id=workspace.runner.organization_id,
-            owner_id=workspace.created_by_id,
             view=ref.view,
         )

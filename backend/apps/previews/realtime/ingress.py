@@ -268,7 +268,7 @@ async def _forward(
     grant = BackendGrant(
         workspace_id=request.target.workspace_id,
         organization_id=request.target.organization_id,
-        owner_id=user_id,
+        user_id=user_id,
     )
     exchange = _Exchange(request, receive, send, service, get_backend_service(), grant)
     await exchange.run()
@@ -410,7 +410,7 @@ class _Exchange:
         path = rest + (f"?{query}" if query else "")
         mode = header_value(request.headers, b"sec-fetch-mode")
         entry = (
-            self.service.entry_url(view, path, self.grant.owner_id)
+            self.service.entry_url(view, path, self.grant.user_id)
             if mode == "navigate"
             else None
         )

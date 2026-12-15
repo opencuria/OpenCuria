@@ -16,16 +16,18 @@ from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.activity import ConversationActivityRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from common.generated import realtime_frontend as frontend_events
+from common.workspace_sharing import chat_recipient
 
 
 @dataclass(frozen=True)
 class ConversationActivity:
-    """Conversation metadata and the workspace ownership observed at read time."""
+    """Conversation metadata and who hears about it, observed at read time."""
 
     id: uuid.UUID
     organization_id: uuid.UUID
     workspace_id: uuid.UUID
-    workspace_owner_id: int | None
+    #: The member notified about the conversation (``chat_recipient``).
+    recipient_id: int | None
     workspace_name: str
     title: str
     status: str
@@ -123,8 +125,15 @@ class ConversationActivityService:
         return {session_id: resolved.get(session_id) for session_id in session_ids}
 
     def active_rows(self, org_id: uuid.UUID, user_id: int) -> list[ActivityRow]:
-        """Derive busy root activity, attributing child gates to their own root."""
-        sessions = self.repo.busy_roots(org_id, user_id)
+        """Derive busy root activity, attributing child gates to their own root.
+
+        Only the conversations *user_id* hears about count.
+        """
+        sessions = [
+            session
+            for session in self.repo.busy_roots(org_id, user_id)
+            if self._recipient(session) == user_id
+        ]
         if not sessions:
             return []
         workspace_ids = [session.workspace_id for session in sessions]
@@ -152,9 +161,10 @@ class ConversationActivityService:
     def finished_rows(
         self, org_id: uuid.UUID, user_id: int, *, since: datetime
     ) -> list[ActivityRow]:
-        """Owned roots whose latest turn finished after *since*, most recent first.
+        """Roots whose latest turn finished after *since*, most recent first.
 
-        A conversation read after its turn finished is left out.
+        Only the conversations *user_id* hears about count; a conversation
+        read after its turn finished is left out.
         """
         return [
             ActivityRow(
@@ -165,6 +175,7 @@ class ConversationActivityService:
                 session.latest_assistant_completed_at,
             )
             for session in self.repo.finished_unread_roots(org_id, user_id, since)
+            if self._recipient(session) == user_id
         ]
 
     def pending_gate(
@@ -206,12 +217,24 @@ class ConversationActivityService:
         return result
 
     @staticmethod
-    def _conversation(session: HarnessSession) -> ConversationActivity:
+    def _recipient(session: HarnessSession) -> int | None:
+        """Return the member notified about a root conversation."""
+        owner_id = session.workspace.created_by_id
+        if owner_id is None:
+            return None
+        return chat_recipient(
+            starter_id=session.created_by_id,
+            owner_id=owner_id,
+            sharing=session.workspace.sharing,
+        )
+
+    @classmethod
+    def _conversation(cls, session: HarnessSession) -> ConversationActivity:
         return ConversationActivity(
             id=session.id,
             organization_id=session.organization_id,
             workspace_id=session.workspace_id,
-            workspace_owner_id=session.workspace.created_by_id,
+            recipient_id=cls._recipient(session),
             workspace_name=session.workspace.name,
             title=session.title,
             status=session.status,

@@ -44,7 +44,7 @@ def test_harness_events_reach_the_outbox(
         sender=HarnessMessage,
         session_id=session_id,
         organization_id=org_id,
-        owner_id=7,
+        recipient_id=7,
     )
 
     assert recorded == [

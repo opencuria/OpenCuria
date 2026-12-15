@@ -175,7 +175,7 @@ class NotificationDelivery(NotificationStores):
             return refusal
         session = None
         if job.payload.get("session_id"):
-            session = await self._owned_conversation(job, device)
+            session = await self._recipient_conversation(job, device)
             if session is None:
                 return DeliveryResult("failed", "conversation_unavailable")
         if not get_push_settings().enabled:
@@ -201,16 +201,16 @@ class NotificationDelivery(NotificationStores):
             return DeliveryResult("failed", "organization_changed")
         return None
 
-    async def _owned_conversation(
+    async def _recipient_conversation(
         self, job: PushDelivery, device: MobileDevice
     ) -> ConversationActivity | None:
-        """Return the job's conversation while the device's user owns it."""
+        """Return the job's conversation while the device's user hears about it."""
         source = await sync_to_async(self.activity.source)(
             uuid.UUID(str(job.payload["session_id"]))
         )
         if (
             source is None
-            or source[0].workspace_owner_id != device.user_id
+            or source[0].recipient_id != device.user_id
             or source[0].organization_id != device.organization_id
         ):
             return None

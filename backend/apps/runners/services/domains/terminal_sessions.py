@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -19,14 +19,14 @@ from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
+from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
-    from apps.runners.models.workspaces import Task
+    from apps.runners.models.workspaces import Task, Workspace
     from apps.runners.repositories.lifecycle import TaskRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.ports import RunnerRepositories, RunnerTransport
     from apps.runners.services.session_state import InteractiveSessionState
 
 logger = structlog.get_logger(__name__)
@@ -34,6 +34,16 @@ logger = structlog.get_logger(__name__)
 
 #: Requests whose runner never confirmed a PTY are forgotten after this long.
 TERMINAL_START_RETENTION_SECONDS = 600
+
+
+class WorkspaceUseCheck(Protocol):
+    """Whether a member may still use a workspace (``WorkspaceAccessService``)."""
+
+    def can_user_access_workspace(
+        self, user_id: int | str, workspace_id: str, *, access: WorkspaceAccess
+    ) -> bool:
+        """Return whether an active member of the org may reach it with *access*."""
+        ...
 
 
 async def load_runner_task(
@@ -71,19 +81,20 @@ class TerminalSessionsService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
         *,
-        tasks: type[TaskRepository],
-        workspaces: type[WorkspaceRepository],
         state: InteractiveSessionState,
         ownership: OwnershipService,
         runner_transport: RunnerTransport,
+        workspace_access: WorkspaceUseCheck,
     ) -> None:
         """Compose this service from explicit collaborators."""
-        self.tasks = tasks
-        self.workspaces = workspaces
+        self.tasks = repositories.tasks
+        self.workspaces = repositories.workspaces
         self.state = state
         self.ownership = ownership
         self.runner_transport = runner_transport
+        self.workspace_access = workspace_access
 
     async def start_terminal(
         self,
@@ -212,20 +223,23 @@ class TerminalSessionsService:
             return
 
         self.state.terminals[terminal_id] = TerminalRoute(
-            workspace_id=workspace_id, runner_id=runner_id, owners=owners
+            workspace_id=workspace_id,
+            runner_id=runner_id,
+            owners=owners,
+            user_id=start.user_id if start is not None else None,
         )
         logger.info(
             "terminal_started", workspace_id=workspace_id, terminal_id=terminal_id
         )
 
-        await realtime.emit_to_frontend(
+        await realtime.emit_to_clients(
             frontend_events.TERMINAL_STARTED,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
                 "task_id": task_id,
             },
-            workspace_id,
+            owners,
         )
 
     async def handle_terminal_output(
@@ -250,14 +264,15 @@ class TerminalSessionsService:
             )
             return
 
-        await realtime.emit_to_frontend(
+        route = self.state.terminals[terminal_id]
+        await realtime.emit_to_clients(
             frontend_events.TERMINAL_OUTPUT,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
                 "data": data,
             },
-            workspace_id,
+            route.owners,
         )
 
     def _route_accepts(
@@ -265,8 +280,8 @@ class TerminalSessionsService:
     ) -> bool:
         """Accept runner events only for a known route of that workspace and runner.
 
-        Clients ignore terminals they did not start, and lease expiry closes
-        runner PTYs without a route.
+        Only the clients that started a terminal receive its events, and
+        lease expiry closes runner PTYs without a route.
         """
         route = self.state.terminals.get(terminal_id)
         if route is None or route.workspace_id != workspace_id:
@@ -290,7 +305,7 @@ class TerminalSessionsService:
             )
             return
 
-        self.state.terminals.pop(terminal_id, None)
+        route = self.state.terminals.pop(terminal_id)
         logger.info(
             "terminal_closed",
             workspace_id=workspace_id,
@@ -303,8 +318,8 @@ class TerminalSessionsService:
         }
         if reason:
             payload["reason"] = reason
-        await realtime.emit_to_frontend(
-            frontend_events.TERMINAL_CLOSED, payload, workspace_id
+        await realtime.emit_to_clients(
+            frontend_events.TERMINAL_CLOSED, payload, route.owners
         )
 
     async def release_frontend_terminals(
@@ -346,18 +361,41 @@ class TerminalSessionsService:
         """Renew the runner-side leases of terminals that still have owners.
 
         Terminals missing from renewals (no owner, backend restart, lost
-        routes) are closed by the runner after its lease timeout.
+        routes) are closed by the runner after its lease timeout; so are the
+        terminals of members who may no longer use the workspace.
         """
         runner_id = str(runner.id)
-        leases: list[runner_events.TerminalLease] = [
-            {"terminal_id": terminal_id, "workspace_id": route.workspace_id}
-            for terminal_id, route in self.state.terminals.items()
-            if route.runner_id == runner_id and route.owners
-        ]
+        leases: list[runner_events.TerminalLease] = []
+        for terminal_id, route in list(self.state.terminals.items()):
+            if route.runner_id != runner_id or not route.owners:
+                continue
+            if not await self._starter_may_use(route):
+                self.state.terminals.pop(terminal_id, None)
+                continue
+            leases.append(
+                {"terminal_id": terminal_id, "workspace_id": route.workspace_id}
+            )
         if not leases:
             return
         await self.runner_transport.emit_to_runner(
             runner, runner_events.TERMINAL_RENEW, {"terminals": leases}
+        )
+
+    async def _starter_may_use(self, route: TerminalRoute) -> bool:
+        """Whether the member who started a terminal may still use its workspace."""
+        if route.user_id is None:
+            return False
+        return await sync_to_async(self.workspace_access.can_user_access_workspace)(
+            route.user_id, route.workspace_id, access=WorkspaceAccess.USE
+        )
+
+    def _client_drives(self, sid: str, workspace_id: str, terminal_id: str) -> bool:
+        """Whether *sid* is a client that started this terminal of the workspace."""
+        route = self.state.terminals.get(terminal_id)
+        return (
+            route is not None
+            and route.workspace_id == workspace_id
+            and sid in route.owners
         )
 
     async def _close_runner_terminal(self, workspace_id: str, terminal_id: str) -> None:
@@ -373,24 +411,36 @@ class TerminalSessionsService:
             {"workspace_id": workspace_id, "terminal_id": terminal_id},
         )
 
+    async def _driven_workspace(
+        self, sid: str, workspace_id: str, terminal_id: str
+    ) -> Workspace | None:
+        """Return the available workspace with an online runner, if *sid* drives it.
+
+        Only the clients that started a terminal type into or resize it.
+        """
+        if not self._client_drives(sid, workspace_id, terminal_id):
+            return None
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.is_online:
+            return None
+        return workspace
+
     async def forward_terminal_input(
         self,
         workspace_id: str,
         terminal_id: str,
         data: str,
+        *,
+        sid: str,
     ) -> None:
-        """Forward terminal input from frontend to the runner."""
-        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
-        if workspace is None or not workspace.runner.is_online:
+        """Forward input of a client that started the terminal to the runner."""
+        workspace = await self._driven_workspace(sid, workspace_id, terminal_id)
+        if workspace is None:
             return
         await self.runner_transport.emit_to_runner(
             workspace.runner,
             runner_events.TERMINAL_INPUT,
-            {
-                "workspace_id": workspace_id,
-                "terminal_id": terminal_id,
-                "data": data,
-            },
+            {"workspace_id": workspace_id, "terminal_id": terminal_id, "data": data},
         )
         await sync_to_async(self.workspaces.touch_activity)(workspace)
 
@@ -400,10 +450,12 @@ class TerminalSessionsService:
         terminal_id: str,
         cols: int,
         rows: int,
+        *,
+        sid: str,
     ) -> None:
-        """Forward terminal resize from frontend to the runner."""
-        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
-        if workspace is None or not workspace.runner.is_online:
+        """Forward a resize of a client that started the terminal to the runner."""
+        workspace = await self._driven_workspace(sid, workspace_id, terminal_id)
+        if workspace is None:
             return
         await self.runner_transport.emit_to_runner(
             workspace.runner,
@@ -420,13 +472,23 @@ class TerminalSessionsService:
         self,
         workspace_id: str,
         terminal_id: str,
+        *,
+        sid: str,
     ) -> None:
-        """Forward terminal close request from frontend to the runner."""
+        """Forward a close of a client that started the terminal to the runner.
+
+        A terminal without a route (lost on a restart) may be closed by any
+        client of the workspace; the runner ends it on lease expiry anyway.
+        """
+        route = self.state.terminals.get(terminal_id)
+        if route is not None and not self._client_drives(
+            sid, workspace_id, terminal_id
+        ):
+            return
         workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
         if workspace is None:
             return
-        route = self.state.terminals.get(terminal_id)
-        if route is not None and route.workspace_id == workspace_id:
+        if route is not None:
             # Stop renewing at once; the runner still confirms the close.
             self.state.terminals.pop(terminal_id, None)
         if not workspace.runner.is_online:

@@ -307,3 +307,38 @@ it("creates Windows workspaces with at least the image minimums", async () => {
   });
   tree.unmount();
 });
+
+it("marks shared workspaces and offers members only what their access allows", async () => {
+  const used = { ...docs, access: "use" as const, sharing: "use" as const };
+  const previewed = {
+    ...api,
+    access: "previews" as const,
+    sharing: "previews" as const,
+  };
+  const { onOpenWorkspace, tree } = renderSheet(mockClient(), [
+    previewed,
+    used,
+  ]);
+  await screen.findByTestId("form-section-running");
+
+  // A previews-only share names its owner, takes no update and opens its
+  // details: mobile has no previews.
+  const row = screen.getByRole("button", {
+    name: /^api, Running · Shared by Ada Lovelace/,
+  });
+  expect(within(row).queryByText("Update")).toBeNull();
+  fireEvent.press(row);
+  expect(onOpenWorkspace).not.toHaveBeenCalled();
+  expect(await screen.findByTestId("workspace-detail-sheet")).toBeTruthy();
+  expect(
+    screen.getByText("Open its web previews in the web app."),
+  ).toBeTruthy();
+
+  fireEvent.press(screen.getByRole("button", { name: "Actions for docs" }));
+  for (const hidden of ["Start", "Capture image", "Remove workspace"])
+    expect(screen.queryByRole("button", { name: hidden })).toBeNull();
+  expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
+  fireEvent.press(screen.getByRole("button", { name: "Open chat" }));
+  expect(onOpenWorkspace).toHaveBeenCalledWith(used);
+  tree.unmount();
+});

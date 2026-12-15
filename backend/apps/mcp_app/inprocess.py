@@ -1,10 +1,11 @@
 """In-process access to the management MCP server for workspace agents.
 
 The built-in OpenCuria plugin (MCP transport ``builtin``) connects a harness
-run to the server over in-memory streams. The agent acts as the workspace
-owner, bounded by the owner's role in the workspace's organization and by
-its own chat: it never drives that chat's tree, never works in a looser mode
-and asks the user before the tools' high-impact calls (``ToolSpec.approval``).
+run to the server over in-memory streams. The agent acts as the member who
+started the run (the workspace owner, or a member it is shared with for use),
+bounded by that member's role in the workspace's organization and by its own
+chat: it never drives that chat's tree, never works in a looser mode and asks
+the user before the tools' high-impact calls (``ToolSpec.approval``).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from mcp.shared.memory import create_client_server_memory_streams
 from apps.harness.mcp_client.builtin import BuiltinServer
 from apps.organizations.services import OrganizationService
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_access import workspace_allows
+from common.workspace_sharing import WorkspaceAccess
 
 from .context import ContextError, ToolContext
 from .server import approval_reason, create_mcp_server
@@ -32,15 +35,17 @@ def agent_context(
     *,
     session_id: str = "",
     mode: str = "",
+    user_id: str = "",
 ) -> ToolContext:
     """Return the context the agent in *workspace_id* calls tools with.
 
     *session_id* is the calling chat; any *mode* but ``build`` counts as
-    ``plan`` (fail closed).
+    ``plan`` (fail closed). The agent acts for *user_id*, the member who
+    started the run; without one, for the workspace owner.
 
     Raises:
         ContextError: When the workspace is gone or belongs to another
-            organization, or its owner is no longer a member.
+            organization, or that member may no longer use it.
     """
     workspace = get_runner_service().runner_lifecycle.get_workspace_or_none(
         workspace_id
@@ -52,20 +57,24 @@ def agent_context(
     # Harness callers may pass the organization id as a string.
     if str(org_id) != str(organization_id):
         raise foreign
-    owner = workspace.created_by
-    memberships = OrganizationService().list_user_organizations(owner) if owner else []
-    membership = next((m for m in memberships if m["id"] == org_id), None)
-    if membership is None:
-        raise ContextError("The workspace owner is not a member of its organization.")
+    try:
+        acting_id = int(user_id) if user_id else workspace.created_by_id
+    except ValueError:
+        raise ContextError("The run has no valid user.") from None
+    membership = OrganizationService().get_active_membership(acting_id, org_id)
+    if membership is None or not workspace_allows(
+        workspace, acting_id, WorkspaceAccess.USE
+    ):
+        raise ContextError("The run's user may no longer use this workspace.")
     try:
         session = uuid.UUID(str(session_id)) if session_id else None
     except ValueError:
         session = None
     return ToolContext(
-        user=owner,
+        user=membership.user,
         organization_id=org_id,
-        organization_name=membership["name"],
-        role=str(membership["role"]),
+        organization_name=membership.organization.name,
+        role=str(membership.role),
         workspace_id=workspace.id,
         session_id=session,
         mode="build" if mode == "build" else "plan",
@@ -79,10 +88,11 @@ async def connect(
     *,
     session_id: str = "",
     mode: str = "",
+    user_id: str = "",
 ) -> AsyncGenerator[BuiltinServer]:
     """Yield the client streams and approval policy of a server for one run."""
     ctx = await sync_to_async(agent_context)(
-        workspace_id, organization_id, session_id=session_id, mode=mode
+        workspace_id, organization_id, session_id=session_id, mode=mode, user_id=user_id
     )
     server = create_mcp_server(ctx)
 

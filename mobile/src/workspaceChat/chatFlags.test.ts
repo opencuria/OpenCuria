@@ -90,6 +90,12 @@ describe("chatFlags", () => {
     const gone = buildWorkspace({ id: "w1", status: "deleted" });
     expect(flags({ workspaces: [gone] }).needsSetup).toBe(true);
     expect(flags({ workspaces: [] }).needsSetup).toBe(true);
+    // A workspace shared for previews only takes no chats.
+    const previewed = buildWorkspace({ id: "w2", access: "previews" });
+    expect(flags({ workspaces: [previewed] }).needsSetup).toBe(true);
+    expect(
+      flags({ workspaces: [{ ...previewed, access: "use" }] }).needsSetup,
+    ).toBe(false);
     expect(flags({ workspaces: [], loading: true }).needsSetup).toBe(false);
     expect(flags({ workspaces: [], workspacesError: "x" }).needsSetup).toBe(
       false,

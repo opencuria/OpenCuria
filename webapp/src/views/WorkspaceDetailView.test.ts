@@ -104,6 +104,10 @@ const stubs = {
       '<button data-testid="confirm" :data-open="String(open)" @click="$emit(\'confirm\')" />',
   },
   LoadingSpinner: { template: '<span data-testid="spinner" />' },
+  WorkspacePreviewsOnly: {
+    props: ['workspace'],
+    template: '<section data-testid="previews-only">{{ workspace.name }}</section>',
+  },
 }
 
 async function mountView(id = 'ws-1') {
@@ -158,6 +162,23 @@ describe('WorkspaceDetailView', () => {
     ])
     expect(processes.handleRemoved).toHaveBeenCalled()
     socket.reconnect?.()
+    expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows only the previews of a workspace shared for previews', async () => {
+    workspaces.activeWorkspace = buildWorkspace({ id: 'ws-1', name: 'Alpha', access: 'previews' })
+    const { wrapper } = await mountView()
+    expect(wrapper.get('[data-testid="previews-only"]').text()).toBe('Alpha')
+    expect(wrapper.find('[data-testid="header"]').exists()).toBe(false)
+  })
+
+  it('reloads the workspace when its sharing changes', async () => {
+    workspaces.activeWorkspace = buildWorkspace({ id: 'ws-1', access: 'use' })
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-testid="previews-only"]').exists()).toBe(false)
+    emit('workspace:sharing_changed', { workspace_id: 'ws-2', sharing: 'use' })
+    expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(1)
+    emit('workspace:sharing_changed', { workspace_id: 'ws-1', sharing: 'previews' })
     expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(2)
   })
 

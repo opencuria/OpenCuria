@@ -15,9 +15,12 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.services import HarnessService
 from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
+from apps.runners.models.workspaces import Workspace
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -463,3 +466,62 @@ async def test_saved_part_detail_does_not_resolve_live_harness(
         world.ctx(), "chat_read", chat_id=str(other.id), part_id=str(part.id)
     )
     assert f"Step {part.id} does not belong to chat {other.id}" in error
+
+
+async def _share(world, sharing: WorkspaceSharing) -> None:
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        sharing=sharing
+    )
+
+
+def _member_chat(world, member, title: str) -> HarnessSession:
+    return HarnessSession.objects.create(
+        workspace=world.workspace,
+        organization_id=world.org.id,
+        title=title,
+        created_by=member,
+        last_message_at=timezone.now(),
+    )
+
+
+async def test_members_list_and_read_chats_only_where_shared_for_use(world):
+    owners = await sync_to_async(_chat)(world, title="Owner chat")
+    member = world.ctx(user=await sync_to_async(create_member)(world.org))
+
+    await _share(world, WorkspaceSharing.PREVIEWS)
+    assert (await ok(member, "chat_list"))["chats"] == []
+    assert "this needs use" in await fails(member, "chat_list", workspace="billing-api")
+    assert "not found" in await fails(member, "chat_read", chat_id=str(owners.id))
+
+    await _share(world, WorkspaceSharing.USE)
+    listed = await ok(member, "chat_list", workspace="billing-api")
+    read = await ok(member, "chat_read", chat_id=str(owners.id))
+    assert [chat["title"] for chat in listed["chats"]] == ["Owner chat"]
+    assert read["chat"]["workspace"]["name"] == "billing-api"
+    assert read["total_messages"] == 2
+
+
+async def test_chat_delete_needs_the_starter_or_a_manager(world):
+    owners = await sync_to_async(_chat)(world, title="Owner chat")
+    user = await sync_to_async(create_member)(world.org)
+    theirs = await sync_to_async(_member_chat)(world, user, "Member chat")
+    member = world.ctx(user=user)
+    await _share(world, WorkspaceSharing.USE)
+
+    refused = await fails(member, "chat_delete", chat_id=str(owners.id))
+    deleted = await ok(member, "chat_delete", chat_id=str(theirs.id))
+
+    assert refused == (
+        "Error: Only whoever started this chat, or a member who manages its "
+        "workspace, can delete it."
+    )
+    assert deleted["deleted"] is True
+    assert await sync_to_async(HarnessSession.objects.filter(id=owners.id).exists)()
+
+    await _share(world, WorkspaceSharing.MANAGE)
+    assert (await ok(member, "chat_delete", chat_id=str(owners.id)))["deleted"]
+    again = await sync_to_async(_member_chat)(world, user, "Member chat again")
+    assert (await ok(world.ctx(), "chat_delete", chat_id=str(again.id)))["deleted"]
+    assert not await sync_to_async(
+        HarnessSession.objects.filter(workspace=world.workspace).exists
+    )()

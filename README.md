@@ -76,7 +76,7 @@ through `/api/v1/workspace-files/`: allow request bodies of 500 MB there (nginx:
 
 Web apps that agents start with `process_start(for_user=true)` open in the
 browser, next to the chat or in a tab of their own, for the workspace owner
-only (OpenCuria login). A preview behaves like a browser in the workspace: its
+and the members it is shared with (OpenCuria login). A preview behaves like a browser in the workspace: its
 pages reach the other servers started through OpenCuria on `localhost`, with
 the browser's cross-origin rules; OpenCuria's own services stay out of reach.
 Every preview lives on its own origin; set one of:

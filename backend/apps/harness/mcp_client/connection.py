@@ -196,6 +196,7 @@ class McpServerConnection:
                 self.organization_id,
                 session_id=str(self.run_context.get("session_id") or ""),
                 mode=str(self.run_context.get("mode") or ""),
+                user_id=str(self.run_context.get("user_id") or ""),
             )
             if self.workspace_id is not None and self.organization_id is not None
             else None

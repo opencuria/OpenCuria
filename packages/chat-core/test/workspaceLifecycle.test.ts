@@ -32,4 +32,34 @@ describe("workspace lifecycle", () => {
       }),
     ).toMatchObject({ stop: false, edit: false, remove: false });
   });
+
+  it.each([
+    ["previews", false, false],
+    ["use", false, false],
+    ["manage", true, false],
+    ["owner", true, true],
+  ] as const)(
+    "a member with %s access manages: %s, captures: %s",
+    (access, manages, captures) => {
+      const actions = getWorkspaceActionAvailability({
+        ...workspace,
+        access,
+        base_image: { id: "image" },
+      });
+      expect(actions).toMatchObject({
+        stop: manages,
+        edit: manages,
+        reset: manages,
+        remove: manages,
+        capture: captures,
+      });
+      expect(
+        getWorkspaceActionAvailability({
+          ...workspace,
+          access,
+          status: "stopped",
+        }).start,
+      ).toBe(manages);
+    },
+  );
 });

@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, TaskStatus, TaskType
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 from .fields import (
     blank_text,
@@ -140,6 +141,16 @@ class Workspace(models.Model):
         related_name="workspaces",
     )
     created_by_id: int
+    sharing: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=WorkspaceSharing.choices,
+        default=WorkspaceSharing.PRIVATE,
+        db_default=WorkspaceSharing.PRIVATE,
+        help_text=(
+            "How far the owner shares the workspace with the active members of "
+            "its organization; each level includes the ones below it."
+        ),
+    )
     last_activity_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now,
         help_text="Timestamp of the most recent user- or session-driven activity.",

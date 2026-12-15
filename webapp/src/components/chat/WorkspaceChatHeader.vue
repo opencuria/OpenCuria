@@ -24,6 +24,7 @@ import {
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { formatSubagentType } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { versionLabel } from '@opencuria/chat-core/imageVersions'
+import { isOwnWorkspace, workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -37,6 +38,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
 import WorkspaceChatBreadcrumb from '@/components/chat/WorkspaceChatBreadcrumb.vue'
 import WorkspaceChatStatus from '@/components/chat/WorkspaceChatStatus.vue'
+import WorkspaceSharedMark from '@/components/workspaces/WorkspaceSharedMark.vue'
 import {
   ArrowLeft,
   Camera,
@@ -127,6 +129,10 @@ const actions = computed(() =>
     isTransitioning.value,
   ),
 )
+/** Lifecycle controls are for the owner and members it is shared with to manage. */
+const manages = computed(() => workspaceAllows(props.workspace, 'manage'))
+/** Captured images belong to the owner. */
+const owns = computed(() => isOwnWorkspace(props.workspace))
 const showStopButton = computed(() => !props.runnerOffline && props.workspace.status === 'running')
 const showStartButton = computed(
   () => !showStopButton.value && (props.runnerOffline || props.workspace.status === 'stopped'),
@@ -287,6 +293,7 @@ watch(
           >
             {{ workspace.name }}
           </button>
+          <WorkspaceSharedMark :workspace="workspace" />
           <span
             v-if="baseVersionLabel"
             class="hidden shrink-0 truncate sm:inline"
@@ -349,7 +356,7 @@ watch(
         </span>
       </Button>
 
-      <DropdownMenu>
+      <DropdownMenu v-if="manages">
         <DropdownMenuTrigger as-child>
           <Button
             variant="ghost"
@@ -379,6 +386,7 @@ watch(
           </DropdownMenuItem>
           <DropdownMenuSeparator v-if="showStopButton || showStartButton" />
           <DropdownMenuItem
+            v-if="owns"
             class="text-xs"
             data-testid="workspace-chat-header-capture-image"
             :disabled="!actions.capture"

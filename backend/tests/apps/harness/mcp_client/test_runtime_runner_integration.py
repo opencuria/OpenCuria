@@ -169,9 +169,15 @@ async def test_mcp_tool_error_becomes_tool_error_message():
     assert connection.calls == [("echo", {"text": "x"})]
 
 
+@pytest.mark.parametrize("started_by_owner", [False, True])
 @pytest.mark.django_db(transaction=True)
-async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace):
-    """Service run registers the stub MCP tool and closes runtime after."""
+async def test_harness_service_mcp_wiring_success_and_cleanup(
+    harness_workspace, started_by_owner
+):
+    """Service run registers the stub MCP tool and closes runtime after.
+
+    The MCP servers act for the member who started the run (system runs: "").
+    """
 
     session = _create_harness_session(harness_workspace)
     closed: list[str] = []
@@ -206,6 +212,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
 
         async def setup(self, prepared, accessor, scope, *, core_tool_names):
             seen["skills"] = prepared.snapshot.plugin_skills
+            seen["user_id"] = scope.user_id
 
         def register_tools(self, registry: ToolRegistry) -> list[str]:
             fake_tool = fake_mcp_tool(FakeMcpConnection())
@@ -219,6 +226,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         async def aclose(self) -> None:
             closed.append("closed")
 
+    starter = harness_workspace.created_by_id if started_by_owner else None
     mcp_runtime_module.McpRuntime = StubRuntime
     try:
         assistant = await service.start_run(
@@ -227,6 +235,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
             StartRunOptions(
                 organization_id=harness_workspace.runner.organization_id,
                 workspace_id=str(harness_workspace.id),
+                user_id=starter,
             ),
         )
         task = service.run_registry.get_task(str(session.id))
@@ -241,6 +250,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
     assert assistant.finish == "stop"
     assert closed == ["closed"]
     assert "tool" in seen
+    assert seen["user_id"] == ("" if starter is None else str(starter))
 
 
 def _create_harness_session(harness_workspace):

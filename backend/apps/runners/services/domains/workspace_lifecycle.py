@@ -18,6 +18,7 @@ from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
+    WorkspaceOwnerRequiredError,
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
@@ -43,6 +44,7 @@ from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -97,11 +99,22 @@ class WorkspaceEdit:
     resources: ResourceRequest = NO_REQUEST
     #: Desktop framebuffer width and height to change.
     desktop: tuple[int | None, int | None] = (None, None)
+    #: How far to share the workspace with the organization's members.
+    sharing: WorkspaceSharing | None = None
 
     @property
     def requests_resources(self) -> bool:
         """Tell whether any QEMU resource is requested."""
         return any(value is not None for value in self.resources)
+
+    @property
+    def owner_only(self) -> bool:
+        """Whether the edit touches what only the workspace owner may change."""
+        return (
+            self.credential_ids is not None
+            or self.plugin_ids is not None
+            or self.sharing is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -190,12 +203,17 @@ class WorkspaceLifecycleService:
 
         ``edit.credential_ids`` replaces the attached credentials (``None``
         keeps them); they are resolved for ``user`` (default: the workspace
-        owner) before anything changes.
+        owner) before anything changes. Only the owner changes credentials,
+        plugins and sharing; members who lose the use of a workspace leave
+        its live events at once.
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         actor: User = workspace.created_by if user is None else user
+        if edit.owner_only and actor.id != workspace.created_by_id:
+            raise WorkspaceOwnerRequiredError()
+        previous_sharing = workspace.sharing
         org_id: uuid.UUID = (
             workspace.runner.organization_id
             if organization_id is None
@@ -225,6 +243,7 @@ class WorkspaceLifecycleService:
                 plugin_ids=edit.plugin_ids,
                 qemu_values=qemu_values,
                 desktop_values=desktop_values,
+                sharing=edit.sharing,
             ),
             user=actor,
             organization_id=org_id,
@@ -233,6 +252,8 @@ class WorkspaceLifecycleService:
         # Side effects occur only after the final DB configuration is committed.
         if task is not None and qemu_values is not None:
             await self._dispatch_resource_update(workspace, task, qemu_values)
+        if workspace.sharing != previous_sharing:
+            await self.frontend_bus.announce_sharing(workspace, previous_sharing)
 
         workspace.credentials_present = acknowledged_credentials_present
         if resolved is None or not needs_disk_sync:

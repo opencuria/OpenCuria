@@ -44,6 +44,11 @@ class HarnessWorkspace(Protocol):
         """Id of the workspace owner."""
         ...
 
+    @property
+    def sharing(self) -> str:
+        """How far the owner shares the workspace (``WorkspaceSharing``)."""
+        ...
+
 
 class HarnessSessionStatus(models.TextChoices):
     """Lifecycle states of a harness session."""

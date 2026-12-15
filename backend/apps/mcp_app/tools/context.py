@@ -18,6 +18,7 @@ from apps.mcp_app.schema import OFFSET, enum, limit, obj, string
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
@@ -60,7 +61,9 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
         1 for w in workspaces if w.status == WorkspaceStatus.RUNNING.value
     )
     chats = ConversationService().list_conversations(
-        workspace_ids=[w.id for w in workspaces],
+        workspace_ids=[
+            w.id for w in workspaces if w.access.allows(WorkspaceAccess.USE)
+        ],
     )
     counts["chats"] = len(chats)
     counts["chats_running"] = sum(1 for c in chats if c["status"] == "busy")

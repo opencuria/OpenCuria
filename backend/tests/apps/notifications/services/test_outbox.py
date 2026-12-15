@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,14 +14,17 @@ from apps.harness.runs.events import publish_assistant_run_finished
 from apps.harness.services import HarnessService
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
-from apps.notifications.models import PushDelivery
+from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.schemas import DeviceRegistrationIn
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.messages import encode
 from apps.notifications.services.outbox import NotificationOutbox
-from apps.organizations.models import Organization
+from apps.organizations.models import Membership, Organization
+from apps.runners.models.workspaces import Workspace
 from common.generated import realtime_frontend as frontend_events
+from common.utils import encrypt_value
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.notifications.conftest import fake_proxy, finish, registration
 
@@ -224,3 +228,60 @@ def test_repair_of_missed_attention_is_repeat_safe(setup, device):
         PushDelivery.objects.get(kind="alert").payload["phase"]
         == "waiting_for_approval"
     )
+
+
+def _member_device(setup, device_keys):
+    """Another member of the organization and their own registered phone."""
+    org = setup[0]
+    member = create_user(f"member-{uuid.uuid4().hex[:8]}@example.com")
+    Membership.objects.create(user=member, organization=org, role="member")
+    phone = NotificationService().register(
+        member,
+        org.id,
+        uuid.uuid4(),
+        registration(device_keys, push_handle="member-alert-handle"),
+    )
+    return member, phone
+
+
+def _alerted_devices() -> list[uuid.UUID]:
+    return list(
+        PushDelivery.objects.filter(kind="alert")
+        .order_by("created_at")
+        .values_list("device_id", flat=True)
+    )
+
+
+def test_member_chats_notify_their_starter_until_the_share_is_revoked(
+    setup, device, device_keys
+):
+    _, _, workspace, session, message = setup
+    member, phone = _member_device(setup, device_keys)
+    HarnessSession.objects.filter(id=session.id).update(created_by=member)
+    Workspace.objects.filter(id=workspace.id).update(sharing=WorkspaceSharing.USE)
+
+    finish(message)
+    NotificationOutbox().record_finished(message.id)
+    assert _alerted_devices() == [phone.id]
+
+    # Shared for previews only, the chat falls back to the workspace owner.
+    Workspace.objects.filter(id=workspace.id).update(sharing=WorkspaceSharing.PREVIEWS)
+    later = HarnessMessage.objects.create(session=session, role="assistant", position=2)
+    finish(later)
+    NotificationOutbox().record_finished(later.id)
+    assert _alerted_devices() == [phone.id, device.id]
+
+
+def test_deleted_chats_leave_their_recipients_live_activity(setup, device, device_keys):
+    org, _, _, session, _ = setup
+    _member, phone = _member_device(setup, device_keys)
+    for target in (device, phone):
+        MobileDevice.objects.filter(id=target.id).update(
+            encrypted_activity_handle=encrypt_value("activity-handle")
+        )
+
+    NotificationOutbox().record_deleted(session.id, org.id, phone.user_id)
+
+    assert list(
+        PushDelivery.objects.filter(kind="activity").values_list("device_id", flat=True)
+    ) == [phone.id]

@@ -15,6 +15,8 @@ import EditWorkspaceDialog from '@/components/workspaces/EditWorkspaceDialog.vue
 import WorkspaceImageInstanceDialog from '@/components/workspaces/WorkspaceImageInstanceDialog.vue'
 import WorkspaceRecreateDialog from '@/components/workspaces/WorkspaceRecreateDialog.vue'
 import WorkspaceToolsSplit from '@/components/workspaces/WorkspaceToolsSplit.vue'
+import WorkspacePreviewsOnly from '@/components/workspaces/WorkspacePreviewsOnly.vue'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { Button } from '@/components/ui/button'
@@ -44,6 +46,10 @@ const confirmingRemove = ref(false)
 const animateEntrance = ref(isComposerTransitionPending())
 
 const canPrompt = computed(() => workspaceStore.canUseWorkspace(workspaceId.value))
+/** Members a workspace is shared with for previews only get its previews alone. */
+const previewsOnly = computed(() =>
+  workspace.value ? !workspaceAllows(workspace.value, 'use') : false,
+)
 const isRunnerOfflineState = computed(
   () => !workspace.value?.runner_online && workspace.value?.status !== 'deleted',
 )
@@ -148,6 +154,13 @@ function setupSocketListeners(): void {
   cleanupFns.push(
     onEvent('workspace:operation_changed', (data) => {
       if (data.workspace_id === workspaceId.value) workspaceStore.handleOperationChanged(data)
+    }),
+  )
+
+  cleanupFns.push(
+    onEvent('workspace:sharing_changed', (data) => {
+      if (data.workspace_id === workspaceId.value)
+        void workspaceStore.fetchWorkspaceDetail(workspaceId.value)
     }),
   )
 
@@ -265,6 +278,8 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
     >
       <LoadingSpinner :size="24" />
     </div>
+
+    <WorkspacePreviewsOnly v-else-if="workspace && previewsOnly" :workspace="workspace" />
 
     <WorkspaceToolsSplit v-else-if="workspace" :workspace-id="workspaceId" :can-prompt="canPrompt">
       <template #chat-header>

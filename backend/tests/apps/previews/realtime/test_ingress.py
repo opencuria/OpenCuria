@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from collections.abc import Awaitable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from asgiref.sync import sync_to_async
+from typing_extensions import override
 
 from apps.gateway.proxy import ASGIMessage
 from apps.gateway.services.backends import WorkspaceBackendService
@@ -22,10 +24,16 @@ from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
 from common.tickets import PREVIEW_TICKETS
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from config import routing
 from tests.apps.gateway.backend_fixtures import FakeRunners, listening, process
 from tests.apps.gateway.upstream_fixtures import SocketStream
-from tests.apps.previews.conftest import PUBLIC_URL, PreviewWorld, build_preview_world
+from tests.apps.previews.conftest import (
+    PUBLIC_URL,
+    PreviewWorld,
+    build_preview_world,
+    share,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -56,14 +64,31 @@ async def _ready(value):
 
 
 class OwnerRunners(FakeRunners):
-    """Runner doubles where only *owner* owns the workspace."""
+    """Runner doubles where *owner* owns the workspace.
 
-    def __init__(self, owner_id: int, *processes: Any) -> None:
+    Other members get *shared* (None: the workspace is private).
+    """
+
+    def __init__(
+        self, owner_id: int, *processes: Any, shared: WorkspaceAccess | None = None
+    ) -> None:
         super().__init__(*processes)
         self.owner_id = owner_id
+        self.shared = shared
 
-    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):
-        return user_id == self.owner_id
+    @override
+    def has_active_access(
+        self,
+        user_id: int,
+        workspace_id: uuid.UUID,
+        /,
+        *,
+        organization_id: uuid.UUID,
+        access: WorkspaceAccess,
+    ) -> bool:
+        self.access_checks.append((user_id, workspace_id, organization_id, access))
+        level = WorkspaceAccess.OWNER if user_id == self.owner_id else self.shared
+        return level is not None and level.allows(access)
 
 
 @pytest.fixture
@@ -72,9 +97,14 @@ async def world() -> PreviewWorld:
 
 
 @pytest.fixture
-def core(monkeypatch, world, workspace_process) -> WorkspaceBackendService:
+def runners(world) -> OwnerRunners:
+    """The runner doubles the gateway core checks every request with."""
+    return OwnerRunners(world.owner.id, process("web"))
+
+
+@pytest.fixture
+def core(monkeypatch, runners, workspace_process) -> WorkspaceBackendService:
     """The real gateway core over runner doubles and the local process."""
-    runners = OwnerRunners(world.owner.id, process("web"))
     workspace = LocalWorkspace(workspace_process.port)
 
     async def accessor(_workspace_id):
@@ -312,6 +342,50 @@ async def test_foreign_origins_and_other_users_are_refused(world, core):
         world.host, "/echo", headers=[(b"cookie", cookie_for(world, world.stranger))]
     )
     assert answer(stranger)[0] == 404
+
+
+async def test_members_open_previews_shared_with_them_until_unshared(
+    world, runners, core
+):
+    member = world.stranger
+    await sync_to_async(share)(world, WorkspaceSharing.PREVIEWS)
+    runners.shared = WorkspaceAccess.PREVIEWS
+    ticket = PREVIEW_TICKETS.issue_ticket(world.key, member.id)
+    status, headers, _ = answer(
+        await call(
+            world.host,
+            "/__opencuria/auth",
+            query=f"ticket={ticket}".encode(),
+            headers=NAVIGATE,
+        )
+    )
+    assert status == 302
+    assert headers[b"set-cookie"].startswith(b"__Host-opencuria_preview=")
+
+    requests = [(b"cookie", cookie_for(world, member))]
+    status, _, body = answer(await call(world.host, "/echo", headers=requests))
+    assert (status, json.loads(body)) == (200, {"ok": True})
+    assert runners.access_checks[-1] == (
+        member.id,
+        world.workspace.id,
+        world.org.id,
+        WorkspaceAccess.PREVIEWS,
+    )
+
+    # Revoking the share ends the login at the next request and ticket.
+    await sync_to_async(share)(world, WorkspaceSharing.PRIVATE)
+    runners.shared = None
+    assert answer(await call(world.host, "/echo", headers=requests))[0] == 404
+    ticket = PREVIEW_TICKETS.issue_ticket(world.key, member.id)
+    status, _, _ = answer(
+        await call(
+            world.host,
+            "/__opencuria/auth",
+            query=f"ticket={ticket}".encode(),
+            headers=NAVIGATE,
+        )
+    )
+    assert status == 404
 
 
 async def test_pages_get_the_bridge_and_the_previews_framing_rules(

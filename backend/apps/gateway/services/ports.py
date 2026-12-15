@@ -14,7 +14,8 @@ from operator import attrgetter
 from typing import Protocol
 
 from apps.harness.access.base import ExecResult, WorkspaceByteStream
-from common.workspace_lifecycle import WorkspaceLaunches, WorkspaceOwners
+from common.workspace_lifecycle import WorkspaceLaunches
+from common.workspace_sharing import WorkspaceAccessChecks
 
 
 class GuestCommands(Protocol):
@@ -115,8 +116,8 @@ class GatewayRunners(ProcessRunners, Protocol):
     """The runner services the gateway calls."""
 
     @property
-    def workspace_access(self) -> WorkspaceOwners:
-        """Workspace ownership checks."""
+    def workspace_access(self) -> WorkspaceAccessChecks:
+        """Workspace access checks."""
         ...
 
     @property

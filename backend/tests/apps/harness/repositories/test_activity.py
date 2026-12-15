@@ -13,6 +13,8 @@ from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.activity import ConversationActivityRepository
 from apps.organizations.models import Organization
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db
 
@@ -84,6 +86,32 @@ def test_busy_roots_are_the_owners_with_their_latest_completion(
     assert rows[0].latest_assistant_completed_at == done
     assert idle.id not in {row.id for row in rows}
     assert Repo.busy_roots(org, owner + 1000) == []
+
+
+def test_roots_load_for_their_starter_and_the_workspace_owner(
+    harness_workspace,
+) -> None:
+    """Members' roots in shared workspaces load for them; the service filters."""
+    org = harness_workspace.runner.organization_id
+    owner = harness_workspace.created_by_id
+    member = create_member(harness_workspace.runner.organization).id
+    done = timezone.now()
+    theirs = _session(harness_workspace, status="busy", created_by_id=member)
+    _answer(theirs, 0, done)
+    owners = _session(harness_workspace, status="busy", created_by_id=owner)
+    _answer(owners, 0, done)
+    since = done - timedelta(minutes=1)
+
+    assert [row.id for row in Repo.busy_roots(org, member)] == [theirs.id]
+    assert {row.id for row in Repo.busy_roots(org, owner)} == {theirs.id, owners.id}
+    assert [row.id for row in Repo.finished_unread_roots(org, member, since)] == [
+        theirs.id
+    ]
+    (row,) = Repo.busy_roots(org, member)
+    assert (row.created_by_id, row.workspace.sharing) == (
+        member,
+        WorkspaceSharing.PRIVATE,
+    )
 
 
 def test_finished_unread_roots_skip_read_and_older_turns(harness_workspace) -> None:

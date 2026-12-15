@@ -16,6 +16,7 @@ from apps.plugins.services.workspace_selection import (
 )
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
+from apps.runners.exceptions import WorkspaceOwnerRequiredError
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
@@ -29,6 +30,7 @@ from apps.runners.repositories.workspaces import (
 from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing, access_level
 
 from .workspace_capacity import WorkspaceCapacityService
 
@@ -58,6 +60,16 @@ class WorkspaceChanges:
     plugin_ids: list[uuid.UUID] | None = None
     qemu_values: QemuResources | None = None
     desktop_values: DesktopGeometry | None = None
+    sharing: WorkspaceSharing | None = None
+
+    @property
+    def owner_only(self) -> bool:
+        """Whether the changes touch what only the owner may change."""
+        return (
+            self.credentials is not None
+            or self.plugin_ids is not None
+            or self.sharing is not None
+        )
 
 
 class WorkspaceConfigurationService:
@@ -151,16 +163,31 @@ class WorkspaceConfigurationService:
     ) -> tuple[Workspace, Task | None]:
         """Validate and replace final associations/name under a workspace lock.
 
+        Members who manage a shared workspace change its name, resources and
+        desktop; sharing, credentials and plugins stay with the owner.
         Return the workspace and, for a running guest with new resources, the
         update task to dispatch once the transaction commits.
+
+        Raises:
+            NotFoundError: When the user may not manage the workspace.
+            WorkspaceOwnerRequiredError: When a member changes what only the
+                owner may change.
         """
         with self.repository.updating(workspace_id) as locked:
             workspace = locked
+            access = access_level(
+                sharing=workspace.sharing,
+                owner_id=workspace.created_by_id,
+                user_id=user.id,
+            )
             if (
-                workspace.created_by_id != user.id
+                access is None
+                or not access.allows(WorkspaceAccess.MANAGE)
                 or workspace.runner.organization_id != organization_id
             ):
                 raise NotFoundError("Workspace", str(workspace_id))
+            if changes.owner_only and access != WorkspaceAccess.OWNER:
+                raise WorkspaceOwnerRequiredError()
             # The capture parent keeps its hold between child tasks, when
             # current_task_id has already been cleared. Recheck both under lock.
             if workspace.active_operation or workspace.current_task_id:
@@ -199,6 +226,8 @@ class WorkspaceConfigurationService:
                 qemu_values=changes.qemu_values,
                 desktop_values=changes.desktop_values,
             )
+            if changes.sharing is not None:
+                self.workspaces.set_sharing(workspace, changes.sharing)
             if changes.plugin_ids is not None:
                 self.plugins.replace_workspace_selection(
                     workspace.id, changes.plugin_ids, enabled_by=user

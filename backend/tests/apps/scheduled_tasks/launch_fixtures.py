@@ -19,6 +19,7 @@ from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.workspace_lifecycle import LaunchFacts
+from common.workspace_sharing import WorkspaceAccess
 
 #: Fields of a new daily task due at 09:00 UTC on 2025-01-04.
 TASK_DEFAULTS: dict[str, object] = {
@@ -209,10 +210,16 @@ class RunnerStub:
     async def touch_workspace_activity(self, workspace_id: uuid.UUID, /) -> None:
         raise _unexpected("touch_workspace_activity")
 
-    def is_active_workspace_owner(
-        self, user_id: int, workspace_id: uuid.UUID, /, *, organization_id: uuid.UUID
+    def has_active_access(
+        self,
+        user_id: int,
+        workspace_id: uuid.UUID,
+        /,
+        *,
+        organization_id: uuid.UUID,
+        access: WorkspaceAccess,
     ) -> bool:
-        raise _unexpected("is_active_workspace_owner")
+        raise _unexpected("has_active_access")
 
     async def auto_stop_if_inactive(self, workspace_id: uuid.UUID, /) -> object:
         raise _unexpected("auto_stop_if_inactive")

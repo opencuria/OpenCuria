@@ -57,6 +57,7 @@ from apps.workspace_files.services.transfers import (
     too_large,
     upload_url,
 )
+from common.workspace_sharing import WorkspaceAccess
 
 log = structlog.get_logger(__name__)
 
@@ -99,25 +100,31 @@ class WorkspaceFileService:
     async def _authorize_user(
         self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
     ) -> None:
-        """Require that *user* owns the workspace in the active organization."""
+        """Require that *user* may use the workspace in the active organization."""
         access = self._runner_service().workspace_access
         try:
             await sync_to_async(access.get_workspace_for_user)(
-                workspace_id, user=user, organization_id=organization_id
+                workspace_id,
+                user=user,
+                organization_id=organization_id,
+                access=WorkspaceAccess.USE,
             )
         except Exception as exc:
             raise map_access_errors(exc) from exc
 
     async def authorize(self, claims: tokens.FileLinkClaims) -> None:
-        """Re-check a link's owner on every request (revocation is immediate)."""
+        """Re-check a link's user on every request (revocation is immediate)."""
         try:
             workspace_id = uuid.UUID(claims.workspace_id)
             organization_id = uuid.UUID(claims.organization_id)
         except ValueError as exc:
             raise FileAccessError(404, "link_invalid", "This link is invalid.") from exc
         access = self._runner_service().workspace_access
-        allowed = await sync_to_async(access.is_active_workspace_owner)(
-            claims.user_id, workspace_id, organization_id=organization_id
+        allowed = await sync_to_async(access.has_active_access)(
+            claims.user_id,
+            workspace_id,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
         if not allowed:
             raise FileAccessError(404, "file_not_found", "The file does not exist.")

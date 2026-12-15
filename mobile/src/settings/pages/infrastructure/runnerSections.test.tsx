@@ -358,8 +358,10 @@ describe("imageSections", () => {
     ).toEqual(["Captured images"]);
   });
 
-  it("offers the current generation's actions and opens only your own workspaces", () => {
-    const actions = handlers({ workspaces: [mine] });
+  it("offers the current generation's actions and opens only workspaces you chat in", () => {
+    // w-other is shared with you for its web previews only.
+    const previewed = buildWorkspace({ id: "w-other", access: "previews" });
+    const actions = handlers({ workspaces: [mine, previewed] });
     const row = rowOfKind(
       imageSections([current], actions),
       "generation-g2",

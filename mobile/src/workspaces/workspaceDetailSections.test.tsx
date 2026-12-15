@@ -1,3 +1,4 @@
+import type { WorkspaceAccess } from "@opencuria/chat-core/workspaceAccess";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { WorkspaceSettingsForm } from "@opencuria/chat-core/workspaceCreation";
 import { buildRunner } from "@opencuria/client/types/runners.fixtures";
@@ -28,6 +29,7 @@ const form: WorkspaceSettingsForm = {
   diskSizeGb: 50,
   desktopWidth: 1920,
   desktopHeight: 1080,
+  sharing: "private",
 };
 
 function context(
@@ -80,6 +82,7 @@ describe("detailSections", () => {
       "header",
       "status",
       "general",
+      "sharing",
       "access",
       "resources",
       "danger",
@@ -89,6 +92,7 @@ describe("detailSections", () => {
       "image",
       "runner",
       "name",
+      "sharing-level",
       "access-link",
       "vcpus",
       "memory",
@@ -259,5 +263,95 @@ describe("detailSections", () => {
       auto_stop_at: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
     });
     expect(header(context(stopping)).subtitle).toMatch(/ · Stops in 5 min$/);
+  });
+
+  it("lets the owner share the workspace and names what members reach", () => {
+    const footer = (sharing: WorkspaceSettingsForm["sharing"]) =>
+      detailSections(context(running, { form: { ...form, sharing } })).find(
+        (section) => section.id === "sharing",
+      )?.footer;
+    expect(footer("private")).toBe("Only you can see it.");
+    expect(footer("previews")).toBe("Members can open its web previews.");
+    expect(footer("use")).toBe(
+      "Members can also use its chats, Git, desktop, terminal and files. They work with its credentials and plugins.",
+    );
+    expect(footer("manage")).toMatch(/ They work with its credentials/);
+
+    const sheet = context(running);
+    const picker = rowOfKind(detailSections(sheet), "sharing-level", "picker");
+    expect(picker).toMatchObject({ label: "Sharing", value: "private" });
+    expect(picker.groups[0]?.options.map((option) => option.label)).toEqual([
+      "Private",
+      "Previews",
+      "Chats and tools",
+      "Full access",
+    ]);
+    picker.onChange("unknown");
+    picker.onChange("use");
+    expect(jest.mocked(sheet.edit).mock.calls).toEqual([[{ sharing: "use" }]]);
+    expect(
+      rowById(
+        detailSections(context(running, { editable: false })),
+        "sharing-level",
+      ),
+    ).toMatchObject({ disabled: true });
+  });
+
+  it.each<[WorkspaceAccess, string[], string[]]>([
+    [
+      "owner",
+      [
+        "header",
+        "status",
+        "general",
+        "sharing",
+        "access",
+        "resources",
+        "danger",
+      ],
+      ["open", "stop", "capture", "reset"],
+    ],
+    [
+      "manage",
+      ["header", "status", "general", "resources", "danger"],
+      ["open", "stop", "reset"],
+    ],
+    ["use", ["header", "status"], ["open"]],
+    ["previews", ["header", "status"], []],
+  ])(
+    "shows %s access only the sections and actions it allows",
+    (access, sectionIds, actionIds) => {
+      const shared = workspace({
+        access,
+        base_image: { ...baseImage, update_available: false },
+      });
+      const sections = detailSections(context(shared));
+      expect(sections.map((section) => section.id)).toEqual(sectionIds);
+      expect(header(context(shared)).actions.map((a) => a.id)).toEqual(
+        actionIds,
+      );
+    },
+  );
+
+  it("names who shares a workspace and leaves its updates to managers", () => {
+    const update = (access: WorkspaceAccess) =>
+      detailSections(
+        context(workspace({ access, base_image: baseImage })),
+      ).flatMap((section) => section.rows.map((row) => row.id));
+    expect(update("manage")).toContain("update");
+    expect(update("use")).not.toContain("update");
+    expect(header(context(workspace({ access: "use" }))).subtitle).toBe(
+      "Running · Shared by Ada Lovelace",
+    );
+    expect(header(context(running)).subtitle).toBe("Running");
+  });
+
+  it("points a member with previews only to the web app", () => {
+    const status = (access: WorkspaceAccess) =>
+      detailSections(context(workspace({ access }))).find(
+        (section) => section.id === "status",
+      )?.footer;
+    expect(status("previews")).toBe("Open its web previews in the web app.");
+    expect(status("use")).toBeUndefined();
   });
 });

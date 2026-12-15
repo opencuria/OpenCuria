@@ -1,4 +1,10 @@
-"""Authorize workspace access: workspaces are private to their owner."""
+"""Authorize workspace access: the owner's, and what sharing grants members.
+
+A workspace is private to the member who created it until they share it with
+the active members of its organization (``common.workspace_sharing``). Every
+caller names the access it needs; anything less looks like a missing
+workspace, so nobody learns of workspaces they may not reach.
+"""
 
 from __future__ import annotations
 
@@ -7,16 +13,29 @@ from typing import TYPE_CHECKING
 
 from apps.organizations.services import OrganizationService
 from apps.runners.exceptions import WorkspaceNotFoundError
+from common.workspace_sharing import WorkspaceAccess, access_level
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
     from apps.organizations.models import Membership
     from apps.runners.models.workspaces import Workspace
-
-
-if TYPE_CHECKING:
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
+
+
+def workspace_access_of(workspace: Workspace, user_id: int) -> WorkspaceAccess | None:
+    """Return what an active member of the workspace's org may do in it."""
+    return access_level(
+        sharing=workspace.sharing, owner_id=workspace.created_by_id, user_id=user_id
+    )
+
+
+def workspace_allows(
+    workspace: Workspace, user_id: int, access: WorkspaceAccess
+) -> bool:
+    """Whether an active member of the workspace's org may reach it with *access*."""
+    level = workspace_access_of(workspace, user_id)
+    return level is not None and level.allows(access)
 
 
 class WorkspaceAccessService:
@@ -38,11 +57,16 @@ class WorkspaceAccessService:
         *,
         user: User,
         organization_id: uuid.UUID,
+        access: WorkspaceAccess,
     ) -> Workspace:
-        """Return a workspace only to its owner while they are an active member.
+        """Return a workspace the active member may reach with *access*.
 
-        This is the single owner rule of REST, desktop, files, git and processes.
-        Authorization is independent of runner availability.
+        This is the single access rule of REST, desktop, files, Git, processes
+        and previews. Authorization is independent of runner availability.
+
+        Raises:
+            WorkspaceNotFoundError: For other organizations' workspaces and
+                for workspaces the user may not reach with *access*.
         """
         membership = OrganizationService().get_active_membership(
             user.id, organization_id
@@ -52,29 +76,52 @@ class WorkspaceAccessService:
         workspace = self.runner_lifecycle.get_workspace(workspace_id)
         if workspace.runner.organization_id != organization_id:
             raise WorkspaceNotFoundError(str(workspace_id))
-        if workspace.created_by_id != user.id:
+        level = workspace_access_of(workspace, user.id)
+        if level is None or not level.allows(access):
             raise WorkspaceNotFoundError(str(workspace_id))
         return workspace
 
-    def can_user_access_workspace(self, user_id: int | str, workspace_id: str) -> bool:
-        """Return whether the user is an organization member owning the workspace."""
+    def user_access(
+        self, user_id: int | str, workspace_id: str
+    ) -> WorkspaceAccess | None:
+        """Return the access of an active member of the workspace's org, else None."""
         found = self._workspace_membership(user_id, workspace_id)
         if found is None:
-            return False
+            return None
         workspace, membership = found
-        return workspace.created_by_id == membership.user_id
+        return workspace_access_of(workspace, membership.user_id)
 
-    def is_active_workspace_owner(
-        self, user_id: int, workspace_id: uuid.UUID, *, organization_id: uuid.UUID
+    def can_user_access_workspace(
+        self, user_id: int | str, workspace_id: str, *, access: WorkspaceAccess
     ) -> bool:
-        """Return whether an active member of the org still owns the workspace.
+        """Return whether an active member of the org may reach it with *access*."""
+        level = self.user_access(user_id, workspace_id)
+        return level is not None and level.allows(access)
 
-        Unattended work acting for the owner re-checks this before each step.
+    def has_active_access(
+        self,
+        user_id: int,
+        workspace_id: uuid.UUID,
+        /,
+        *,
+        organization_id: uuid.UUID,
+        access: WorkspaceAccess,
+    ) -> bool:
+        """Return whether an active member of the org still has *access*.
+
+        Unattended work, gateways and signed links re-check this before each
+        step, so revoking a share or a membership takes effect at once.
         """
+        facts = self.workspaces.sharing_facts(
+            workspace_id, organization_id=organization_id
+        )
+        if facts is None:
+            return False
+        owner_id, sharing = facts
+        level = access_level(sharing=sharing, owner_id=owner_id, user_id=user_id)
         return (
-            self.workspaces.is_created_by(
-                workspace_id, user_id=user_id, organization_id=organization_id
-            )
+            level is not None
+            and level.allows(access)
             and OrganizationService().get_active_membership(user_id, organization_id)
             is not None
         )
@@ -84,13 +131,16 @@ class WorkspaceAccessService:
     ) -> tuple[User, uuid.UUID]:
         """Return the viewer user and organization a desktop tunnel renews for.
 
-        Raises WorkspaceNotFoundError when the workspace is gone or the user
-        is no longer a member of its organization.
+        Raises WorkspaceNotFoundError when the workspace is gone, the user is
+        no longer a member of its organization or may no longer use it.
         """
         found = self._workspace_membership(user_id, workspace_id)
         if found is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         workspace, membership = found
+        level = workspace_access_of(workspace, membership.user_id)
+        if level is None or not level.allows(WorkspaceAccess.USE):
+            raise WorkspaceNotFoundError(str(workspace_id))
         return membership.user, workspace.runner.organization_id
 
     def _workspace_membership(
@@ -99,7 +149,7 @@ class WorkspaceAccessService:
         """Return the workspace and the active user's membership in its org.
 
         Long-lived sockets and desktop cookies re-check this on every use, so
-        deactivating a user ends their live access too.
+        deactivating a user or revoking a share ends their live access too.
         """
         try:
             workspace_uuid = uuid.UUID(str(workspace_id))

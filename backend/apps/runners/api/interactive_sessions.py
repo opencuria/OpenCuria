@@ -33,10 +33,11 @@ from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 from common.tickets import DESKTOP_TICKETS
+from common.workspace_sharing import WorkspaceAccess
 
 from .common import (
     Answer,
-    get_owned_workspace_async,
+    get_workspace_with_async,
     service_error,
     validation_error,
 )
@@ -92,7 +93,9 @@ async def start_terminal(
     org_id = get_organization_id(request)
     size = payload or TerminalStartIn()
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.USE
+        )
         task = await get_runner_service().terminal_sessions.start_terminal(
             workspace_id,
             cols=size.cols,

@@ -218,9 +218,18 @@ describe("ScheduledTaskSheet", () => {
     expect(client.scheduledTasks.runs).toHaveBeenCalledTimes(1);
   });
 
-  it("hides workspaces that are going away", () => {
+  it("hides workspaces that are going away or shared for previews only", () => {
     const leaving: Workspace = workspace("ws-gone", "gone", "pending_deletion");
-    renderTaskSheet({ task: null, workspaces: [billing, api, leaving] });
+    const previewed: Workspace = {
+      ...workspace("ws-previews", "previewed"),
+      access: "previews",
+    };
+    renderTaskSheet({
+      task: null,
+      workspaces: [billing, api, leaving, previewed],
+    });
     expect(screen.queryByText("gone")).toBeNull();
+    expect(screen.queryByText("previewed")).toBeNull();
+    expect(screen.getByRole("button", { name: "api-gateway" })).toBeTruthy();
   });
 });

@@ -24,6 +24,7 @@ from apps.mobile_apps.gateway_protocol import gateway_path
 from apps.mobile_apps.repositories import AppRepository
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError, NotFoundError
+from common.workspace_sharing import WorkspaceAccess
 
 #: App session tokens: signed, scoped to one app and its owner.
 SESSION_SALT = "opencuria.mobile_apps.gateway_session"
@@ -67,15 +68,19 @@ class AppBackendService:
 
         Raises:
             NotFoundError: For unknown or foreign apps.
-            ConflictError: When the app's workspace is gone or not the user's.
+            ConflictError: When the app's workspace is gone or no longer
+                the user's or shared with them.
         """
         app = self.apps.get_owned(app_id, organization_id, owner_id)
         if app is None:
             raise NotFoundError("App", str(app_id))
         if (
             app.workspace_id is None
-            or not self._runners().workspace_access.is_active_workspace_owner(
-                owner_id, app.workspace_id, organization_id=organization_id
+            or not self._runners().workspace_access.has_active_access(
+                owner_id,
+                app.workspace_id,
+                organization_id=organization_id,
+                access=WorkspaceAccess.PREVIEWS,
             )
         ):
             raise ConflictError(
@@ -145,5 +150,5 @@ class AppBackendService:
         return BackendGrant(
             workspace_id=app.workspace_id,
             organization_id=claims.organization_id,
-            owner_id=claims.owner_id,
+            user_id=claims.owner_id,
         )

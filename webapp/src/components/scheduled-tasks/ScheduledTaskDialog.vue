@@ -30,6 +30,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useSkillStore } from '@/stores/skills'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useNotificationStore } from '@/stores/notifications'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
@@ -64,9 +65,12 @@ const unavailableMessage = computed(
       ? 'No scheduled tasks are available.'
       : 'This task is no longer available.'),
 )
+/** Schedules run chats: the user's workspaces and those shared for use. */
 const visibleWorkspaces = computed(() =>
   workspaceStore.workspaces.filter(
-    (workspace) => !['deleted', 'deleting', 'pending_deletion'].includes(workspace.status),
+    (workspace) =>
+      !['deleted', 'deleting', 'pending_deletion'].includes(workspace.status) &&
+      workspaceAllows(workspace, 'use'),
   ),
 )
 const busy = computed(() => saving.value || uploading.value || actionBusy.value || deleting.value)

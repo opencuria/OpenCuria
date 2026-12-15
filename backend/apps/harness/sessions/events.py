@@ -98,15 +98,18 @@ class ConversationEvents:
         )
 
     def deleted(
-        self, session_id: uuid.UUID, *, organization_id: uuid.UUID, owner_id: int
+        self, session_id: uuid.UUID, *, organization_id: uuid.UUID, recipient_id: int
     ) -> None:
-        """Tell the apps built on the harness that a root conversation is gone."""
+        """Tell the apps built on the harness that a root conversation is gone.
+
+        *recipient_id* is the member who heard about it (``chat_recipient``).
+        """
         self._send(
             conversation_deleted,
             "conversation_deleted_receiver_failed",
             session_id=session_id,
             organization_id=organization_id,
-            owner_id=owner_id,
+            recipient_id=recipient_id,
         )
 
     @staticmethod

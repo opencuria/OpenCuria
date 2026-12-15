@@ -269,6 +269,7 @@ class _ExternalRun:
             self.session.agent_name,
             computer_options,
             self.ports.plugin_runtime,
+            user_id=self.context.get("initiated_by_id"),
         )
         accessor = await connect_mcp(mcp_runtime, setup, accessor, tools, mcp_snapshot)
         if self.engine_id == "claude":

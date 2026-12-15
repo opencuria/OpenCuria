@@ -12,6 +12,7 @@ handlers when it builds the app; this module owns no application policy.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -128,6 +129,20 @@ def user_room(user_id: str) -> str:
     return f"user:{user_id}"
 
 
+def workspace_room(workspace_id: str) -> str:
+    """Room of the owner's frontend clients watching a workspace."""
+    return f"workspace:{workspace_id}"
+
+
+def shared_workspace_room(workspace_id: str) -> str:
+    """Room of the other members' frontend clients watching a shared workspace.
+
+    Members never join the owner's room, so revoking the share empties this
+    room alone (:func:`close_shared_workspace_room`).
+    """
+    return f"workspace:{workspace_id}:shared"
+
+
 def register_frontend(sid: str, user_id: str) -> None:
     """Record the authenticated user of a connected frontend client."""
     _frontend_users[sid] = user_id
@@ -176,26 +191,25 @@ async def emit_to_frontend(
     data: P,
     workspace_id: str,
     *,
-    user_id: str | None = None,
+    user_ids: Collection[str] = (),
 ) -> None:
     """
     Emit an event to all frontend clients subscribed to a workspace.
 
-    With *user_id* the event also reaches every client of that user, e.g. so a
-    workspace created elsewhere appears without a subscription; a client in
-    both rooms receives it once. Feature services publish workspace events
-    here; protocol adapters own authentication and authorize subscriptions
-    before registering them.
+    With *user_ids* the event also reaches every client of those users, e.g.
+    so a workspace created elsewhere appears without a subscription; a client
+    in several rooms receives it once. Feature services publish workspace
+    events here; protocol adapters own authentication and authorize
+    subscriptions before registering them.
     """
     sio = get_sio_server()
-    room = f"workspace:{workspace_id}"
+    rooms = [
+        workspace_room(workspace_id),
+        shared_workspace_room(workspace_id),
+        *(user_room(user_id) for user_id in user_ids),
+    ]
     try:
-        await sio.emit(
-            event,
-            data,
-            to=[room, user_room(user_id)] if user_id else room,
-            namespace="/frontend",
-        )
+        await sio.emit(event, data, to=rooms, namespace="/frontend")
     except Exception:
         # Best effort: a failed fan-out must never fail the publishing service.
         logger.warning(
@@ -205,3 +219,37 @@ async def emit_to_frontend(
             exc_info=True,
             secret_safe=True,
         )
+
+
+async def emit_to_clients(
+    event: ServerEvent[P], data: P, sids: Collection[str]
+) -> None:
+    """Emit an event to the named frontend clients only (e.g. a terminal's).
+
+    Best effort like :func:`emit_to_frontend`; no clients means no emit.
+    """
+    if not sids:
+        return
+    try:
+        await get_sio_server().emit(event, data, to=list(sids), namespace="/frontend")
+    except Exception:
+        logger.warning(
+            "frontend_emit_failed",
+            event_name=str(event),
+            exc_info=True,
+            secret_safe=True,
+        )
+
+
+async def close_shared_workspace_room(workspace_id: str, *, owner_id: str) -> None:
+    """Remove the other members' clients from a workspace's events everywhere.
+
+    Closing the room reaches the clients of every server process; this
+    process also forgets their subscriptions. The owner's clients stay.
+    """
+    await get_sio_server().close_room(
+        shared_workspace_room(workspace_id), namespace="/frontend"
+    )
+    for sid in list(_frontend_subscriptions.get(workspace_id, ())):
+        if _frontend_users.get(sid) != owner_id:
+            unsubscribe_frontend(sid, workspace_id)

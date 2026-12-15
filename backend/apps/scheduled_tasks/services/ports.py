@@ -17,7 +17,8 @@ from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.scheduled_messages.service import HarnessDelivery
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from common.workspace_lifecycle import WorkspaceLaunches, WorkspaceOwners
+from common.workspace_lifecycle import WorkspaceLaunches
+from common.workspace_sharing import WorkspaceAccessChecks
 
 
 class TaskStore(Protocol):
@@ -164,8 +165,8 @@ class LaunchRunners(Protocol):
         ...
 
     @property
-    def workspace_access(self) -> WorkspaceOwners:
-        """Workspace ownership checks."""
+    def workspace_access(self) -> WorkspaceAccessChecks:
+        """Workspace access checks."""
         ...
 
     @property

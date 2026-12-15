@@ -1,10 +1,11 @@
-"""Resolve model-supplied references (ID or name) to owner-scoped objects.
+"""Resolve model-supplied references (ID or name) to the caller's objects.
 
 Models refer to things the way users do, by name. Every resolver accepts an
 ID or an exact (case-insensitive) name, is scoped to the caller's
-organization and ownership, and fails with a message that lists the closest
-matches and the tool that lists all candidates. All functions are
-synchronous; call them from ``sync_to_async`` blocks.
+organization and ownership (workspaces: also those shared with them), and
+fails with a message that lists the closest matches and the tool that lists
+all candidates. All functions are synchronous; call them from
+``sync_to_async`` blocks.
 """
 
 from __future__ import annotations
@@ -23,9 +24,12 @@ from apps.plugins.schemas import PluginPayload
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_access import workspace_access_of
 from apps.runners.services.workspace_reads import WorkspaceReadService
 from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from common.user_labels import owner_label
+from common.workspace_sharing import WorkspaceAccess
 
 from .context import ToolContext
 from .errors import ToolError
@@ -45,8 +49,8 @@ class WorkspaceLabel:
 
 
 @dataclass(frozen=True)
-class OwnedWorkspace(WorkspaceLabel):
-    """One of the caller's workspaces as the tools read it.
+class VisibleWorkspace(WorkspaceLabel):
+    """A workspace of the caller or shared with them, as the tools read it.
 
     Other apps never import the runners models, so :func:`list_workspaces`
     copies the columns the tools read from the runner service's record.
@@ -57,6 +61,12 @@ class OwnedWorkspace(WorkspaceLabel):
     agent_running: bool
     needs_intervention: bool
     last_activity_at: datetime | None
+    #: What the caller may do in it; each level includes the ones before.
+    access: WorkspaceAccess
+    #: How far its owner shares it with the organization's members.
+    sharing: str
+    #: The owner's display name (never an email).
+    owner: str
     #: The runner record, for services that read it themselves.
     record: object = field(repr=False, compare=False)
     #: Runner presence and image name (``WorkspaceReadService.summary``).
@@ -145,7 +155,7 @@ def pick(items: Iterable[T], ref: str, match: Match[T]) -> T:
 # Domain resolvers
 # ---------------------------------------------------------------------------
 
-_WORKSPACE = Match[OwnedWorkspace](
+_WORKSPACE = Match[VisibleWorkspace](
     kind="workspace",
     list_tool="workspace_list",
     id_of=lambda w: w.id,
@@ -177,11 +187,23 @@ _SCHEDULED_TASK = Match[ScheduledTask](
 )
 
 
-def list_workspaces(ctx: ToolContext) -> list[OwnedWorkspace]:
-    """Return the caller's existing workspaces in the organization, newest first."""
+#: How tool errors name an access level.
+_ACCESS_NAMES = {
+    WorkspaceAccess.PREVIEWS: "previews",
+    WorkspaceAccess.USE: "use (chats, Git, desktop, terminal and files)",
+    WorkspaceAccess.MANAGE: "management (start, stop, edit and delete)",
+    WorkspaceAccess.OWNER: "its owner",
+}
+
+
+def list_workspaces(ctx: ToolContext) -> list[VisibleWorkspace]:
+    """Return the caller's existing workspaces and those shared with them.
+
+    Newest first, in the organization.
+    """
     reads = WorkspaceReadService()
     return [
-        OwnedWorkspace(
+        VisibleWorkspace(
             id=workspace.id,
             name=workspace.name,
             status=str(workspace.status),
@@ -189,19 +211,37 @@ def list_workspaces(ctx: ToolContext) -> list[OwnedWorkspace]:
             agent_running=bool(getattr(workspace, "has_active_harness_session", False)),
             needs_intervention=workspace.intervention_required,
             last_activity_at=workspace.last_activity_at,
+            access=access,
+            sharing=workspace.sharing,
+            owner=owner_label(workspace.created_by),
             record=workspace,
             summary=partial(reads.summary, workspace),
         )
         for workspace in get_runner_service().runner_lifecycle.list_workspaces(
-            organization_id=ctx.organization_id, user=ctx.user
+            organization_id=ctx.organization_id, visible_to=ctx.user
         )
         if str(workspace.status) not in GONE_WORKSPACE_STATUSES
+        and (access := workspace_access_of(workspace, ctx.user.id)) is not None
     ]
 
 
-def workspace(ctx: ToolContext, ref: str) -> OwnedWorkspace:
-    """Resolve an owned workspace by ID or name."""
-    return pick(list_workspaces(ctx), ref, _WORKSPACE)
+def workspace(
+    ctx: ToolContext, ref: str, *, access: WorkspaceAccess
+) -> VisibleWorkspace:
+    """Resolve a workspace the caller may reach with *access* by ID or name.
+
+    Raises:
+        ToolError: When no workspace matches, or its owner shares it with the
+            caller for less than *access*.
+    """
+    found = pick(list_workspaces(ctx), ref, _WORKSPACE)
+    if not found.access.allows(access):
+        raise ToolError(
+            f"Workspace '{found.name}' belongs to {found.owner}, who shares it "
+            f"with you for {_ACCESS_NAMES[found.access]} only; this needs "
+            f"{_ACCESS_NAMES[access]}."
+        )
+    return found
 
 
 def list_skills(ctx: ToolContext) -> list[PluginSkill]:

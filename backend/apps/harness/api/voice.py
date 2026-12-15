@@ -28,6 +28,7 @@ from common.api_errors import api_key_permission_denied
 from common.exceptions import ServiceError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.workspace_sharing import WorkspaceAccess
 
 _T = TypeVar("_T")
 #: A voice answer: the body, a mapped error, or the missing API key scope.
@@ -60,7 +61,12 @@ async def _authorized(
         if workspace_id is not None:
             await sync_to_async(
                 get_runner_service().workspace_access.get_workspace_for_user
-            )(workspace_id, user=user, organization_id=org_id)
+            )(
+                workspace_id,
+                user=user,
+                organization_id=org_id,
+                access=WorkspaceAccess.USE,
+            )
         return Status(200, await operation(org_id))
     except VoiceProviderError as exc:
         return Status(

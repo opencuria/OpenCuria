@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import os
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from django.core.exceptions import SynchronousOnlyOperation
 
 from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
-from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceOwnerRequiredError
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.processes import NewProcess
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
+from apps.runners.services.session_state import TerminalRoute
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
-from tests.apps.runners.factories import create_env_credential, create_workspace
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import (
+    create_env_credential,
+    create_member,
+    create_workspace,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -131,9 +138,15 @@ async def test_resume_delivers_the_selected_credentials(
 
 async def test_terminal_and_file_events_touch_workspace_activity(service, workspace):
     before = workspace.last_activity_at
+    service.terminal_sessions.state.terminals["term-1"] = TerminalRoute(
+        workspace_id=str(workspace.id),
+        runner_id=str(workspace.runner_id),
+        owners={"tab"},
+        user_id=str(workspace.created_by_id),
+    )
 
     await service.terminal_sessions.forward_terminal_input(
-        workspace_id=str(workspace.id), terminal_id="term-1", data="ls\n"
+        workspace_id=str(workspace.id), terminal_id="term-1", data="ls\n", sid="tab"
     )
     workspace.refresh_from_db()
     after_terminal = workspace.last_activity_at
@@ -163,3 +176,66 @@ def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runn
         task.id,
     )
     assert launch_state(uuid.uuid4()) == (None, None, None, False, None)
+
+
+@pytest.fixture
+def announce(service, monkeypatch) -> AsyncMock:
+    """Applying a committed sharing change to live clients."""
+    announce = AsyncMock()
+    monkeypatch.setattr(
+        service.workspace_lifecycle.frontend_bus, "announce_sharing", announce
+    )
+    return announce
+
+
+async def test_a_sharing_change_is_stored_then_announced(
+    service, workspace, user, announce
+):
+    update = await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(sharing=WorkspaceSharing.MANAGE), user=user
+    )
+
+    assert update.workspace.sharing == WorkspaceSharing.MANAGE
+    [(announced, previous)] = [call.args for call in announce.await_args_list]
+    assert (announced.id, announced.sharing, previous) == (
+        workspace.id,
+        WorkspaceSharing.MANAGE,
+        WorkspaceSharing.PRIVATE,
+    )
+
+
+async def test_an_unchanged_sharing_is_not_announced(
+    service, workspace, user, announce
+):
+    await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(sharing=WorkspaceSharing.PRIVATE), user=user
+    )
+    await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(name="Renamed"), user=user
+    )
+
+    announce.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        WorkspaceEdit(sharing=WorkspaceSharing.PRIVATE),
+        WorkspaceEdit(credential_ids=[]),
+        WorkspaceEdit(plugin_ids=[]),
+    ],
+    ids=["sharing", "credentials", "plugins"],
+)
+async def test_members_never_make_owner_only_edits(service, workspace, announce, edit):
+    workspace.sharing = WorkspaceSharing.MANAGE
+    await workspace.asave(update_fields=["sharing"])
+    manager = create_member(workspace.runner.organization)
+
+    with pytest.raises(WorkspaceOwnerRequiredError):
+        await service.workspace_lifecycle.update_workspace(
+            workspace.id, edit, user=manager
+        )
+
+    await workspace.arefresh_from_db()
+    assert workspace.sharing == WorkspaceSharing.MANAGE
+    announce.assert_not_awaited()

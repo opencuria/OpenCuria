@@ -187,11 +187,11 @@ class RunnerService:
             workspace_lifecycle=self.workspace_lifecycle,
         )
         self.terminal_sessions = TerminalSessionsService(
-            tasks=repositories.tasks,
-            workspaces=repositories.workspaces,
+            repositories,
             state=state,
             ownership=self.ownership,
             runner_transport=self.runner_transport,
+            workspace_access=self.workspace_access,
         )
         self.desktop_sessions = DesktopSessionsService(
             repositories,

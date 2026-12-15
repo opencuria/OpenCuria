@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { WorkspaceAccess } from "@opencuria/chat-core/workspaceAccess";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import {
+  availableImageUpdate,
   groupWorkspaces,
   workspaceMenuActions,
   workspacePickerActions,
@@ -13,6 +15,19 @@ import {
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 const GIB = 1024 ** 3;
+
+const IMAGE: NonNullable<Workspace["base_image"]> = {
+  id: "v3",
+  line_kind: "captured",
+  line_id: "image",
+  name: "node-dev",
+  version: 3,
+  message: "",
+  status: "ready",
+  latest_id: "v4",
+  latest_version: 4,
+  update_available: false,
+};
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return buildWorkspace({
@@ -162,5 +177,55 @@ describe("workspace list presentation", () => {
     ).toEqual({ text: "Windows", tone: "muted" });
     expect(workspaceSystem(workspace({ guest_os: "linux" }))).toBeNull();
     expect(workspaceSystem(workspace())).toBeNull();
+  });
+
+  it.each<[WorkspaceAccess, string[]]>([
+    ["owner", ["open", "stop", "details", "capture", "reset", "remove"]],
+    ["manage", ["open", "stop", "details", "reset", "remove"]],
+    ["use", ["open", "details"]],
+    ["previews", ["details"]],
+  ])("offers %s access only the actions it allows", (access, ids) => {
+    const shared = workspace({ access, base_image: IMAGE });
+    const actions = workspaceMenuActions(shared, workspaceState(shared), {
+      canOpenChat: true,
+    });
+    expect(actions.map((action) => action.id)).toEqual(ids);
+    expect(actions.find((action) => action.id === "details")?.title).toBe(
+      access === "owner" || access === "manage" ? "Edit workspace" : "Details",
+    );
+  });
+
+  it("names who shares a workspace in place of its image", () => {
+    const shared = workspace({ access: "use", base_image: IMAGE });
+    expect(workspaceSubtitle(shared).text).toBe(
+      "Running · Shared by Ada Lovelace",
+    );
+    expect(
+      workspaceSubtitle(workspace({ access: "use", owner_label: " " })).text,
+    ).toBe("Running · Shared with you");
+  });
+
+  it("leaves image updates and new chats to the access that takes them", () => {
+    const update = { ...IMAGE, update_available: true };
+    expect(
+      availableImageUpdate(workspace({ base_image: update })),
+    ).toMatchObject({ latest_version: 4 });
+    expect(
+      availableImageUpdate(workspace({ access: "use", base_image: update })),
+    ).toBeNull();
+    expect(
+      availableImageUpdate(
+        workspace({ base_image: update, pending_base_image: update }),
+      ),
+    ).toBeNull();
+    expect(availableImageUpdate(workspace({ base_image: IMAGE }))).toBeNull();
+
+    const rows = [
+      workspace({ name: "used", access: "use" }),
+      workspace({ name: "previewed", access: "previews" }),
+    ];
+    expect(
+      workspacePickerActions(rows, null).map((action) => action.id),
+    ).toEqual(["used"]);
   });
 });

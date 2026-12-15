@@ -42,12 +42,14 @@ class OAuthBinding:
 
 @dataclass(frozen=True)
 class BuiltinScope:
-    """The run the built-in server serves (workspace owner, chat, mode)."""
+    """The run the built-in server serves (workspace, its user, chat, mode)."""
 
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
     session_id: str
     mode: str
+    #: The member who started the run; empty acts for the workspace owner.
+    user_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,8 @@ async def _open_builtin(
 ) -> OpenedTransport:
     """Serve OpenCuria's own management server in this process.
 
-    It runs for the workspace owner: no network hop, no credentials.
+    It runs for the member who started the run: no network hop, no
+    credentials.
     """
     scope = target.builtin
     if scope is None:
@@ -121,6 +124,7 @@ async def _open_builtin(
                 scope.organization_id,
                 session_id=scope.session_id,
                 mode=scope.mode,
+                user_id=scope.user_id,
             )
         )
     except Exception as exc:

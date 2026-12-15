@@ -9,8 +9,9 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.accounts.models import User
 from apps.harness.access.base import MissingAccessor
-from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.tools.base import ToolRegistry
 from apps.mcp_app.context import ContextError
 from apps.mcp_app.inprocess import agent_context
@@ -19,9 +20,13 @@ from apps.organizations.models import Membership
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
 from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.accounts.factories import create_user
+from tests.apps.runners.factories import create_member
 
 from .conftest import World
 
@@ -59,6 +64,93 @@ async def test_agent_context_fails_closed(world):
     await sync_to_async(Membership.objects.filter(user=world.user).delete)()
     with pytest.raises(ContextError):
         await sync_to_async(agent_context)(world.workspace.id, world.org.id)
+
+
+def _member(world: World, sharing: WorkspaceSharing) -> User:
+    """Another member, with the world's workspace shared at *sharing*."""
+    Workspace.objects.filter(id=world.workspace.id).update(sharing=sharing)
+    return create_member(world.org)
+
+
+@pytest.mark.parametrize("sharing", [WorkspaceSharing.USE, WorkspaceSharing.MANAGE])
+async def test_agent_acts_for_the_member_who_started_the_run(world, sharing):
+    member = await sync_to_async(_member)(world, sharing)
+
+    ctx = await sync_to_async(agent_context)(
+        world.workspace.id, world.org.id, user_id=str(member.id)
+    )
+
+    assert ctx.user.id == member.id
+    assert (ctx.role, ctx.organization_name) == ("member", world.org.name)
+    assert ctx.workspace_id == world.workspace.id
+
+
+async def test_agent_without_a_run_user_acts_for_the_owner(world):
+    await sync_to_async(_member)(world, WorkspaceSharing.USE)
+
+    ctx = await sync_to_async(agent_context)(
+        world.workspace.id, world.org.id, user_id=""
+    )
+
+    assert ctx.user.id == world.user.id
+
+
+@pytest.mark.parametrize(
+    "sharing", [WorkspaceSharing.PRIVATE, WorkspaceSharing.PREVIEWS]
+)
+async def test_agent_refuses_members_who_may_not_use_the_workspace(world, sharing):
+    member = await sync_to_async(_member)(world, sharing)
+
+    with pytest.raises(ContextError, match="may no longer use this workspace"):
+        await sync_to_async(agent_context)(
+            world.workspace.id, world.org.id, user_id=str(member.id)
+        )
+
+
+async def test_agent_refuses_unknown_inactive_and_malformed_run_users(world):
+    member = await sync_to_async(_member)(world, WorkspaceSharing.USE)
+    outsider = await sync_to_async(create_user)(f"out-{uuid.uuid4().hex[:8]}@x.test")
+
+    with pytest.raises(ContextError, match="no valid user"):
+        await sync_to_async(agent_context)(
+            world.workspace.id, world.org.id, user_id="not-a-number"
+        )
+    with pytest.raises(ContextError, match="may no longer use"):
+        await sync_to_async(agent_context)(
+            world.workspace.id, world.org.id, user_id=str(outsider.id)
+        )
+    await sync_to_async(User.objects.filter(id=member.id).update)(is_active=False)
+    with pytest.raises(ContextError, match="may no longer use"):
+        await sync_to_async(agent_context)(
+            world.workspace.id, world.org.id, user_id=str(member.id)
+        )
+
+
+async def test_the_runs_member_reaches_the_server_and_loses_it_with_the_share(world):
+    await sync_to_async(_enable_plugin)(world)
+    member = await sync_to_async(_member)(world, WorkspaceSharing.USE)
+    scope = RunScope(session_id="", mode="build", user_id=str(member.id))
+    prepared = await sync_to_async(_prepare_run)(world)
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(prepared, MissingAccessor(str(world.workspace.id)), scope)
+        context = json.loads(
+            (await runtime.connections[0].call_tool("opencuria_context", {})).output
+        )
+        assert context["user"]["email"] == member.email
+        assert context["counts"]["workspaces"] == 1
+    finally:
+        await runtime.aclose()
+
+    await sync_to_async(_member)(world, WorkspaceSharing.PREVIEWS)
+    prepared = await sync_to_async(_prepare_run)(world)
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(prepared, MissingAccessor(str(world.workspace.id)), scope)
+        assert runtime.connections == []
+        assert [s["plugin"] for s in runtime.skipped] == ["opencuria"]
+    finally:
+        await runtime.aclose()
 
 
 async def test_enabled_plugin_gives_the_agent_every_mcp_tool(world):

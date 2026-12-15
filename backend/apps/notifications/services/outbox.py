@@ -1,8 +1,9 @@
 """Turn harness lifecycle events into durable, idempotent push deliveries.
 
 Receivers only write outbox rows; network I/O happens in the delivery worker.
-Only the workspace owner's devices are selected, while the owner is an active
-member of the conversation's organization. Activity jobs only say when to
+Only the devices of the conversation's recipient are selected (the member who
+started it while they may use its workspace, else the workspace owner), while
+they are an active member of the conversation's organization. Activity jobs only say when to
 refresh a device's Live Activity; delivery reads its rows at send time and
 schedules the refresh that takes the next checked-off run off; a device that
 shows none gets one started through its push-to-start token.
@@ -126,19 +127,19 @@ class NotificationOutbox(NotificationStores):
             or message.completed_at <= activity_cutoff()
         ):
             return
-        for device in self._owner_devices(session):
+        for device in self._recipient_devices(session):
             if device.live_activities_enabled and device.encrypted_activity_handle:
                 self.repo.enqueue(
                     device, f"read:{message.id}", "activity", activity_refresh(device)
                 )
 
     def record_deleted(
-        self, session_id: uuid.UUID, organization_id: uuid.UUID, owner_id: int
+        self, session_id: uuid.UUID, organization_id: uuid.UUID, recipient_id: int
     ) -> None:
-        """Take a deleted conversation off the owner's Live Activity."""
+        """Take a deleted conversation off its recipient's Live Activity."""
         if not self._active():
             return
-        for device in self._member_devices(organization_id, owner_id):
+        for device in self._member_devices(organization_id, recipient_id):
             if device.live_activities_enabled and device.encrypted_activity_handle:
                 self.repo.enqueue(
                     device,
@@ -211,9 +212,13 @@ class NotificationOutbox(NotificationStores):
         for event, data in await sync_to_async(self.activity.recent_attention_events)():
             await sync_to_async(self.record_activity)(event, data)
 
-    def _owner_devices(self, session: ConversationActivity) -> list[MobileDevice]:
-        """Return the workspace owner's recent registrations while a member."""
-        return self._member_devices(session.organization_id, session.workspace_owner_id)
+    def _recipient_devices(self, session: ConversationActivity) -> list[MobileDevice]:
+        """Return the recipient's recent registrations while a member.
+
+        The recipient is the member who started the conversation while they
+        may use its workspace, else the workspace owner (``chat_recipient``).
+        """
+        return self._member_devices(session.organization_id, session.recipient_id)
 
     def _member_devices(
         self, organization_id: uuid.UUID, user_id: int | None
@@ -230,10 +235,10 @@ class NotificationOutbox(NotificationStores):
         )
 
     def _enqueue(self, event: ConversationEvent) -> None:
-        """Queue the event's alert and activity refresh for the owner's devices."""
+        """Queue the event's alert and activity refresh for the recipient's devices."""
         payload = event.payload()
         alerts = event.phase in ALERT_LABELS
-        for device in self._owner_devices(event.session):
+        for device in self._recipient_devices(event.session):
             # Do not replay old completions to newly registered installations.
             if event.predates(device):
                 continue

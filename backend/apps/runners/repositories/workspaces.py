@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import connection, transaction
-from django.db.models import F, OuterRef, QuerySet, Subquery, Value
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -22,6 +22,7 @@ from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.disk_usage import WorkspaceDiskUsage
 from apps.runners.repositories.locking import lock_runner
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 from .workspace_operations import WorkspaceOperationRepository
 
@@ -121,15 +122,24 @@ class WorkspaceRepository:
         return WorkspaceLaunchState(*row) if row else WorkspaceLaunchState()
 
     @staticmethod
-    def is_created_by(
-        workspace_id: uuid.UUID, *, user_id: int, organization_id: uuid.UUID
-    ) -> bool:
-        """Return whether *user_id* created the workspace in *organization_id*."""
-        return Workspace.objects.filter(
-            id=workspace_id,
-            runner__organization_id=organization_id,
-            created_by_id=user_id,
-        ).exists()
+    def sharing_facts(
+        workspace_id: uuid.UUID, *, organization_id: uuid.UUID
+    ) -> tuple[int, str] | None:
+        """Return the owner and sharing level of a workspace in the organization."""
+        return (
+            Workspace.objects.filter(
+                id=workspace_id, runner__organization_id=organization_id
+            )
+            .values_list("created_by_id", "sharing")
+            .first()
+        )
+
+    @staticmethod
+    def set_sharing(workspace: Workspace, sharing: str) -> Workspace:
+        """Store how far the owner shares the workspace."""
+        workspace.sharing = sharing
+        workspace.save(update_fields=["sharing", "updated_at"])
+        return workspace
 
     @staticmethod
     def list_all() -> QuerySet[Workspace]:
@@ -170,11 +180,13 @@ class WorkspaceRepository:
         *,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user: User | None = None,
+        visible_to: User | None = None,
         exclude_statuses: tuple[str, ...] = (),
     ) -> list[Workspace]:
-        """Read workspaces with optional owner/status filters, newest first.
+        """Read workspaces with optional viewer/status filters, newest first.
 
+        *visible_to* keeps the user's own workspaces and those shared with the
+        members of their organization (the caller checks the membership).
         Runner and organization scopes apply together. Materialize the
         complete query here so callers do not need queryset operations.
         """
@@ -186,8 +198,10 @@ class WorkspaceRepository:
             query = WorkspaceRepository.list_by_organization(organization_id)
         else:
             query = WorkspaceRepository.list_all()
-        if user is not None:
-            query = query.filter(created_by=user)
+        if visible_to is not None:
+            query = query.filter(
+                Q(created_by=visible_to) | ~Q(sharing=WorkspaceSharing.PRIVATE)
+            ).select_related("created_by")
         if exclude_statuses:
             query = query.exclude(status__in=exclude_statuses)
         return list(query)

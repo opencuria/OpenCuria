@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 import socketio
@@ -13,9 +13,11 @@ import socketio
 from apps.runners.realtime import frontend_socket
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
+from apps.runners.services.session_state import TerminalRoute
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 from tests.apps.runners.support.workflows import mocked_repository
 
 # The completion events the clients wait for when a relay is refused.
@@ -36,8 +38,8 @@ def capture_socket(monkeypatch):
     server.enter_room = AsyncMock()
     server.leave_room = AsyncMock()
     server.get_session = AsyncMock(return_value={"user_id": "123"})
-    access = AsyncMock(return_value=True)
-    monkeypatch.setattr(frontend_socket, "_frontend_user_can_access_workspace", access)
+    access = AsyncMock(return_value=WorkspaceAccess.OWNER)
+    monkeypatch.setattr(frontend_socket, "_frontend_user_access", access)
     monkeypatch.setattr(realtime, "_frontend_subscriptions", defaultdict(set))
     monkeypatch.setattr(realtime, "_frontend_sid_workspaces", defaultdict(set))
     workspace = SimpleNamespace(
@@ -56,6 +58,13 @@ def capture_socket(monkeypatch):
         ),
     )
     service.runner_transport.emit_to_runner = AsyncMock()
+    # The caller started the terminal its requests drive.
+    service.terminal_sessions.state.terminals["terminal-1"] = TerminalRoute(
+        workspace_id=str(workspace.id),
+        runner_id=str(workspace.runner.id),
+        owners={"caller"},
+        user_id="123",
+    )
     monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
@@ -113,13 +122,17 @@ async def test_capture_conflict_completes_request_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("event", "method", "result_event"), RELAYS)
-@pytest.mark.parametrize("authenticated", [False, True])
+@pytest.mark.parametrize(
+    ("authenticated", "granted"),
+    [(False, None), (True, None), (True, WorkspaceAccess.PREVIEWS)],
+)
 async def test_unauthorized_capture_requests_are_silently_dropped(
-    capture_socket, event, method, result_event, authenticated
+    capture_socket, event, method, result_event, authenticated, granted
 ):
+    """Strangers and members who may only open previews never reach the service."""
     server, service, workspace, access = capture_socket
     server.get_session.return_value = {"user_id": "123"} if authenticated else {}
-    access.return_value = False
+    access.return_value = granted
     dispatch = AsyncMock()
     service_lookup = Mock(return_value=service)
     # A rejected request must never inspect capture state or enter the service.
@@ -156,6 +169,8 @@ async def test_normal_requests_dispatch_once(
 @pytest.mark.asyncio
 async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
     server, service, workspace, _access = capture_socket
+    # Without a terminal, leaving the workspace closes nothing on the runner.
+    service.terminal_sessions.state.terminals.clear()
     workspace_id = str(workspace.id)
     data = {"workspace_id": workspace_id}
     handlers = server.handlers["/frontend"]
@@ -175,13 +190,14 @@ async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
     server.emit.assert_awaited_once_with(
         "workspace:status_changed",
         status,
-        to=f"workspace:{workspace_id}",
+        to=[f"workspace:{workspace_id}", f"workspace:{workspace_id}:shared"],
         namespace="/frontend",
     )
     await handlers["frontend:unsubscribe_workspace"]("caller", data)
-    server.leave_room.assert_awaited_once_with(
-        "caller", f"workspace:{workspace_id}", namespace="/frontend"
-    )
+    assert server.leave_room.await_args_list == [
+        call("caller", f"workspace:{workspace_id}", namespace="/frontend"),
+        call("caller", f"workspace:{workspace_id}:shared", namespace="/frontend"),
+    ]
     assert workspace_id not in realtime._frontend_subscriptions
     assert not realtime._frontend_sid_workspaces["caller"]
     service.runner_transport.emit_to_runner.assert_not_awaited()
@@ -201,9 +217,12 @@ async def test_unrelated_service_errors_are_not_swallowed(capture_socket):
 
 
 @pytest.mark.asyncio
-async def test_unauthorized_subscription_cannot_join_workspace_room(capture_socket):
+@pytest.mark.parametrize("granted", [None, WorkspaceAccess.PREVIEWS])
+async def test_unauthorized_subscription_cannot_join_workspace_room(
+    capture_socket, granted
+):
     server, _, workspace, access = capture_socket
-    access.return_value = False
+    access.return_value = granted
     await server.handlers["/frontend"]["frontend:subscribe_workspace"](
         "caller", {"workspace_id": str(workspace.id)}
     )

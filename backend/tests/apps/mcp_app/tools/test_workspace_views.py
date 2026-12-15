@@ -9,6 +9,7 @@ import pytest
 from apps.credentials.models import CredentialService
 from apps.credentials.services.credentials import CredentialSvc
 from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.tools.workspace_views import (
     pick_image,
@@ -21,10 +22,13 @@ from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from tests.apps.mcp_app.conftest import World, _build_world
 from tests.apps.runners.factories import (
     create_built_image,
     create_env_credential,
+    create_member,
     create_workspace,
     make_line,
 )
@@ -51,8 +55,17 @@ def create_other_workspace(world: World) -> uuid.UUID:
     return create_workspace(runner=world.runner, created_by=world.user, name="other").id
 
 
-def owned(world: World) -> resolve.OwnedWorkspace:
-    return resolve.workspace(world.ctx(), "billing-api")
+def owned(world: World) -> resolve.VisibleWorkspace:
+    return resolve.workspace(world.ctx(), "billing-api", access=WorkspaceAccess.OWNER)
+
+
+def shared_with_member(
+    world: World, sharing: WorkspaceSharing
+) -> tuple[ToolContext, resolve.VisibleWorkspace]:
+    """Share the world's workspace and resolve it as another member sees it."""
+    Workspace.objects.filter(id=world.workspace.id).update(sharing=sharing)
+    ctx = world.ctx(user=create_member(world.org))
+    return ctx, resolve.workspace(ctx, "billing-api", access=WorkspaceAccess.PREVIEWS)
 
 
 # -- Summaries and details ------------------------------------------------
@@ -69,6 +82,62 @@ def test_summaries_show_state_and_drop_empty_fields(world):
     assert summary["agent_running"] is False
     assert "needs_intervention" not in summary
     assert "operation" not in summary
+
+
+def test_summaries_name_the_owner_and_access_of_shared_workspaces(world):
+    assert {"owner", "access"}.isdisjoint(workspace_summary(owned(world)))
+    _ctx, workspace = shared_with_member(world, WorkspaceSharing.USE)
+
+    summary = workspace_summary(workspace)
+
+    assert (summary["owner"], summary["access"]) == (
+        f"User {world.user.pk}",
+        "use",
+    )
+    assert summary["name"] == "billing-api"
+
+
+def test_details_hide_the_owners_selections_from_members(world):
+    credential = create_env_credential(world.org, world.user, name="Deploy key")
+    world.workspace.credentials.add(credential)
+    plugin = Plugin.objects.create(owner=world.user, name="Mine", slug="mine")
+    WorkspacePluginActivation.objects.create(workspace=world.workspace, plugin=plugin)
+    ctx, workspace = shared_with_member(world, WorkspaceSharing.MANAGE)
+    make_task(
+        name="theirs",
+        owner_id=ctx.user.id,
+        workspace_id=world.workspace.id,
+        organization_id=world.org.id,
+    ).save()
+
+    details = workspace_details(ctx, workspace)
+
+    assert "credentials" not in details
+    assert "plugins" not in details
+    assert details["sharing"] == "manage"
+    assert (details["owner"], details["access"]) == (f"User {world.user.pk}", "manage")
+    assert details["total_chats"] == 0
+    assert [task["name"] for task in details["scheduled_tasks"]] == ["theirs"]
+    assert details["runner"] == {"runner_id": world.runner.id, "name": "local-qemu"}
+    owners = workspace_details(world.ctx(), owned(world))
+    assert [item["name"] for item in owners["credentials"]] == ["Deploy key"]
+    assert owners["scheduled_tasks"] == []
+
+
+def test_previews_members_see_no_chats_or_schedules(world):
+    ctx, workspace = shared_with_member(world, WorkspaceSharing.PREVIEWS)
+
+    details = workspace_details(ctx, workspace)
+
+    assert {
+        "credentials",
+        "plugins",
+        "recent_chats",
+        "total_chats",
+        "scheduled_tasks",
+    }.isdisjoint(details)
+    assert (details["sharing"], details["access"]) == ("previews", "previews")
+    assert details["resources"]["vcpus"] == world.workspace.qemu_vcpus
 
 
 def test_details_list_attachments_plugins_and_schedules(world):

@@ -25,6 +25,7 @@ from apps.mcp_app.schema import (
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from common.workspace_sharing import WorkspaceAccess
 
 from .chat_transcripts import reply_since, wait_for_chat
 
@@ -246,7 +247,9 @@ async def scheduled_task_list(ctx: ToolContext, args: dict[str, Any]) -> dict[st
             organization_id=ctx.organization_id, owner_id=ctx.user.id
         )
         if args.get("workspace"):
-            workspace = resolve.workspace(ctx, args["workspace"])
+            workspace = resolve.workspace(
+                ctx, args["workspace"], access=WorkspaceAccess.USE
+            )
             tasks = [task for task in tasks if task.workspace_id == workspace.id]
         rows = [
             _summary(task)
@@ -333,7 +336,9 @@ async def scheduled_task_create(
     mode = ctx.mode_for(args.get("mode"))
 
     def create() -> dict[str, Any]:
-        workspace = resolve.workspace(ctx, args["workspace"])
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.USE
+        )
         task = ScheduledTaskService().create(
             organization_id=ctx.organization_id,
             owner_id=ctx.user.id,
@@ -383,7 +388,7 @@ async def scheduled_task_update(
         task = resolve.scheduled_task(ctx, args["scheduled_task"])
         ctx.mode_for(args.get("mode") or task.mode)
         workspace_id = (
-            resolve.workspace(ctx, args["workspace"]).id
+            resolve.workspace(ctx, args["workspace"], access=WorkspaceAccess.USE).id
             if args.get("workspace")
             else None
         )

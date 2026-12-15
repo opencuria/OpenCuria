@@ -1,4 +1,5 @@
 /** Sections of the runner page: load, inventory, activities and images. */
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import { formatStorageBytes } from "@opencuria/chat-core/workspaceDisk";
 import type {
   Runner,
@@ -263,12 +264,19 @@ function generationSubtitle(generation: RunnerStorageGeneration): string {
     .join(" · ");
 }
 
-/** Only your own workspaces can be opened; their names come from your list. */
+/**
+ * Only workspaces you chat in can be opened (your own and those shared for
+ * use); their names come from your list.
+ */
+function openableWorkspaces(workspaces: Workspace[]): Workspace[] {
+  return workspaces.filter((workspace) => workspaceAllows(workspace, "use"));
+}
+
 function openActions(
   generation: RunnerStorageGeneration,
   workspaces: Workspace[],
 ): NativeMenuAction[] {
-  return workspaces
+  return openableWorkspaces(workspaces)
     .filter((workspace) =>
       generation.dependencies.some(
         (dependent) => dependent.id === workspace.id,
@@ -336,7 +344,7 @@ function onGenerationAction(
       ),
     );
   else if (id.startsWith(OPEN)) {
-    const workspace = handlers.workspaces.find(
+    const workspace = openableWorkspaces(handlers.workspaces).find(
       (entry) => entry.id === id.slice(OPEN.length),
     );
     if (workspace) handlers.openWorkspace(workspace);

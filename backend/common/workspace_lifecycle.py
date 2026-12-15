@@ -83,13 +83,3 @@ class WorkspaceLaunches(Protocol):
     async def touch_workspace_activity(self, workspace_id: uuid.UUID, /) -> None:
         """Record activity so the workspace does not auto-stop."""
         ...
-
-
-class WorkspaceOwners(Protocol):
-    """Whether a user may still use a workspace."""
-
-    def is_active_workspace_owner(
-        self, user_id: int, workspace_id: uuid.UUID, /, *, organization_id: uuid.UUID
-    ) -> bool:
-        """Whether *user_id* owns the workspace and is an active member."""
-        ...

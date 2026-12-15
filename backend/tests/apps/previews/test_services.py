@@ -1,4 +1,4 @@
-"""Opening previews for their owner and logging browsers into them."""
+"""Opening previews for whoever may open them and logging browsers into them."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from apps.runners.domain.previews import PreviewRef
 from apps.runners.models.workspaces import WorkspaceProcess
 from common.exceptions import ConflictError, NotFoundError
 from common.tickets import PREVIEW_TICKETS
-from tests.apps.previews.conftest import PREVIEW_DOMAIN, PreviewWorld
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.previews.conftest import PREVIEW_DOMAIN, PreviewWorld, share
 
 pytestmark = pytest.mark.django_db
 
@@ -122,6 +123,51 @@ def test_cookies_log_in_the_owner_only(preview_world):
     assert service.cookie_user(target, []) is None
     assert service.may_open(target, preview_world.owner.id, None)
     assert not service.may_open(target, preview_world.stranger.id, None)
+
+
+def test_members_open_previews_of_workspaces_shared_with_them(preview_world):
+    member = preview_world.stranger
+    service = PreviewService()
+    target = service.find(PreviewRef(key=preview_world.key))
+    assert target is not None
+    share(preview_world, WorkspaceSharing.PREVIEWS)
+
+    assert service.may_open(target, member.id, preview_world.org.id)
+    assert open_preview(preview_world, "web", user=member).key == preview_world.key
+    entry = service.entry(
+        preview_world.key, "/", user_id=member.id, organization_id=preview_world.org.id
+    )
+    ticket = parse_qs(urlsplit(entry.url).query)["ticket"][0]
+    assert PreviewService.redeem(target, ticket) == member.id
+    # Another organization's id never opens it, shared or not.
+    assert not service.may_open(target, member.id, uuid.uuid4())
+
+
+def test_private_workspaces_and_inactive_members_open_no_shared_previews(
+    preview_world,
+):
+    member = preview_world.stranger
+    service = PreviewService()
+    target = service.find(PreviewRef(key=preview_world.key))
+    assert target is not None
+    share(preview_world, WorkspaceSharing.MANAGE)
+    assert service.may_open(target, member.id, None)
+
+    share(preview_world, WorkspaceSharing.PRIVATE)
+    assert not service.may_open(target, member.id, None)
+    with pytest.raises(NotFoundError):
+        open_preview(preview_world, "web", user=member)
+    with pytest.raises(NotFoundError):
+        service.entry(
+            preview_world.key,
+            "/",
+            user_id=member.id,
+            organization_id=preview_world.org.id,
+        )
+
+    share(preview_world, WorkspaceSharing.PREVIEWS)
+    type(member).objects.filter(id=member.id).update(is_active=False)
+    assert not service.may_open(target, member.id, None)
 
 
 def test_port_views_have_entry_urls_and_logins_of_their_own(preview_world):

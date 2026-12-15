@@ -18,12 +18,14 @@ from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
     InvalidRequestError,
     NotFoundError,
 )
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.harness.support.helpers import create_session
 
@@ -110,33 +112,67 @@ def test_only_the_owner_confirms_a_workspace(api_setup):
     org, owner = api_setup["org"], api_setup["owner"]
     owned, foreign = api_setup["owned"], api_setup["foreign"]
     assert (
-        common.owned_workspace_id(_request(owner, org.id), org.id, owned.id) == owned.id
+        common.usable_workspace_id(_request(owner, org.id), org.id, owned.id)
+        == owned.id
     )
     admin = _admin(org)
     for caller, workspace in ((owner, foreign), (admin, owned)):
         with pytest.raises(NotFoundError) as caught:
-            common.owned_workspace_id(_request(caller, org.id), org.id, workspace.id)
+            common.usable_workspace_id(_request(caller, org.id), org.id, workspace.id)
         assert caught.value.message == f"Workspace '{workspace.id}' not found"
+
+
+def test_shared_workspaces_are_confirmed_up_to_their_sharing(api_setup):
+    org, member, owned = api_setup["org"], api_setup["stranger"], api_setup["owned"]
+    request = _request(member, org.id)
+    Workspace.objects.filter(id=owned.id).update(sharing=WorkspaceSharing.PREVIEWS)
+    assert (
+        common.usable_workspace_id(request, org.id, owned.id, WorkspaceAccess.PREVIEWS)
+        == owned.id
+    )
+    with pytest.raises(NotFoundError):
+        common.usable_workspace_id(request, org.id, owned.id)
+
+    Workspace.objects.filter(id=owned.id).update(sharing=WorkspaceSharing.USE)
+    assert common.usable_workspace_id(request, org.id, owned.id) == owned.id
+    with pytest.raises(NotFoundError) as caught:
+        common.usable_workspace_id(request, org.id, owned.id, WorkspaceAccess.MANAGE)
+    assert caught.value.message == f"Workspace '{owned.id}' not found"
+
+
+def test_removing_a_session_needs_its_starter_or_management(api_setup):
+    org, owner, member = api_setup["org"], api_setup["owner"], api_setup["stranger"]
+    owned = api_setup["owned"]
+    Workspace.objects.filter(id=owned.id).update(sharing=WorkspaceSharing.USE)
+    owners = create_session(owned, created_by_id=owner.id)
+    theirs = create_session(owned, created_by_id=member.id)
+
+    common.require_session_removal(_request(member, org.id), org.id, theirs)
+    common.require_session_removal(_request(owner, org.id), org.id, theirs)
+    with pytest.raises(AuthenticationError, match="who manages its workspace"):
+        common.require_session_removal(_request(member, org.id), org.id, owners)
+    Workspace.objects.filter(id=owned.id).update(sharing=WorkspaceSharing.MANAGE)
+    common.require_session_removal(_request(member, org.id), org.id, owners)
 
 
 def test_an_unknown_workspace_names_only_the_requested_id(api_setup):
     org, owner = api_setup["org"], api_setup["owner"]
     missing = uuid.uuid4()
     with pytest.raises(NotFoundError) as caught:
-        common.owned_workspace_id(_request(owner, org.id), org.id, missing)
+        common.usable_workspace_id(_request(owner, org.id), org.id, missing)
     assert caught.value.message == f"Workspace '{missing}' not found"
 
 
 def test_owned_session_requires_the_workspace_owner(api_setup):
     org, owner, stranger = api_setup["org"], api_setup["owner"], api_setup["stranger"]
     session = create_session(api_setup["owned"])
-    found = common.owned_session(_request(owner, org.id), org.id, session.id)
+    found = common.usable_session(_request(owner, org.id), org.id, session.id)
     assert found.id == session.id
     with pytest.raises(NotFoundError, match="Workspace"):
-        common.owned_session(_request(stranger, org.id), org.id, session.id)
+        common.usable_session(_request(stranger, org.id), org.id, session.id)
     missing = uuid.uuid4()
     with pytest.raises(NotFoundError, match=f"HarnessSession '{missing}'"):
-        common.owned_session(_request(owner, org.id), org.id, missing)
+        common.usable_session(_request(owner, org.id), org.id, missing)
 
 
 @pytest.mark.parametrize(

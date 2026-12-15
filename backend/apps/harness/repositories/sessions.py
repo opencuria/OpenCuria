@@ -28,6 +28,7 @@ from apps.harness.models.sessions import (
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
+from common.workspace_sharing import chat_recipient
 
 
 @dataclass(frozen=True)
@@ -186,13 +187,19 @@ class HarnessSessionRepository:
         return HarnessSession.objects.filter(id=session_id).first()
 
     @staticmethod
-    def workspace_owner_id(session_id: uuid.UUID) -> int | None:
-        """Return the owner of the session's workspace, if both exist."""
-        return (
+    def recipient_id(session_id: uuid.UUID) -> int | None:
+        """Return the member notified about the session (``chat_recipient``)."""
+        row = (
             HarnessSession.objects.filter(id=session_id)
-            .values_list("workspace__created_by_id", flat=True)
+            .values_list(
+                "created_by_id", "workspace__created_by_id", "workspace__sharing"
+            )
             .first()
         )
+        if row is None or row[1] is None:
+            return None
+        starter_id, owner_id, sharing = row
+        return chat_recipient(starter_id=starter_id, owner_id=owner_id, sharing=sharing)
 
     @staticmethod
     def get_depth(session_id: uuid.UUID) -> int:

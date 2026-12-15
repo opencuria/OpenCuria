@@ -175,10 +175,10 @@ def test_delivery_rechecks_recipient_after_enqueue(
     assert transport.send.call_count == int(eligible)
 
 
-def test_activity_without_owner_does_not_enqueue_notifications(
+def test_activity_without_recipient_does_not_enqueue_notifications(
     setup: Any, device: MobileDevice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An activity with no observed owner cannot select another member's devices."""
+    """An activity without a recipient cannot select another member's devices."""
     message = setup[4]
     message.completed_at = timezone.now()
     message.save(update_fields=["completed_at"])
@@ -189,7 +189,7 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     monkeypatch.setattr(
         outbox.activity,
         "message_source",
-        lambda _: (replace(conversation, workspace_owner_id=None), assistant),
+        lambda _: (replace(conversation, recipient_id=None), assistant),
     )
 
     outbox.record_finished(message.id)

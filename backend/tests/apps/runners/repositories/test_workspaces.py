@@ -1,11 +1,16 @@
-"""Workspace repository locking."""
+"""Workspace repository locking, sharing facts and viewer-scoped listings."""
 
 from __future__ import annotations
+
+import uuid
 
 import pytest
 from django.db import connection, transaction
 
+from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import WorkspaceRepository
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import create_user, create_workspace
 
 
 @pytest.mark.django_db(transaction=True)
@@ -22,3 +27,75 @@ def test_locked_get_by_id_locks_workspace_with_nullable_related_rows(workspace):
         workspace.runner_id,
         workspace.created_by_id,
     )
+
+
+@pytest.mark.django_db
+def test_sharing_facts_name_the_owner_and_level_within_the_organization(
+    workspace, organization
+):
+    assert WorkspaceRepository.sharing_facts(
+        workspace.id, organization_id=organization.id
+    ) == (workspace.created_by_id, WorkspaceSharing.PRIVATE)
+    WorkspaceRepository.set_sharing(workspace, WorkspaceSharing.USE)
+    assert WorkspaceRepository.sharing_facts(
+        workspace.id, organization_id=organization.id
+    ) == (workspace.created_by_id, WorkspaceSharing.USE)
+
+
+@pytest.mark.django_db
+def test_sharing_facts_of_other_organizations_or_unknown_workspaces_are_none(
+    workspace,
+):
+    assert (
+        WorkspaceRepository.sharing_facts(workspace.id, organization_id=uuid.uuid4())
+        is None
+    )
+    assert (
+        WorkspaceRepository.sharing_facts(
+            uuid.uuid4(), organization_id=workspace.runner.organization_id
+        )
+        is None
+    )
+
+
+@pytest.mark.django_db
+def test_set_sharing_stores_only_the_level_and_the_update_time(workspace):
+    stale = Workspace.objects.get(id=workspace.id)
+    Workspace.objects.filter(id=workspace.id).update(name="Renamed elsewhere")
+    before = stale.updated_at
+
+    stored = WorkspaceRepository.set_sharing(stale, WorkspaceSharing.MANAGE)
+
+    fresh = Workspace.objects.get(id=workspace.id)
+    assert stored is stale
+    assert (fresh.sharing, fresh.name) == (
+        WorkspaceSharing.MANAGE,
+        "Renamed elsewhere",
+    )
+    assert fresh.updated_at >= before
+
+
+@pytest.mark.django_db
+def test_viewers_list_their_own_and_every_shared_workspace(runner, user):
+    other = create_user("other")
+    own = create_workspace(runner=runner, created_by=user)
+    hidden = create_workspace(runner=runner, created_by=other)
+    shared = [
+        create_workspace(runner=runner, created_by=other, sharing=sharing)
+        for sharing in (
+            WorkspaceSharing.PREVIEWS,
+            WorkspaceSharing.USE,
+            WorkspaceSharing.MANAGE,
+        )
+    ]
+
+    listed = WorkspaceRepository.list_for_scope(
+        organization_id=runner.organization_id, visible_to=user
+    )
+
+    assert [row.id for row in listed] == [row.id for row in reversed([own, *shared])]
+    assert hidden.id not in {row.id for row in listed}
+    everything = WorkspaceRepository.list_for_scope(
+        organization_id=runner.organization_id
+    )
+    assert hidden.id in {row.id for row in everything}

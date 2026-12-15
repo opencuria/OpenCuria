@@ -29,8 +29,10 @@ from apps.harness.schemas import (
     TimelineWindowIn,
 )
 from apps.harness.sessions.conversations import ConversationService
+from apps.runners.services.domains.workspace_access import workspace_allows
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
+from common.workspace_sharing import WorkspaceAccess
 
 from . import common
 from .common import Answer
@@ -69,21 +71,28 @@ def _conversation_out(row: dict[str, Any]) -> HarnessConversationOut:
 @conversation_router.get(
     "/harness/conversations/",
     response={200: list[HarnessConversationOut], 403: dict},
-    summary="List harness conversations across owned workspaces",
+    summary="List harness conversations across the workspaces the caller uses",
 )
 def list_harness_conversations(
     request: HttpRequest,
 ) -> Answer[list[HarnessConversationOut]]:
-    """Return root sessions across the caller's workspaces in the org."""
+    """Return root sessions across the workspaces the caller may use in the org.
+
+    These are the caller's workspaces and those shared with them for use.
+    """
     if not check_api_key_permission(request, _READ):
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     workspaces = common.runner_service().runner_lifecycle.list_workspaces(
         organization_id=caller.org_id,
-        user=caller.user,
+        visible_to=caller.user,
     )
     rows = ConversationService().list_conversations(
-        workspace_ids=[workspace.id for workspace in workspaces]
+        workspace_ids=[
+            workspace.id
+            for workspace in workspaces
+            if workspace_allows(workspace, caller.user.id, WorkspaceAccess.USE)
+        ]
     )
     return Status(200, [_conversation_out(row) for row in rows])
 
@@ -106,7 +115,7 @@ def _session_flag(
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
-        session = common.owned_session(request, caller.org_id, session_id)
+        session = common.usable_session(request, caller.org_id, session_id)
         flag(ConversationService(), session.id)
     except NotFoundError as exc:
         return common.error_answer(exc)
@@ -161,7 +170,7 @@ def _timeline(
 ) -> dict[str, Any]:
     """Return the timeline envelope of an owned session."""
     conversations = ConversationService()
-    session = common.owned_session(request, caller.org_id, session_id)
+    session = common.usable_session(request, caller.org_id, session_id)
     service = common.resolve_harness_service()
     return timeline_to_out(
         conversations,
@@ -213,7 +222,7 @@ def get_harness_part(
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
-        session = common.owned_session(request, caller.org_id, session_id)
+        session = common.usable_session(request, caller.org_id, session_id)
         part = ConversationService().get_part(session.id, part_id)
     except NotFoundError as exc:
         return common.error_answer(exc)
@@ -233,7 +242,7 @@ def list_harness_todos(
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
-        session = common.owned_session(request, caller.org_id, session_id)
+        session = common.usable_session(request, caller.org_id, session_id)
         rows = ConversationService().list_todos(session.id)
     except NotFoundError as exc:
         return common.error_answer(exc)

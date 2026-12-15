@@ -12,6 +12,7 @@ from apps.organizations.models import Organization
 from apps.runners.models.workspaces import Workspace, WorkspaceProcess
 from apps.runners.services.composition import get_runner_service
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.gateway.upstream_fixtures import workspace_process
 from tests.apps.runners.factories import (
     api_client,
@@ -63,6 +64,11 @@ def build_preview_world() -> PreviewWorld:
     )
     web = get_runner_service().previews.ensure(web)
     return PreviewWorld(org, owner, stranger, workspace, web)
+
+
+def share(world: PreviewWorld, sharing: WorkspaceSharing) -> None:
+    """Share the world's workspace with the organization's members."""
+    Workspace.objects.filter(id=world.workspace.id).update(sharing=sharing)
 
 
 @pytest.fixture(autouse=True)

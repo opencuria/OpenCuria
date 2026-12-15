@@ -61,21 +61,21 @@ def test_events_outside_a_loop_wait_for_the_commit(
     ]
 
 
-def test_owner_clients_receive_the_event_too(
+def test_named_users_clients_receive_the_event_too(
     bus: FrontendBusService,
     frontend: AsyncMock,
     django_capture_on_commit_callbacks: Any,
 ) -> None:
-    """With an owner id the event reaches every client of that user."""
+    """With user ids the event reaches every client of those users."""
     with django_capture_on_commit_callbacks(execute=True):
         bus.forward_to_frontend(
             events.PROCESS_REMOVED,
             {"workspace_id": "ws-1", "process_id": "p-1"},
             "ws-1",
-            owner_id="42",
+            user_ids=("42", "43"),
         )
 
-    assert _calls(frontend)[0][3] == {"user_id": "42"}
+    assert _calls(frontend)[0][3] == {"user_ids": ("42", "43")}
 
 
 def test_deliveries_on_a_loop_stay_referenced_until_they_finish(
@@ -176,7 +176,7 @@ def test_workspace_status_goes_to_subscribers_and_the_owner(
         "task_id": "t-1",
     }
     assert room == str(workspace.id)
-    assert recipients == {"user_id": str(workspace.created_by_id)}
+    assert recipients == {"user_ids": (str(workspace.created_by_id),)}
     assert second["status"] == workspace.status
     assert "task_id" not in second
 

@@ -10683,6 +10683,17 @@
         "title": "WindowsProductKeyUpdateIn",
         "type": "object"
       },
+      "WorkspaceAccess": {
+        "description": "What one user may do in a workspace; each level includes the ones before.\n\nThe owner alone shares the workspace, chooses its credentials and plugins\n(their own secrets) and captures images from it (images they own).",
+        "enum": [
+          "previews",
+          "use",
+          "manage",
+          "owner"
+        ],
+        "title": "WorkspaceAccess",
+        "type": "string"
+      },
       "WorkspaceCreateIn": {
         "description": "Request schema for creating a workspace.",
         "properties": {
@@ -10935,6 +10946,14 @@
       "WorkspaceOut": {
         "description": "Response schema for a workspace.",
         "properties": {
+          "access": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceAccess"
+              }
+            ],
+            "default": "owner"
+          },
           "active_operation": {
             "anyOf": [
               {
@@ -11116,6 +11135,11 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_label": {
+            "default": "",
+            "title": "Owner Label",
+            "type": "string"
+          },
           "pending_base_image": {
             "anyOf": [
               {
@@ -11165,6 +11189,14 @@
             "title": "Runner Online",
             "type": "boolean"
           },
+          "sharing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceSharing"
+              }
+            ],
+            "default": "private"
+          },
           "status": {
             "$ref": "#/components/schemas/WorkspaceStatus"
           },
@@ -11199,6 +11231,9 @@
           "desktop_width",
           "desktop_height",
           "created_by_id",
+          "sharing",
+          "access",
+          "owner_label",
           "last_activity_at",
           "auto_stop_timeout_minutes",
           "auto_stop_at",
@@ -11270,6 +11305,17 @@
         ],
         "title": "WorkspaceRecreateOut",
         "type": "object"
+      },
+      "WorkspaceSharing": {
+        "description": "How far the owner shares a workspace with its organization's members.",
+        "enum": [
+          "private",
+          "previews",
+          "use",
+          "manage"
+        ],
+        "title": "WorkspaceSharing",
+        "type": "string"
       },
       "WorkspaceStatus": {
         "description": "Control-plane workspace state; separate from observed guest power state.",
@@ -11384,6 +11430,16 @@
               }
             ],
             "title": "Qemu Vcpus"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceSharing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "WorkspaceUpdateIn",
@@ -11488,6 +11544,14 @@
             "title": "Qemu Vcpus",
             "type": "integer"
           },
+          "sharing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceSharing"
+              }
+            ],
+            "default": "private"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -11510,7 +11574,8 @@
           "qemu_memory_mb",
           "qemu_disk_size_gb",
           "desktop_width",
-          "desktop_height"
+          "desktop_height",
+          "sharing"
         ],
         "title": "WorkspaceUpdateOut",
         "type": "object"
@@ -13604,7 +13669,7 @@
     },
     "/api/v1/harness/conversations/": {
       "get": {
-        "description": "Return root sessions across the caller's workspaces in the org.",
+        "description": "Return root sessions across the workspaces the caller may use in the org.\n\nThese are the caller's workspaces and those shared with them for use.",
         "operationId": "apps_harness_api_conversations_list_harness_conversations",
         "parameters": [],
         "responses": {
@@ -13646,7 +13711,7 @@
             "APIKeyInHeader": []
           }
         ],
-        "summary": "List harness conversations across owned workspaces",
+        "summary": "List harness conversations across the workspaces the caller uses",
         "tags": [
           "harness"
         ]
@@ -13836,7 +13901,7 @@
     },
     "/api/v1/harness/sessions/{session_id}": {
       "delete": {
-        "description": "Delete a session, aborting any active run first (owner-scoped).",
+        "description": "Delete a session, aborting any active run first.\n\nIts starter deletes it, and so do members who manage its workspace.",
         "operationId": "apps_harness_api_sessions_delete_harness_session",
         "parameters": [
           {
@@ -21527,7 +21592,7 @@
     },
     "/api/v1/workspaces/": {
       "get": {
-        "description": "Return workspaces for the user in the active organization.",
+        "description": "Return the caller's workspaces and those shared with them in the org.",
         "operationId": "apps_runners_api_workspaces_list_workspaces",
         "parameters": [
           {
@@ -21801,7 +21866,7 @@
         ]
       },
       "patch": {
-        "description": "Update mutable workspace metadata.",
+        "description": "Update mutable workspace metadata.\n\nMembers who manage a shared workspace change its name, resources and\ndesktop; only the owner changes sharing, credentials and plugins (403).",
         "operationId": "apps_runners_api_workspaces_update_workspace",
         "parameters": [
           {
@@ -24602,7 +24667,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/processes/": {
       "get": {
-        "description": "List background processes, using heartbeat-reconciled DB state by default.\n\nThe runner heartbeat updates process state every 15 seconds, so a normal\nlisting may reflect state up to one heartbeat interval ago. Pass\n``?live=true`` to force a runner reconciliation (for explicit refreshes).\nUsers see all persistent processes plus running temp processes; finished\ntemps stay in the DB but are hidden here.",
+        "description": "List background processes, using heartbeat-reconciled DB state by default.\n\nThe runner heartbeat updates process state every 15 seconds, so a normal\nlisting may reflect state up to one heartbeat interval ago. Pass\n``?live=true`` to force a runner reconciliation (for explicit refreshes).\nUsers see all persistent processes plus running temp processes; finished\ntemps stay in the DB but are hidden here. Members a workspace is shared\nwith for previews only see the processes with a preview, without their\ncommands, pids and logs.",
         "operationId": "apps_runners_api_processes_list_processes",
         "parameters": [
           {

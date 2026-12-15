@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Platform } from "react-native";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type {
@@ -24,6 +25,7 @@ import {
   stopWorkspace,
 } from "./workspaceOperations";
 import {
+  availableImageUpdate,
   groupWorkspaces,
   workspaceMenuActions,
   workspaceState,
@@ -53,11 +55,17 @@ export interface WorkspacesSheetProps {
   onRefresh: () => Promise<void>;
 }
 
-/** Whether a workspace's chats can be opened (history stays readable when stopped). */
+/** Whether a workspace is on its way out or gone. */
+function isClosed(workspace: Workspace): boolean {
+  return ["deleted", "pending_deletion", "deleting"].includes(workspace.status);
+}
+
+/**
+ * Whether a workspace's chats can be opened (history stays readable when
+ * stopped). Workspaces shared for previews only have none.
+ */
 function canOpen(workspace: Workspace): boolean {
-  return !["deleted", "pending_deletion", "deleting"].includes(
-    workspace.status,
-  );
+  return !isClosed(workspace) && workspaceAllows(workspace, "use");
 }
 
 const STOP = {
@@ -84,6 +92,12 @@ const EDIT = {
   symbol: "pencil",
   tone: "muted",
 } as const;
+const DETAILS = {
+  id: "details",
+  title: "Details",
+  symbol: "info.circle",
+  tone: "muted",
+} as const;
 
 /** What the rows need besides their workspace. */
 interface RowContext {
@@ -97,11 +111,30 @@ function swipes(workspace: Workspace, state: WorkspaceState) {
   const running = workspace.status === "running" && workspace.runner_online;
   const leading: NativeFormSwipeAction[] =
     running && state.actions.stop ? [STOP] : state.actions.start ? [START] : [];
+  const details = workspaceAllows(workspace, "manage") ? EDIT : DETAILS;
   const trailing: NativeFormSwipeAction[] = [
     ...(state.actions.remove ? [REMOVE] : []),
-    ...(workspace.status === "deleted" ? [] : [EDIT]),
+    ...(workspace.status === "deleted" ? [] : [details]),
   ];
   return { leading, trailing };
+}
+
+/**
+ * Tapping a row opens the workspace's chats; one shared for previews only
+ * shows its details instead, as mobile has no previews.
+ */
+function rowPress(
+  workspace: Workspace,
+  context: RowContext,
+): (() => void) | undefined {
+  if (canOpen(workspace))
+    return () => {
+      context.open(workspace);
+    };
+  if (isClosed(workspace)) return undefined;
+  return () => {
+    context.details(workspace.id);
+  };
 }
 
 function workspaceRow(
@@ -111,9 +144,7 @@ function workspaceRow(
   const state = workspaceState(workspace);
   const subtitle = workspaceSubtitle(workspace, state);
   const { leading, trailing } = swipes(workspace, state);
-  const update =
-    workspace.base_image?.update_available && !workspace.pending_base_image;
-  const openable = canOpen(workspace);
+  const onPress = rowPress(workspace, context);
   return {
     kind: "item",
     id: workspace.id,
@@ -127,13 +158,10 @@ function workspaceRow(
     selected: workspace.id === context.activeWorkspaceId,
     busy: state.busy,
     // An update cannot start while the workspace is busy.
-    badge: update && !state.busy ? "Update" : undefined,
-    disabled: !openable,
-    onPress: openable
-      ? () => {
-          context.open(workspace);
-        }
-      : undefined,
+    badge:
+      availableImageUpdate(workspace) && !state.busy ? "Update" : undefined,
+    disabled: !onPress,
+    onPress,
     onInfo:
       workspace.status === "deleted"
         ? undefined
@@ -141,7 +169,9 @@ function workspaceRow(
             context.details(workspace.id);
           },
     infoLabel: `Details for ${workspace.name}`,
-    actions: workspaceMenuActions(workspace, state, { canOpenChat: openable }),
+    actions: workspaceMenuActions(workspace, state, {
+      canOpenChat: canOpen(workspace),
+    }),
     leadingSwipe: leading,
     trailingSwipe: trailing,
     onAction: (id) => {

@@ -41,6 +41,7 @@ from apps.mcp_app.schema import (
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 from .chat_transcripts import (
     TranscriptPage,
@@ -67,8 +68,14 @@ CHAT_ID = string("Chat ID (UUID) from chat_list or chat_start.")
 OwnedChat = tuple[HarnessSession, resolve.WorkspaceLabel]
 
 
-def _owned_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
-    """Return ``(session, workspace)`` for a chat in one of the caller's workspaces."""
+def _owned_chat(
+    ctx: ToolContext, chat_id: str, access: WorkspaceAccess = WorkspaceAccess.USE
+) -> OwnedChat:
+    """Return ``(session, workspace)`` for a chat in a workspace the caller uses.
+
+    These are the caller's workspaces and those shared with them for use;
+    *access* asks for more.
+    """
     session_id = resolve.parse_uuid(chat_id)
     if session_id is None:
         raise ToolError(
@@ -79,14 +86,17 @@ def _owned_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
     try:
         session = ConversationService().get_session(session_id)
         workspace = get_runner_service().workspace_access.get_workspace_for_user(
-            session.workspace_id, user=ctx.user, organization_id=ctx.organization_id
+            session.workspace_id,
+            user=ctx.user,
+            organization_id=ctx.organization_id,
+            access=access,
         )
     except NotFoundError:
         raise not_found from None
     return session, resolve.WorkspaceLabel(id=workspace.id, name=workspace.name)
 
 
-def _require_running_workspace(workspace: resolve.OwnedWorkspace) -> None:
+def _require_running_workspace(workspace: resolve.VisibleWorkspace) -> None:
     status = workspace.status
     if status == WorkspaceStatus.RUNNING.value:
         return
@@ -128,7 +138,9 @@ def _other_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
 def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
     """Ask the user before starting an agent in another workspace."""
     try:
-        workspace = resolve.workspace(ctx, args["workspace"])
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.USE
+        )
     except ToolError:
         return f"start an agent in workspace '{args['workspace']}'"
     if workspace.id == ctx.workspace_id:
@@ -152,9 +164,15 @@ def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
 
 def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     if args.get("workspace"):
-        workspaces = [resolve.workspace(ctx, args["workspace"])]
+        workspaces = [
+            resolve.workspace(ctx, args["workspace"], access=WorkspaceAccess.USE)
+        ]
     else:
-        workspaces = resolve.list_workspaces(ctx)
+        workspaces = [
+            workspace
+            for workspace in resolve.list_workspaces(ctx)
+            if workspace.access.allows(WorkspaceAccess.USE)
+        ]
     rows = ConversationService().list_conversations(
         workspace_ids=[w.id for w in workspaces],
     )
@@ -351,8 +369,10 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
     mode = ctx.mode_for(args.get("mode"))
 
-    def prepare() -> tuple[HarnessSession, resolve.OwnedWorkspace]:
-        workspace = resolve.workspace(ctx, args["workspace"])
+    def prepare() -> tuple[HarnessSession, resolve.VisibleWorkspace]:
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.USE
+        )
         _require_running_workspace(workspace)
         skill_ids = resolve.skill_ids(ctx, args.get("skills"))
         session = service.create_session(
@@ -550,7 +570,9 @@ def _configure_turn(
     ctx: ToolContext, args: dict[str, Any], plan: _SendPlan
 ) -> HarnessSession:
     """Apply the requested settings before a new turn in a running workspace."""
-    _require_running_workspace(resolve.workspace(ctx, str(plan.workspace.id)))
+    _require_running_workspace(
+        resolve.workspace(ctx, str(plan.workspace.id), access=WorkspaceAccess.USE)
+    )
     settings = SessionSettingsService()
     current = plan.session
     if args.get("mode"):
@@ -709,7 +731,29 @@ async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     )
 )
 async def chat_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """Delete chat (the ``chat_delete`` tool)."""
-    session, _workspace = await sync_to_async(_other_chat)(ctx, args["chat_id"])
+    """Delete chat (the ``chat_delete`` tool).
+
+    Its starter deletes it, and so do members who manage its workspace.
+    """
+
+    def removable() -> HarnessSession:
+        session, _workspace = _other_chat(ctx, args["chat_id"])
+
+        def manages_workspace() -> bool:
+            try:
+                _owned_chat(ctx, args["chat_id"], WorkspaceAccess.MANAGE)
+            except ToolError:
+                return False
+            return True
+
+        try:
+            SessionAccessService.require_removal(
+                session, user_id=ctx.user.id, manages_workspace=manages_workspace
+            )
+        except AuthenticationError as exc:
+            raise ToolError(f"{exc.message}.") from None
+        return session
+
+    session = await sync_to_async(removable)()
     await get_harness_service().delete_session(session.id)
     return {"chat_id": session.id, "title": session.title, "deleted": True}

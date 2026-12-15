@@ -2,7 +2,7 @@ import type { components } from "@opencuria/chat-core/generated/openapi";
 import type { ApiClient } from "./api";
 
 type Schemas = components["schemas"];
-/** A process's web preview; opening its URL needs the owner's login. */
+/** A process's web preview; opening its URL needs the login of its owner or a member it is shared with. */
 export type Preview = Schemas["PreviewOut"];
 /** A single-use URL that logs a browser into a preview. */
 export type PreviewEntry = Schemas["PreviewEntryOut"];

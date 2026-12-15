@@ -39,6 +39,7 @@ from apps.plugins.services.plugins import (
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
+from common.workspace_sharing import WorkspaceAccess
 
 from .plugin_payloads import plugin_components, plugin_details, plugin_summary
 from .workspace_views import workspace_plugin_state
@@ -202,7 +203,7 @@ def _editable(ctx: ToolContext, ref: str, action: str) -> PluginPayload:
 
 async def _set_workspace_plugin(
     ctx: ToolContext,
-    workspace: resolve.OwnedWorkspace,
+    workspace: resolve.VisibleWorkspace,
     plugin: Mapping[str, Any],
     *,
     active: bool,
@@ -264,9 +265,16 @@ async def _set_workspace_plugin(
     return await sync_to_async(state)()
 
 
-def _workspace_or_current(ctx: ToolContext, ref: str | None) -> resolve.OwnedWorkspace:
-    """Resolve *ref*, defaulting to the workspace the agent runs in."""
-    return resolve.workspace(ctx, ref or str(ctx.workspace_id))
+def _workspace_or_current(
+    ctx: ToolContext, ref: str | None
+) -> resolve.VisibleWorkspace:
+    """Resolve *ref*, defaulting to the workspace the agent runs in.
+
+    A workspace's plugins are its owner's choice, like its credentials.
+    """
+    return resolve.workspace(
+        ctx, ref or str(ctx.workspace_id), access=WorkspaceAccess.OWNER
+    )
 
 
 @tool(
@@ -313,7 +321,9 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     def build() -> dict[str, Any]:
         query = (args.get("query") or "").strip().casefold()
         if args.get("workspace"):
-            workspace = resolve.workspace(ctx, args["workspace"])
+            workspace = resolve.workspace(
+                ctx, args["workspace"], access=WorkspaceAccess.OWNER
+            )
             rows: list[dict[str, Any]] = [
                 compact(
                     {
@@ -468,6 +478,10 @@ async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     def create() -> tuple[PluginPayload, Any]:
         service = PluginService()
         components = plugin_components(ctx, args)
+        # Resolve the workspace first: a refusal must not leave a plugin behind.
+        workspace = (
+            _workspace_or_current(ctx, None) if args.get("enable", True) else None
+        )
         plugin = service.create_plugin(
             PluginEditor(ctx.organization_id, ctx.user, admin=ctx.is_admin),
             PluginDraft(
@@ -485,9 +499,6 @@ async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
             plugin = service.set_org_activation(
                 plugin["id"], org_id=ctx.organization_id, user=ctx.user, active=True
             )
-        workspace = (
-            _workspace_or_current(ctx, None) if args.get("enable", True) else None
-        )
         return plugin, workspace
 
     plugin, workspace = await sync_to_async(create)()

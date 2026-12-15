@@ -52,6 +52,7 @@ import {
   subscribeToWorkspace,
 } from '@/services/socket'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
 const CreateWorkspaceDialog = defineAsyncComponent(
@@ -225,9 +226,12 @@ const { start: startConvPolling } = usePolling(() => conversationStore.fetchConv
 const cleanupFns: (() => void)[] = []
 const workspaceSubscriptions = new Map<string, () => void>()
 
+/** Follow the events of every listed workspace the user may use. */
 function subscribeVisibleWorkspaces(): void {
   const ids = new Set<string>([
-    ...workspaceStore.workspaces.map((workspace) => workspace.id),
+    ...workspaceStore.workspaces
+      .filter((workspace) => workspaceAllows(workspace, 'use'))
+      .map((workspace) => workspace.id),
     ...conversationStore.uniqueWorkspaceIds,
   ])
   for (const [workspaceId, release] of workspaceSubscriptions) {
@@ -296,6 +300,11 @@ function workspaceListeners(): (() => void)[] {
     }),
     onEvent('workspace:operation_changed', (data) => {
       workspaceStore.handleOperationChanged(data)
+    }),
+    // A share was granted, changed or revoked: what the user sees changes.
+    onEvent('workspace:sharing_changed', () => {
+      void workspaceStore.fetchWorkspaces()
+      void conversationStore.fetchConversations()
     }),
     onEvent('workspace:error', (data) => {
       workspaceStore.handleWorkspaceError(data.workspace_id, data.error)

@@ -17,6 +17,7 @@ from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.plugins.repositories.plugins import WorkspacePluginActivationRepository
 from apps.plugins.services.plugins import PluginService
 from apps.runners.enums import TaskType
+from apps.runners.exceptions import WorkspaceOwnerRequiredError
 from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
@@ -36,7 +37,8 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError, NotFoundError
-from tests.apps.runners.factories import create_user
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import create_member, create_user
 
 pytestmark = pytest.mark.django_db(transaction=True)
 Selection = tuple[ImageInstance, Credential, Plugin]
@@ -383,6 +385,113 @@ def test_update_rechecks_workspace_after_acquiring_runner_lock(
             workspace.id,
             WorkspaceChanges(name="Stale write"),
             user=user,
+            organization_id=runner.organization_id,
+        )
+    workspace.refresh_from_db()
+    assert workspace.name == "Fixture Workspace"
+
+
+def _shared(workspace: Workspace, sharing: str) -> Any:
+    """Share *workspace* and return another active member of its organization."""
+    workspace.sharing = sharing
+    workspace.save(update_fields=["sharing"])
+    return create_member(workspace.runner.organization)
+
+
+@pytest.mark.parametrize(
+    ("changes", "owner_only"),
+    [
+        (WorkspaceChanges(name="n"), False),
+        (WorkspaceChanges(sharing=WorkspaceSharing.PRIVATE), True),
+        (WorkspaceChanges(credentials=[]), True),
+        (WorkspaceChanges(plugin_ids=[]), True),
+    ],
+)
+def test_sharing_credentials_and_plugins_are_owner_only_changes(
+    changes: WorkspaceChanges, owner_only: bool
+) -> None:
+    assert changes.owner_only is owner_only
+
+
+def test_the_owner_shares_a_workspace(
+    workspace: Workspace, user: Any, runner: Runner
+) -> None:
+    updated, task = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(sharing=WorkspaceSharing.USE),
+        user=user,
+        organization_id=runner.organization_id,
+    )
+    assert task is None
+    assert updated.sharing == WorkspaceSharing.USE
+    workspace.refresh_from_db()
+    assert workspace.sharing == WorkspaceSharing.USE
+
+
+def test_managers_rename_a_shared_workspace(
+    workspace: Workspace, runner: Runner
+) -> None:
+    manager = _shared(workspace, WorkspaceSharing.MANAGE)
+    updated, _ = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(name="Team box"),
+        user=manager,
+        organization_id=runner.organization_id,
+    )
+    assert updated.name == "Team box"
+    assert updated.created_by_id != manager.id
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        WorkspaceChanges(sharing=WorkspaceSharing.PRIVATE),
+        WorkspaceChanges(name="Renamed", credentials=[]),
+        WorkspaceChanges(plugin_ids=[]),
+    ],
+    ids=["sharing", "credentials", "plugins"],
+)
+def test_managers_never_change_what_only_the_owner_may(
+    workspace: Workspace,
+    user: Any,
+    runner: Runner,
+    selection: Selection,
+    changes: WorkspaceChanges,
+) -> None:
+    _, credential, plugin = selection
+    workspace.credentials.add(credential)
+    WorkspacePluginActivation.objects.create(
+        workspace=workspace, plugin=plugin, enabled_by=user
+    )
+    manager = _shared(workspace, WorkspaceSharing.MANAGE)
+
+    with pytest.raises(WorkspaceOwnerRequiredError):
+        WorkspaceConfigurationService().update(
+            workspace.id, changes, user=manager, organization_id=runner.organization_id
+        )
+
+    workspace.refresh_from_db()
+    assert (workspace.name, workspace.sharing) == (
+        "Fixture Workspace",
+        WorkspaceSharing.MANAGE,
+    )
+    assert list(workspace.credentials.all()) == [credential]
+    assert WorkspacePluginActivation.objects.filter(workspace=workspace).count() == 1
+
+
+@pytest.mark.parametrize(
+    "sharing",
+    [WorkspaceSharing.PRIVATE, WorkspaceSharing.PREVIEWS, WorkspaceSharing.USE],
+)
+def test_members_below_manage_cannot_configure_a_workspace(
+    workspace: Workspace, runner: Runner, sharing: str
+) -> None:
+    member = _shared(workspace, sharing)
+    with pytest.raises(NotFoundError):
+        WorkspaceConfigurationService().update(
+            workspace.id,
+            WorkspaceChanges(name="Forbidden"),
+            user=member,
             organization_id=runner.organization_id,
         )
     workspace.refresh_from_db()

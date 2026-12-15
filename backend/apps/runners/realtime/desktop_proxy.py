@@ -57,6 +57,7 @@ from common import realtime
 from common.generated import realtime_runner as runner_events
 from common.origins import host_origin, origin_allowed, web_app_origins
 from common.tickets import DESKTOP_TICKETS
+from common.workspace_sharing import WorkspaceAccess
 
 logger = structlog.get_logger(__name__)
 
@@ -211,9 +212,9 @@ class _ClientRequest:
 
 @sync_to_async
 def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
-    """Return whether the user owns the workspace as an active member."""
+    """Return whether the user may use the workspace as an active member."""
     return get_runner_service().workspace_access.can_user_access_workspace(
-        user_id, workspace_id
+        user_id, workspace_id, access=WorkspaceAccess.USE
     )
 
 

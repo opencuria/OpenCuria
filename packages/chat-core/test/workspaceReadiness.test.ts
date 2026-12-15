@@ -34,6 +34,24 @@ describe("workspace readiness", () => {
       isWorkspaceReadyForChat({ status: "running", runner_online: true }, true),
     ).toBe(false);
   });
+
+  it.each([
+    ["previews", false],
+    ["use", true],
+    ["manage", true],
+    ["owner", true],
+  ] as const)(
+    "a workspace shared for %s takes prompts: %s",
+    (access, ready) => {
+      expect(
+        isWorkspaceReadyForChat({
+          status: "running",
+          runner_online: true,
+          access,
+        }),
+      ).toBe(ready);
+    },
+  );
 });
 
 describe("workspace paths", () => {

@@ -1,4 +1,4 @@
-"""User process controls: owner only, agent temps may be stopped but never rewritten."""
+"""User process controls by sharing; agent temps may be stopped, never rewritten."""
 
 from __future__ import annotations
 
@@ -13,13 +13,18 @@ from apps.runners.services.process_controls import (
     TemporaryProcessControlError,
 )
 from common.exceptions import NotFoundError
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _process(kind: str, status: str = "running") -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), kind=kind, status=status)
+def _process(
+    kind: str, status: str = "running", preview_key: str | None = None
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(), kind=kind, status=status, preview_key=preview_key
+    )
 
 
 @pytest.fixture
@@ -47,7 +52,8 @@ async def test_owners_see_persistent_processes_and_running_temps(
     listed = await controls.list_processes(
         workspace.id, user=owner, organization_id=organization.id, live=True
     )
-    assert listed == shown
+    assert listed.processes == shown
+    assert listed.detailed is True
     manager.list_processes.assert_awaited_once_with(workspace.id, live=True)
 
 
@@ -105,3 +111,66 @@ async def test_persistent_processes_restart_as_the_user_and_delete(
     )
     manager.restart_process.assert_awaited_once_with(workspace.id, "web", user=owner)
     assert deleted == process_id
+
+
+def _share(workspace, sharing: str) -> None:
+    workspace.sharing = sharing
+    workspace.save(update_fields=["sharing"])
+
+
+async def test_previews_members_see_only_previewed_processes_without_details(
+    controls, manager, organization, workspace
+):
+    """They open web previews; commands, logs and agent temps stay hidden."""
+    _share(workspace, WorkspaceSharing.PREVIEWS)
+    member = create_member(organization)
+    previewed = _process("persistent", "running", preview_key="k3y")
+    manager.list_processes.return_value = [
+        previewed,
+        _process("persistent", "running"),
+        _process("temp", "running", preview_key="t3mp"),
+    ]
+
+    listed = await controls.list_processes(
+        workspace.id, user=member, organization_id=organization.id, live=True
+    )
+
+    assert listed.processes == [previewed]
+    assert listed.detailed is False
+    # They never trigger a runner reconciliation.
+    manager.list_processes.assert_awaited_once_with(workspace.id, live=False)
+
+
+@pytest.mark.parametrize("sharing", [WorkspaceSharing.USE, WorkspaceSharing.MANAGE])
+async def test_members_who_use_a_workspace_see_and_control_its_processes(
+    controls, manager, organization, workspace, sharing
+):
+    _share(workspace, sharing)
+    member = create_member(organization)
+    shown = [_process("persistent", "exited"), _process("temp", "running")]
+    manager.list_processes.return_value = [*shown, _process("temp", "exited")]
+    manager.get_process.return_value = _process("persistent")
+
+    listed = await controls.list_processes(
+        workspace.id, user=member, organization_id=organization.id, live=True
+    )
+    await controls.restart_process(
+        workspace.id, "web", user=member, organization_id=organization.id
+    )
+
+    assert (listed.processes, listed.detailed) == (shown, True)
+    manager.list_processes.assert_awaited_once_with(workspace.id, live=True)
+    manager.restart_process.assert_awaited_once_with(workspace.id, "web", user=member)
+
+
+@pytest.mark.parametrize("action", ["stop", "restart", "delete"])
+async def test_previews_members_cannot_control_processes(
+    controls, manager, organization, workspace, action
+):
+    _share(workspace, WorkspaceSharing.PREVIEWS)
+    member = create_member(organization)
+    with pytest.raises(NotFoundError, match=f"Workspace '{workspace.id}' not found"):
+        await getattr(controls, f"{action}_process")(
+            workspace.id, "web", user=member, organization_id=organization.id
+        )
+    assert not manager.mock_calls

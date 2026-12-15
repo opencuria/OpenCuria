@@ -1,8 +1,10 @@
 """User process controls, separate from agent session-scoped process execution.
 
 Users see persistent processes and running temporary processes. They may stop
-temporary processes, but may not restart or delete their agent history. Runner
-RPCs and persistence remain with RunnerService; this service owns user policy.
+temporary processes, but may not restart or delete their agent history.
+Members a workspace is shared with for previews only see the processes with a
+web preview, without their commands and logs. Runner RPCs and persistence
+remain with RunnerService; this service owns user policy.
 """
 
 from __future__ import annotations
@@ -14,7 +16,9 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.domains.workspace_access import workspace_access_of
 from common.exceptions import NotFoundError, ServiceError
+from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -36,23 +40,43 @@ class _Owner:
     organization_id: uuid.UUID
 
 
+@dataclass(frozen=True)
+class ProcessListing:
+    """The processes a user sees in a workspace."""
+
+    processes: list[WorkspaceProcess]
+    #: Whether the user sees commands, logs and temporary processes (``use``).
+    detailed: bool
+
+
 class ProcessControlService:
-    """Authorize workspace-owner controls and apply user process policy."""
+    """Authorize workspace process controls and apply user process policy."""
 
     def __init__(self, runners: RunnerService | None = None) -> None:
         """Inject process execution and workspace authorization."""
         self.runners = runners or get_runner_service()
 
     async def _require_workspace(
-        self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
-    ) -> None:
-        """Require the active organization's workspace owner before any lookup."""
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        user: User,
+        organization_id: uuid.UUID,
+        access: WorkspaceAccess = WorkspaceAccess.USE,
+    ) -> WorkspaceAccess:
+        """Require *access* to the workspace before any lookup; return the user's."""
         try:
-            await sync_to_async(self.runners.workspace_access.get_workspace_for_user)(
-                workspace_id, user=user, organization_id=organization_id
+            workspace = await sync_to_async(
+                self.runners.workspace_access.get_workspace_for_user
+            )(
+                workspace_id,
+                user=user,
+                organization_id=organization_id,
+                access=access,
             )
         except NotFoundError:
             raise NotFoundError("Workspace", str(workspace_id)) from None
+        return workspace_access_of(workspace, user.id) or access
 
     async def _require_persistent(
         self,
@@ -62,7 +86,7 @@ class ProcessControlService:
         *,
         refusal: str,
     ) -> None:
-        """Require the workspace owner and a persistent (non-temp) process."""
+        """Require the use of the workspace and a persistent (non-temp) process."""
         await self._require_workspace(
             workspace_id, user=owner.user, organization_id=owner.organization_id
         )
@@ -79,20 +103,39 @@ class ProcessControlService:
         user: User,
         organization_id: uuid.UUID,
         live: bool = False,
-    ) -> list[WorkspaceProcess]:
-        """Return persistent processes and running temps, retaining agent history."""
-        await self._require_workspace(
-            workspace_id, user=user, organization_id=organization_id
+    ) -> ProcessListing:
+        """Return persistent processes and running temps, retaining agent history.
+
+        Members who may only open previews get the persistent processes with
+        a preview.
+        """
+        access = await self._require_workspace(
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.PREVIEWS,
         )
         processes = await self.runners.process_manager.list_processes(
-            workspace_id, live=live
+            workspace_id, live=live and access.allows(WorkspaceAccess.USE)
         )
-        return [
-            process
-            for process in processes
-            if str(getattr(process, "kind", "") or "") != "temp"
-            or str(getattr(process, "status", "") or "") == "running"
-        ]
+        if not access.allows(WorkspaceAccess.USE):
+            return ProcessListing(
+                [
+                    process
+                    for process in processes
+                    if process.kind == "persistent" and process.preview_key
+                ],
+                detailed=False,
+            )
+        return ProcessListing(
+            [
+                process
+                for process in processes
+                if str(getattr(process, "kind", "") or "") != "temp"
+                or str(getattr(process, "status", "") or "") == "running"
+            ],
+            detailed=True,
+        )
 
     async def stop_process(
         self,

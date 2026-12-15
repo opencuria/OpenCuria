@@ -15,6 +15,7 @@ from apps.scheduled_tasks.services.workspace_admission import (
 )
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation
+from common.workspace_sharing import WorkspaceAccess
 from tests.apps.scheduled_tasks.launch_fixtures import Launch, RunnerStub
 
 pytestmark = pytest.mark.asyncio
@@ -66,7 +67,7 @@ class Runner(RunnerStub):
         self.states = list(states)
         self.owned = list(owned)
         self.reads: list[uuid.UUID] = []
-        self.owner_checks: list[tuple[int, uuid.UUID, uuid.UUID]] = []
+        self.owner_checks: list[tuple[int, uuid.UUID, uuid.UUID, WorkspaceAccess]] = []
         self.resumed: list[uuid.UUID] = []
         self.on_resume: Callable[[], None] = lambda: None
 
@@ -76,8 +77,8 @@ class Runner(RunnerStub):
         return self.states.pop(0) if len(self.states) > 1 else self.states[0]
 
     @override
-    def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):
-        self.owner_checks.append((user_id, workspace_id, organization_id))
+    def has_active_access(self, user_id, workspace_id, /, *, organization_id, access):
+        self.owner_checks.append((user_id, workspace_id, organization_id, access))
         return self.owned.pop(0) if len(self.owned) > 1 else self.owned[0]
 
     @override
@@ -96,7 +97,10 @@ async def test_a_clean_running_workspace_of_its_owner_is_ready() -> None:
     runner = Runner(Launch("running"))
 
     assert await prepare(runner) is None
-    assert runner.owner_checks == [(OWNER, WORKSPACE, ORGANIZATION)] * 2
+    assert (
+        runner.owner_checks
+        == [(OWNER, WORKSPACE, ORGANIZATION, WorkspaceAccess.USE)] * 2
+    )
     assert set(runner.reads) == {WORKSPACE}
     assert runner.resumed == []
 
