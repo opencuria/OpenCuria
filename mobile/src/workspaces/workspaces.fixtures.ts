@@ -52,7 +52,6 @@ export const api = workspace({
   id: "ws-api",
   name: "api",
   base_image: baseImage,
-  repos: ["https://github.com/acme/api"],
 });
 export const docs = workspace({
   id: "ws-docs",

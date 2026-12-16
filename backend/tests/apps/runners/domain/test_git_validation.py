@@ -86,6 +86,25 @@ def test_unknown_operations_and_free_arguments_are_rejected(operation, args):
             {"path": "a", "revision": "HEAD:../private"},
             "Invalid file revision",
         ),
+        ("file_content", {"path": ""}, "path is required"),
+        ("file_content", {"path": "a\x00b"}, "Invalid file path"),
+        ("stage", {"paths": ["a"] * 257}, "Too many paths"),
+        ("stage", {"paths": ["a" * 257]}, "path too long"),
+        ("stage", {"paths": ["a\nb"]}, "Invalid path"),
+        ("repo_history", {"history_limit": "many"}, "history_limit must be"),
+        ("commit", {"message": "x" * 10001}, "message too long"),
+        ("checkout_remote_branch", {"remote_ref": "origin/a\x00b"}, "remote_ref"),
+        ("checkout_remote_branch", {"remote_ref": "origin"}, "Invalid remote_ref"),
+        (
+            "checkout_remote_branch",
+            {"remote_ref": "origin/main", "local_name": "   "},
+            "Invalid local_name",
+        ),
+        (
+            "merge_into_current",
+            {"branch": "main", "message": "m" * 4097},
+            "message too long",
+        ),
     ],
 )
 def test_missing_and_malformed_fields_are_rejected(operation, args, message):
@@ -100,6 +119,8 @@ def test_missing_and_malformed_fields_are_rejected(operation, args, message):
         ("   ", "non-empty string"),
         ("/etc/passwd", "under /workspace"),
         ("/workspace/../etc", "under /workspace"),
+        ("/workspace/a\nb", "Invalid repo path"),
+        ("/workspace/" + "a" * 512, "too long"),
     ],
 )
 def test_repo_paths_must_stay_inside_the_workspace(repo_path, message):
@@ -116,6 +137,48 @@ def test_valid_arguments_are_normalized():
     assert validate_git_args(
         "repo_history", {"history_limit": 25, "history_skip": 10, "branch": "main"}
     ) == {"history_limit": 25, "history_skip": 10, "branch": "main"}
+
+
+@pytest.mark.parametrize(
+    ("operation", "args", "expected"),
+    [
+        ("stash_apply", {"stash": " stash@{0} "}, {"stash": "stash@{0}"}),
+        (
+            "stash_branch",
+            {"stash": "stash@{1}", "branch": " topic "},
+            {"stash": "stash@{1}", "branch": "topic"},
+        ),
+        (
+            "file_content",
+            {"path": "src/a.py", "revision": "head"},
+            {"path": "src/a.py", "revision": "head"},
+        ),
+        (
+            "pull",
+            {"remote": "origin", "branch": "main"},
+            {"remote": "origin", "branch": "main"},
+        ),
+        ("push", {"set_upstream": 1}, {"set_upstream": True}),
+        (
+            "rename_branch",
+            {"new_branch": " new ", "old_branch": "old"},
+            {"new_branch": "new", "old_branch": "old"},
+        ),
+        ("rename_branch", {"new_branch": "new"}, {"new_branch": "new"}),
+        (
+            "merge_current_into",
+            {"target": "main", "message": "Merge feature"},
+            {"target": "main", "message": "Merge feature"},
+        ),
+        (
+            "checkout_remote_branch",
+            {"remote_ref": "origin/main", "local_name": " local "},
+            {"remote_ref": "origin/main", "local_name": "local"},
+        ),
+    ],
+)
+def test_each_operation_keeps_only_its_normalized_arguments(operation, args, expected):
+    assert validate_git_args(operation, args) == expected
 
 
 def test_paths_keep_filename_whitespace_across_validation_layers():

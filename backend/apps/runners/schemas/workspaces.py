@@ -15,7 +15,6 @@ from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_dimension,
 )
-from apps.runners.domain.provisioning import validate_repository_urls
 from apps.runners.enums import ProcessKind, ProcessStatus, TaskStatus, TaskType
 from common.guest_os import GuestOs
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
@@ -96,7 +95,6 @@ class WorkspaceOut(Schema):
     base_image: ImageVersionRefOut | None = None
     pending_base_image: ImageVersionRefOut | None = None
     guest_os: GuestOs = "linux"
-    repos: list[str] = []
     windows_license: WorkspaceWindowsLicenseOut | None = None
 
 
@@ -118,7 +116,6 @@ class WorkspaceCreateIn(Schema):
     """Request schema for creating a workspace."""
 
     name: str
-    repos: list[str] = []
     credential_ids: list[uuid.UUID] = []
     plugin_ids: list[uuid.UUID] = []
     runner_id: uuid.UUID | None = None
@@ -128,11 +125,6 @@ class WorkspaceCreateIn(Schema):
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
     image_instance_id: uuid.UUID
-
-    @field_validator("repos")
-    @classmethod
-    def _validate_repos(cls, value: list[str]) -> list[str]:
-        return validate_repository_urls(value)
 
     @field_validator("desktop_width")
     @classmethod

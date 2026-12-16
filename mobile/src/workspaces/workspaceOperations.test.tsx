@@ -158,13 +158,13 @@ describe("confirmRemoveWorkspace", () => {
 describe("confirmRecreateWorkspace", () => {
   const current = { ...baseImage, update_available: false, latest_id: null };
 
-  it("offers reset and update with what is lost and recloned", async () => {
+  it("offers reset and update with what is lost", async () => {
     const client = mockClient();
     const shown = captureAlert();
     const answer = confirmRecreateWorkspace(asClient(client), api);
     expect(shown.title()).toBe("Reset or update workspace?");
     expect(shown.message()).toBe(
-      "Recreates “api” from node-dev. Files, installed packages, uncommitted changes and running processes are permanently deleted. Chats, settings, credentials and schedules are kept.\n\nCloned again: https://github.com/acme/api",
+      "Recreates “api” from node-dev. Files, installed packages, uncommitted changes and running processes are permanently deleted. Chats, settings, credentials and schedules are kept.",
     );
     expect(shown.buttons()).toEqual(["Cancel", "Reset to v3", "Update to v4"]);
     shown.button("Update to v4").onPress?.();
@@ -180,13 +180,12 @@ describe("confirmRecreateWorkspace", () => {
     });
   });
 
-  it("resets to the current version without repositories to clone", async () => {
+  it("resets to the current version", async () => {
     const client = mockClient();
     const shown = captureAlert();
     const plain: Workspace = workspace({ name: "plain", base_image: current });
     const answer = confirmRecreateWorkspace(asClient(client), plain);
     expect(shown.title()).toBe("Reset workspace?");
-    expect(shown.message()).not.toMatch(/Cloned again/);
     shown.button("Reset to v3").onPress?.();
     await expect(answer).resolves.toBe(true);
     expect(client.workspaces.recreate).toHaveBeenCalledWith(

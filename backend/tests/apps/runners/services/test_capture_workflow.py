@@ -164,10 +164,8 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
     stopped_workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The capture and source repositories commit together with recreation."""
+    """The capture hand-off commits together with recreation."""
     workspace = stopped_workspace
-    workspace.repos = ["https://example.com/repo.git"]
-    workspace.save(update_fields=["repos"])
     _, child = CaptureService.allocate(
         workspace.id, "capture", has_busy_agent=has_busy_agent
     )
@@ -192,7 +190,6 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
     workspace.refresh_from_db()
     assert request.phase == "capture"
     assert request.image.status == "ready"
-    assert workspace.repos == ["https://example.com/repo.git"]
     assert workspace.active_operation == "capturing_image"
     assert not WorkspaceRecreateRequest.objects.exists()
     assert Task.objects.filter(workspace=workspace).count() == 1
@@ -201,5 +198,4 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
     request.refresh_from_db()
     workspace.refresh_from_db()
     assert request.phase == "completed"
-    assert workspace.repos == []
     assert WorkspaceRecreateRequest.objects.get(workspace=workspace).phase == "remove"

@@ -135,12 +135,9 @@ def test_only_unfinished_requests_are_recovered(workspace, runner, user):
 
 def test_workspace_writes(workspace):
     workspace.active_operation = WorkspaceOperation.CAPTURING_IMAGE
-    workspace.repos = ["https://h/a.git"]
-    workspace.save(update_fields=["active_operation", "repos"])
+    workspace.save(update_fields=["active_operation"])
     capture.clear_operation(workspace)
-    capture.clear_repos(workspace)
-    stored = Workspace.objects.get(id=workspace.id)
-    assert (stored.active_operation, stored.repos) == (None, [])
+    assert Workspace.objects.get(id=workspace.id).active_operation is None
     Workspace.objects.filter(id=workspace.id).update(name="Renamed")
     capture.refresh_workspace(workspace)
     assert workspace.name == "Renamed"

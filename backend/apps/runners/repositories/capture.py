@@ -207,12 +207,6 @@ class CaptureRepository:
         return ImageInstance.objects.get(pk=image_id)
 
     @staticmethod
-    def clear_repos(ws: Workspace) -> None:
-        """Persist that cloned repositories now belong to the captured image."""
-        ws.repos = []
-        ws.save(update_fields=["repos", "updated_at"])
-
-    @staticmethod
     def refresh_workspace(ws: Workspace) -> None:
         """Reload workspace fields changed by child allocation."""
         ws.refresh_from_db()

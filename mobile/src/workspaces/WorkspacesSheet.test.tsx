@@ -137,7 +137,6 @@ it("resets or updates a workspace only after confirming the data loss", async ()
   fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
   fireEvent.press(screen.getByRole("button", { name: "Update to v4" }));
   expect(alert.mock.calls.at(-1)?.[1]).toContain("permanently deleted");
-  expect(alert.mock.calls.at(-1)?.[1]).toContain("https://github.com/acme/api");
   await actAsync(() => {
     alertButton(alert, "Update to v4").onPress?.();
   });
@@ -223,13 +222,6 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   });
 
   fireEvent.changeText(within(sheet).getByLabelText("Name"), "billing");
-  fireEvent.changeText(
-    within(sheet).getByLabelText("Repository URL"),
-    "https://github.com/acme/billing",
-  );
-  fireEvent.press(
-    within(sheet).getByRole("button", { name: "Add repository" }),
-  );
   // Enabling the plugin attaches the only matching credential.
   fireEvent.press(within(sheet).getByRole("switch", { name: "GitHub" }));
   expect(within(sheet).getByText("Uses GitHub token")).toBeTruthy();
@@ -255,7 +247,6 @@ it("attaches plugin credentials and blocks creation without them", async () => {
     expect(client.workspaces.create).toHaveBeenCalledWith({
       name: "billing",
       image_id: "instance-ubuntu",
-      repos: ["https://github.com/acme/billing"],
       credential_ids: ["credential-github"],
       plugin_ids: ["plugin-github"],
       runner_id: "runner-1",

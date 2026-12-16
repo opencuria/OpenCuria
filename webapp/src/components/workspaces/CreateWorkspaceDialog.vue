@@ -38,8 +38,6 @@ import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadi
 import CreateWorkspaceAdvanced from './CreateWorkspaceAdvanced.vue'
 import WorkspaceImageSelect from './WorkspaceImageSelect.vue'
 import WorkspaceImageUnavailable from './WorkspaceImageUnavailable.vue'
-import WorkspaceRepoInput from './WorkspaceRepoInput.vue'
-import { withRepository } from './repositoryList'
 import { imageSelectEntries, type SelectableImageOption } from './workspaceImageEntries'
 
 const workspaceStore = useWorkspaceStore()
@@ -71,8 +69,6 @@ const runnerId = ref('')
 const qemuVcpus = ref(2)
 const qemuMemoryMb = ref(4096)
 const qemuDiskSizeGb = ref(50)
-const repoInput = ref('')
-const repos = ref<string[]>([])
 const submitting = ref(false)
 
 // Image-based creation
@@ -88,7 +84,6 @@ const draft = useWorkspaceDraftHandoff({
     name.value = fields.name
     selectedCredentialIds.value = [...fields.credentialIds]
     selectedPluginIds.value = [...fields.pluginIds]
-    repos.value = [...(fields.repos ?? [])]
     runnerId.value = fields.runnerId ?? ''
     qemuVcpus.value = fields.qemuVcpus ?? 2
     qemuMemoryMb.value = fields.qemuMemoryMb ?? 4096
@@ -105,8 +100,6 @@ const draft = useWorkspaceDraftHandoff({
     qemuVcpus.value = 2
     qemuMemoryMb.value = 4096
     qemuDiskSizeGb.value = 50
-    repoInput.value = ''
-    repos.value = []
     selectedImageValue.value = ''
   },
   onSaveError: (message) => {
@@ -269,14 +262,6 @@ watch(
   { immediate: true },
 )
 
-/** Add the repository URL still in the field, as pressing Add would. */
-function addRepo(): void {
-  const next = withRepository(repos.value, repoInput.value)
-  if (!next) return
-  repos.value = next
-  repoInput.value = ''
-}
-
 /** Clone a captured image; the new workspace id, or null when refused. */
 function createFromCaptured(capturedImageId: string): Promise<string | null> {
   return imageStore.createWorkspaceFromCapturedImage(capturedImageId, {
@@ -291,7 +276,6 @@ async function createFromDefinition(imageId: string): Promise<{ id: string | nul
   const beforeIds = new Set(workspaceStore.workspaces.map((entry) => entry.id))
   const success = await workspaceStore.createWorkspace({
     name: name.value.trim(),
-    repos: repos.value,
     credential_ids: selectedCredentialIds.value,
     plugin_ids: selectedPluginIds.value,
     runner_id: runnerId.value || null,
@@ -313,7 +297,6 @@ async function createWorkspace(
     const workspaceId = await createFromCaptured(option.capturedImageId)
     return workspaceId ? { id: workspaceId } : false
   }
-  addRepo()
   const imageId = selectedDefinitionImageInstanceId.value
   return imageId ? createFromDefinition(imageId) : false
 }
@@ -335,14 +318,12 @@ watch(open, (isOpen) => {
 })
 
 function navigateToCredentials(link: CredentialLink): Promise<void> {
-  addRepo()
   return draft.handoff(
     {
       mode: 'create',
       name: name.value,
       credentialIds: [...selectedCredentialIds.value],
       pluginIds: [...selectedPluginIds.value],
-      repos: [...repos.value],
       runnerId: runnerId.value,
       qemuVcpus: qemuVcpus.value,
       qemuMemoryMb: qemuMemoryMb.value,
@@ -453,12 +434,6 @@ const isValid = computed(
             The restored QEMU resource values are outside this runner's limits. Adjust them before
             saving.
           </p>
-
-          <WorkspaceRepoInput
-            v-if="!isCapturedClone"
-            v-model:repos="repos"
-            v-model:pending="repoInput"
-          />
 
           <CreateWorkspaceAdvanced
             v-if="activeTab === 'advanced'"

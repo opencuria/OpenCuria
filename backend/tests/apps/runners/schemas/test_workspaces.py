@@ -1,4 +1,4 @@
-"""Workspace REST inputs: clone URLs, desktop geometry and desktop request options."""
+"""Workspace REST inputs: desktop geometry and desktop request options."""
 
 from __future__ import annotations
 
@@ -18,21 +18,20 @@ from apps.runners.schemas.workspaces import (
 IMAGE = uuid.uuid4()
 
 
-def test_a_new_workspace_gets_the_default_desktop_and_checked_repositories():
-    created = WorkspaceCreateIn(
-        name="api", image_instance_id=IMAGE, repos=[" git@github.com:acme/api.git "]
+def test_a_new_workspace_gets_the_default_desktop_and_no_repositories():
+    # Older clients may still send repositories; they are dropped, not stored.
+    created = WorkspaceCreateIn.model_validate(
+        {
+            "name": "api",
+            "image_instance_id": IMAGE,
+            "repos": ["git@github.com:acme/api.git"],
+        }
     )
-    assert created.repos == ["git@github.com:acme/api.git"]
+    assert "repos" not in created.model_dump()
     assert (created.desktop_width, created.desktop_height) == (
         DEFAULT_DESKTOP_WIDTH,
         DEFAULT_DESKTOP_HEIGHT,
     )
-    with pytest.raises(ValidationError, match="embedded credentials"):
-        WorkspaceCreateIn(
-            name="api",
-            image_instance_id=IMAGE,
-            repos=["https://user:token@github.com/acme/api.git"],
-        )
 
 
 @pytest.mark.parametrize(

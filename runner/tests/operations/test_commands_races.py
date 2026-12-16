@@ -177,7 +177,7 @@ async def test_sync_during_real_handler_and_immediate_next_stop(tmp_path, operat
         service.registry._cache.clear()
     data = command(ws_id, operation)
     if operation == "create":
-        data.update(base_image_path="/managed/base.qcow2", repos=[])
+        data.update(base_image_path="/managed/base.qcow2")
     task = asyncio.create_task(
         interface._sio.handlers["/"][f"task:{operation}_workspace"](data)
     )

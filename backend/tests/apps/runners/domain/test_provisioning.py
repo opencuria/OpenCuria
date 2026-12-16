@@ -1,72 +1,18 @@
-"""Provisioning commands: secret-free clone URLs, disk floors and the runner payload."""
+"""Provisioning commands: disk floors and the secret-free runner payload."""
 
 from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
 
-import pytest
-
 from apps.runners.domain.provisioning import (
     ProvisioningRequest,
     clones_image_instance,
     disk_size_for,
     provisioning_command,
-    validate_repository_url,
-    validate_repository_urls,
 )
 from apps.runners.enums import TaskType
 from common.generated import realtime_runner as runner_events
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://github.com/acme/api.git",
-        "https://git.example.com:8443/acme/api",
-        "ssh://git@github.com/acme/api.git",
-        "ssh://github.com:2222/acme/api.git",
-        "git@github.com:acme/api.git",
-        "gitlab.example.com:group/project.git",
-    ],
-)
-def test_https_and_ssh_addresses_are_accepted(url):
-    assert validate_repository_url(f"  {url} ") == url
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "",
-        "   ",
-        "http://github.com/acme/api.git",
-        "file:///srv/repo.git",
-        "https://token@github.com/acme/api.git",
-        "https://user:secret@github.com/acme/api.git",
-        "ssh://git:secret@github.com/acme/api.git",
-        "https:///acme/api.git",
-        "https://github.com:99999/acme/api.git",
-        "-oProxyCommand:payload",
-        "--upload-pack=touch /tmp/x",
-        "https://github.com/acme/api .git",
-        "https://github.com/acme/\x00api.git",
-        "git@github.com::acme",
-        "git@github.com:@acme",
-        "https://github.com/" + "a" * 2048,
-    ],
-)
-def test_other_schemes_embedded_secrets_and_option_lookalikes_are_refused(url):
-    with pytest.raises(ValueError, match="attach a credential"):
-        validate_repository_url(url)
-
-
-def test_every_url_of_a_workspace_is_checked():
-    assert validate_repository_urls([" git@h:a.git", "https://h/b"]) == [
-        "git@h:a.git",
-        "https://h/b",
-    ]
-    with pytest.raises(ValueError, match="https:// or SSH"):
-        validate_repository_urls(["https://h/b", "http://h/c"])
 
 
 def _image(**fields: object) -> SimpleNamespace:
@@ -100,21 +46,19 @@ def _request(image: SimpleNamespace) -> ProvisioningRequest:
         workspace_id=uuid.UUID(int=7),
         workspace_name="api",
         image=image,
-        repos=["https://h/a.git"],
         qemu_vcpus=2,
         qemu_memory_mb=4096,
         qemu_disk_size_gb=None,
     )
 
 
-def test_a_built_version_creates_a_workspace_with_its_repositories():
+def test_a_built_version_creates_a_workspace_from_its_image():
     image = _image(guest_os="windows")
     command = provisioning_command(_request(image))
     assert command.task_type == TaskType.CREATE_WORKSPACE
     assert command.event == runner_events.TASK_CREATE_WORKSPACE
     assert command.payload == {
         "workspace_id": str(uuid.UUID(int=7)),
-        "repos": ["https://h/a.git"],
         "workspace_name": "api",
         "qemu_vcpus": 2,
         "qemu_memory_mb": 4096,
@@ -126,7 +70,7 @@ def test_a_built_version_creates_a_workspace_with_its_repositories():
     }
 
 
-def test_a_capture_is_cloned_without_repositories():
+def test_a_capture_is_cloned_by_its_runner_reference():
     command = provisioning_command(
         _request(
             _image(

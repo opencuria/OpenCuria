@@ -225,7 +225,6 @@ describe('Windows license refusals', () => {
       await store.createWorkspace({
         name: 'win',
         image_id: 'image-1',
-        repos: [],
         credential_ids: [],
         plugin_ids: [],
       }),

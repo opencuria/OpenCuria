@@ -15,7 +15,6 @@ type DialogState = ComponentPublicInstance & {
   name: string
   selectedCredentialIds: string[]
   selectedPluginIds: string[]
-  repos: string[]
   runnerId: string
   qemuMemoryMb: number
   selectedImageValue: string
@@ -178,7 +177,6 @@ describe('CreateWorkspaceDialog', () => {
         name: 'Restored configuration',
         credentialIds: ['cred-1'],
         pluginIds: ['plugin-1'],
-        repos: ['https://example.test/repo'],
         runnerId: 'runner-1',
         qemuVcpus: 3,
         qemuMemoryMb: 8192,
@@ -195,7 +193,6 @@ describe('CreateWorkspaceDialog', () => {
     expect(vm.name).toBe('Restored configuration')
     expect(vm.selectedCredentialIds).toEqual(['cred-1'])
     expect(vm.selectedPluginIds).toEqual(['plugin-1'])
-    expect(vm.repos).toEqual(['https://example.test/repo'])
     expect(vm.runnerId).toBe('runner-1')
     expect(vm.qemuMemoryMb).toBe(8192)
     expect(vm.selectedImageValue).toBe('captured:captured-image-1')
@@ -245,6 +242,8 @@ describe('CreateWorkspaceDialog', () => {
           qemu_disk_size_gb: 20,
         }),
       )
+      // Users clone repositories themselves; creation sends none.
+      expect(createWorkspace.mock.calls[0]?.[0]).not.toHaveProperty('repos')
     } finally {
       Object.assign(runner, original)
       imageStore.imageDefinitions = []

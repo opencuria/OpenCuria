@@ -8,7 +8,6 @@ websocket's durable workspace state.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -36,29 +35,12 @@ from .capture_fence import CaptureFence
 from .credentials import CredentialManager
 from .operation_journal import CheckpointHook, ScrubProofHook
 from .sessions.desktop.process import WorkspaceEndedEvidence
-from .workspace_helpers import redact_credentials
 from .workspace_registry import WorkspaceRegistry
 
 logger = structlog.get_logger(__name__)
 
-#: Tail of a failed clone's output kept in the runner log, after redaction.
-_CLONE_LOG_CHARS = 4096
-
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
-
-
-class HarnessCommand(Protocol):
-    """Harness command execution as the lifecycle drives it."""
-
-    async def __call__(
-        self, workspace_id: uuid.UUID, command: list[str], *, timeout: float
-    ) -> tuple[int, str, str]:
-        """Run argv in a workspace: exit code, stdout, stderr.
-
-        Waiting longer than *timeout* raises ``asyncio.TimeoutError``.
-        """
-        ...
 
 
 class BackgroundOwner(Protocol):
@@ -124,7 +106,6 @@ class LifecycleServices:
     """The managers a lifecycle transition coordinates."""
 
     credentials: CredentialManager
-    exec_harness_command: HarnessCommand
     background: BackgroundOwner
     streams: StreamOwner
     desktop: DesktopOwner
@@ -190,8 +171,6 @@ class WorkspaceLifecycle:
         registry: WorkspaceRegistry,
         runtime: RuntimeBackend,
         services: LifecycleServices,
-        *,
-        repo_clone_timeout: float = 1800,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
         self.checkpoint_hook: CheckpointHook | None = None
@@ -202,11 +181,9 @@ class WorkspaceLifecycle:
         self.registry = registry
         self._runtime = runtime
         self._credentials = services.credentials
-        self._exec_harness_command = services.exec_harness_command
         self._background = services.background
         self._streams = services.streams
         self._desktop = services.desktop
-        self._repo_clone_timeout = repo_clone_timeout
 
     async def _checkpoint(
         self, workspace_id: uuid.UUID, event: str, *, credentials_present: bool | None
@@ -287,45 +264,6 @@ class WorkspaceLifecycle:
 
     # -- lifecycle ---------------------------------------------------------
 
-    async def _clone_repo(
-        self, workspace_id: uuid.UUID, repo_url: str, log: FilteringBoundLogger
-    ) -> None:
-        """Clone one repository; a failed clone is logged, not raised."""
-        repo_label = redact_credentials(repo_url)
-        log.info("cloning_repo", repo=repo_label)
-        # Bound the guest process itself: cancelling SSH only abandons the
-        # wait and cannot prove that git stopped writing to the disk. The
-        # harness bounds the wait in this task (see ``coordinated``).
-        try:
-            exit_code, stdout, stderr = await self._exec_harness_command(
-                workspace_id,
-                [
-                    "timeout",
-                    "--kill-after=10s",
-                    f"{self._repo_clone_timeout:g}s",
-                    "env",
-                    "GIT_TERMINAL_PROMPT=0",
-                    "git",
-                    "clone",
-                    "--",
-                    repo_url,
-                ],
-                timeout=self._repo_clone_timeout + 15,
-            )
-        except asyncio.TimeoutError as exc:
-            raise RuntimeError(
-                "Repository clone did not return after its execution limit"
-            ) from exc
-        if exit_code != 0:
-            log.warning(
-                "repo_clone_failed",
-                repo=repo_label,
-                exit_code=exit_code,
-                output=redact_credentials((stdout + stderr)[-_CLONE_LOG_CHARS:]),
-            )
-        else:
-            log.info("repo_cloned", repo=repo_label)
-
     async def _allocate(self, workspace_id: uuid.UUID, config: WorkspaceConfig) -> str:
         """Create the runtime workspace behind a ``creating`` reservation.
 
@@ -361,16 +299,13 @@ class WorkspaceLifecycle:
     async def create_workspace(
         self, workspace_id: uuid.UUID, request: WorkspaceCreation
     ) -> tuple[uuid.UUID, bool]:
-        """Create a new workspace, inject credentials, and clone repos.
+        """Create a new workspace and inject credentials.
 
         The credentials persist in the workspace until a controlled stop.
         Returns the workspace UUID and whether credentials were injected.
         """
         log = logger.bind(workspace_id=str(workspace_id))
-        log.info(
-            "creating_workspace",
-            repos=[redact_credentials(r) for r in request.repos],
-        )
+        log.info("creating_workspace")
         if not request.base_image_path:
             raise OperationRejectedError(
                 IMAGE_UNAVAILABLE, "QEMU workspace creation requires a base image path"
@@ -391,8 +326,6 @@ class WorkspaceLifecycle:
         credentials_present = await self._inject_with_checkpoint(
             self._runtime, instance_id, setup.credentials, log
         )
-        for repo_url in request.repos:
-            await self._clone_repo(workspace_id, repo_url, log)
         info = self.registry.get_cached(workspace_id)
         info.status = "running"
         info.credentials_present = credentials_present

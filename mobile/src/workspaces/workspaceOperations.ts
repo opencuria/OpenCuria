@@ -139,14 +139,11 @@ export function confirmRecreateWorkspace(
       ]);
       return;
     }
-    const repos = workspace.repos.length
-      ? `\n\nCloned again: ${workspace.repos.join(", ")}`
-      : "";
     Alert.alert(
       options.some((option) => option.kind === "update")
         ? "Reset or update workspace?"
         : "Reset workspace?",
-      `Recreates “${workspace.name}” from ${recreateBase(workspace)?.name ?? "its image"}. Files, installed packages, uncommitted changes and running processes are permanently deleted. Chats, settings, credentials and schedules are kept.${repos}`,
+      `Recreates “${workspace.name}” from ${recreateBase(workspace)?.name ?? "its image"}. Files, installed packages, uncommitted changes and running processes are permanently deleted. Chats, settings, credentials and schedules are kept.`,
       [
         {
           text: "Cancel",

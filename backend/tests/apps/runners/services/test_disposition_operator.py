@@ -27,7 +27,7 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
             runner=runner,
             workspace=workspace,
             task_type=TaskType.CREATE_WORKSPACE,
-            operation_payload={"workspace_id": str(workspace.id), "repos": ["repo"]},
+            operation_payload={"workspace_id": str(workspace.id)},
         )
     )
     OperationRepository.intervene(task, "Unknown; manual intervention required")

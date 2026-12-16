@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -50,7 +50,6 @@ class NewWorkspace:
     qemu_disk_size_gb: int
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
-    repos: list[str] = field(default_factory=list[str])
     created_by: User | None = None
 
 
@@ -219,7 +218,6 @@ class WorkspaceRepository:
             desktop_width=new.desktop_width,
             desktop_height=new.desktop_height,
             base_image_instance=new.base_image_instance,
-            repos=list(new.repos),
             status=WorkspaceStatus.CREATING,
             active_operation=WorkspaceOperation.CREATING,
             created_by=new.created_by,

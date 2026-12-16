@@ -20,7 +20,7 @@ from apps.runners.api import images as images_api
 from apps.runners.api import interactive_sessions as interactive_sessions_api
 from apps.runners.api import workspaces as workspaces_api
 from apps.runners.models.images import ImageDefinition, ImageInstance
-from apps.runners.models.workspaces import Task, Workspace
+from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
 from apps.runners.services.composition import RunnerService
 from common.workspace_sharing import WorkspaceAccess
 from tests.apps.runners.factories import (
@@ -108,7 +108,6 @@ def test_auto_stop_disk_usage_and_removal_metadata(
     workspace.disk_free_bytes = 2
     workspace.disk_total_bytes = 3
     workspace.disk_usage_observed_at = OBSERVED_AT
-    workspace.repos = ["https://example.test/repository.git"]
     workspace.delete_last_error = "last removal failed"
     workspace.delete_attempt_count = 2
     workspace.save()
@@ -131,7 +130,7 @@ def test_auto_stop_disk_usage_and_removal_metadata(
     }
     assert data["delete_last_error"] == "last removal failed"
     assert data["delete_attempt_count"] == 2
-    assert data["repos"] == workspace.repos
+    assert "repos" not in data
     assert data["pending_base_image"] is None
 
 
@@ -352,6 +351,32 @@ def test_create_attaches_selected_credentials_and_dispatches_secrets(
     assert list(workspace.credentials.values_list("id", flat=True)) == [credential.id]
     payload = next(arg for arg in emit.await_args.args if isinstance(arg, dict))
     assert payload["env_vars"] == {"SELECTED_TOKEN": "rest-selected-secret"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_create_clones_no_repositories_even_when_an_older_client_names_them(
+    runner, owner, organization, emit
+):
+    """Users clone themselves; a blank name falls back to the workspace id."""
+    response = api_client(owner, organization, CREATE).post(
+        "/api/v1/workspaces/",
+        data=json.dumps(
+            {
+                "name": "  ",
+                "image_instance_id": str(create_image(runner, owner).id),
+                "repos": ["https://github.com/acme/api.git"],
+            }
+        ),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 202, response.content
+    workspace = Workspace.objects.get(pk=response.json()["workspace_id"])
+    assert workspace.name == f"workspace-{str(workspace.id)[:8]}"
+    payload = next(arg for arg in emit.await_args.args if isinstance(arg, dict))
+    assert "repos" not in payload
+    stored = LifecycleCommand.objects.get(task_id=response.json()["task_id"])
+    assert "repos" not in stored.payload
 
 
 @pytest.mark.django_db(transaction=True)

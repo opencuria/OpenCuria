@@ -93,7 +93,6 @@ class RunnerSettings(BaseSettings):
     workspace_allowed_cidrs: str = ""
 
     credential_sync_timeout: float = Field(default=120, gt=0)
-    workspace_repo_clone_timeout: float = Field(default=1800, gt=0)
 
     # Heartbeat
     inventory_interval: int = 120

@@ -275,11 +275,6 @@ def _update_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
                     "Runner ID or name; defaults to the first online runner that has "
                     "the image."
                 ),
-                "repos": string_list(
-                    "Git repository URLs to clone into /workspace, e.g. "
-                    "['git@github.com:acme/api.git']. Private repos need an SSH key "
-                    "or token credential."
-                ),
                 "credentials": string_list(
                     "Credential IDs or names to attach (see workspace_options)."
                 ),
@@ -319,7 +314,6 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         WorkspaceRequest(
             image_instance_id=prepared["target"]["image_instance_id"],
             name=args["name"].strip(),
-            repos=args.get("repos") or [],
             runner_id=prepared["target"]["runner_id"],
             qemu_vcpus=args.get("vcpus"),
             qemu_memory_mb=args.get("memory_mb"),

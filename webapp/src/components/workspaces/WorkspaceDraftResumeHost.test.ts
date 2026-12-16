@@ -39,7 +39,7 @@ vi.mock('./EditWorkspaceDialog.vue', () => ({ default: { template: '<div />' } }
 
 function createDraft(name: string): string {
   const draft = saveWorkspaceDraft(
-    { mode: 'create', name, credentialIds: [], pluginIds: [], repos: [] },
+    { mode: 'create', name, credentialIds: [], pluginIds: [] },
     { userId: 'user-1', organizationId: 'org-1' },
     '/workspaces',
   )

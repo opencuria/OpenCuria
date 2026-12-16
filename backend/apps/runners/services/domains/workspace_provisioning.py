@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -18,10 +17,8 @@ from apps.runners.domain.desktop import (
 )
 from apps.runners.domain.provisioning import (
     ProvisioningRequest,
-    clones_image_instance,
     disk_size_for,
     provisioning_command,
-    validate_repository_urls,
 )
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError
@@ -75,7 +72,6 @@ class WorkspaceRequest:
 
     image_instance_id: uuid.UUID | None
     name: str = ""
-    repos: list[str] = field(default_factory=list[str])
     #: The runner the user expects to hold the image version.
     runner_id: uuid.UUID | None = None
     qemu_vcpus: int | None = None
@@ -112,21 +108,9 @@ class WorkspaceProvisioningService:
         self.task_dispatch = task_dispatch
 
     @staticmethod
-    def _derive_workspace_name(
-        name: str, repos: list[str], workspace_id: uuid.UUID
-    ) -> str:
-        """Return a non-empty workspace name from user input or sensible defaults."""
-        trimmed = name.strip()
-        if trimmed:
-            return trimmed
-
-        if repos:
-            last_segment = repos[0].rstrip("/").split("/")[-1]
-            cleaned = re.sub(r"\.git$", "", last_segment)
-            if cleaned:
-                return cleaned
-
-        return f"workspace-{str(workspace_id)[:8]}"
+    def _derive_workspace_name(name: str, workspace_id: uuid.UUID) -> str:
+        """Return the trimmed user input, or a name derived from the workspace id."""
+        return name.strip() or f"workspace-{str(workspace_id)[:8]}"
 
     def _placement_for_image_instance(
         self,
@@ -240,7 +224,6 @@ class WorkspaceProvisioningService:
         image_instance_id = request.image_instance_id
         if image_instance_id is None:
             raise ConflictError("An image version is required")
-        repos = validate_repository_urls(request.repos)
         resolved = await self._resolve(request.attachments, user, organization_id)
         selected_image = await sync_to_async(self.image_instances.get_by_id)(
             image_instance_id
@@ -274,18 +257,15 @@ class WorkspaceProvisioningService:
 
         # Persist workspace, associations, plugin activations and task atomically.
         workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(request.name, repos, workspace_id)
+        workspace_name = self._derive_workspace_name(request.name, workspace_id)
         task_id = generate_uuid()
 
         disk_size_gb = disk_size_for(disk_size_gb, selected_image)
-        # A clone carries its source's files; repos are cloned only on fresh images.
-        repos = [] if clones_image_instance(selected_image) else repos
         command = provisioning_command(
             ProvisioningRequest(
                 workspace_id=workspace_id,
                 workspace_name=workspace_name,
                 image=selected_image,
-                repos=repos,
                 qemu_vcpus=vcpus,
                 qemu_memory_mb=memory_mb,
                 qemu_disk_size_gb=disk_size_gb,
@@ -305,7 +285,6 @@ class WorkspaceProvisioningService:
                 qemu_disk_size_gb=disk_size_gb,
                 desktop_width=geometry[0],
                 desktop_height=geometry[1],
-                repos=list(repos),
                 created_by=user,
             ),
             _selection(resolved, organization_id, request.attachments),
@@ -388,7 +367,7 @@ class WorkspaceProvisioningService:
         )
 
         workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(name, [], workspace_id)
+        workspace_name = self._derive_workspace_name(name, workspace_id)
         if not name:
             workspace_name = f"{workspace_name} (clone)"
 

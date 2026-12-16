@@ -139,7 +139,6 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
             runtime,
             LifecycleServices(
                 credentials=credentials,
-                exec_harness_command=AsyncMock(),
                 background=background,
                 streams=streams,
                 desktop=manager,

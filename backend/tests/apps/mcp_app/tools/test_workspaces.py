@@ -95,6 +95,19 @@ async def test_workspace_create_without_ready_image_explains_next_step(world):
     assert "No image is ready" in error
 
 
+async def test_workspace_create_clones_no_repositories(world):
+    """Agents clone repositories themselves once the workspace runs."""
+    error = await fails(
+        world.ctx(),
+        "workspace_create",
+        name="new-one",
+        repos=["https://github.com/acme/api.git"],
+    )
+
+    assert "repos" in error
+    assert not await Workspace.objects.filter(name="new-one").aexists()
+
+
 def _selected_token(world, value: str):
     service = _token_service(world)
     OrgCredentialServiceActivation.objects.create(

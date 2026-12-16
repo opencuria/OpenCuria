@@ -5,12 +5,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from pydantic import ValidationError
 
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
-from apps.runners.schemas.workspaces import WorkspaceCreateIn
 from apps.runners.services.domains.workspace_provisioning import (
     Attachments,
     WorkspaceRequest,
@@ -30,34 +28,6 @@ from tests.apps.runners.factories import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize(
-    "repo",
-    [
-        "https://oauth2:glpat-secret@gitlab.com/acme/api.git",
-        "ssh://git:secret@github.com/acme/api.git",
-        "git:secret@github.com:acme/api.git",
-        "http://github.com/acme/api.git",
-        "file:///srv/repo",
-        "--upload-pack=touch /tmp/x",
-    ],
-)
-def test_repositories_reject_embedded_credentials_and_other_schemes(repo):
-    with pytest.raises(ValidationError, match="credential"):
-        WorkspaceCreateIn(name="w", repos=[repo], image_instance_id=uuid.uuid4())
-
-
-def test_repositories_accept_https_and_ssh_addresses():
-    repos = [
-        "https://github.com/acme/api.git",
-        "ssh://git@github.com:2222/acme/api.git",
-        "git@github.com:acme/api.git",
-    ]
-
-    payload = WorkspaceCreateIn(name="w", repos=repos, image_instance_id=uuid.uuid4())
-
-    assert payload.repos == repos
-
-
 async def _create(service, runner, user, image_id, **fields):
     fields.setdefault("name", "New workspace")
     return await service.workspace_provisioning.create_workspace(
@@ -72,9 +42,7 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
 ):
     image = create_built_image(runner, user)
 
-    workspace, task = await _create(
-        service, runner, user, image.id, repos=["https://github.com/test/repo"]
-    )
+    workspace, task = await _create(service, runner, user, image.id)
 
     assert workspace.status == WorkspaceStatus.CREATING
     assert (task.type, task.status) == (
@@ -86,7 +54,7 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
     assert payload["files"] == payload["ssh_keys"] == []
     command = task.lifecyclecommand
     assert command.event == "task:create_workspace"
-    assert command.payload["repos"] == ["https://github.com/test/repo"]
+    assert "repos" not in command.payload
     workspace.refresh_from_db()
     assert workspace.base_image_instance_id == image.id
     # Other clients of the owner list the new workspace without a subscription.
@@ -120,23 +88,6 @@ async def test_create_without_a_runner_session_keeps_the_durable_intent(
     assert LifecycleCommand.objects.get(task=task).event == "task:create_workspace"
     assert workspace.current_task_id == task.id
     assert workspace.active_operation == WorkspaceOperation.CREATING
-
-
-async def test_create_rejects_credential_urls_before_persisting(
-    service, sio_mock, runner, user
-):
-    """MCP and other service callers get the same repository URL rules."""
-    with pytest.raises(ValueError, match="credential"):
-        await _create(
-            service,
-            runner,
-            user,
-            uuid.uuid4(),
-            repos=["https://user:token@gitlab.com/acme/api.git"],
-        )
-
-    assert not await Workspace.objects.aexists()
-    sio_mock.emit.assert_not_called()
 
 
 @pytest.mark.parametrize(

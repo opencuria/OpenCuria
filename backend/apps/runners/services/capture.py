@@ -371,8 +371,6 @@ class CaptureService:
         """Atomically finish the capture and recreate the source on the new version."""
         request.phase = "completed"
         CaptureRepository.save_request(request, ["phase", "diagnostic"])
-        # Cloned repositories are part of the captured image from now on.
-        CaptureRepository.clear_repos(ws)
         RecreateService.begin(
             ws,
             CaptureRepository.image(request.image_id),

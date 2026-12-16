@@ -122,12 +122,6 @@ class Workspace(models.Model):
         )
     )
     pending_base_image_instance_id: uuid.UUID | None
-    repos: models.JSONField[list[str], list[str]] = models.JSONField(
-        default=list,
-        db_default=models.Value([], output_field=models.JSONField()),
-        blank=True,
-        help_text="Repositories cloned on top of the base image when provisioning.",
-    )
     credentials: models.ManyToManyField[Credential, models.Model] = (
         models.ManyToManyField(
             "credentials.Credential",

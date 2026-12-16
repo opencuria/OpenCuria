@@ -226,12 +226,10 @@ class WorkspaceService:
             runtime,
             LifecycleServices(
                 credentials=self.credentials,
-                exec_harness_command=self.harness.exec_harness_command,
                 background=self.background,
                 streams=self.streams,
                 desktop=self.desktop,
             ),
-            repo_clone_timeout=settings.workspace_repo_clone_timeout,
         )
         self.lifecycle.partial_workspace_identity = self.partial_workspace_identity
         self.registry.process_heartbeat = self.background.heartbeat_processes

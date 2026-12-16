@@ -207,7 +207,6 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         "runner_id": "isolated-runner",
         "target": workspace_id,
         "workspace_id": workspace_id,
-        "repos": [],
         "base_image_path": "/isolated-test/base.qcow2",
     }
     running = asyncio.create_task(interface.start())

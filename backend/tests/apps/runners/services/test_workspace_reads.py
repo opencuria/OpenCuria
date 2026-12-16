@@ -108,7 +108,7 @@ def test_details_carry_selections_versions_and_defaults(organization, user, work
         "",
         0,
     )
-    assert described["repos"] == []
+    assert "repos" not in described
     assert described["windows_license"] is None
 
 

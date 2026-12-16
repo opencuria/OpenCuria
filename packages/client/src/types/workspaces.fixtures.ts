@@ -25,7 +25,6 @@ export function buildWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     qemu_disk_size_gb: 20,
     desktop_width: 1920,
     desktop_height: 1080,
-    repos: [],
     credential_ids: [],
     credentials_present: false,
     plugin_ids: [],

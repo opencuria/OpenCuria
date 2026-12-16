@@ -8185,11 +8185,6 @@ export interface components {
             qemu_memory_mb?: number | null;
             /** Qemu Vcpus */
             qemu_vcpus?: number | null;
-            /**
-             * Repos
-             * @default []
-             */
-            repos?: string[];
             /** Runner Id */
             runner_id?: string | null;
         };
@@ -8392,11 +8387,6 @@ export interface components {
             qemu_memory_mb: number;
             /** Qemu Vcpus */
             qemu_vcpus: number;
-            /**
-             * Repos
-             * @default []
-             */
-            repos: string[];
             /**
              * Runner Id
              * Format: uuid

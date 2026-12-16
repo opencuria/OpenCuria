@@ -139,7 +139,6 @@ async def _provision(
         WorkspaceRequest(
             image_instance_id=payload.image_instance_id,
             name=payload.name,
-            repos=payload.repos,
             runner_id=payload.runner_id,
             qemu_vcpus=payload.qemu_vcpus,
             qemu_memory_mb=payload.qemu_memory_mb,

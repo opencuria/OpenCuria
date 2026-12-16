@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
@@ -72,13 +71,11 @@ class Rig:
         self.desktop = AsyncMock()
         self.desktop.release_workspace = self.effect("desktop.release", False)
         self.desktop.workspace_ended = self.effect("desktop.ended")
-        self.harness = self.effect("harness", (0, "", ""))
         self.lifecycle = WorkspaceLifecycle(
             self.registry,
             self.runtime,
             LifecycleServices(
                 credentials=self.credentials,
-                exec_harness_command=self.harness,
                 background=self.background,
                 streams=self.streams,
                 desktop=self.desktop,
@@ -110,11 +107,9 @@ class Rig:
         return info
 
 
-def _creation(
-    *repos: str, image: str | None = "/images/base.qcow2"
-) -> WorkspaceCreation:
+def _creation(image: str | None = "/images/base.qcow2") -> WorkspaceCreation:
     return WorkspaceCreation(
-        image, list(repos), WorkspaceSetup(RESOURCES, CREDENTIALS, guest_os="linux")
+        image, WorkspaceSetup(RESOURCES, CREDENTIALS, guest_os="linux")
     )
 
 
@@ -127,7 +122,7 @@ async def test_creation_needs_a_base_image_before_any_reservation() -> None:
     assert rig.registry.find_cached(WORKSPACE) is None
 
 
-async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
+async def test_creation_reserves_injects_and_checkpoints() -> None:
     rig = Rig()
     reserved: list[tuple[WorkspaceInfo | None, str, str]] = []
 
@@ -144,9 +139,10 @@ async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
         return "guest"
 
     rig.runtime.create_workspace = create
-    assert await rig.lifecycle.create_workspace(
-        WORKSPACE, _creation("https://example.com/a.git")
-    ) == (WORKSPACE, True)
+    assert await rig.lifecycle.create_workspace(WORKSPACE, _creation()) == (
+        WORKSPACE,
+        True,
+    )
     [(reservation, status, instance_id)] = reserved
     assert (status, instance_id) == ("creating", "")
     info = rig.registry.get_cached(WORKSPACE)
@@ -160,24 +156,9 @@ async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
         "runtime.create",
         "checkpoint:injecting",
         "inject",
-        "harness",
         "checkpoint:workspace:created",
     ]
     assert rig.checkpoints[-1] == ("workspace:created", True)
-    clone = rig.harness.await_args
-    assert clone is not None
-    assert clone.args[1] == [
-        "timeout",
-        "--kill-after=10s",
-        "1800s",
-        "env",
-        "GIT_TERMINAL_PROMPT=0",
-        "git",
-        "clone",
-        "--",
-        "https://example.com/a.git",
-    ]
-    assert clone.kwargs == {"timeout": 1815}
 
 
 async def test_a_refused_creation_leaves_no_reservation() -> None:
@@ -202,22 +183,6 @@ async def test_a_failed_creation_keeps_its_entry_for_reconciliation() -> None:
         "",
         None,
     )
-
-
-async def test_a_failed_clone_does_not_fail_the_creation_but_a_hung_one_does() -> None:
-    rig = Rig()
-    rig.harness.side_effect = None
-    rig.harness.return_value = (128, "", "fatal: repository not found")
-    with structlog.testing.capture_logs() as logs:
-        await rig.lifecycle.create_workspace(WORKSPACE, _creation("https://e.com/r"))
-    assert [e["event"] for e in logs if e["log_level"] == "warning"] == [
-        "repo_clone_failed"
-    ]
-    hung = Rig()
-    hung.harness.side_effect = asyncio.TimeoutError
-    with pytest.raises(RuntimeError, match="did not return after its execution limit"):
-        await hung.lifecycle.create_workspace(WORKSPACE, _creation("https://e.com/r"))
-    assert "checkpoint:workspace:created" not in hung.calls
 
 
 async def test_stop_scrubs_ends_owners_then_confirms_the_end() -> None:

@@ -10796,14 +10796,6 @@
             ],
             "title": "Qemu Vcpus"
           },
-          "repos": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Repos",
-            "type": "array"
-          },
           "runner_id": {
             "anyOf": [
               {
@@ -11200,14 +11192,6 @@
             "title": "Qemu Vcpus",
             "type": "integer"
           },
-          "repos": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Repos",
-            "type": "array"
-          },
           "runner_id": {
             "format": "uuid",
             "title": "Runner Id",
@@ -11282,7 +11266,6 @@
           "base_image",
           "pending_base_image",
           "guest_os",
-          "repos",
           "windows_license"
         ],
         "title": "WorkspaceOut",

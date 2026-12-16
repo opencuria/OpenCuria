@@ -37,10 +37,9 @@ def test_any_material_makes_credentials_non_empty(credentials):
     assert not credentials.empty
 
 
-def test_new_workspaces_start_without_credentials_or_repositories():
+def test_new_workspaces_start_without_credentials():
     creation = WorkspaceCreation(base_image_path=None)
 
-    assert creation.repos == []
     assert creation.setup.credentials.empty
     assert creation.setup.resources.vcpus is None
     assert creation.setup.guest_os is None
@@ -48,11 +47,11 @@ def test_new_workspaces_start_without_credentials_or_repositories():
 
 def test_mutable_defaults_are_never_shared():
     first, second = WorkspaceCreation(None), WorkspaceCreation(None)
-    first.repos.append("https://example.test/repo.git")
+    first.setup.credentials.env_vars["TOKEN"] = "secret"
     one = DesktopSession(WORKSPACE, "instance")
     one.computeruse_run_ids.add("run-1")
 
-    assert second.repos == []
+    assert second.setup.credentials.empty
     assert DesktopSession(WORKSPACE, "instance").computeruse_run_ids == set()
 
 

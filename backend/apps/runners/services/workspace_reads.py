@@ -204,6 +204,5 @@ class WorkspaceReadService:
             "guest_os": normalize_guest_os(
                 getattr(related.base_image, "guest_os", None)
             ),
-            "repos": list(getattr(workspace, "repos", None) or []),
             "windows_license": batch.windows_licenses.get(workspace.id),
         }

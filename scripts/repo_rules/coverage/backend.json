@@ -48,7 +48,7 @@
     "apps/runners": 94,
     "apps/runners/*": 100,
     "apps/runners/api": 91,
-    "apps/runners/domain": 92,
+    "apps/runners/domain": 99,
     "apps/runners/management": 96,
     "apps/runners/models": 99,
     "apps/runners/realtime": 89,

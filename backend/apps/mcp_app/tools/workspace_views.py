@@ -82,7 +82,6 @@ def _record_details(ctx: ToolContext, workspace_id: uuid.UUID) -> dict[str, Any]
             }
         ),
         "desktop": f"{record.desktop_width}x{record.desktop_height}",
-        "repos": list(record.repos or []),
         "created_at": record.created_at,
     }
 

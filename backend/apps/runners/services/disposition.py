@@ -84,7 +84,7 @@ class DispositionServices(Protocol):
 
 
 class OperationSummary(TypedDict):
-    """A lifecycle operation without recipes, repository URLs or credentials."""
+    """A lifecycle operation without recipes or credentials."""
 
     operation_id: str
     task_type: str
@@ -448,7 +448,7 @@ class DispositionService:
 
     @staticmethod
     def _summary(state: DispositionState) -> OperationSummary:
-        """Hide recipes, repository URLs and credential associations."""
+        """Hide recipes and credential associations."""
         return OperationSummary(
             operation_id=str(state.operation_id),
             task_type=state.task_type,

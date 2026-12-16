@@ -220,7 +220,6 @@ class RecreateService:
                     workspace_id=ws.id,
                     workspace_name=ws.name,
                     image=ws.base_image_instance,
-                    repos=ws.repos or [],
                     qemu_vcpus=ws.qemu_vcpus,
                     qemu_memory_mb=ws.qemu_memory_mb,
                     qemu_disk_size_gb=ws.qemu_disk_size_gb,

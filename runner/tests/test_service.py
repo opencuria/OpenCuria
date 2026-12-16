@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import io
-import os
-import shlex
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Awaitable
-from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -268,51 +263,13 @@ async def test_remove_workspace_uses_managed_lifecycle_confirmation() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("clone_exit_code", [0, 7, None])
-async def test_create_workspace_clones_with_persistent_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clone_exit_code: int | None
-) -> None:
-    env_path = tmp_path / "env.sh"
-    clone_args = tmp_path / "clone-args"
-    git = tmp_path / "git"
-    git.write_text(
-        "#!/bin/sh\n"
-        'test "$GITHUB_TOKEN" = secret || exit 99\n'
-        f'printf "%s\\n" "$@" >> {shlex.quote(str(clone_args))}\n'
-        "echo clone-output\n"
-        'echo "fatal: $3 denied" >&2\n'
-        + ("sleep 60\n" if clone_exit_code is None else f"exit {clone_exit_code}\n")
-    )
-    git.chmod(0o700)
-
-    async def execute(
-        instance_id: str,
-        command: list[str],
-        workdir: str,
-        env: dict[str, str] | None = None,
-        *,
-        max_output: int,
-    ) -> tuple[int, str]:
-        if "OPENCURIA_STDOUT" not in command[-1]:
-            return 0, ""
-        assert (instance_id, workdir) == ("instance-1", "/workspace")
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            cwd=tmp_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        output, _ = await process.communicate()
-        assert process.returncode is not None
-        return process.returncode, output.decode()
-
-    async def put_archive(instance_id: str, path: str, content: bytes) -> None:
-        with tarfile.open(fileobj=io.BytesIO(content)) as archive:
-            env_path.write_bytes(_member(archive, "env.sh"))
+async def test_create_workspace_persists_credentials_and_clones_nothing() -> None:
+    """Creation only injects credentials; users clone repositories themselves."""
+    guest_commands: list[list[str]] = []
 
     class DummyRuntime(FakeRuntime):
         def __init__(self) -> None:
-            self.archives = AsyncMock(side_effect=put_archive)
+            self.archives = AsyncMock()
 
         @override
         async def exec_command_wait(
@@ -324,10 +281,8 @@ async def test_create_workspace_clones_with_persistent_credentials(
             *,
             max_output: int,
         ) -> tuple[int, str]:
-            assert workdir is not None
-            return await execute(
-                instance_id, command, workdir, env, max_output=max_output
-            )
+            guest_commands.append(command)
+            return 0, ""
 
         @override
         async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
@@ -338,21 +293,9 @@ async def test_create_workspace_clones_with_persistent_credentials(
             return "instance-1"
 
     runtime = DummyRuntime()
-    service = WorkspaceService(
-        runtime,
-        RunnerSettings(workspace_repo_clone_timeout=0.1),
-    )
-    service.harness._credential_env_file = str(env_path)
-    log = Mock()
-    log.bind.return_value = log
-    monkeypatch.setattr("src.services.workspace_lifecycle.logger", log)
-    repos = [
-        "repo 'name'; touch injected",
-        "https://deploy:glpat-s3cret@gitlab.example.com/o/r.git",
-    ]
-
+    service = WorkspaceService(runtime, RunnerSettings())
     credentials = WorkspaceCredentials(
-        env_vars={"GITHUB_TOKEN": "secret", "PATH": f"{tmp_path}:{os.defpath}"},
+        env_vars={"GITHUB_TOKEN": "secret"},
         ssh_keys=[
             (
                 "-----BEGIN OPENSSH PRIVATE KEY-----\n"
@@ -364,7 +307,6 @@ async def test_create_workspace_clones_with_persistent_credentials(
         uuid.uuid4(),
         WorkspaceCreation(
             base_image_path="/images/base.qcow2",
-            repos=repos,
             setup=WorkspaceSetup(credentials=credentials),
         ),
     )
@@ -379,80 +321,7 @@ async def test_create_workspace_clones_with_persistent_credentials(
         ssh_key = _member(archive, "ssh/id_ed25519").decode("utf-8")
     assert "GITHUB_TOKEN=secret" in env_file
     assert "mock" in ssh_key
-    assert clone_args.read_text().splitlines() == [
-        "clone",
-        "--",
-        repos[0],
-        "clone",
-        "--",
-        repos[1],
-    ]
-    assert not (tmp_path / "injected").exists()
-    assert service.registry.get_cached(workspace_id).status == "running"
-    assert log.warning.call_count == (0 if clone_exit_code == 0 else len(repos))
-    if clone_exit_code != 0:
-        assert log.warning.call_args.kwargs["output"] == (
-            "clone-output\nfatal: https://***@gitlab.example.com/o/r.git denied\n"
-        )
-    logged = repr([*log.info.call_args_list, *log.warning.call_args_list])
-    assert "s3cret" not in logged
-    assert "https://***@gitlab.example.com/o/r.git" in logged
-
-
-async def test_create_workspace_clones_without_waiting_for_its_own_lifecycle(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The clone runs inside the creation's admission on every supported Python.
-
-    Before Python 3.12, ``asyncio.wait_for`` runs its awaitable in a new task.
-    The fence nests admissions per task, so a fenced call wrapped in it waited
-    for the lifecycle lock the creation itself holds.
-    """
-    wait_for = asyncio.wait_for
-
-    async def wait_for_in_new_task(
-        awaitable: Awaitable[object], timeout: float | None
-    ) -> object:
-        if timeout is None:
-            return await awaitable
-        return await wait_for(asyncio.ensure_future(awaitable), timeout)
-
-    monkeypatch.setattr(asyncio, "wait_for", wait_for_in_new_task)
-
-    class CloningRuntime(FakeRuntime):
-        def __init__(self) -> None:
-            self.harness_commands: list[str] = []
-
-        @override
-        async def create_workspace(self, config: WorkspaceConfig) -> str:
-            return "instance-1"
-
-        @override
-        async def exec_command_wait(
-            self,
-            instance_id: str,
-            command: list[str],
-            workdir: str | None = None,
-            env: dict[str, str] | None = None,
-            *,
-            max_output: int,
-        ) -> tuple[int, str]:
-            if "OPENCURIA_STDOUT" not in command[-1]:
-                return 0, ""
-            self.harness_commands.append(command[-1])
-            return 0, "OPENCURIA_STDOUT\nOPENCURIA_STDERR\nEXIT:0\n"
-
-    runtime = CloningRuntime()
-    service = WorkspaceService(runtime, RunnerSettings(workspace_repo_clone_timeout=1))
-    workspace_id = uuid.uuid4()
-
-    assert await service.lifecycle.create_workspace(
-        workspace_id,
-        WorkspaceCreation("/images/base.qcow2", ["https://example.com/r.git"]),
-    ) == (workspace_id, False)
-
-    [clone] = runtime.harness_commands
-    assert "git clone -- https://example.com/r.git" in clone
+    assert not any("git" in " ".join(command) for command in guest_commands)
     assert service.registry.get_cached(workspace_id).status == "running"
 
 

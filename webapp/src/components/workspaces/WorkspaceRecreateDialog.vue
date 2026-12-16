@@ -118,9 +118,6 @@ async function handleSubmit(): Promise<void> {
               uncommitted changes and running processes. Chats, settings, credentials and schedules
               are kept.
             </p>
-            <p v-if="workspace.repos?.length" class="mt-1 text-muted-foreground">
-              Cloned again: <span class="font-mono">{{ workspace.repos.join(', ') }}</span>
-            </p>
           </div>
 
           <label class="flex items-center gap-2 text-sm">
