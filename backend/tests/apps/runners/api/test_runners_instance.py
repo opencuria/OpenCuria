@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import MembershipRole
+from apps.runners.api import runners as runners_api
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import (
@@ -22,8 +23,10 @@ from tests.apps.runners.factories import (
     create_user,
     create_workspace,
 )
+from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
+served = served_by(runners_api)
 RUNNERS = [APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE]
 
 
