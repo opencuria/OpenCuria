@@ -84,7 +84,7 @@ def test_selection_metadata_is_ordered_and_never_decrypted(workspace, owner):
     ]
     _select_plugins(workspace, owner, plugins)
 
-    data = _read_both(workspace, api_client(owner, workspace.runner.organization, READ))
+    data = _read_both(workspace, api_client(owner, workspace.organization, READ))
 
     assert data["credential_ids"] == [str(credentials[2].id), str(credentials[0].id)]
     assert data["plugin_ids"] == [str(plugin.id) for plugin in reversed(plugins)]

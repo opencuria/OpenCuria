@@ -38,7 +38,7 @@ def _create(harness_workspace: Any, **fields: Any) -> HarnessSession:
     return _lifecycle().create(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="hello",
             **fields,
         ),
@@ -127,7 +127,7 @@ def test_create_session_child_rejects_hidden_agent(
     parent = lifecycle.create(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="parent",
         ),
     )
@@ -135,7 +135,7 @@ def test_create_session_child_rejects_hidden_agent(
         lifecycle.create(
             NewSession(
                 workspace_id=harness_workspace.id,
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 prompt="child",
                 parent_id=parent.id,
                 agent_name=hidden_agent,
@@ -154,7 +154,7 @@ def test_create_session_uses_agent_effort_unless_explicit(
     """Agent-specific defaults apply without a ProviderConfig row."""
     from apps.harness.agent_settings.service import AgentConfigService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     AgentConfigService().save_configs(
         org_id,
         [

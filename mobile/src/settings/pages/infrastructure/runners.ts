@@ -6,6 +6,9 @@ import type {
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { formatRelative } from "../../format";
 
+/** How lists name an instance runner. */
+export const INSTANCE_RUNNER = "Instance · all organizations";
+
 /** "Online · Connected 5m ago", "Offline · Last seen 2h ago" or "Never connected". */
 export function runnerConnection(runner: Runner): string {
   if (runner.status === "online")

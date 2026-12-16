@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from apps.organizations.models import Organization
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
@@ -17,7 +18,7 @@ from apps.runners.services.workspace_configuration import (
 )
 from common.guest_os import WINDOWS
 from tests.apps.accounts.factories import create_user
-from tests.apps.runners.factories import create_image
+from tests.apps.runners.factories import create_image, owner_of
 
 
 def product_key(number: int) -> str:
@@ -34,9 +35,15 @@ def make_user(email_prefix: str, *, first_name: str = "") -> Any:
     )
 
 
-def image(runner: Runner, owner: Any, guest_os: str = WINDOWS) -> ImageInstance:
+def image(
+    runner: Runner,
+    owner: Any,
+    guest_os: str = WINDOWS,
+    *,
+    organization: Organization | None = None,
+) -> ImageInstance:
     """A ready captured image (v1 of a new line) owned by ``owner``."""
-    return create_image(runner, owner, guest_os=guest_os)
+    return create_image(runner, owner, guest_os=guest_os, organization=organization)
 
 
 def create(
@@ -45,22 +52,30 @@ def create(
     guest_os: str = WINDOWS,
     *,
     task_type: TaskType = TaskType.CREATE_WORKSPACE,
+    organization: Organization | None = None,
 ) -> Workspace:
-    """Create (or clone) a workspace through the transactional create service."""
+    """Create (or clone) a workspace through the transactional create service.
+
+    It belongs to ``organization``, by default the runner's.
+    """
     workspace_id = uuid.uuid4()
+    organization_id = owner_of(runner, organization).id
     workspace, _ = WorkspaceConfigurationService().create(
         NewWorkspace(
             workspace_id=workspace_id,
             runner=runner,
+            organization_id=organization_id,
             name="Licensed workspace",
             created_by=owner,
-            base_image_instance=image(runner, owner, guest_os),
+            base_image_instance=image(
+                runner, owner, guest_os, organization=organization
+            ),
             qemu_vcpus=runner.qemu_default_vcpus,
             qemu_memory_mb=runner.qemu_default_memory_mb,
             qemu_disk_size_gb=64,
         ),
         WorkspaceSelection(
-            organization_id=runner.organization.id, credentials=[], plugin_ids=[]
+            organization_id=organization_id, credentials=[], plugin_ids=[]
         ),
         task_id=uuid.uuid4(),
         task_type=task_type,

@@ -202,7 +202,7 @@ async def test_start_sends_the_workspace_framebuffer_size(service, workspace, us
 
     workspace.desktop_width, workspace.desktop_height = 1280, 720
     workspace.save(update_fields=["desktop_width", "desktop_height"])
-    create_member(workspace.runner.organization, user)
+    create_member(workspace.organization, user)
     emit_to_runner = AsyncMock()
     service.runner_transport.emit_to_runner = emit_to_runner
     service.desktop_sessions._viewer_rpc = AsyncMock(return_value={"epoch": "e"})
@@ -210,7 +210,7 @@ async def test_start_sends_the_workspace_framebuffer_size(service, workspace, us
     await service.desktop_sessions.start_desktop(
         workspace.id,
         user=user,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         viewer_client_id=uuid.uuid4(),
         intent_revision=1,
     )
@@ -285,7 +285,7 @@ def selection(monkeypatch):
             workspace.id,
             copy_selection=True,
             user=User(id=1),
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
         )
 
     return SimpleNamespace(service=service, workspace=workspace, copy=copy)

@@ -19,7 +19,7 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 
 def _session(workspace: Any) -> HarnessSession:
     return HarnessSession.objects.create(
-        workspace=workspace, organization_id=workspace.runner.organization_id
+        workspace=workspace, organization_id=workspace.organization_id
     )
 
 

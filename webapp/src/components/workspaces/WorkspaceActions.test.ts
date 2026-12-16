@@ -2,7 +2,9 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceActions from './WorkspaceActions.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
+import type { Runner } from '@opencuria/client/types/runners'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 import { documentElement, nth } from '@/components/queries.fixtures'
 
 const mocks = vi.hoisted(() => ({
@@ -12,10 +14,14 @@ const mocks = vi.hoisted(() => ({
   resumeWorkspace: vi.fn(),
   removeWorkspace: vi.fn(),
   showEdit: vi.fn(),
-  auth: { isAdmin: true },
+  auth: { isAdmin: true, isInstanceAdmin: false },
+  runners: [] as Runner[],
 }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => mocks }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.auth }))
+vi.mock('@/stores/runners', () => ({
+  useRunnerStore: () => ({ runnerById: (id: string) => mocks.runners.find((r) => r.id === id) }),
+}))
 vi.mock('./EditWorkspaceDialog.vue', () => ({
   default: {
     name: 'EditWorkspaceDialog',
@@ -68,6 +74,7 @@ describe('WorkspaceActions menu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.auth.isAdmin = true
+    mocks.runners = []
     mocks.isWorkspaceTransitioning.mockReturnValue(false)
     mocks.getWorkspaceTransitionLabel.mockReturnValue('')
   })
@@ -168,6 +175,13 @@ describe('WorkspaceActions menu', () => {
     } finally {
       window.removeEventListener('opencuria:open-settings', event)
     }
+  })
+  it('hides the recovery status of an instance runner from organization admins', async () => {
+    mocks.runners = [buildRunner({ id: 'runner-1', organization_id: null })]
+    const { wrapper } = mountActions({ intervention_required: true })
+    await openMenu(wrapper)
+    expect(document.body.textContent).toContain('Checking the interrupted operation')
+    expect(document.body.textContent).not.toContain('View recovery status')
   })
   it('respects the hidden destructive actions setting', async () => {
     const { wrapper } = mountActions({}, true)

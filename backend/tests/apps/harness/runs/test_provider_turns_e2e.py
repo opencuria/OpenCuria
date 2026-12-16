@@ -192,7 +192,7 @@ async def test_http_sse_selection_is_frozen_then_next_turn_uses_new_account(
     harness_workspace, provider_member, local_openrouter
 ) -> None:
     """A real request holds A while selected B is only used by the next turn."""
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     service_accounts = ProviderAccountService()
     first = _account(
         org, provider_member, local_openrouter, label="First", key="first-key"
@@ -265,7 +265,7 @@ async def test_http_sse_revocation_aborts_blocked_turn_without_account_fallback(
     harness_workspace, provider_member, local_openrouter
 ) -> None:
     """Deleting the active account stops the running request, never retries on B."""
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     service_accounts = ProviderAccountService()
     selected = _account(
         org, provider_member, local_openrouter, label="Selected", key="selected-key"
@@ -316,7 +316,7 @@ async def test_membership_removal_aborts_personal_account_response(
     harness_workspace, provider_member, local_openrouter
 ):
     """An in-flight personal account request cannot outlive org membership."""
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     accounts = ProviderAccountService()
     selected = _account(
         org, provider_member, local_openrouter, label="Personal", key="personal-key"
@@ -361,7 +361,7 @@ async def test_unshare_aborts_members_live_response_and_keeps_admin_account(
     harness_workspace, provider_member, local_openrouter
 ):
     """Unsharing cancels the member's network stream and clears only their access."""
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     admin = create_user(email=f"share-{uuid.uuid4()}@example.test")
     Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
     accounts = ProviderAccountService()
@@ -417,7 +417,7 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     from apps.harness.models.provider_turns import ProviderTurn
     from apps.harness.providers.base import Delta, ProviderAdapter
 
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     accounts = ProviderAccountService()
     account = _account(
         org, provider_member, local_openrouter, label="Initial", key="initial-key"
@@ -495,7 +495,7 @@ async def test_persistent_subagent_inherits_root_accounts_after_settings_change(
     from apps.harness.permissions.service import PermissionService
     from apps.harness.providers.base import Delta, ProviderAdapter
 
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     accounts = ProviderAccountService()
     first = _account(
         org, provider_member, local_openrouter, label="Root", key="root-key"

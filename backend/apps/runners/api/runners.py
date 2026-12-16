@@ -13,7 +13,9 @@ from pydantic import TypeAdapter
 
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission, User
-from apps.organizations.services import OrganizationService
+from apps.accounts.services.admins import require_instance_admin
+from apps.organizations.models import Organization
+from apps.organizations.services import UNSET, OrganizationService, Unset
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.schemas.runners import (
@@ -33,6 +35,7 @@ from apps.runners.schemas.runners import (
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.disposition import DispositionService, OperationInspection
 from apps.runners.services.reply_routing import notify_runner_disconnected
+from apps.runners.services.runner_access import RunnerAccess
 from apps.runners.services.storage import StorageService
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
@@ -75,11 +78,13 @@ def _metrics_out(
 
 
 def _member_runner(request: HttpRequest, runner_id: uuid.UUID) -> Runner | None:
-    """Return a runner of the caller's active organization, if it is one."""
+    """Return a runner serving the caller's active organization, if it is one."""
     org_id = get_organization_id(request)
     OrganizationService().require_membership(authenticated_user(request), org_id)
-    runner = get_runner_service().runner_lifecycle.get_runner_or_none(runner_id)
-    return runner if runner is not None and runner.organization_id == org_id else None
+    try:
+        return RunnerAccess.visible(authenticated_user(request), org_id, runner_id)
+    except NotFoundError:
+        return None
 
 
 def _runner_missing() -> Status[ErrorOut]:
@@ -90,27 +95,44 @@ def _runner_missing() -> Status[ErrorOut]:
 def _visible_vm_ids(request: HttpRequest, runner: Runner) -> set[str] | None:
     """Return the workspace ids whose VM counters the caller may see."""
     return get_runner_service().runner_lifecycle.visible_vm_metric_ids(
-        runner.id,
-        organization_id=runner.organization_id,
+        runner,
+        organization_id=get_organization_id(request),
         user=authenticated_user(request),
     )
 
 
 def _require_admin_runner(user: User, org_id: uuid.UUID, runner_id: uuid.UUID) -> None:
-    """Raise unless *user* administers *org_id* and the runner belongs to it."""
-    OrganizationService().require_admin(user, org_id)
-    runner = get_runner_service().runner_lifecycle.get_runner(runner_id)
-    if runner.organization_id != org_id:
-        raise NotFoundError("Runner", str(runner_id))
+    """Raise unless *user*, acting in *org_id*, manages the runner.
+
+    Org admins manage their organization's runners, instance admins the
+    instance runners.
+    """
+    RunnerAccess.managed(user, org_id, runner_id)
 
 
 async def _require_admin_runner_async(
     request: HttpRequest, runner_id: uuid.UUID
 ) -> None:
-    """Raise unless the caller administers the runner's organization."""
+    """Raise unless the caller manages the runner."""
     await sync_to_async(_require_admin_runner)(
         authenticated_user(request), get_organization_id(request), runner_id
     )
+
+
+def _runner_owner(
+    user: User, org_id: uuid.UUID, *, instance: bool
+) -> Organization | None:
+    """Return the organization a new or moved runner belongs to (instance: None).
+
+    Instance runners need an instance admin; organization runners an admin of
+    the active organization.
+    """
+    organizations = OrganizationService()
+    if instance:
+        organizations.require_membership(user, org_id)
+        require_instance_admin(user)
+        return None
+    return organizations.require_admin(user, org_id)
 
 
 def _created(runner: Runner, token: str) -> RunnerCreateOut:
@@ -149,7 +171,7 @@ async def _end_runner_session(
     "/", response={200: list[RunnerOut], 403: ErrorOut}, summary="List runners"
 )
 def list_runners(request: HttpRequest) -> Answer[list[Runner]]:
-    """Return all runners for the user's active organization."""
+    """Return the active organization's runners and the instance runners."""
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
     org_id = get_organization_id(request)
@@ -166,16 +188,20 @@ def create_runner(
     request: HttpRequest, payload: RunnerCreateIn
 ) -> Answer[RunnerCreateOut]:
     """
-    Register a new runner. Requires admin role in the active organization.
+    Register a new runner of the active organization (admin role required).
 
-    The token is shown only once — store it securely. The response also names
-    the OpenCuria version the runner must install to match this control plane.
+    With ``instance`` it is an instance runner serving every organization,
+    which only instance admins register. The token is shown only once — store
+    it securely. The response also names the OpenCuria version the runner must
+    install to match this control plane.
     """
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
     org_id = get_organization_id(request)
     try:
-        org = OrganizationService().require_admin(authenticated_user(request), org_id)
+        org = _runner_owner(
+            authenticated_user(request), org_id, instance=payload.instance
+        )
     except AuthenticationError as e:
         return service_error(e)
     runner, token = get_runner_service().runner_lifecycle.create_runner(
@@ -198,16 +224,25 @@ def create_runner(
 def update_runner(
     request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpdateIn
 ) -> Answer[Runner]:
-    """Update per-runner QEMU resource defaults and limits (admin only)."""
+    """Update per-runner QEMU resource defaults and limits (admin only).
+
+    ``instance`` hands the runner to the instance or to the active
+    organization; only instance admins do that.
+    """
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
     org_id = get_organization_id(request)
+    user = authenticated_user(request)
     service = get_runner_service()
     try:
-        _require_admin_runner(authenticated_user(request), org_id, runner_id)
+        runner = RunnerAccess.managed(user, org_id, runner_id)
         updated_fields = payload.model_dump(exclude_unset=True)
-        updated = service.runner_lifecycle.update_runner_qemu_settings(
-            runner_id, **updated_fields
+        instance = updated_fields.pop("instance", None)
+        owner: Organization | Unset | None = UNSET
+        if instance is not None and instance != runner.is_instance_runner:
+            owner = _runner_owner(user, org_id, instance=instance)
+        updated = service.runner_lifecycle.update_runner(
+            runner_id, updated_fields, organization=owner
         )
         return Status(200, updated)
     except (AuthenticationError, NotFoundError, ConflictError) as e:

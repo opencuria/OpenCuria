@@ -27,7 +27,7 @@ pytestmark = pytest.mark.django_db
 def claude_session(harness_workspace) -> HarnessSession:
     return HarnessSession.objects.create(
         workspace=harness_workspace,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         harness_id="claude",
         status="busy",
     )

@@ -23,7 +23,7 @@ def transcript_session(harness_workspace: Any) -> HarnessSession:
     """Create an unbound session without starting an agent or contacting a runner."""
     return HarnessSession.objects.create(
         workspace=harness_workspace,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         harness_id="claude",
     )
 

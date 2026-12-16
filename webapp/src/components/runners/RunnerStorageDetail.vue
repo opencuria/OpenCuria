@@ -18,6 +18,7 @@ import {
   type RunnerTopologyNode,
 } from '@/lib/runnerTopology'
 import { currentRunnerDefault } from '@/lib/runnerPresentation'
+import { canManageRunner } from '@opencuria/chat-core/runnerAccess'
 import { formatRelativeTime } from '@/lib/utils'
 import { prefersReducedMotion } from '@/lib/composerTransition'
 import { runnerActivityGroups } from '@/lib/runnerActivity'
@@ -56,6 +57,7 @@ const cockpit = ref<HTMLElement | null>(null)
 const scanBusy = ref(false)
 const actionError = ref('')
 const online = computed(() => props.runner.status === 'online')
+const manages = computed(() => canManageRunner(props.runner, auth))
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 15_000) })
 const confirmedRuntimes = computed(() =>
   (data.value?.runtimes ?? []).map((runtime) => {
@@ -279,13 +281,13 @@ async function rebuild(definition: string) {
         >
       </template>
       <template #actions>
-        <EditRunnerResourcesDialog v-if="auth.isAdmin" :runner="runner" />
+        <EditRunnerResourcesDialog v-if="manages" :runner="runner" />
         <Button variant="outline" size="sm" :disabled="scanBusy || refreshPending" @click="scan"
           ><RefreshCw :class="{ 'animate-spin': scanBusy || refreshPending }" />{{
             refreshPending ? 'Scan queued' : 'Refresh inventory'
           }}</Button
         >
-        <RunnerAdminActions v-if="auth.isAdmin" :runner="runner" @deleted="emit('back')" />
+        <RunnerAdminActions v-if="manages" :runner="runner" @deleted="emit('back')" />
       </template>
     </DetailHeader>
     <div

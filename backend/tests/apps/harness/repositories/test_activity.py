@@ -22,7 +22,7 @@ Repo = ConversationActivityRepository
 
 
 def _session(workspace, **fields) -> HarnessSession:
-    values = {"organization_id": workspace.runner.organization_id, **fields}
+    values = {"organization_id": workspace.organization_id, **fields}
     return HarnessSession.objects.create(workspace=workspace, **values)
 
 
@@ -73,7 +73,7 @@ def test_session_parents_name_one_ancestry_frontier(harness_workspace) -> None:
 def test_busy_roots_are_the_owners_with_their_latest_completion(
     harness_workspace,
 ) -> None:
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     owner = harness_workspace.created_by_id
     idle = _session(harness_workspace)
     busy = _session(harness_workspace, status="busy")
@@ -92,9 +92,9 @@ def test_roots_load_for_their_starter_and_the_workspace_owner(
     harness_workspace,
 ) -> None:
     """Members' roots in shared workspaces load for them; the service filters."""
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     owner = harness_workspace.created_by_id
-    member = create_member(harness_workspace.runner.organization).id
+    member = create_member(harness_workspace.organization).id
     done = timezone.now()
     theirs = _session(harness_workspace, status="busy", created_by_id=member)
     _answer(theirs, 0, done)
@@ -115,7 +115,7 @@ def test_roots_load_for_their_starter_and_the_workspace_owner(
 
 
 def test_finished_unread_roots_skip_read_and_older_turns(harness_workspace) -> None:
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     owner = harness_workspace.created_by_id
     now = timezone.now()
     since = now - timedelta(hours=1)
@@ -136,7 +136,7 @@ def test_finished_unread_roots_skip_read_and_older_turns(harness_workspace) -> N
 
 
 def test_pending_gates_count_for_busy_sessions_only(harness_workspace) -> None:
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     busy = _session(harness_workspace, status="busy")
     idle = _session(harness_workspace)
     for session in (busy, idle):
@@ -165,7 +165,7 @@ def test_pending_gates_count_for_busy_sessions_only(harness_workspace) -> None:
 
 
 def test_a_gate_is_checked_in_its_exact_scope(harness_workspace) -> None:
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     session = _session(harness_workspace)
     gate = QuestionRequest.objects.create(
         organization_id=org, workspace_id=harness_workspace.id, session_id=session.id
@@ -189,7 +189,7 @@ def test_repair_reads_take_recent_root_turns_and_busy_gates(harness_workspace) -
     _answer(root, 1, now - timedelta(days=1))
     _answer(child, 0, now)
     assert Repo.recent_completions(now - timedelta(minutes=1)) == [recent.id]
-    org = harness_workspace.runner.organization_id
+    org = harness_workspace.organization_id
     fresh = PermissionRequest.objects.create(
         organization_id=org, session_id=root.id, tool="bash", pattern="ls"
     )

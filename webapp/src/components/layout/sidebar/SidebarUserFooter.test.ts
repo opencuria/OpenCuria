@@ -38,7 +38,13 @@ beforeEach(() => {
 
 describe('SidebarUserFooter', () => {
   it('shows the account with its initial and the connection state', () => {
-    useAuthStore().user = { id: 1, email: 'ada@example.test', first_name: '', last_name: '' }
+    useAuthStore().user = {
+      id: 1,
+      email: 'ada@example.test',
+      first_name: '',
+      last_name: '',
+      is_instance_admin: false,
+    }
     const offline = mountFooter()
     expect(offline.text()).toContain('ada@example.test')
     expect(offline.get('[data-slot="avatar-fallback"]').text()).toBe('A')

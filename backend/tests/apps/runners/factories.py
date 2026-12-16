@@ -65,9 +65,14 @@ def create_runner(
     organization: Organization | None = None,
     *,
     status: str = RunnerStatus.ONLINE,
+    instance: bool = False,
     **fields: Any,
 ) -> Runner:
-    """A runner; online runners get a connected session id."""
+    """A runner; online runners get a connected session id.
+
+    Without ``organization`` it belongs to a new one, with ``instance`` to the
+    instance (it serves every organization).
+    """
     name = fields.pop("name", unique("runner"))
     fields.setdefault(
         "sid", f"sid-{name}" if status == RunnerStatus.ONLINE.value else ""
@@ -76,7 +81,7 @@ def create_runner(
         name=name,
         api_token_hash=hash_token(unique("token")),
         status=status,
-        organization=organization or create_org(),
+        organization=None if instance else organization or create_org(),
         **fields,
     )
 
@@ -110,12 +115,30 @@ def api_client(
     return Client(headers=api_headers(user, organization, permissions))
 
 
+def owner_of(runner: Runner, organization: Organization | None = None) -> Any:
+    """The organization owning rows on ``runner``: its own unless given.
+
+    Rows an organization owns on an instance runner name it explicitly.
+    """
+    owner = organization or runner.organization
+    if owner is None:
+        raise ValueError("Rows on an instance runner need an organization")
+    return owner
+
+
 def capture_version_fields(
-    runner: Runner, user: Any, name: str = "capture"
+    runner: Runner,
+    user: Any,
+    name: str = "capture",
+    *,
+    organization: Organization | None = None,
 ) -> dict[str, object]:
     """Fields that attach a new captured version (v1) to a fresh image line."""
     line = CapturedImage.objects.create(
-        organization=runner.organization, runner=runner, created_by=user, name=name
+        organization=owner_of(runner, organization),
+        runner=runner,
+        created_by=user,
+        name=name,
     )
     return {"captured_image": line, "generation": 1}
 
@@ -153,15 +176,23 @@ def build_version_fields(
 
 
 def create_image(
-    runner: Runner, owner: Any = None, *, guest_os: str = LINUX, **fields: Any
+    runner: Runner,
+    owner: Any = None,
+    *,
+    guest_os: str = LINUX,
+    organization: Organization | None = None,
+    **fields: Any,
 ) -> ImageInstance:
-    """A ready captured image (v1 of a new line) on ``runner``."""
+    """A ready captured image (v1 of a new line) on ``runner``.
+
+    The line belongs to ``organization``, by default the runner's.
+    """
     name = fields.pop("name", f"{guest_os} image")
     return ImageInstance.objects.create(
         **{
             "runner": runner,
             "origin_type": ImageInstance.OriginType.WORKSPACE_CAPTURE,
-            **capture_version_fields(runner, owner, name),
+            **capture_version_fields(runner, owner, name, organization=organization),
             "name": name,
             "created_by": owner,
             "status": ImageInstance.Status.READY,
@@ -207,11 +238,19 @@ def create_built_image(
 
 
 def make_line(
-    runner: Runner, user: Any, versions: Iterable[str] = ("ready",), name: str = "Image"
+    runner: Runner,
+    user: Any,
+    versions: Iterable[str] = ("ready",),
+    name: str = "Image",
+    *,
+    organization: Organization | None = None,
 ) -> tuple[CapturedImage, list[ImageInstance]]:
     """A captured image with one version per status (v1, v2, ...)."""
     line = CapturedImage.objects.create(
-        organization=runner.organization, runner=runner, created_by=user, name=name
+        organization=owner_of(runner, organization),
+        runner=runner,
+        created_by=user,
+        name=name,
     )
     images = [
         ImageInstance.objects.create(
@@ -233,16 +272,23 @@ def make_line(
 def create_workspace(**fields: Any) -> Workspace:
     """Create a workspace row with the runner's default sizes.
 
-    It gets a fresh base image unless one is given.
+    It belongs to the runner's organization unless one is given (required on
+    an instance runner) and gets a fresh base image unless one is given.
     """
     runner = fields.get("runner") or Runner.objects.get(pk=fields["runner_id"])
     for name in ("vcpus", "memory_mb", "disk_size_gb"):
         fields.setdefault(f"qemu_{name}", getattr(runner, f"qemu_default_{name}"))
     fields.setdefault("name", "Workspace")
+    if not fields.get("organization_id"):
+        fields["organization"] = owner_of(runner, fields.get("organization"))
     if fields.get("base_image_instance") is None and not fields.get(
         "base_image_instance_id"
     ):
-        fields["base_image_instance"] = create_image(runner, fields.get("created_by"))
+        fields["base_image_instance"] = create_image(
+            runner,
+            fields.get("created_by"),
+            organization=fields.get("organization"),
+        )
     return Workspace.objects.create(**fields)
 
 

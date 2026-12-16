@@ -20,7 +20,9 @@ class RunnerOut(Schema):
     id: uuid.UUID
     name: str
     status: RunnerStatus
-    organization_id: uuid.UUID
+    #: The owning organization; ``None`` for an instance runner, which serves
+    #: every organization and which only instance admins manage.
+    organization_id: uuid.UUID | None
     connected_at: datetime | None
     disconnected_at: datetime | None
     qemu_min_vcpus: int
@@ -70,6 +72,8 @@ class RunnerCreateIn(Schema):
     """Request schema for registering a new runner."""
 
     name: str = ""
+    #: Register an instance runner serving every organization (instance admins).
+    instance: bool = False
 
 
 class RunnerCreateOut(Schema):
@@ -97,6 +101,9 @@ class RunnerUpdateIn(Schema):
     qemu_max_active_vcpus: int | None = None
     qemu_max_active_memory_mb: int | None = None
     qemu_max_active_disk_size_gb: int | None = None
+    #: Hand the runner to the instance (true) or to the active organization
+    #: (false); instance admins only.
+    instance: bool | None = None
 
 
 class StorageWorkspaceOut(Schema):

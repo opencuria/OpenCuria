@@ -25,7 +25,7 @@ from tests.apps.accounts.factories import create_user
 def admission(harness_workspace: Any) -> dict[str, Any]:
     """Supply an assistant shell, active member and personal provider account."""
     member = harness_workspace.created_by
-    organization_id = harness_workspace.runner.organization_id
+    organization_id = harness_workspace.organization_id
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id, organization_id=organization_id
     )

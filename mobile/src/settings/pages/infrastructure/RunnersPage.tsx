@@ -9,9 +9,13 @@ import { useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { usePolling } from "../../usePolling";
 import { useLatestMetrics, useRunners } from "./resources";
-import { metricsSummary, runnerConnection } from "./runners";
+import { isInstanceRunner } from "@opencuria/chat-core/runnerAccess";
+import { INSTANCE_RUNNER, metricsSummary, runnerConnection } from "./runners";
 
-/** Runner instances of the organization with their load (admins). */
+/**
+ * The organization's runners and the instance runners that serve every
+ * organization, with their load (admins).
+ */
 export function RunnersPage(): React.JSX.Element {
   const navigation = useSettingsNavigation();
   const runners = useRunners();
@@ -35,6 +39,7 @@ export function RunnersPage(): React.JSX.Element {
               testID: `runner-${runner.id}`,
               title: runner.name || runner.id.slice(0, 8),
               subtitle: [
+                isInstanceRunner(runner) ? INSTANCE_RUNNER : "",
                 runnerConnection(runner),
                 sample ? metricsSummary(sample) : "",
               ]

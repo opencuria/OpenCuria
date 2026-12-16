@@ -50,4 +50,6 @@ class UserWithOrgsOut(Schema):
     email: str
     first_name: str
     last_name: str
+    #: Whether the user administers the instance (e.g. its instance runners).
+    is_instance_admin: bool = False
     organizations: list[UserOrgOut] = []

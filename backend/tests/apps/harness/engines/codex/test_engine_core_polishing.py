@@ -31,7 +31,7 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         model="openrouter/test/model",
     )
     run = HarnessRun.objects.create(

@@ -358,12 +358,12 @@ async def new_claude_session(
 
     user = User.objects.get(id=harness_workspace.created_by_id)
     Membership.objects.get_or_create(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         user=user,
         defaults={"role": MembershipRole.MEMBER},
     )
     account = ProviderAccountService().save_account(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         user=user,
         provider="claude-agent",
         payload={
@@ -376,7 +376,7 @@ async def new_claude_session(
     return service.create_session(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt=prompt,
             mode="build",
             harness_id=harness_id,

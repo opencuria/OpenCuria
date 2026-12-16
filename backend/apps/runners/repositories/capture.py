@@ -73,7 +73,7 @@ class CaptureRepository:
     def create_line(ws: Workspace, name: str) -> CapturedImage:
         """Persist a new captured-image line for the workspace owner."""
         return CapturedImage.objects.create(
-            organization_id=ws.runner.organization_id,
+            organization_id=ws.organization_id,
             runner=ws.runner,
             created_by=ws.created_by,
             name=name,

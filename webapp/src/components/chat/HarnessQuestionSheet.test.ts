@@ -11,7 +11,13 @@ import { nth, present } from '@/components/queries.fixtures'
 beforeEach(() => {
   setActivePinia(createPinia())
   const auth = useAuthStore()
-  auth.user = { id: 1, email: 'test@example.test', first_name: '', last_name: '' }
+  auth.user = {
+    id: 1,
+    email: 'test@example.test',
+    first_name: '',
+    last_name: '',
+    is_instance_admin: false,
+  }
   auth.activeOrganizationId = 'org-1'
 })
 afterEach(() => vi.restoreAllMocks())

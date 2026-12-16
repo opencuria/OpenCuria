@@ -11,6 +11,7 @@ from django.http import HttpRequest
 from ninja import Router
 
 from apps.accounts.api_auth import authenticated_user
+from apps.accounts.services.admins import is_instance_admin
 from apps.organizations.schemas import UserOrgOut, UserWithOrgsOut
 from apps.organizations.services import OrganizationService
 
@@ -34,6 +35,7 @@ def me(request: HttpRequest) -> UserWithOrgsOut:
         email=user.email,
         first_name=user.first_name,
         last_name=user.last_name,
+        is_instance_admin=is_instance_admin(user),
         organizations=[
             UserOrgOut(
                 id=o["id"],

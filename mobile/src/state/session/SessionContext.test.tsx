@@ -58,6 +58,7 @@ const profile: AuthUser = {
   email: "user@example.test",
   first_name: "User",
   last_name: "",
+  is_instance_admin: false,
   organizations: [orgA, orgB],
 };
 /** A saved sign-in without the account id. */

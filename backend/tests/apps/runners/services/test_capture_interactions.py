@@ -87,7 +87,7 @@ async def test_capture_blocks_interactive_dispatch(
         user = SimpleNamespace(id=uuid.uuid4())
         org_id = uuid.uuid4()
         workspace.created_by_id = user.id
-        workspace.runner.organization_id = org_id
+        workspace.organization_id = org_id
         monkeypatch.setattr(
             "apps.organizations.services.OrganizationService.get_active_membership",
             lambda self, user_id, organization_id: SimpleNamespace(user_id=user_id),

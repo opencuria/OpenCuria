@@ -67,7 +67,7 @@ async def subagent_session(workspace, *, parent_id=None) -> HarnessSession:
     """Create a persisted root or child session."""
     return await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         title="depth regression",
         agent_name="general" if parent_id else "build",
         mode="build",

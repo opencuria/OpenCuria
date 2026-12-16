@@ -243,7 +243,7 @@ def new_session(data, *, prompt="Local test", **kwargs):
     return data.service.create_session(
         NewSession(
             workspace_id=data.workspace.id,
-            organization_id=data.workspace.runner.organization_id,
+            organization_id=data.workspace.organization_id,
             user_id=data.workspace.created_by_id,
             prompt=prompt,
             harness_id="codex",

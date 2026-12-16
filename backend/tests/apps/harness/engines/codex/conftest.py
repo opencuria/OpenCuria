@@ -28,7 +28,7 @@ from tests.apps.harness.engines.codex.service_fixtures import (
 def codex_setup(harness_workspace, monkeypatch):
     workspace = harness_workspace
     owner = workspace.created_by
-    org = workspace.runner.organization_id
+    org = workspace.organization_id
     accounts = ProviderAccountService()
     account = accounts.save_account(
         organization_id=org,
@@ -129,7 +129,7 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
     )
     accounts = ProviderAccountService()
     account = accounts.save_account(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         user=harness_workspace.created_by,
         provider="openrouter",
         payload={

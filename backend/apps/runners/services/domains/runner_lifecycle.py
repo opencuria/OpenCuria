@@ -11,12 +11,13 @@ from typing import TYPE_CHECKING
 import structlog
 from django.utils import timezone
 
-from apps.organizations.services import OrganizationService
+from apps.organizations.services import UNSET, OrganizationService, Unset
 from apps.runners.domain.json_guards import is_object
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage
 from apps.runners.repositories.runners import MetricsSample
 from apps.runners.services.qemu_resources import validate_runner_qemu_limits
+from apps.runners.services.runner_access import RunnerAccess
 from common.exceptions import AuthenticationError
 from common.generated import realtime_frontend as frontend_events
 from common.utils import generate_api_token, hash_token
@@ -96,9 +97,12 @@ class RunnerLifecycleService:
         self.stream_transport = stream_transport
 
     def create_runner(
-        self, *, name: str, organization: Organization
+        self, *, name: str, organization: Organization | None
     ) -> tuple[Runner, str]:
-        """Create a runner and return it with its one-time plaintext API token."""
+        """Create a runner and return it with its one-time plaintext API token.
+
+        Without an organization it is an instance runner.
+        """
         token = generate_api_token()
         runner = self.runners.create(
             name=name,
@@ -108,12 +112,13 @@ class RunnerLifecycleService:
         return runner, token
 
     def ensure_runner(
-        self, *, name: str, organization: Organization, token: str
+        self, *, name: str, organization: Organization | None, token: str
     ) -> Runner:
         """Return the runner *name* of *organization*, authenticated by *token*.
 
         A deployment's bootstrap names the token (install.sh hands it to the
         runner it installs); an existing runner of that name takes it over.
+        Without an organization the runner is an instance runner.
         """
         return self.runners.ensure(
             organization=organization, name=name, api_token_hash=hash_token(token)
@@ -294,41 +299,73 @@ class RunnerLifecycleService:
         return list(self.runner_metrics.get_history(runner_id, since))
 
     def visible_vm_metric_ids(
-        self, runner_id: uuid.UUID, *, organization_id: uuid.UUID, user: User
+        self, runner: Runner, *, organization_id: uuid.UUID, user: User
     ) -> set[str] | None:
         """Return workspaces whose VM metrics *user* may see; ``None``: all.
 
-        Organization admins see every VM of the runner; members the
-        workspaces they see: their own and those shared with them.
+        Whoever manages the runner sees every VM. On an instance runner,
+        organization admins see their organization's workspaces; members see
+        the workspaces visible to them: their own and those shared with them.
         """
-        if OrganizationService().get_user_role(user, organization_id) == "admin":
+        if RunnerAccess.sees_every_workspace(user, organization_id, runner):
             return None
+        admin = OrganizationService().get_user_role(user, organization_id) == "admin"
         return {
             str(workspace.id)
             for workspace in self.workspaces.list_for_scope(
-                runner_id=runner_id, organization_id=organization_id, visible_to=user
+                runner_id=runner.id,
+                organization_id=organization_id,
+                visible_to=None if admin else user,
             )
         }
 
-    def update_runner_qemu_settings(
+    def set_runner_scope(
+        self, runner_id: uuid.UUID, organization: Organization | None
+    ) -> Runner:
+        """Make the runner an instance runner (``None``) or the organization's.
+
+        Raises ``ConflictError`` while another organization still has
+        workspaces, images or builds on it, or image deletions touch it.
+        """
+        runner = self.runners.set_organization(runner_id, organization)
+        logger.info(
+            "runner_scope_changed",
+            runner_id=str(runner_id),
+            instance=organization is None,
+        )
+        return runner
+
+    def update_runner(
         self,
         runner_id: uuid.UUID,
-        **fields: int | None,
+        fields: Mapping[str, int | None],
+        *,
+        organization: Organization | Unset | None = UNSET,
     ) -> Runner:
-        """Update per-runner QEMU resource limits/defaults."""
+        """Update QEMU limits/defaults and, unless unset, hand over the runner.
+
+        The limits are validated before anything is written; *organization*
+        ``None`` makes the runner an instance runner (see ``set_runner_scope``).
+        """
         runner = self.get_runner(runner_id)
         updated_fields = dict(fields)
-        if not updated_fields:
-            return runner
         for key, value in updated_fields.items():
             setattr(runner, key, value)
-        validate_runner_qemu_limits(runner)
-        return self.runners.update_qemu_settings(runner, **updated_fields)
+        if updated_fields:
+            validate_runner_qemu_limits(runner)
+        if not isinstance(organization, Unset):
+            self.set_runner_scope(runner_id, organization)
+        if updated_fields:
+            self.runners.update_qemu_settings(runner, **updated_fields)
+        return self.get_runner(runner_id)
 
     def list_runners(self, organization_id: uuid.UUID | None = None) -> list[Runner]:
-        """Return all registered runners, optionally filtered by organization."""
+        """Return all registered runners, or those serving an organization.
+
+        An organization is served by its own runners and the instance runners.
+        """
         if organization_id:
-            return list(self.runners.list_by_organization(organization_id))
+            return list(self.runners.list_serving(organization_id))
         return list(self.runners.list_all())
 
     def get_runner(self, runner_id: uuid.UUID) -> Runner:

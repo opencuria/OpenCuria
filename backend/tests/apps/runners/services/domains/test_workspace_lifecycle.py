@@ -229,7 +229,7 @@ async def test_an_unchanged_sharing_is_not_announced(
 async def test_members_never_make_owner_only_edits(service, workspace, announce, edit):
     workspace.sharing = WorkspaceSharing.MANAGE
     await workspace.asave(update_fields=["sharing"])
-    manager = create_member(workspace.runner.organization)
+    manager = create_member(workspace.organization)
 
     with pytest.raises(WorkspaceOwnerRequiredError):
         await service.workspace_lifecycle.update_workspace(

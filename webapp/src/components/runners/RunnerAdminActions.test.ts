@@ -3,16 +3,23 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import type { Runner } from '@opencuria/client/types/runners'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import RunnerAdminActions from './RunnerAdminActions.vue'
 
-const runnerStore = vi.hoisted(() => ({ rotateRunnerToken: vi.fn(), deleteRunner: vi.fn() }))
+const runnerStore = vi.hoisted(() => ({
+  rotateRunnerToken: vi.fn(),
+  deleteRunner: vi.fn(),
+  setRunnerInstance: vi.fn(),
+}))
+const auth = vi.hoisted(() => ({ isAdmin: true, isInstanceAdmin: false }))
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => runnerStore }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/services/config', () => ({
   getConfig: () => ({ apiBaseUrl: '/api/v1', wsBaseUrl: 'https://cp.example.com' }),
 }))
 
-const runner = { id: 'runner-1', name: 'probe' } as Runner
+const runner = buildRunner({ id: 'runner-1', name: 'probe' })
 const stubs = {
   ...dialogStubs,
   ...dropdownMenuStubs,
@@ -23,14 +30,15 @@ const stubs = {
   },
 }
 
-function mountActions() {
-  return mount(RunnerAdminActions, { props: { runner }, global: { stubs } })
+function mountActions(shown: Runner = runner) {
+  return mount(RunnerAdminActions, { props: { runner: shown }, global: { stubs } })
 }
 
 describe('RunnerAdminActions', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    auth.isInstanceAdmin = false
   })
 
   it('rotates the token only after confirmation and shows the new one once', async () => {
@@ -68,5 +76,38 @@ describe('RunnerAdminActions', () => {
     await flushPromises()
     expect(runnerStore.deleteRunner).toHaveBeenCalledWith('runner-1')
     expect(wrapper.emitted('deleted')).toEqual([[]])
+  })
+
+  it('offers organization admins no move between the organization and the instance', () => {
+    expect(mountActions().find('[data-testid="move-runner"]').exists()).toBe(false)
+  })
+
+  it('shares a runner with all organizations once an instance admin confirms', async () => {
+    auth.isInstanceAdmin = true
+    runnerStore.setRunnerInstance.mockResolvedValue(true)
+    const wrapper = mountActions()
+
+    await wrapper.get('[data-testid="move-runner"]').trigger('click')
+    expect(wrapper.text()).toContain('Share with all organizations?')
+    expect(runnerStore.setRunnerInstance).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="confirm-move-runner"]').trigger('click')
+    await flushPromises()
+
+    expect(runnerStore.setRunnerInstance).toHaveBeenCalledWith('runner-1', true)
+    expect(wrapper.find('[data-testid="confirm-move-runner"]').exists()).toBe(false)
+  })
+
+  it('keeps the confirmation open when the server refuses the move', async () => {
+    auth.isInstanceAdmin = true
+    runnerStore.setRunnerInstance.mockResolvedValue(false)
+    const wrapper = mountActions(buildRunner({ id: 'runner-1', organization_id: null }))
+
+    await wrapper.get('[data-testid="move-runner"]').trigger('click')
+    expect(wrapper.text()).toContain('Move to this organization?')
+    await wrapper.get('[data-testid="confirm-move-runner"]').trigger('click')
+    await flushPromises()
+
+    expect(runnerStore.setRunnerInstance).toHaveBeenCalledWith('runner-1', false)
+    expect(wrapper.find('[data-testid="confirm-move-runner"]').exists()).toBe(true)
   })
 })

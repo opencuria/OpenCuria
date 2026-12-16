@@ -113,7 +113,7 @@ def test_checkpoints_are_stored_and_restored_without_images(harness_workspace):
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     message = HarnessMessage.objects.create(session=session, role="assistant")
     run = HarnessRun.objects.create(

@@ -65,7 +65,7 @@ def test_full_length_requests_pass_http_body_limits(
         data=json.dumps(body),
         content_type="application/json",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
     assert response.status_code == 200, response.content
     assert service.transcribe.await_count + service.save_recording.await_count == 1
@@ -124,7 +124,7 @@ def test_voice_api_permission_boundaries(
         data=json.dumps(body),
         content_type="application/json",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
     assert response.status_code == status
     assert service.transcribe.await_count + service.save_recording.await_count == (
@@ -159,7 +159,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
     other = create_user("other-voice@example.com")
     Membership.objects.create(
         user=other,
-        organization=harness_workspace.runner.organization,
+        organization=harness_workspace.organization,
         role=MembershipRole.MEMBER,
     )
     token = "other-voice-key"
@@ -175,7 +175,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
     response = Client().get(
         f"/api/v1/workspaces/{harness_workspace.id}/voice/config/",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
     assert response.status_code == 404
     service.config.assert_not_awaited()
@@ -234,7 +234,7 @@ def test_voice_settings_config_permission_boundary(
     response = Client().get(
         "/api/v1/voice/config/",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
     assert response.status_code == status
     assert service.config.await_count == (1 if status == 200 else 0)

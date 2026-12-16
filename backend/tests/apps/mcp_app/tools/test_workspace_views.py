@@ -29,6 +29,7 @@ from tests.apps.runners.factories import (
     create_built_image,
     create_env_credential,
     create_member,
+    create_org,
     create_workspace,
     make_line,
 )
@@ -357,3 +358,21 @@ def test_admins_see_only_plugins_new_workspaces_can_use(world):
     Plugin.objects.create(organization=world.org, name="Unreleased", slug="unreleased")
     options = workspace_options_view(world.ctx(role="admin"))
     assert "Unreleased" not in [plugin["name"] for plugin in options["plugins"]]
+
+
+def test_instance_runners_and_their_global_images_are_offered(world):
+    instance_runner = Runner.objects.create(
+        name="shared",
+        api_token_hash=uuid.uuid4().hex,
+        status=RunnerStatus.ONLINE,
+        sid="shared-sid",
+    )
+    recipe = ImageDefinition.objects.create(name="Global base")
+    create_built_image(instance_runner, definition=recipe)
+    stranger = create_member(create_org())
+    make_line(instance_runner, stranger, name="Not ours", organization=create_org())
+
+    options = workspace_options_view(world.ctx())
+
+    assert instance_runner.id in {runner["runner_id"] for runner in options["runners"]}
+    assert [image["name"] for image in options["images"]] == ["Global base"]

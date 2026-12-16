@@ -68,7 +68,7 @@ def _fake_git(
 
 def _configure_small_model(workspace) -> None:
     ProviderConfigService().save_config(
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         small_model="small-model",
     )
 
@@ -98,7 +98,7 @@ async def test_generate_commit_message_uses_diff_and_recent_subjects(
     message = await _service(provider).generate(
         workspace_id=harness_workspace.id,
         repo_path=REPO,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         user_id=harness_workspace.created_by_id,
     )
 
@@ -145,7 +145,7 @@ def test_commit_message_rest_uses_the_real_commit_service(
         data=json.dumps({"repo_path": REPO}),
         content_type="application/json",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
 
     assert response.status_code == 200
@@ -171,7 +171,7 @@ async def test_generate_commit_message_needs_a_small_model(
         await _service(provider).generate(
             workspace_id=harness_workspace.id,
             repo_path=REPO,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
 
     assert exc.value.code == "small_model_missing"
@@ -208,7 +208,7 @@ async def test_generate_commit_message_failures(
         await _service(CommitProvider(reply)).generate(
             workspace_id=harness_workspace.id,
             repo_path=REPO,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
 
     assert exc.value.code == code

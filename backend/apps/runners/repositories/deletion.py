@@ -212,7 +212,7 @@ class DeletionRepository:
 
     @staticmethod
     def cancel(
-        organization_id: uuid.UUID, request_id: uuid.UUID | str
+        organization_id: uuid.UUID | None, request_id: uuid.UUID | str
     ) -> DeletionRequestView:
         """Cancel a request; possible only before releasing any physical child."""
         with transaction.atomic():
@@ -255,15 +255,36 @@ class DeletionRepository:
 
     @staticmethod
     def list(
-        organization_id: uuid.UUID, request_id: uuid.UUID | None = None
+        organization_id: uuid.UUID | None, request_id: uuid.UUID | None = None
     ) -> builtins.list[DeletionRequestView]:
-        """List the deletion requests of an organization, newest first, or one."""
+        """List an owner's deletion requests, newest first, or one of them.
+
+        Owner ``None`` lists the instance's requests.
+        """
         rows = ImageDeletionRequest.objects.filter(
             organization_id=organization_id
         ).order_by("-created_at")
         if request_id:
             rows = rows.filter(pk=request_id)
         return [DeletionRepository.output(p) for p in rows]
+
+    @staticmethod
+    def list_for_runner(runner_id: uuid.UUID) -> builtins.list[DeletionRequestView]:
+        """List every owner's requests that remove something on the runner."""
+        return [
+            request
+            for request in map(
+                DeletionRepository.output,
+                ImageDeletionRequest.objects.order_by("-created_at"),
+            )
+            if any(
+                item["runner_id"] == str(runner_id)
+                for item in (
+                    request["approval"].get("images", [])
+                    + request["approval"].get("workspaces", [])
+                )
+            )
+        ]
 
 
 def _reserved_keys(plan: ImageDeletionRequest, prefix: str) -> list[str]:

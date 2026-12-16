@@ -29,7 +29,7 @@ The installer asks what the host should run:
 
 - **Everything**: the control plane in Docker Compose (backend, web app, PostgreSQL,
   Redis, Caddy with automatic HTTPS) plus a runner as a systemd service, registered
-  with the control plane.
+  with the control plane as an instance runner that serves every organization.
 - **Control plane only**: add runners later under **Settings → Runners → Register
   Runner**; the dialog shows the install command for the runner host.
 - **Runner only**: asks for the control plane URL and a runner token.
@@ -146,6 +146,10 @@ PostgreSQL in production.
 - **Runner tokens:** the runner menu in Settings > Runners rotates a leaked token
   (the host stays offline until it runs the command shown) and deletes runners
   that never hosted a workspace.
+- **Instance runners:** a runner belongs to one organization or, as an instance
+  runner, serves every organization. Only instance admins (active superusers, who
+  also use Django admin) register, change and share them; each workspace, capture
+  and recipe on one stays with its organization.
 - **Stuck runner operations:** use **Check status** in the runner's activity list;
   reconcile, retry and acknowledge are under `/api/v1/runners/operations/{id}/`.
 - **Shared storage:** API and execution worker must share `MEDIA_ROOT`. Multi-host

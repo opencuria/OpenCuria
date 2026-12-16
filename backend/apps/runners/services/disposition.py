@@ -11,6 +11,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.services.admins import is_instance_admin, require_instance_admin
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.organizations.services import OrganizationService
 from apps.runners.domain.json_guards import is_mapping, is_object
@@ -224,13 +225,23 @@ def _recover_interrupted(
     return True
 
 
-def _is_admin(user: User, organization_id: uuid.UUID) -> bool:
-    """Tell whether *user* administers the organization."""
+def _is_admin(user: User, organization_id: uuid.UUID, state: DispositionState) -> bool:
+    """Tell whether *user* administers the organization (instance: the instance).
+
+    Operations of an instance runner that no workspace owns are the instance's.
+    """
+    if _instance_operation(state):
+        return is_instance_admin(user)
     try:
         OrganizationService().require_admin(user, organization_id)
     except AuthenticationError:
         return False
     return True
+
+
+def _instance_operation(state: DispositionState) -> bool:
+    """Whether the operation belongs to the instance instead of an organization."""
+    return not state.workspace_id and state.runner.organization_id is None
 
 
 def _require_fresh_proof(
@@ -417,13 +428,21 @@ class DispositionService:
         *,
         admin: bool = False,
     ) -> DispositionState:
-        """Owners inspect workspace operations; org admins inspect every operation."""
+        """Owners inspect workspace operations; org admins inspect every operation.
+
+        Instance admins inspect the operations of instance runners that no
+        workspace owns.
+        """
         organizations = OrganizationService()
         organizations.require_membership(user, organization_id)
-        state = DispositionRepository.get(organization_id, operation_id)
+        state = DispositionRepository.get(
+            organization_id, operation_id, instance=is_instance_admin(user)
+        )
         if state is None:
             raise NotFoundError("Operation", str(operation_id))
-        if admin or not state.workspace_id or state.workspace_owner_id != user.id:
+        if _instance_operation(state):
+            require_instance_admin(user)
+        elif admin or not state.workspace_id or state.workspace_owner_id != user.id:
             organizations.require_admin(user, organization_id)
         return state
 
@@ -473,7 +492,7 @@ class DispositionService:
             safe
             and not known
             and evidence.get("status") in {"terminal", "unknown"}
-            and _is_admin(user, organization_id)
+            and _is_admin(user, organization_id, state)
         ):
             actions.append("acknowledge_interrupted")
         return actions

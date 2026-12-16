@@ -22,6 +22,7 @@ const user: User = {
   email: 'user@example.com',
   first_name: 'Test',
   last_name: 'User',
+  is_instance_admin: false,
 }
 const nextUser: User = { ...user, id: 18, email: 'new@example.com' }
 const orgA: Organization = {

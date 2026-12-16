@@ -369,7 +369,7 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
         api_token_hash=hash_token(uuid.uuid4().hex),
         status=RunnerStatus.ONLINE,
         sid=f"closing-{uuid.uuid4().hex[:8]}",
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     second_workspace = create_workspace(
         runner=runner,

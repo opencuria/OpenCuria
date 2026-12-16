@@ -17,7 +17,13 @@ vi.mock('@/services/harness.api', async () => {
   return { ...actual, saveRecentModel: vi.fn() }
 })
 
-const user: User = { id: 17, email: 'user@example.com', first_name: 'Test', last_name: 'User' }
+const user: User = {
+  id: 17,
+  email: 'user@example.com',
+  first_name: 'Test',
+  last_name: 'User',
+  is_instance_admin: false,
+}
 const org: Organization = {
   id: 'org-a',
   name: 'Organization A',

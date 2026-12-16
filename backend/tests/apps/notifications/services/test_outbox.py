@@ -185,9 +185,7 @@ def test_attention_targets_its_own_root_among_runs_in_one_workspace(
 def test_workspace_organization_change_fences_old_notification_scope(setup, device):
     _, _, workspace, session, message = setup
     other = Organization.objects.create(name="Moved workspace", slug="moved-workspace")
-    runner = workspace.runner
-    runner.organization = other
-    runner.save()
+    Workspace.objects.filter(pk=workspace.pk).update(organization=other)
     finish(message)
     NotificationOutbox().record_finished(message.id)
     assert ConversationActivityService().source(session.id) is None

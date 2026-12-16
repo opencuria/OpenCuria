@@ -25,14 +25,14 @@ def setup(harness_workspace: Workspace):
     assert owner is not None
     session = HarnessSession.objects.create(
         workspace=harness_workspace,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         created_by=owner,
         title="Build feature",
         status="busy",
     )
     message = HarnessMessage.objects.create(session=session, role="assistant")
     return (
-        harness_workspace.runner.organization,
+        harness_workspace.organization,
         owner,
         harness_workspace,
         session,

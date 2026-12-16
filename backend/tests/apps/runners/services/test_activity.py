@@ -30,6 +30,7 @@ from tests.apps.runners.factories import (
     capture_version_fields,
     create_user,
     create_workspace,
+    owner_of,
 )
 from tests.apps.runners.support.workflows import storage_detail
 
@@ -47,7 +48,7 @@ def test_rest_exposes_grouped_activity(
     storage_detail(user, runner)
     client = api_client(
         user,
-        runner.organization,
+        owner_of(runner),
         [APIKeyPermission.RUNNERS_READ],
     )
     response = client.get(f"/api/v1/runners/{runner.id}/storage/")
@@ -216,7 +217,7 @@ def test_deletion_approval_and_child_are_one_open_activity(
 ) -> None:
     task = command(workspace, "intervention")
     deletion = ImageDeletionRequest.objects.create(
-        organization=runner.organization,
+        organization=owner_of(runner),
         requested_by=user,
         target_type="image",
         target_id=uuid.uuid4(),
@@ -251,18 +252,18 @@ def test_activity_does_not_leak_to_members_or_another_runner(
     command(workspace, "intervention")
     membership = Membership.objects.create(
         user=user,
-        organization=runner.organization,
+        organization=owner_of(runner),
         role="member",
     )
     with pytest.raises(AuthenticationError):
-        StorageService().detail(user, runner.organization_id, runner.id)
+        StorageService().detail(user, owner_of(runner).id, runner.id)
     membership.role = "admin"
     membership.save(update_fields=["role"])
     assert (
         StorageService()
         .detail(
             user,
-            runner.organization_id,
+            owner_of(runner).id,
             offline_runner.id,
         )
         .activities
@@ -283,7 +284,7 @@ def test_only_changed_approval_or_proven_inconsistency_needs_attention(
 ):
     """Exhausted safe retries are an ordinary retryable failure in history."""
     ImageDeletionRequest.objects.create(
-        organization=runner.organization,
+        organization=owner_of(runner),
         requested_by=user,
         target_type="image",
         target_id=uuid.uuid4(),
@@ -303,7 +304,7 @@ def test_storage_names_workspaces_for_their_owner_only(
 ) -> None:
     """Admins see other users' workspaces by owner label, never by name."""
     admin = create_user("storage-admin", first_name="Ada", last_name="Admin")
-    Membership.objects.create(user=user, organization=runner.organization)
+    Membership.objects.create(user=user, organization=owner_of(runner))
     image = ImageInstance.objects.create(
         runner=runner,
         name="Base",

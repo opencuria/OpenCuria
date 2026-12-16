@@ -22,18 +22,18 @@ from .models.workspaces import (
 
 @admin.register(Runner)
 class RunnerAdmin(admin.ModelAdmin[Runner]):
-    """Registered runners with their connection state."""
+    """Registered runners with their owner (none: instance) and connection state."""
 
-    list_display = ["id", "name", "status", "connected_at"]
+    list_display = ["id", "name", "organization", "status", "connected_at"]
     list_filter = ["status"]
     readonly_fields = ["id", "api_token_hash", "created_at", "updated_at"]
 
 
 @admin.register(Workspace)
 class WorkspaceAdmin(admin.ModelAdmin[Workspace]):
-    """Workspaces with their runner and lifecycle status."""
+    """Workspaces with their organization, runner and lifecycle status."""
 
-    list_display = ["id", "name", "runner", "status", "created_at"]
+    list_display = ["id", "name", "organization", "runner", "status", "created_at"]
     list_filter = ["status"]
     readonly_fields = ["id", "created_at", "updated_at"]
 

@@ -1,10 +1,16 @@
-"""The admin a fresh deployment starts with."""
+"""The admin a fresh deployment starts with and who administers the instance."""
 
 from __future__ import annotations
 
 import pytest
 
-from apps.accounts.services.admins import admin_exists, ensure_admin
+from apps.accounts.services.admins import (
+    admin_exists,
+    ensure_admin,
+    is_instance_admin,
+    require_instance_admin,
+)
+from common.exceptions import AuthenticationError
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -41,3 +47,22 @@ def test_an_existing_user_is_promoted_and_keeps_its_password_unless_given() -> N
     ensure_admin("ops@example.com", "new-pass").refresh_from_db()
     user.refresh_from_db()
     assert user.check_password("new-pass")
+
+
+@pytest.mark.parametrize(
+    ("superuser", "active", "expected"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_instance_admins_are_the_active_superusers(
+    superuser: bool, active: bool, expected: bool
+) -> None:
+    user = create_user(
+        "root@example.com", "pw", is_superuser=superuser, is_active=active
+    )
+
+    assert is_instance_admin(user) is expected
+    if expected:
+        require_instance_admin(user)
+    else:
+        with pytest.raises(AuthenticationError, match="instance admin"):
+            require_instance_admin(user)

@@ -259,7 +259,7 @@ def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace)
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         model="openrouter/test/model",
     )
     session.harness_id = "codex"

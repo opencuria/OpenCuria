@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import type { NativeFormRow } from "../../../ui/NativeForm.types";
 import { useStoredText } from "../../resources";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
@@ -9,17 +10,40 @@ import { showFailure, showSuccess } from "../../feedback";
 
 const runnerToken = (id: string) => `runner-token:${id}`;
 
+/** Instance admins may register a runner that serves all organizations. */
+function instanceRows(
+  shown: boolean,
+  instance: boolean,
+  onChange: (value: boolean) => void,
+): NativeFormRow[] {
+  if (!shown) return [];
+  return [
+    {
+      kind: "toggle",
+      id: "runner-instance",
+      label: "Instance runner",
+      subtitle: "Serves all organizations",
+      value: instance,
+      onChange,
+    },
+  ];
+}
+
 /** Registers a runner; its API token is shown once on the next page. */
 export function NewRunnerPage(): React.JSX.Element {
-  const { client, resources } = useSettings();
+  const { client, resources, isInstanceAdmin } = useSettings();
   const navigation = useSettingsNavigation();
   const runners = useRunners();
   const [name, setName] = useState("");
+  const [instance, setInstance] = useState(false);
   const [busy, setBusy] = useState(false);
   const register = async () => {
     setBusy(true);
     try {
-      const created = await client.runners.create({ name: name.trim() });
+      const created = await client.runners.create({
+        name: name.trim(),
+        ...(instance ? { instance } : {}),
+      });
       resources.set(runnerToken(created.id), created.api_token);
       void runners.reload();
       showSuccess(
@@ -52,6 +76,7 @@ export function NewRunnerPage(): React.JSX.Element {
               onChange: setName,
               onSubmit: () => void register(),
             },
+            ...instanceRows(isInstanceAdmin, instance, setInstance),
           ],
         },
       ]}

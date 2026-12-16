@@ -1,14 +1,18 @@
 import { mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { beforeEach, it, expect, vi } from 'vitest'
+import type { Runner } from '@opencuria/client/types/runners'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 import RunnersPanel from './RunnersPanel.vue'
 const store = reactive({
-  runners: [{ id: 'r', name: 'Selected runner', status: 'online' }],
+  runners: [] as Runner[],
   loading: false,
   loaded: true,
   error: null,
 })
+const auth = reactive({ isAdmin: true, isInstanceAdmin: false })
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => store }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/composables/usePolling', () => ({ usePolling: () => ({ start: vi.fn() }) }))
 const stubs = {
   CreateRunnerDialog: true,
@@ -26,25 +30,39 @@ const stubs = {
   },
 }
 beforeEach(() => {
-  store.runners = [{ id: 'r', name: 'Selected runner', status: 'online' }]
+  store.runners = [buildRunner({ id: 'r', name: 'Selected runner', status: 'online' })]
   store.loading = false
   store.loaded = true
+  auth.isAdmin = true
+  auth.isInstanceAdmin = false
 })
 it('derives selection from refreshed data and handles removal and changed links', async () => {
   const w = mount(RunnersPanel, { props: { runnerId: 'r' }, global: { stubs } })
-  store.runners = [{ id: 'r', name: 'Renamed', status: 'offline' }]
+  store.runners = [buildRunner({ id: 'r', name: 'Renamed', status: 'offline' })]
   await w.vm.$nextTick()
   expect(w.text()).toContain('Renamed offline')
   store.runners = []
   await w.vm.$nextTick()
   expect(w.text()).toContain('Select runner')
-  store.runners = [{ id: 'other', name: 'Other', status: 'online' }]
+  store.runners = [buildRunner({ id: 'other', name: 'Other', status: 'online' })]
   await w.setProps({ runnerId: 'other' })
   expect(w.text()).toContain('Other online')
   await w.get('button').trigger('click')
   await w.get('button').trigger('click')
-  store.runners = [{ id: 'other', name: 'Poll update', status: 'offline' }]
+  store.runners = [buildRunner({ id: 'other', name: 'Poll update', status: 'offline' })]
   await w.vm.$nextTick()
   expect(w.text()).toContain('Poll update offline')
+  w.unmount()
+})
+it('opens no storage detail of an instance runner for organization admins', async () => {
+  store.runners = [
+    buildRunner({ id: 'i', name: 'Shared', status: 'online', organization_id: null }),
+  ]
+  const w = mount(RunnersPanel, { props: { runnerId: 'i' }, global: { stubs } })
+  expect(w.findComponent({ name: 'RunnerStorageDetail' }).exists()).toBe(false)
+  expect(w.text()).toContain('Select runner')
+  auth.isInstanceAdmin = true
+  await w.vm.$nextTick()
+  expect(w.text()).toContain('Shared online')
   w.unmount()
 })

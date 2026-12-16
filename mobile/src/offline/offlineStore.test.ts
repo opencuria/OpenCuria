@@ -42,6 +42,7 @@ const user: AuthUser = {
   email: "ada@example.test",
   first_name: "Ada",
   last_name: "Lovelace",
+  is_instance_admin: false,
   organizations: [],
 };
 

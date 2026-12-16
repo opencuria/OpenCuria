@@ -53,7 +53,7 @@ def agent_context(
     foreign = ContextError("The workspace does not belong to the organization.")
     if workspace is None:
         raise foreign
-    org_id = workspace.runner.organization_id
+    org_id = workspace.organization_id
     # Harness callers may pass the organization id as a string.
     if str(org_id) != str(organization_id):
         raise foreign

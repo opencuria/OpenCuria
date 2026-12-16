@@ -7,7 +7,7 @@ import type {
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { useRunner, useRunnerMetrics } from "./resources";
+import { replaceRunner, useRunner, useRunnerMetrics } from "./resources";
 import {
   QEMU_RESOURCES,
   capCeiling,
@@ -138,9 +138,7 @@ function useSaveLimits(runners: ReturnType<typeof useRunner>["runners"]) {
         runner.id,
         qemuLimitsPayload(form),
       );
-      runners.set((current) =>
-        (current ?? []).map((entry) => (entry.id === saved.id ? saved : entry)),
-      );
+      replaceRunner(runners, saved);
       showSuccess("Runner updated", "QEMU limits and defaults were saved.");
       navigation.pop();
     } catch (cause) {

@@ -67,7 +67,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
         scheduled_session,
         "scheduled run",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
             scheduled=True,
         ),
@@ -78,7 +78,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
         manual_session,
         "manual chat",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -123,7 +123,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
         manual_session,
         "manual first",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -134,7 +134,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
             scheduled_session,
             "scheduled second",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
                 scheduled=True,
             ),
@@ -161,7 +161,7 @@ async def test_scheduled_admission_error_returns_session_to_idle(
             session,
             "scheduled failure",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
                 scheduled=True,
             ),
@@ -188,7 +188,7 @@ def _require_plugin_credential(workspace, credential_type: str) -> None:
 
     oauth = credential_type == "mcp_oauth"
     credential_service = CredentialService.objects.create(
-        organization=workspace.runner.organization,
+        organization=workspace.organization,
         name="Required account",
         slug=f"required-{uuid.uuid4().hex}",
         credential_type=credential_type,
@@ -196,7 +196,7 @@ def _require_plugin_credential(workspace, credential_type: str) -> None:
         oauth_server_url="https://mcp.example.com/mcp" if oauth else "",
     )
     plugin = Plugin.objects.create(
-        organization=workspace.runner.organization,
+        organization=workspace.organization,
         name="Required plugin",
         slug="required-plugin",
     )
@@ -215,7 +215,7 @@ def _require_plugin_credential(workspace, credential_type: str) -> None:
         oauth_requirement_key="account" if oauth else "",
     )
     OrgPluginActivation.objects.create(
-        organization=workspace.runner.organization, plugin=plugin
+        organization=workspace.organization, plugin=plugin
     )
     WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
 
@@ -236,7 +236,7 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         ScheduledRunLauncher,
     )
 
-    org = harness_workspace.runner.organization
+    org = harness_workspace.organization
     task = ScheduledTask.objects.create(
         organization=org,
         owner=harness_workspace.created_by,

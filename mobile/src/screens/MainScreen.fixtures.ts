@@ -562,6 +562,7 @@ export function sessionValue(
       email: "user@example.test",
       first_name: "User",
       last_name: "",
+      is_instance_admin: false,
       organizations: [],
     },
   });

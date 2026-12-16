@@ -27,6 +27,16 @@ export function profileInitials(
   return letters.toUpperCase();
 }
 
+/**
+ * Instance admins manage the runners every organization shares; servers
+ * before instance runners omit the flag.
+ */
+export function isInstanceAdmin(
+  user: Partial<Pick<AuthUser, "is_instance_admin">>,
+): boolean {
+  return user.is_instance_admin ?? false;
+}
+
 /** Org admins manage shared settings, runners and credential services. */
 export function isOrganizationAdmin(
   organizations: Organization[],

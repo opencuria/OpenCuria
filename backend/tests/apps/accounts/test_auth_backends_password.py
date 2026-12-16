@@ -81,6 +81,7 @@ def test_login_refresh_and_authenticated_profile(client: Client, user: User) -> 
         "email": user.email,
         "first_name": "Local",
         "last_name": "",
+        "is_instance_admin": False,
         "organizations": [],
     }
 

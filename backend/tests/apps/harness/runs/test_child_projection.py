@@ -120,7 +120,7 @@ def setup(harness_workspace) -> Setup:
     owner = create_user(f"child-owner-{uuid.uuid4().hex[:8]}@example.com", "x")
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="Root",
         mode="plan",
         agent_name="plan",

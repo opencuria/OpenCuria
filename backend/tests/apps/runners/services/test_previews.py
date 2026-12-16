@@ -89,7 +89,7 @@ def test_previews_are_found_by_key_or_port(workspace):
         process_id=web.id,
         process_name="web",
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
     assert registry(PORTS).find(PreviewRef(port=8100)) == target
     assert registry(PORTS).find(PreviewRef(port=8101)) is None

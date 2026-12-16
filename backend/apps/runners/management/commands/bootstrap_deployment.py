@@ -1,4 +1,4 @@
-"""Bootstrap the first admin, organization and runner of a deployment."""
+"""Bootstrap the first admin, organization and instance runner of a deployment."""
 
 from __future__ import annotations
 
@@ -16,8 +16,9 @@ class Command(BaseCommand):
     """Create the minimum data a fresh deployment needs to be usable."""
 
     help = (
-        "Ensure that an admin user, organization and (unless --no-runner) a "
-        "runner exist. install.sh passes secrets as OPENCURIA_* variables."
+        "Ensure that an admin user, organization and (unless --no-runner) an "
+        "instance runner serving every organization exist. install.sh passes "
+        "secrets as OPENCURIA_* variables."
     )
 
     @override
@@ -52,7 +53,7 @@ class Command(BaseCommand):
 
     @override
     def handle(self, *args: object, **options: object) -> None:
-        """Create or update the admin, organization and runner."""
+        """Create or update the admin, organization and instance runner."""
         email = str(options["admin_email"]).strip()
         password = str(options["admin_password"])
         runner_token = str(options["runner_token"]).strip()
@@ -74,7 +75,7 @@ class Command(BaseCommand):
                 get_runner_service()
                 .runner_lifecycle.ensure_runner(
                     name=str(options["runner_name"]).strip(),
-                    organization=org,
+                    organization=None,
                     token=runner_token,
                 )
                 .name

@@ -21,7 +21,7 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
     """Deleting a membership cancels only its dependent run and notifies post-commit."""
     from apps.harness.provider_turns import revocation
 
-    organization = harness_workspace.runner.organization
+    organization = harness_workspace.organization
     member = harness_workspace.created_by
     admin = create_user(
         email=f"revocation-admin-{uuid.uuid4().hex[:8]}@example.test", password="secret"
@@ -86,7 +86,7 @@ def test_membership_delete_revokes_turns_using_personal_accounts(
     """A member losing org access cannot keep a run on their personal account."""
     from apps.harness.provider_turns import revocation
 
-    organization = harness_workspace.runner.organization
+    organization = harness_workspace.organization
     member = harness_workspace.created_by
     account = ProviderAccountService().save_account(
         organization_id=organization.id,
@@ -125,7 +125,7 @@ def test_admission_rejects_user_without_active_membership(harness_workspace):
     from apps.harness.provider_turns.service import ProviderTurnService
 
     member = harness_workspace.created_by
-    organization = harness_workspace.runner.organization
+    organization = harness_workspace.organization
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
         organization_id=organization.id,

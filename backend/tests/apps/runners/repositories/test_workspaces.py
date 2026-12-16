@@ -52,7 +52,7 @@ def test_sharing_facts_of_other_organizations_or_unknown_workspaces_are_none(
     )
     assert (
         WorkspaceRepository.sharing_facts(
-            uuid.uuid4(), organization_id=workspace.runner.organization_id
+            uuid.uuid4(), organization_id=workspace.organization_id
         )
         is None
     )

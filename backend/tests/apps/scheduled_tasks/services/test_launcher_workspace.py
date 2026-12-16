@@ -14,7 +14,6 @@ from typing_extensions import override
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
@@ -40,7 +39,7 @@ def test_launch_skips_workspace_its_owner_no_longer_reaches(
         Workspace.objects.filter(pk=workspace.pk).update(created_by=outsider)
     elif change == "other_org":
         other = Organization.objects.create(name="Other", slug=uuid.uuid4().hex)
-        Runner.objects.filter(pk=workspace.runner_id).update(organization=other)
+        Workspace.objects.filter(pk=workspace.pk).update(organization=other)
     elif change == "no_membership":
         Membership.objects.filter(user=owner, organization=org).delete()
     else:

@@ -7168,6 +7168,11 @@
       "RunnerCreateIn": {
         "description": "Request schema for registering a new runner.",
         "properties": {
+          "instance": {
+            "default": false,
+            "title": "Instance",
+            "type": "boolean"
+          },
           "name": {
             "default": "",
             "title": "Name",
@@ -7249,9 +7254,16 @@
             "type": "string"
           },
           "organization_id": {
-            "format": "uuid",
-            "title": "Organization Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Id"
           },
           "qemu_default_disk_size_gb": {
             "title": "Qemu Default Disk Size Gb",
@@ -7506,6 +7518,17 @@
       "RunnerUpdateIn": {
         "description": "Request schema for updating runner QEMU resource limits/defaults.",
         "properties": {
+          "instance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
           "qemu_default_disk_size_gb": {
             "anyOf": [
               {
@@ -9484,6 +9507,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "is_instance_admin": {
+            "default": false,
+            "title": "Is Instance Admin",
+            "type": "boolean"
+          },
           "last_name": {
             "title": "Last Name",
             "type": "string"
@@ -9502,6 +9530,7 @@
           "email",
           "first_name",
           "last_name",
+          "is_instance_admin",
           "organizations"
         ],
         "title": "UserWithOrgsOut",
@@ -19943,7 +19972,7 @@
     },
     "/api/v1/runners/": {
       "get": {
-        "description": "Return all runners for the user's active organization.",
+        "description": "Return the active organization's runners and the instance runners.",
         "operationId": "apps_runners_api_runners_list_runners",
         "parameters": [],
         "responses": {
@@ -19989,7 +20018,7 @@
         ]
       },
       "post": {
-        "description": "Register a new runner. Requires admin role in the active organization.\n\nThe token is shown only once — store it securely. The response also names\nthe OpenCuria version the runner must install to match this control plane.",
+        "description": "Register a new runner of the active organization (admin role required).\n\nWith ``instance`` it is an instance runner serving every organization,\nwhich only instance admins register. The token is shown only once — store\nit securely. The response also names the OpenCuria version the runner must\ninstall to match this control plane.",
         "operationId": "apps_runners_api_runners_create_runner",
         "parameters": [],
         "requestBody": {
@@ -20269,7 +20298,7 @@
         ]
       },
       "patch": {
-        "description": "Update per-runner QEMU resource defaults and limits (admin only).",
+        "description": "Update per-runner QEMU resource defaults and limits (admin only).\n\n``instance`` hands the runner to the instance or to the active\norganization; only instance admins do that.",
         "operationId": "apps_runners_api_runners_update_runner",
         "parameters": [
           {

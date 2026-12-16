@@ -55,7 +55,7 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
 
     permissions = _service()
     service = HarnessService(permissions=permissions, emit=emit)
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
         organization_id=org_id,
@@ -161,7 +161,7 @@ async def test_shared_on_permission_skips_persisted_allowlist(
         evaluator=PermissionEvaluator(global_rules={"edit": "allow"})
     )
     service = HarnessService(permissions=permissions)
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
         organization_id=org_id,
@@ -201,7 +201,7 @@ async def test_shared_on_permission_skips_persisted_allowlist(
 async def test_always_resolves_only_matching_pending_sibling(harness_workspace) -> None:
     """Always does not approve other pending actions for the same tool."""
     service = HarnessService(permissions=_service())
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
         organization_id=org_id,

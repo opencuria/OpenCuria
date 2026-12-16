@@ -75,6 +75,7 @@ def test_profile_returns_only_own_memberships_in_existing_order(
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
+        "is_instance_admin": False,
     }
     assert len(organizations) == 2
     for actual, org, role in zip(
@@ -105,8 +106,21 @@ def test_profile_without_memberships(
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,
+        "is_instance_admin": False,
         "organizations": [],
     }
+
+
+@pytest.mark.parametrize("superuser", [True, False])
+def test_profile_names_superusers_instance_admins(
+    client: Client, superuser: bool
+) -> None:
+    user = create_user(email="root@example.com", is_superuser=superuser)
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+
+    response = client.get(PROFILE_URL, headers={"Authorization": f"Bearer {token}"})
+
+    assert response.json()["is_instance_admin"] is superuser
 
 
 @pytest.mark.parametrize(

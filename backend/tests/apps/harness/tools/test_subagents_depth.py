@@ -57,7 +57,7 @@ class RecursiveProvider(FakeProvider):
 async def test_persistent_tree_enforces_configured_depth(harness_workspace, override):
     """The real session path increments depth and denies calls at the limit."""
     expected = DEFAULT_MAX_DEPTH if override is None else override
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     if override is not None:
         await sync_to_async(SubagentConfigService().save_config)(org_id, override)
     provider = RecursiveProvider()
@@ -83,7 +83,7 @@ async def test_persistent_tree_enforces_configured_depth(harness_workspace, over
 @pytest.mark.django_db(transaction=True)
 async def test_active_tree_keeps_root_limit_when_setting_changes(harness_workspace):
     """Changing settings mid-run affects the next root run, not its children."""
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
 
     class UpdatingProvider(RecursiveProvider):
         async def chat_stream(self, model, messages, tools, opts=None):
@@ -214,7 +214,7 @@ def test_invalid_ancestry_fails_closed(harness_workspace, invalid):
     """Broken ancestry cannot reset depth or loop forever."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         model="fake-model",
     )
     child = HarnessSessionRepository.create(

@@ -13,14 +13,12 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.organizations.services import OrganizationService
 from apps.runners.domain.json_guards import is_array, is_object
 from apps.runners.repositories.disposition import (
     CaptureRequestRecord,
     OperationRecord,
 )
 from apps.runners.repositories.inventory import InventoryRepository
-from apps.runners.repositories.runners import RunnerRepository
 from apps.runners.schemas.runners import (
     RunnerStorageOut,
     StorageCaptureRequestOut,
@@ -28,11 +26,11 @@ from apps.runners.schemas.runners import (
     StorageOperationOut,
     StorageRuntimeOut,
 )
-from common.exceptions import NotFoundError
 from common.user_labels import private_workspace_name
 
 from .activity import ActivityService, ActivitySubjects, WorkspaceOwner
 from .inventory_inspection import InventoryInspectionService, image_names
+from .runner_access import RunnerAccess
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -177,12 +175,12 @@ class StorageService:
     def authorized_runner(
         user: User, organization_id: uuid.UUID, runner_id: uuid.UUID
     ) -> Runner:
-        """Return a runner of the organization for one of its administrators."""
-        OrganizationService().require_admin(user, organization_id)
-        runner = RunnerRepository.get_by_id(runner_id)
-        if runner is None or runner.organization_id != organization_id:
-            raise NotFoundError("Runner", str(runner_id))
-        return runner
+        """Return a runner the caller manages: its storage spans every owner.
+
+        Org admins inspect their organization's runners, instance admins the
+        instance runners.
+        """
+        return RunnerAccess.managed(user, organization_id, runner_id)
 
     def detail(
         self, user: User, organization_id: uuid.UUID, runner_id: uuid.UUID

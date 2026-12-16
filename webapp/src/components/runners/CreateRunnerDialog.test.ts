@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import CreateRunnerDialog from './CreateRunnerDialog.vue'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
@@ -54,5 +55,31 @@ describe('CreateRunnerDialog token copy', () => {
 
     expect(wrapper.text()).not.toContain('install.sh')
     expect(wrapper.find('#create-runner-form').exists()).toBe(true)
+  })
+
+  it('registers an organization runner without asking others than instance admins', async () => {
+    const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
+    expect(wrapper.find('#create-instance-runner').exists()).toBe(false)
+
+    await wrapper.find('input').setValue('edge-1')
+    await wrapper.find('#create-runner-form').trigger('submit')
+    expect(runnerStore.createRunner).toHaveBeenCalledWith('edge-1', false)
+  })
+
+  it('lets instance admins register a runner serving all organizations', async () => {
+    useAuthStore().user = {
+      id: 1,
+      email: 'root@example.test',
+      first_name: '',
+      last_name: '',
+      is_instance_admin: true,
+    }
+    const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
+
+    const toggle = wrapper.get('#create-instance-runner')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    await wrapper.find('#create-runner-form').trigger('submit')
+    expect(runnerStore.createRunner).toHaveBeenCalledWith('', true)
   })
 })

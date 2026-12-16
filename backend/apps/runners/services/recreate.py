@@ -119,7 +119,7 @@ class RecreateService:
     ) -> None:
         """Reject every state in which destroying the runtime is not well defined."""
         if WorkspaceOperationRepository.reserved_by_forced_deletion(
-            ws.runner.organization_id, ws.id
+            ws.organization_id, ws.id
         ):
             raise ConflictError("Workspace is reserved by approved image deletion")
         if ws.status not in RECREATABLE_STATUSES:

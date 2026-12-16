@@ -26,6 +26,9 @@ webapp. `SettingsScreen` owns the page path and routes (`routes.ts`, `"<page>"` 
 - Members never see settings only admins may change: no links, no read-only copies,
   no admin hints. List such pages in `ADMIN_PAGES` (`routes.ts`) and hide their links
   when `useSettings().isAdmin` is false; the server enforces every rule again.
+- Instance runners (no organization) belong to instance admins: runner and build
+  actions follow `@opencuria/chat-core/runnerAccess`, not `isAdmin` alone; others
+  see a runner's status and load only.
 - Workspace names are private to their owners: show image usage as counts and other
   users' workspaces by owner.
 - Rules shared with the webapp live in `@opencuria/chat-core`; pages only arrange

@@ -26,7 +26,13 @@ vi.mock('@/services/harness.api', async () =>
 const listPartsMock = vi.mocked(listHarnessParts)
 const resolveQuestionMock = vi.mocked(resolveHarnessQuestion)
 const draft = { answers: ['blue'], custom: ['manual'] }
-const user = { id: 17, email: 'user@example.com', first_name: 'Test', last_name: 'User' }
+const user = {
+  id: 17,
+  email: 'user@example.com',
+  first_name: 'Test',
+  last_name: 'User',
+  is_instance_admin: false,
+}
 
 function questionKey(overrides: Partial<HarnessQuestionRequest> = {}): string {
   return questionInputCacheKey(

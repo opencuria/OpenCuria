@@ -74,7 +74,7 @@ class WorkspaceAccessService:
         if membership is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         workspace = self.runner_lifecycle.get_workspace(workspace_id)
-        if workspace.runner.organization_id != organization_id:
+        if workspace.organization_id != organization_id:
             raise WorkspaceNotFoundError(str(workspace_id))
         level = workspace_access_of(workspace, user.id)
         if level is None or not level.allows(access):
@@ -141,7 +141,7 @@ class WorkspaceAccessService:
         level = workspace_access_of(workspace, membership.user_id)
         if level is None or not level.allows(WorkspaceAccess.USE):
             raise WorkspaceNotFoundError(str(workspace_id))
-        return membership.user, workspace.runner.organization_id
+        return membership.user, workspace.organization_id
 
     def _workspace_membership(
         self, user_id: int | str, workspace_id: str
@@ -160,7 +160,7 @@ class WorkspaceAccessService:
         if workspace is None:
             return None
         membership = OrganizationService().get_active_membership(
-            member_id, workspace.runner.organization_id
+            member_id, workspace.organization_id
         )
         if membership is None:
             return None

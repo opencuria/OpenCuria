@@ -125,21 +125,18 @@ class ImageVersionService:
         for image in images:
             lines.setdefault(self.lines.line_of(image), []).append(image)
         usage = self.lines.pin_counts(i.id for i in images)
-        keep_by_org = {
-            org_id: ImageRetentionService.keep_for(org_id)
-            for org_id in {
-                members[0].runner.organization_id
-                for members in lines.values()
-                if members
-            }
+        owners = {
+            line: members[0].owner_organization_id
+            for line, members in lines.items()
+            if members
+        }
+        keep_by_owner = {
+            owner: ImageRetentionService.keep_for(owner)
+            for owner in set(owners.values())
         }
         latest_by_line = self.lines.latest_many(list(lines))
         labels_by_line = ImageRetentionService.retention_labels_many(
-            {
-                line: keep_by_org[members[0].runner.organization_id]
-                for line, members in lines.items()
-                if members
-            },
+            {line: keep_by_owner[owner] for line, owner in owners.items()},
             latest_by_line,
         )
         for line, members in lines.items():

@@ -169,7 +169,7 @@ def _service(
 def _new_session(workspace):
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         title="steer me",
         agent_name="build",
         mode="build",
@@ -190,7 +190,7 @@ async def _start(service: HarnessService, session, workspace) -> None:
         session,
         "start the work",
         StartRunOptions(
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
             workspace_id=str(workspace.id),
             user_id=workspace.created_by_id,
         ),
@@ -299,7 +299,7 @@ async def test_steer_requires_an_active_run_and_a_root_session(
 
     child = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="child",
         agent_name="general",
         mode="build",

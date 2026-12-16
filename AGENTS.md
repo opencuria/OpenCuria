@@ -50,7 +50,10 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
   Workspaces are private to their owner unless shared with the organization
   (`common/workspace_sharing.py`; every access check names its level). Image
   usage and shared admin views (storage, deletion, activity) show counts or owner
-  labels only.
+  labels only. Runners without an organization serve every organization and only
+  instance admins (active superusers) manage them, so tenancy never comes from a
+  runner: workspaces own their organization, images and builds their line's
+  (`apps/runners/repositories/tenancy.py`).
 
 ## Code
 

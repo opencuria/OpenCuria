@@ -38,7 +38,7 @@ class ConversationActivityRepository:
             .filter(
                 id=session_id,
                 parent__isnull=True,
-                workspace__runner__organization_id=F("organization_id"),
+                workspace__organization_id=F("organization_id"),
             )
             .first()
         )
@@ -67,9 +67,7 @@ class ConversationActivityRepository:
                 id=message_id,
                 role="assistant",
                 session__parent__isnull=True,
-                session__workspace__runner__organization_id=F(
-                    "session__organization_id"
-                ),
+                session__workspace__organization_id=F("session__organization_id"),
             )
             .first()
         )
@@ -103,7 +101,7 @@ class ConversationActivityRepository:
             .filter(
                 Q(created_by_id=user_id) | Q(workspace__created_by_id=user_id),
                 organization_id=org_id,
-                workspace__runner__organization_id=org_id,
+                workspace__organization_id=org_id,
                 parent__isnull=True,
                 status="busy",
             )
@@ -131,7 +129,7 @@ class ConversationActivityRepository:
             .filter(
                 Q(created_by_id=user_id) | Q(workspace__created_by_id=user_id),
                 organization_id=org_id,
-                workspace__runner__organization_id=org_id,
+                workspace__organization_id=org_id,
                 parent__isnull=True,
             )
             .annotate(

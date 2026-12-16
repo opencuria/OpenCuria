@@ -173,8 +173,8 @@ function createProfileSync(session: SessionState) {
       const data = await authApi.getMe()
       const userChanged = Boolean(user.value && user.value.id !== data.id)
       if (userChanged) forgetUserData()
-      const { id, email, first_name, last_name, organizations } = data
-      session.saveProfile({ id, email, first_name, last_name }, organizations)
+      const { id, email, first_name, last_name, is_instance_admin, organizations } = data
+      session.saveProfile({ id, email, first_name, last_name, is_instance_admin }, organizations)
       session.syncStoredTokens()
       const organizationChanged = ensureActiveOrganization(organizations)
       if (organizationChanged) useEditorStore().reset()
@@ -302,6 +302,8 @@ export const useAuthStore = defineStore('auth', () => {
     () => organizations.value.find((o) => o.id === activeOrganizationId.value) ?? null,
   )
   const isAdmin = computed(() => activeOrganization.value?.role === 'admin')
+  /** Manages the instance runners, which serve every organization. */
+  const isInstanceAdmin = computed(() => user.value?.is_instance_admin === true)
   const hasOrganizations = computed(() => organizations.value.length > 0)
 
   async function createOrganization(name: string): Promise<boolean> {
@@ -332,6 +334,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     activeOrganization,
     isAdmin,
+    isInstanceAdmin,
     hasOrganizations,
     ...profile,
     ...createSignIn(session, profile.fetchMe),

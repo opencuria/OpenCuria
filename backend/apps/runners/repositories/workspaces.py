@@ -42,6 +42,7 @@ class NewWorkspace:
 
     workspace_id: uuid.UUID
     runner: Runner
+    organization_id: uuid.UUID
     name: str
     base_image_instance: ImageInstance
     qemu_vcpus: int
@@ -83,7 +84,7 @@ class WorkspaceRepository:
         return (
             queryset.select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "created_by",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
@@ -127,9 +128,7 @@ class WorkspaceRepository:
     ) -> tuple[int, str] | None:
         """Return the owner and sharing level of a workspace in the organization."""
         return (
-            Workspace.objects.filter(
-                id=workspace_id, runner__organization_id=organization_id
-            )
+            Workspace.objects.filter(id=workspace_id, organization_id=organization_id)
             .values_list("created_by_id", "sharing")
             .first()
         )
@@ -146,7 +145,7 @@ class WorkspaceRepository:
         """Return all workspaces."""
         return Workspace.objects.select_related(
             "runner",
-            "runner__organization",
+            "organization",
             "base_image_instance",
             "base_image_instance__origin_definition",
         ).prefetch_related("credentials__service")
@@ -158,7 +157,7 @@ class WorkspaceRepository:
             Workspace.objects.filter(runner_id=runner_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -193,7 +192,7 @@ class WorkspaceRepository:
         if runner_id:
             query = WorkspaceRepository.list_by_runner(runner_id)
             if organization_id:
-                query = query.filter(runner__organization_id=organization_id)
+                query = query.filter(organization_id=organization_id)
         elif organization_id:
             query = WorkspaceRepository.list_by_organization(organization_id)
         else:
@@ -212,6 +211,7 @@ class WorkspaceRepository:
         workspace = Workspace.objects.create(
             id=new.workspace_id,
             runner=new.runner,
+            organization_id=new.organization_id,
             name=new.name,
             qemu_vcpus=new.qemu_vcpus,
             qemu_memory_mb=new.qemu_memory_mb,
@@ -306,12 +306,12 @@ class WorkspaceRepository:
 
     @staticmethod
     def list_by_organization(organization_id: uuid.UUID) -> QuerySet[Workspace]:
-        """Return all workspaces for runners in a specific organization."""
+        """Return all workspaces of an organization, on whichever runner."""
         return (
-            Workspace.objects.filter(runner__organization_id=organization_id)
+            Workspace.objects.filter(organization_id=organization_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -336,7 +336,7 @@ class WorkspaceRepository:
             Workspace.objects.filter(created_by_id=user_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -463,7 +463,7 @@ class WorkspaceRepository:
             timeout = (
                 Workspace.objects.filter(id=workspace_id)
                 .values_list(
-                    "runner__organization__workspace_auto_stop_timeout_minutes",
+                    "organization__workspace_auto_stop_timeout_minutes",
                     flat=True,
                 )
                 .first()

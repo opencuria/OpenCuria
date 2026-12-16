@@ -20,6 +20,7 @@ from tests.apps.runners.factories import (
     create_env_credential,
     create_image,
     create_workspace,
+    owner_of,
 )
 
 pytestmark = pytest.mark.django_db
@@ -77,6 +78,7 @@ def _new(runner, user, image, name="Created") -> NewWorkspace:
     return NewWorkspace(
         workspace_id=uuid.uuid4(),
         runner=runner,
+        organization_id=owner_of(runner).id,
         name=name,
         base_image_instance=image,
         qemu_vcpus=2,

@@ -33,7 +33,7 @@ def test_saved_reads_preserve_empty_sessions_and_workspace_scope(
     """An empty saved session is navigable without admitting a live run."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     service = ConversationService()
     assert service.get_session(session.id).id == session.id
@@ -52,7 +52,7 @@ def test_part_detail_preserves_session_scope_and_not_found_precedence(
     session, other = [
         HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
         for _ in range(2)
     ]
@@ -83,7 +83,7 @@ def test_todos_preserve_ids_order_and_display_fields(harness_workspace) -> None:
     """The history view keeps the persisted todo shape and display order."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     later = Todo.objects.create(
         session=session, content="Later", status="pending", priority="low", order=1

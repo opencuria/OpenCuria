@@ -42,7 +42,7 @@ def interaction_setup(harness_workspace: Any) -> InteractionSetup:
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="Interaction",
         agent_name="build",
     )
@@ -255,7 +255,7 @@ async def test_resolve_question_decodes_multi_select_answers(
     session = await sync_to_async(service.create_session)(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="hi",
         ),
     )

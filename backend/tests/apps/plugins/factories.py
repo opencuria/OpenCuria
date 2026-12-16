@@ -65,7 +65,7 @@ def create_runtime_plugin(
         organization=org, name=f"Plugin {index:03}", slug=f"runtime-{index}"
     )
     OrgPluginActivation.objects.create(
-        organization=workspace.runner.organization, plugin=plugin
+        organization=workspace.organization, plugin=plugin
     )
     WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
     for position, name in [(0, "Zulu"), (1, "Middle"), (0, "Alpha")]:

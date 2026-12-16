@@ -218,7 +218,7 @@ class ImageLifecycleService:
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None or (
-            organization_id and workspace.runner.organization_id != organization_id
+            organization_id and workspace.organization_id != organization_id
         ):
             raise WorkspaceNotFoundError(str(workspace_id))
         workspace, task = await sync_to_async(CaptureService.allocate)(

@@ -314,7 +314,7 @@ class WindowsWorkspaceLicenseRepository:
     ) -> int:
         """Count the organization's running Windows workspaces (see ``_RUNNING``)."""
         query = WindowsWorkspaceLicense.objects.filter(
-            _RUNNING, workspace__runner__organization_id=organization_id
+            _RUNNING, workspace__organization_id=organization_id
         )
         if exclude_workspace_id is not None:
             query = query.exclude(workspace_id=exclude_workspace_id)
@@ -324,7 +324,7 @@ class WindowsWorkspaceLicenseRepository:
     def usage(organization_id: uuid.UUID) -> dict[str, int]:
         """Count live Windows workspaces, running ones and each license kind."""
         rows = WindowsWorkspaceLicense.objects.filter(
-            workspace__runner__organization_id=organization_id
+            workspace__organization_id=organization_id
         ).exclude(workspace__status=WorkspaceStatus.DELETED)
         counts = rows.aggregate(
             windows_workspaces=Count("pk"),

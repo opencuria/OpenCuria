@@ -171,7 +171,7 @@ async def test_runner_start_error_marks_the_row_failed(service, workspace, user)
 
 
 async def test_start_ignores_replies_of_a_foreign_runner(service, workspace, user):
-    foreign = create_runner(workspace.runner.organization)
+    foreign = create_runner(workspace.organization)
     runner_answers(
         service,
         workspace,

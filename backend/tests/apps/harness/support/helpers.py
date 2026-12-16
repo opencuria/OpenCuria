@@ -101,7 +101,7 @@ def create_session(workspace: Any, **fields: Any) -> HarnessSession:
     }
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         **{**defaults, **fields},
     )
 

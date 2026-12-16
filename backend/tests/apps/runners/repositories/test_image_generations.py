@@ -18,7 +18,11 @@ from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
 from apps.runners.repositories.workspaces import NewWorkspace
-from tests.apps.runners.factories import capture_version_fields, create_workspace
+from tests.apps.runners.factories import (
+    capture_version_fields,
+    create_workspace,
+    owner_of,
+)
 from tests.apps.runners.support.workflows import finish_build, request_build, required
 
 
@@ -226,6 +230,7 @@ def test_selection_revalidated_under_workspace_transaction(definition, runner, u
                 base_image_instance=image,
                 workspace_id=uuid.uuid4(),
                 runner=runner,
+                organization_id=owner_of(runner).id,
                 name="Workspace",
                 created_by=user,
                 qemu_vcpus=runner.qemu_default_vcpus,

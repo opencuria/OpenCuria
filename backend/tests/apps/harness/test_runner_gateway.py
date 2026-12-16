@@ -89,7 +89,7 @@ def test_has_busy_session_sees_any_busy_session_in_the_workspace(
     gateway = RunnerHarnessGateway()
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     assert gateway.has_busy_session(harness_workspace.id) is False
     HarnessSessionRepository.mark_status(session, "busy")
@@ -108,7 +108,7 @@ def test_busy_workspace_batch_is_scoped_and_includes_children(
     )
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     for _ in range(2):
         child = HarnessSessionRepository.create(

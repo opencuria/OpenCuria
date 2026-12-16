@@ -106,10 +106,14 @@ describe("infrastructure resources", () => {
     });
   });
 
-  it("reload every runner's storage after an operation", async () => {
+  it("reload every runner's storage after an operation, none it does not manage", async () => {
     const api = client();
     const page = renderSettingsHook(
-      () => ({ one: useRunnerStorage("r1"), two: useRunnerStorage("r2") }),
+      () => ({
+        one: useRunnerStorage("r1", true),
+        two: useRunnerStorage("r2", true),
+        other: useRunnerStorage("r3", false),
+      }),
       { client: api },
     );
     await waitFor(() => {
@@ -121,6 +125,7 @@ describe("infrastructure resources", () => {
     await waitFor(() => {
       expect(api.runners.storage).toHaveBeenCalledTimes(4);
     });
+    expect(api.runners.storage).not.toHaveBeenCalledWith("r3");
   });
 
   it("load one runner's metrics and each runner's latest sample, none where it fails", async () => {

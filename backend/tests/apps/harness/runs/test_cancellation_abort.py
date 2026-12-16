@@ -64,7 +64,7 @@ async def test_abort_marks_message_and_parts(harness_workspace, monkeypatch) -> 
         session,
         "hanging run",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -180,7 +180,7 @@ async def test_abort_rejects_pending_permission_and_question(
     service, _, events = make_service()
     session = await acreate_session(harness_workspace)
     permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=session.id,
         workspace_id=harness_workspace.id,
         tool="bash",
@@ -188,7 +188,7 @@ async def test_abort_rejects_pending_permission_and_question(
         title="$ reboot",
     )
     question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=session.id,
         workspace_id=harness_workspace.id,
         questions=[{"question": "Continue?"}],
@@ -229,7 +229,7 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
         harness_workspace, title="child", agent_name="general", parent_id=parent.id
     )
     permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=child.id,
         workspace_id=harness_workspace.id,
         tool="bash",
@@ -237,7 +237,7 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
         title="$ reboot",
     )
     question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=child.id,
         workspace_id=harness_workspace.id,
         questions=[{"question": "Continue?"}],

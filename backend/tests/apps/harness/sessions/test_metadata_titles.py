@@ -46,7 +46,7 @@ class TitleProvider(ProviderAdapter):
 def _session(workspace, harness_id="native", **kwargs):
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         created_by_id=workspace.created_by_id,
         title=title_from_prompt(PROMPT),
         harness_id=harness_id,
@@ -67,7 +67,7 @@ def _metadata(provider):
 
 def _configure(workspace) -> None:
     ProviderConfigService().save_config(
-        organization_id=workspace.runner.organization_id, small_model="small-model"
+        organization_id=workspace.organization_id, small_model="small-model"
     )
 
 

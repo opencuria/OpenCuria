@@ -39,6 +39,10 @@ describe("runners", () => {
       client,
       environment: { resources },
     });
+    // Only instance admins register runners for all organizations.
+    expect(
+      screen.queryByRole("switch", { name: "Instance runner" }),
+    ).toBeNull();
     fireEvent.changeText(screen.getByLabelText("Name (optional)"), "lab");
     fireEvent.press(screen.getByTestId("create-runner"));
     await waitFor(() => {
@@ -51,5 +55,31 @@ describe("runners", () => {
       environment: { resources },
     });
     expect(screen.getByText("API token: tok_123")).toBeTruthy();
+  });
+
+  it("registers an instance runner for an instance admin", async () => {
+    const create = jest.fn(() =>
+      Promise.resolve({
+        id: "r9",
+        name: "shared",
+        api_token: "tok_123",
+        control_plane_version: "1.0.0",
+      }),
+    );
+    const { navigation } = renderSettingsPage(<NewRunnerPage />, {
+      client: mockClient({
+        runners: { list: jest.fn(() => Promise.resolve([])), create },
+      }),
+      environment: { isInstanceAdmin: true },
+    });
+    const toggle = screen.getByRole("switch", { name: "Instance runner" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.press(toggle);
+    fireEvent.changeText(screen.getByLabelText("Name (optional)"), "shared");
+    fireEvent.press(screen.getByTestId("create-runner"));
+    await waitFor(() => {
+      expect(create).toHaveBeenCalledWith({ name: "shared", instance: true });
+    });
+    expect(navigation.replace).toHaveBeenCalledWith("runner-token:r9");
   });
 });

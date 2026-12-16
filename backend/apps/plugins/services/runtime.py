@@ -91,7 +91,7 @@ class PluginCredentialConfigError(ValueError):
 def _verify_workspace_org(workspace: object, org_id: uuid.UUID) -> WorkspaceScope:
     """Return the workspace scope, failing closed on an organization mismatch.
 
-    The workspace org is ``workspace.runner.organization_id`` (the backend
+    The workspace org is ``workspace.organization_id`` (the backend
     source of truth, loaded by the caller via the repository). A missing
     relation or a mismatch means the caller mixed tenants: refuse instead of
     leaking cross-org plugins or credentials.

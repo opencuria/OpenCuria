@@ -53,7 +53,7 @@ async def test_history_built_from_db_not_params(harness_workspace) -> None:
     recording = RecordingProvider([text_step("ok")])
     service, _, _ = make_service(provider=recording)
     session = await acreate_session(harness_workspace)
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -422,7 +422,7 @@ def test_part_positions_sequential_with_tied_timestamps(harness_workspace) -> No
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="tied-parts",
         agent_name="build",
         mode="build",

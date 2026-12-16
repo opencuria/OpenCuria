@@ -51,7 +51,7 @@ async def test_socket_event_payloads(harness_workspace) -> None:
     )
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="sockets",
         agent_name="build",
         mode="build",
@@ -61,7 +61,7 @@ async def test_socket_event_payloads(harness_workspace) -> None:
         session,
         "socket run",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -106,7 +106,7 @@ async def test_conversation_changes_emit_for_lifecycle_mutations(
     session = await sync_to_async(service.create_session)(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="Create lifecycle session",
             title="initial title",
         ),
@@ -153,7 +153,7 @@ async def test_mode_change_invalidates_only_root_conversations(
     service = HarnessService(emit=_emit)
     parent = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="parent",
     )
     session = HarnessSessionRepository.create(
@@ -195,7 +195,7 @@ async def test_conversation_change_emit_failure_is_best_effort(
     session = await sync_to_async(service.create_session)(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="Emit failure remains harmless",
         ),
     )
@@ -215,7 +215,7 @@ async def test_todo_subtask_permission_socket_shapes(harness_workspace) -> None:
     service = HarnessService(emit=_emit)
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="shapes",
     )
     assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")
@@ -279,7 +279,7 @@ async def test_permission_event_emitted_once_with_request_id(
     service = HarnessService(emit=_emit)
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="perm",
     )
     assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")

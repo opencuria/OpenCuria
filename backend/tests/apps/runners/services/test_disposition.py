@@ -25,6 +25,7 @@ from apps.runners.schemas.runners import (
 )
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import AuthenticationError, ConflictError
+from tests.apps.runners.factories import owner_of
 from tests.apps.runners.support.workflows import disposition_state
 
 pytestmark = pytest.mark.django_db
@@ -61,14 +62,14 @@ def test_unknown_outcome_action_requires_admin(
     runner: Runner, workspace: Workspace, user: Any, admin: bool
 ) -> None:
     Membership.objects.create(
-        user=user, organization=runner.organization, role="admin" if admin else "member"
+        user=user, organization=owner_of(runner), role="admin" if admin else "member"
     )
     row = _operation(runner, workspace)
     assert DispositionService.permitted_actions(
         disposition_state(runner, row.task_id),
         _evidence(row, known=False),
         user,
-        runner.organization_id,
+        owner_of(runner).id,
     ) == (["acknowledge_interrupted"] if admin else [])
 
 
@@ -121,14 +122,12 @@ def test_retry_allocation_failure_rolls_back_disposition(
 async def test_retry_workflow_keeps_rpc_and_response_contract(
     runner: Runner, workspace: Workspace, user: Any
 ) -> None:
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
+    Membership.objects.create(user=user, organization=owner_of(runner), role="member")
     row = _operation(runner, workspace)
     transport = AsyncMock()
     transport.runner_transport.call_runner.return_value = _evidence(row)
     result = await DispositionService().act(
-        transport, user, runner.organization_id, row.task_id, "retry"
+        transport, user, owner_of(runner).id, row.task_id, "retry"
     )
     assert isinstance(result, OperationRetriedOut)
     assert result.previous_operation_id == str(row.task_id)
@@ -147,16 +146,14 @@ async def test_retry_workflow_keeps_rpc_and_response_contract(
 async def test_member_cannot_acknowledge_before_contacting_runner(
     runner: Runner, workspace: Workspace, user: Any
 ) -> None:
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
+    Membership.objects.create(user=user, organization=owner_of(runner), role="member")
     row = _operation(runner, workspace)
     transport = AsyncMock()
     with pytest.raises(AuthenticationError):
         await DispositionService().act(
             transport,
             user,
-            runner.organization_id,
+            owner_of(runner).id,
             row.task_id,
             "acknowledge_interrupted",
         )
@@ -167,9 +164,7 @@ async def test_member_cannot_acknowledge_before_contacting_runner(
 async def test_reconcile_passes_the_exact_runner_outcome(
     runner: Runner, workspace: Workspace, user: Any
 ) -> None:
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
+    Membership.objects.create(user=user, organization=owner_of(runner), role="member")
     row = _operation(runner, workspace)
     outcome = {**OperationRepository.envelope(row, {}), "error": "runner failure"}
     transport = AsyncMock()
@@ -181,7 +176,7 @@ async def test_reconcile_passes_the_exact_runner_outcome(
         "apps.runners.services.disposition.apply_result", return_value=True
     ) as apply:
         assert await DispositionService().act(
-            transport, user, runner.organization_id, row.task_id, "reconcile"
+            transport, user, owner_of(runner).id, row.task_id, "reconcile"
         ) == OperationReconciledOut(operation_id=str(row.task_id), reconciled=True)
     apply.assert_called_once_with(transport, str(runner.id), "workspace:error", outcome)
 
@@ -190,7 +185,7 @@ async def test_reconcile_passes_the_exact_runner_outcome(
 async def test_acknowledge_seals_unrecorded_identity_before_release(
     runner: Runner, workspace: Workspace, user: Any
 ) -> None:
-    Membership.objects.create(user=user, organization=runner.organization, role="admin")
+    Membership.objects.create(user=user, organization=owner_of(runner), role="admin")
     row = _operation(runner, workspace)
     evidence = _evidence(row, known=False)
     transport = AsyncMock()
@@ -199,7 +194,7 @@ async def test_acknowledge_seals_unrecorded_identity_before_release(
         evidence,
     ]
     assert await DispositionService().act(
-        transport, user, runner.organization_id, row.task_id, "acknowledge_interrupted"
+        transport, user, owner_of(runner).id, row.task_id, "acknowledge_interrupted"
     ) == OperationReleasedOut(
         operation_id=str(row.task_id), released=True, resources_preserved=True
     )
@@ -239,7 +234,7 @@ def test_loaded_state_never_queries_orm_during_policy_or_formatting(
     with django_assert_num_queries(0):
         assert DispositionService._summary(state)["operation_id"] == str(row.task_id)
         assert DispositionService.permitted_actions(
-            state, evidence, user, runner.organization_id
+            state, evidence, user, owner_of(runner).id
         ) == ["reconcile", "retry"]
 
 
@@ -282,7 +277,7 @@ def test_non_mapping_evidence_identity_is_a_conflict(
     permitted actions offer nothing that needs the identity, and automatic
     recovery ignores the evidence.
     """
-    Membership.objects.create(user=user, organization=runner.organization, role="admin")
+    Membership.objects.create(user=user, organization=owner_of(runner), role="admin")
     row = _operation(runner, workspace)
     evidence = _evidence(row)
     evidence["identity"] = identity
@@ -291,9 +286,7 @@ def test_non_mapping_evidence_identity_is_a_conflict(
     with pytest.raises(ConflictError, match="identity mismatch"):
         dispose(state, evidence, "retry")
     assert (
-        DispositionService.permitted_actions(
-            state, evidence, user, runner.organization_id
-        )
+        DispositionService.permitted_actions(state, evidence, user, owner_of(runner).id)
         == []
     )
     assert not DispositionService.recover_inspection(

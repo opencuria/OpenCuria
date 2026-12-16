@@ -159,7 +159,7 @@ def test_licensing_reads_the_workspace_through_its_view(member, runner):
     view = LicensedWorkspaceView(workspace)
 
     assert view.id == workspace.id
-    assert view.runner == runner
+    assert view.organization_id == workspace.organization_id
     assert view.created_by_id == member.id
     assert view.status == WorkspaceStatus.RUNNING
     assert view.guest_os == WINDOWS

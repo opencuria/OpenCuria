@@ -1,21 +1,35 @@
 import React, { useState } from "react";
-import type { Runner } from "@opencuria/client/types/runners";
-import type { NativeFormSection } from "../../../ui/NativeForm.types";
+import { Alert } from "react-native";
+import type { Runner, RunnerStorage } from "@opencuria/client/types/runners";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../../ui/NativeForm.types";
 import { route } from "../../routes";
 import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { showFailure, usePageActions } from "../../feedback";
+import { showFailure, usePageActions, type PageActions } from "../../feedback";
 import { usePolling } from "../../usePolling";
-import { useRunner, useRunnerMetrics, useRunnerStorage } from "./resources";
+import {
+  replaceRunner,
+  useRunner,
+  useRunnerMetrics,
+  useRunnerStorage,
+} from "./resources";
 import {
   activitySections,
   imageSections,
   inventorySection,
   resourceSections,
   scanFinished,
+  type InventoryState,
   type RunnerHandlers,
 } from "./runnerSections";
+import {
+  canManageRunner,
+  isInstanceRunner,
+} from "@opencuria/chat-core/runnerAccess";
 import { runnerConnection } from "./runners";
 
 /**
@@ -23,9 +37,9 @@ import { runnerConnection } from "./runners";
  * each; an inventory scan counts as queued until a newer complete inventory
  * arrives.
  */
-function useRunnerActions(runnerId: string) {
+function useRunnerActions(runnerId: string, manages: boolean) {
   const { client } = useSettings();
-  const storage = useRunnerStorage(runnerId);
+  const storage = useRunnerStorage(runnerId, manages);
   const [scan, setScan] = useState<string | null>(null);
   const { busy, track, run } = usePageActions(storage.reload);
   const refresh = () =>
@@ -45,24 +59,113 @@ function useRunnerActions(runnerId: string) {
   return { storage, busy, run, refresh, scanning };
 }
 
-/** Connection and the QEMU limits page. */
-function runnerSection(runner: Runner): NativeFormSection {
+/**
+ * Connection, whom an instance runner serves, and the QEMU limits page for
+ * those who manage the runner.
+ */
+function runnerSection(runner: Runner, manages: boolean): NativeFormSection {
+  const rows: NativeFormRow[] = [
+    {
+      kind: "value",
+      id: "connection",
+      label: "Connection",
+      value: runnerConnection(runner),
+      tone: runner.status === "online" ? "success" : "muted",
+    },
+  ];
+  if (isInstanceRunner(runner))
+    rows.push({
+      kind: "value",
+      id: "serves",
+      label: "Serves",
+      value: "All organizations",
+    });
+  if (manages)
+    rows.push({
+      kind: "link",
+      id: "limits",
+      title: "QEMU limits",
+      symbol: "slider.horizontal.3",
+      route: route("runner-limits", runner.id),
+    });
+  return { id: "runner", rows };
+}
+
+/** Inventory, activities and images of a runner the user manages. */
+function managedSections(
+  inventory: InventoryState,
+  storage: RunnerStorage | undefined,
+  handlers: RunnerHandlers,
+): NativeFormSection[] {
+  return [
+    inventorySection(inventory),
+    ...activitySections(storage?.activities ?? [], handlers),
+    ...imageSections(storage?.generations ?? [], handlers),
+  ];
+}
+
+/**
+ * Hands the runner to the instance or to the active organization after
+ * asking; the server refuses while other organizations still use it.
+ */
+function useScopeChange(
+  runners: ReturnType<typeof useRunner>["runners"],
+  run: PageActions["run"],
+) {
+  const { client, organization } = useSettings();
+  const name = organization?.name ?? "this organization";
+  const move = (runner: Runner, instance: boolean) =>
+    run(
+      "scope",
+      async () => {
+        replaceRunner(
+          runners,
+          await client.runners.update(runner.id, { instance }),
+        );
+      },
+      instance
+        ? "Runner shared with all organizations"
+        : `Runner moved to ${name}`,
+    );
+  return (runner: Runner) => {
+    const instance = !isInstanceRunner(runner);
+    Alert.alert(
+      instance ? "Share with all organizations?" : `Move to ${name}?`,
+      instance
+        ? "Every organization can then run workspaces on this runner, and only instance admins manage it."
+        : `Only ${name} can then use this runner, and its admins manage it.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: instance ? "Share" : "Move",
+          onPress: () => void move(runner, instance),
+        },
+      ],
+    );
+  };
+}
+
+/** Sharing an organization's runner with all organizations, or moving it back. */
+function scopeSection(
+  runner: Runner,
+  busy: string | null,
+  onPress: () => void,
+): NativeFormSection {
+  const shared = isInstanceRunner(runner);
   return {
-    id: "runner",
+    id: "scope",
     rows: [
       {
-        kind: "value",
-        id: "connection",
-        label: "Connection",
-        value: runnerConnection(runner),
-        tone: runner.status === "online" ? "success" : "muted",
-      },
-      {
-        kind: "link",
-        id: "limits",
-        title: "QEMU limits",
-        symbol: "slider.horizontal.3",
-        route: route("runner-limits", runner.id),
+        kind: "button",
+        id: "scope",
+        testID: "runner-scope",
+        title: shared
+          ? "Move to this organization"
+          : "Share with all organizations",
+        symbol: shared ? "building.2" : "globe",
+        busy: busy === "scope",
+        disabled: Boolean(busy),
+        onPress,
       },
     ],
   };
@@ -102,19 +205,27 @@ function useHandlers(
 }
 
 /**
- * One runner (admins): connection and load, QEMU limits, the storage
- * inventory with its images, and activities that need attention.
+ * One runner (admins): connection and load; for those who manage it also
+ * QEMU limits, the storage inventory with its images and activities that
+ * need attention. Instance admins share it with all organizations or move
+ * it to this one.
  */
 export function RunnerPage({
   runnerId,
 }: {
   runnerId: string;
 }): React.JSX.Element {
+  const settings = useSettings();
   const { runners, runner } = useRunner(runnerId);
+  const manages = runner !== undefined && canManageRunner(runner, settings);
   const metrics = useRunnerMetrics(runnerId);
-  const { storage, busy, run, refresh, scanning } = useRunnerActions(runnerId);
+  const { storage, busy, run, refresh, scanning } = useRunnerActions(
+    runnerId,
+    manages,
+  );
   const handlers = useHandlers(runner, run);
-  usePolling(storage.reload, 10000);
+  const changeScope = useScopeChange(runners, run);
+  usePolling(storage.reload, 10000, manages);
   usePolling(metrics.reload, 60000);
 
   if (!runner || !handlers)
@@ -131,18 +242,27 @@ export function RunnerPage({
       />
     );
 
+  // Handing a runner over takes both roles: the server checks the runner's
+  // current and its new owner.
+  const moves = settings.isAdmin && settings.isInstanceAdmin;
+  const inventory: InventoryState = {
+    storage,
+    scanning,
+    busy,
+    online: runner.status === "online",
+    refresh: () => void refresh(),
+  };
   const sections: NativeFormSection[] = [
-    runnerSection(runner),
+    runnerSection(runner, manages),
     ...resourceSections(metrics.data),
-    inventorySection({
-      storage,
-      scanning,
-      busy,
-      online: runner.status === "online",
-      refresh: () => void refresh(),
-    }),
-    ...activitySections(storage.data?.activities ?? [], handlers),
-    ...imageSections(storage.data?.generations ?? [], handlers),
+    ...(manages ? managedSections(inventory, storage.data, handlers) : []),
+    ...(moves
+      ? [
+          scopeSection(runner, busy, () => {
+            changeScope(runner);
+          }),
+        ]
+      : []),
   ];
 
   return (
@@ -151,7 +271,7 @@ export function RunnerPage({
       sections={sections}
       onRefresh={async () => {
         await Promise.allSettled([
-          storage.reload(),
+          ...(manages ? [storage.reload()] : []),
           metrics.reload(),
           runners.reload(),
         ]);

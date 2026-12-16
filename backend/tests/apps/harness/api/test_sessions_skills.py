@@ -332,7 +332,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
         emit=drop_emit,
         provider_factory=lambda _org: FakeProvider(final=text_step("child output")),
     )
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     parent = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
         organization_id=org_id,

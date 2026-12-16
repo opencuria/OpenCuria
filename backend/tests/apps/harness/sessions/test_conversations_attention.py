@@ -83,7 +83,7 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
     """Root/child lists use the projection and observe answers on the next read."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     child = HarnessSessionRepository.create(
         workspace_id=root.workspace_id,

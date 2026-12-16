@@ -281,9 +281,7 @@ class FrontendBusService:
         owner = str(workspace.created_by_id)
         if not shared_with_members(sharing, WorkspaceAccess.PREVIEWS):
             return (owner,)
-        members = OrganizationService().list_active_members(
-            workspace.runner.organization_id
-        )
+        members = OrganizationService().list_active_members(workspace.organization_id)
         ids = (str(member.user_id) for member in members)
         return (owner, *(user_id for user_id in ids if user_id != owner))
 

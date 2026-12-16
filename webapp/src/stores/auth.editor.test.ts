@@ -20,7 +20,13 @@ vi.mock('@/services/auth.api', async () => {
   return { ...actual, getMe: vi.fn() }
 })
 
-const user = { id: 17, email: 'user@example.com', first_name: '', last_name: '' }
+const user = {
+  id: 17,
+  email: 'user@example.com',
+  first_name: '',
+  last_name: '',
+  is_instance_admin: false,
+}
 const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
 const nextOrg: Organization = { ...org, id: 'org-b' }
 

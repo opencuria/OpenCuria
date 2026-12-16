@@ -1,7 +1,7 @@
 """Workspace plugin runtime for live work owned by other contexts.
 
 Workspaces compose plugins: this service loads the workspace (owner and
-runner organization) and lets the plugins context build the effective
+organization) and lets the plugins context build the effective
 snapshot and resolve its credentials. The harness prepares each run here
 instead of reading workspace persistence or composing plugin runtime itself.
 """

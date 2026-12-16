@@ -126,6 +126,6 @@ class PreviewRegistry:
             process_id=process.id,
             process_name=process.name,
             workspace_id=workspace.id,
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
             view=ref.view,
         )

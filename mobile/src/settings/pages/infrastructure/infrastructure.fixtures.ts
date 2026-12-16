@@ -30,6 +30,14 @@ export const runner: Runner = buildRunner({
   connected_at: new Date().toISOString(),
 });
 
+/** A runner of no organization: it serves all, instance admins manage it. */
+export const instanceRunner: Runner = buildRunner({
+  ...runner,
+  id: "r3",
+  name: "Shared",
+  organization_id: null,
+});
+
 export const image: CapturedImage = buildCapturedImage({
   id: "img",
   name: "node-dev",
@@ -128,6 +136,7 @@ export function definitionClient(
             name: "Lab",
             status: "offline",
           }),
+          instanceRunner,
         ]),
       ),
     },

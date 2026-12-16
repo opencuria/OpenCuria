@@ -49,7 +49,7 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
     for engine in ("native", "claude", "codex"):
         session = HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
         session.harness_id = engine
         session.status = "busy"
@@ -162,7 +162,7 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
     def child(engine, parent=None, owned=False):
         session = HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             harness_id=engine,
             parent_id=parent.id if parent else None,
         )

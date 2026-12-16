@@ -264,7 +264,7 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     monkeypatch.setattr(service.metadata, "generate_title", title)
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         created_by_id=harness_workspace.created_by_id,
         title="Shutdown test",
         model="fake-model",

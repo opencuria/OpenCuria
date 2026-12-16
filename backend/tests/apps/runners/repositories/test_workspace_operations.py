@@ -28,7 +28,7 @@ def capture_request(workspace: Workspace) -> CaptureRequest:
     """Create reservation state without invoking the capture coordinator."""
     line = CapturedImage.objects.create(
         runner=workspace.runner,
-        organization=workspace.runner.organization,
+        organization=workspace.organization,
         name="Capture",
     )
     image = ImageInstance.objects.create(

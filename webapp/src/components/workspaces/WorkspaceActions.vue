@@ -23,6 +23,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
+import { useRunnerStore } from '@/stores/runners'
+import { canManageRunner } from '@opencuria/chat-core/runnerAccess'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
 import { isOwnWorkspace, workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -51,6 +53,12 @@ function inspectRunner() {
 
 const workspaceStore = useWorkspaceStore()
 const auth = useAuthStore()
+const runnerStore = useRunnerStore()
+/** Recovery status is part of the runner's storage detail (admin settings) for its managers. */
+const inspectsRunner = computed(() => {
+  const runner = runnerStore.runnerById(props.workspace.runner_id)
+  return auth.isAdmin && (!runner || canManageRunner(runner, auth))
+})
 const isTransitioning = computed(() => workspaceStore.isWorkspaceTransitioning(props.workspace.id))
 const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.workspace.id),
@@ -194,7 +202,7 @@ function handleRecreate(e: Event): void {
                 : 'Checking the interrupted operation automatically. Actions unlock after recovery.'
             }}
           </DropdownMenuLabel>
-          <DropdownMenuItem v-if="auth.isAdmin" @select="inspectRunner">
+          <DropdownMenuItem v-if="inspectsRunner" @select="inspectRunner">
             <AlertTriangle />
             View recovery status
           </DropdownMenuItem>

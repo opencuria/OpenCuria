@@ -20,7 +20,7 @@ def session_for(workspace, *, parent=None):
     """Create a persisted chat without starting a provider."""
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         parent_id=parent.id if parent else None,
     )
 
@@ -357,7 +357,7 @@ def test_scheduled_run_admission_rejects_active_workspace_lifecycle_operation(
     workspace = harness_workspace
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
     workspace.active_operation = WorkspaceOperation.STOPPING
     workspace.save(update_fields=["active_operation"])
@@ -372,7 +372,7 @@ def test_scheduled_run_admission_accepts_idle_running_workspace(harness_workspac
     workspace = harness_workspace
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
 
     assert HarnessService().reserve_run(session, scheduled=True)

@@ -27,6 +27,7 @@ function environment(
     organizationId: testOrganization.id,
     organization: testOrganization,
     isAdmin,
+    isInstanceAdmin: false,
     serverUrl: "https://curia.example",
     offline: false,
     resources: new ResourceStore(),

@@ -70,10 +70,11 @@ type RunnerList = ReturnType<typeof createRunnerList>
 function createRunnerActions(list: RunnerList) {
   const { runners } = list
 
-  async function createRunner(name: string): Promise<RunnerCreateResult | null> {
+  /** `instance`: an instance runner serving every organization (instance admins only). */
+  async function createRunner(name: string, instance = false): Promise<RunnerCreateResult | null> {
     const notifications = useNotificationStore()
     try {
-      const result = await runnersApi.createRunner({ name })
+      const result = await runnersApi.createRunner({ name, instance })
       // Refresh runners list
       await list.fetchRunners()
       notifications.success(
@@ -121,6 +122,26 @@ function createRunnerActions(list: RunnerList) {
     }
   }
 
+  /**
+   * Hand a runner to the instance (all organizations) or to the active
+   * organization; the server refuses while other organizations still use it.
+   */
+  async function setRunnerInstance(id: string, instance: boolean): Promise<boolean> {
+    const notifications = useNotificationStore()
+    try {
+      await runnersApi.updateRunner(id, { instance })
+      await list.fetchRunners()
+      notifications.success(
+        'Runner moved',
+        instance ? 'It serves all organizations now.' : 'It serves this organization only now.',
+      )
+      return true
+    } catch (e: unknown) {
+      notifications.error('Runner not moved', e instanceof Error ? e.message : 'Please try again.')
+      return false
+    }
+  }
+
   /** Delete a runner that never hosted a workspace; the server refuses others. */
   async function deleteRunner(id: string): Promise<boolean> {
     const notifications = useNotificationStore()
@@ -138,7 +159,7 @@ function createRunnerActions(list: RunnerList) {
     }
   }
 
-  return { createRunner, updateRunner, rotateRunnerToken, deleteRunner }
+  return { createRunner, updateRunner, setRunnerInstance, rotateRunnerToken, deleteRunner }
 }
 
 export const useRunnerStore = defineStore('runners', () => {

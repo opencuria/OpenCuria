@@ -19,7 +19,11 @@ from apps.runners.models.inventory import InventoryRuntime
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.disposition import ActivityRecords, ActivityRepository
-from apps.runners.repositories.image_lines import ImageLine, ImageLineRepository
+from apps.runners.repositories.image_lines import (
+    ImageLine,
+    ImageLineRepository,
+    RetentionRepository,
+)
 from apps.runners.repositories.inventory import (
     InventoryInspectionData,
     InventoryObservation,
@@ -249,7 +253,6 @@ class _GenerationViews:
 
     def __init__(
         self,
-        runner: Runner,
         runtimes: list[StorageRuntimeOut],
         workspaces: list[Workspace],
     ) -> None:
@@ -257,7 +260,6 @@ class _GenerationViews:
         self.resources = [r for runtime in runtimes for r in runtime.resources]
         self.runtime = next(iter(runtimes), None)
         self.workspaces = workspaces
-        self.keep = ImageRetentionService.keep_for(runner.organization_id)
         self.states = _workspace_states(runtimes)
         self.allocated = _workspace_bytes(runtimes)
         self._lines: dict[ImageLine, _LineFacts] = {}
@@ -266,9 +268,11 @@ class _GenerationViews:
         """Read the latest version and retention of a line once per inspection."""
         if line not in self._lines:
             latest = ImageLineRepository.latest(line)
+            # Lines on an instance runner belong to different owners.
+            keep = ImageRetentionService.keep_for(RetentionRepository.owner_of(line))
             self._lines[line] = _LineFacts(
                 latest=latest.id if latest else None,
-                labels=ImageRetentionService.retention_labels(line, self.keep),
+                labels=ImageRetentionService.retention_labels(line, keep),
             )
         return self._lines[line]
 
@@ -387,7 +391,7 @@ class InventoryInspectionService:
         data = InventoryRepository.load_inspection(runner)
         latest = data.latest
         runtimes = [_runtime_view(data, fresh=_is_fresh(runner, data, now))]
-        generations = _GenerationViews(runner, runtimes, data.workspaces)
+        generations = _GenerationViews(runtimes, data.workspaces)
         return StorageInspection(
             runner_id=str(runner.id),
             runner_online=runner.is_online,

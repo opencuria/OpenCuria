@@ -100,7 +100,8 @@ class WorkspaceReadRepository:
         """Preload the read relations of *workspaces* in a bounded number of queries."""
         prefetch_related_objects(
             workspaces,
-            "runner__organization",
+            "runner",
+            "organization",
             "created_by",
             "base_image_instance__origin_definition",
             "pending_base_image_instance",
@@ -116,7 +117,7 @@ class WorkspaceReadRepository:
     ) -> WorkspaceReadRelations:
         """Read the runner, organization and image facts of *workspace*."""
         runner = getattr(workspace, "runner", None)
-        organization = getattr(runner, "organization", None)
+        organization = getattr(workspace, "organization", None)
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
         return WorkspaceReadRelations(

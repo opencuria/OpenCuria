@@ -6,6 +6,7 @@ import builtins
 import uuid
 from typing import TYPE_CHECKING
 
+from apps.accounts.services.admins import is_instance_admin, require_instance_admin
 from apps.organizations.services import OrganizationService
 from apps.runners.domain.deletion import DeletionGraph, DeletionTarget, GraphEntity
 from apps.runners.models.images import CapturedImage, ImageInstance
@@ -37,14 +38,34 @@ def _owner_may_delete(user: User, subject: DeletionSubject) -> bool:
     return False
 
 
+def _owners(user: User, organization_id: uuid.UUID) -> builtins.list[uuid.UUID | None]:
+    """Owners whose deletions *user* reaches in the organization.
+
+    Instance admins also reach the instance's (owner ``None``).
+    """
+    return [organization_id, *([None] if is_instance_admin(user) else [])]
+
+
 class DeletionService:
-    """Owners may defer their captures; only org admins approve cascades."""
+    """Owners may defer their captures; only org admins approve cascades.
+
+    Targets are requested in the caller's organization. An instance admin's
+    target that the organization does not own may be the instance's: a global
+    recipe's build on an instance runner or one of its versions.
+    """
 
     @staticmethod
     def authorize(
         user: User, target: DeletionTarget, *, force: bool = False
     ) -> DeletionSubject:
-        """Return the target subject if *user* may delete it, else raise."""
+        """Return the target subject if *user* may delete it, else raise.
+
+        The instance's targets (owner ``None``) need an instance admin; the
+        caller checked the membership in the organization acting for it.
+        """
+        if target.organization_id is None:
+            require_instance_admin(user)
+            return DeletionGraphRepository.resolve(target).subject
         orgs = OrganizationService()
         orgs.require_membership(user, target.organization_id)
         subject = DeletionGraphRepository.resolve(target).subject
@@ -57,8 +78,27 @@ class DeletionService:
             )
         return subject
 
+    @staticmethod
+    def owned(user: User, target: DeletionTarget) -> DeletionTarget:
+        """Return the target scoped to its owner among those *user* reaches.
+
+        Raises ``NotFoundError`` when no reachable owner holds the target.
+        """
+        if target.organization_id is None:
+            raise NotFoundError("Deletion target", str(target.target_id))
+        OrganizationService().require_membership(user, target.organization_id)
+        for owner in _owners(user, target.organization_id):
+            scoped = DeletionTarget(owner, target.kind, target.target_id)
+            try:
+                DeletionGraphRepository.resolve(scoped)
+            except NotFoundError:
+                continue
+            return scoped
+        raise NotFoundError("Deletion target", str(target.target_id))
+
     def preview(self, user: User, target: DeletionTarget) -> DeletionGraph:
         """Return the cascade a forced deletion would remove (admins only)."""
+        target = self.owned(user, target)
         self.authorize(user, target, force=True)
         return self._graph_for(user, DeletionRepository.preview(target))
 
@@ -71,6 +111,7 @@ class DeletionService:
         fingerprint: str = "",
     ) -> DeletionRequestView:
         """Retire the target now and persist the approved deletion."""
+        target = self.owned(user, target)
         subject = self.authorize(user, target, force=mode == "force")
         if isinstance(subject, ImageInstance) and subject.captured_image_id:
             latest = ImageLineRepository.latest_for(subject)
@@ -91,20 +132,35 @@ class DeletionService:
         organization_id: uuid.UUID,
         request_id: uuid.UUID | None = None,
     ) -> builtins.list[DeletionRequestView]:
-        """List the requests whose targets *user* may delete."""
+        """List the requests whose targets *user* may delete.
+
+        Instance admins also see the instance's requests.
+        """
+        return [
+            self._request_for(user, row)
+            for _owner, row in self._visible(user, organization_id, request_id)
+        ]
+
+    def _visible(
+        self,
+        user: User,
+        organization_id: uuid.UUID,
+        request_id: uuid.UUID | None = None,
+    ) -> builtins.list[tuple[uuid.UUID | None, DeletionRequestView]]:
+        """Return the reachable requests with their owners."""
         OrganizationService().require_membership(user, organization_id)
-        rows = DeletionRepository.list(organization_id, request_id)
         # Listing another owner's request requires the same target permission.
-        visible: builtins.list[DeletionRequestView] = []
-        for row in rows:
-            target = DeletionTarget(
-                organization_id, row["target_type"], uuid.UUID(row["target_id"])
-            )
-            try:
-                self.authorize(user, target)
-            except AuthenticationError:
-                continue
-            visible.append(self._request_for(user, row))
+        visible: builtins.list[tuple[uuid.UUID | None, DeletionRequestView]] = []
+        for owner in _owners(user, organization_id):
+            for row in DeletionRepository.list(owner, request_id):
+                target = DeletionTarget(
+                    owner, row["target_type"], uuid.UUID(row["target_id"])
+                )
+                try:
+                    self.authorize(user, target)
+                except AuthenticationError:
+                    continue
+                visible.append((owner, row))
         if request_id and not visible:
             raise NotFoundError("Deletion request", str(request_id))
         return visible
@@ -113,16 +169,12 @@ class DeletionService:
         self, user: User, organization_id: uuid.UUID, request_id: uuid.UUID
     ) -> DeletionRequestView:
         """Cancel a request before any physical child was released."""
-        row = self.list(user, organization_id, request_id)[0]
+        owner, row = self._visible(user, organization_id, request_id)[0]
         self.authorize(
             user,
-            DeletionTarget(
-                organization_id, row["target_type"], uuid.UUID(row["target_id"])
-            ),
+            DeletionTarget(owner, row["target_type"], uuid.UUID(row["target_id"])),
         )
-        return self._request_for(
-            user, DeletionRepository.cancel(organization_id, request_id)
-        )
+        return self._request_for(user, DeletionRepository.cancel(owner, request_id))
 
     @staticmethod
     def _workspaces_for(

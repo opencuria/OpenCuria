@@ -307,7 +307,7 @@ def test_fractional_app_recording_times_are_saved_whole(
         data=json.dumps(app_recording),
         content_type="application/json",
         HTTP_X_API_KEY=token,
-        HTTP_X_ORGANIZATION_ID=str(harness_workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(harness_workspace.organization_id),
     )
     assert response.status_code == 200, response.content
     payload = service.save_recording.await_args.args[1]

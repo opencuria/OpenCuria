@@ -31,7 +31,7 @@ class Tree:
     def session(self, **fields: Any) -> HarnessSession:
         return Sessions.create(
             workspace_id=self.workspace.id,
-            organization_id=self.workspace.runner.organization_id,
+            organization_id=self.workspace.organization_id,
             **fields,
         )
 
@@ -82,7 +82,7 @@ def test_new_sessions_get_normalized_columns(tree) -> None:
 def test_forks_are_fresh_roots(tree) -> None:
     fork = Sessions.create_fork(
         workspace_id=tree.workspace.id,
-        organization_id=tree.workspace.runner.organization_id,
+        organization_id=tree.workspace.organization_id,
         title="Fork",
     )
 
@@ -127,7 +127,7 @@ def _delete(tree: Tree, session: HarnessSession, release: bool = True) -> bool:
     return Sessions.delete_unstarted_root(
         session.id,
         workspace_id=tree.workspace.id,
-        organization_id=tree.workspace.runner.organization_id,
+        organization_id=tree.workspace.organization_id,
         release=lambda: release,
     )
 
@@ -178,7 +178,7 @@ def test_recipient_is_the_starter_while_the_share_covers_use(
     tree, sharing: WorkspaceSharing, starter_hears: bool
 ) -> None:
     owner_id = tree.workspace.created_by_id
-    member = create_member(tree.workspace.runner.organization)
+    member = create_member(tree.workspace.organization)
     mine = tree.session(created_by_id=owner_id)
     theirs = tree.session(created_by_id=member.id)
     Workspace.objects.filter(id=tree.workspace.id).update(sharing=sharing)
@@ -489,7 +489,7 @@ def test_stop_automation_finds_only_current_busy_desktop_runs(harness_workspace)
     def session(agent="build", status="busy"):
         return HarnessSession.objects.create(
             workspace=workspace,
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
             created_by=workspace.created_by,
             agent_name=agent,
             status=status,

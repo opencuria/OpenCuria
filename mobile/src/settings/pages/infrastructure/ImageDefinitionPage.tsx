@@ -134,14 +134,14 @@ const UNAVAILABLE = {
 
 /**
  * One image definition: its recipe and, per runner, the build status,
- * lifecycle actions (admins), build log and versions.
+ * lifecycle actions (for those who manage the build), build log and versions.
  */
 export function ImageDefinitionPage({
   definitionId,
 }: {
   definitionId: string;
 }): React.JSX.Element {
-  const { isAdmin } = useSettings();
+  const { isAdmin, isInstanceAdmin } = useSettings();
   const navigation = useSettingsNavigation();
   const definitions = useImageDefinitions();
   const runners = useRunners();
@@ -175,6 +175,7 @@ export function ImageDefinitionPage({
     definition,
     locked: isDefinitionLocked(definition.status),
     isAdmin,
+    isInstanceAdmin,
     busy,
     act: (runner, build, id) => {
       act({ definition, runner, build, id });

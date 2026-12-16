@@ -311,8 +311,8 @@ class RetentionRepository:
     """Read retention inputs; workflow and deletion decisions live in the service."""
 
     @staticmethod
-    def lines() -> list[tuple[ImageLine, uuid.UUID]]:
-        """All live lines with their organization id."""
+    def lines() -> list[tuple[ImageLine, uuid.UUID | None]]:
+        """All live lines with their owner (``None``: the instance's lines)."""
         captured = [
             (
                 ImageLine("captured", line.id, line.name, line.runner_id),
@@ -327,15 +327,35 @@ class RetentionRepository:
                 ImageLine(
                     "definition", job.id, job.image_definition.name, job.runner_id
                 ),
-                job.runner.organization_id,
+                job.owner_organization_id,
             )
             for job in ImageBuildJob.objects.exclude(status__in=INACTIVE_JOB_STATUSES)
             .select_related("runner", "image_definition")
             .only(
-                "id", "runner_id", "runner__organization_id", "image_definition__name"
+                "id",
+                "runner_id",
+                "runner__organization_id",
+                "image_definition__name",
+                "image_definition__organization_id",
             )
         ]
         return [*captured, *built]
+
+    @staticmethod
+    def owner_of(line: ImageLine) -> uuid.UUID | None:
+        """Return the owner of a line; ``None``: the instance (or a missing line)."""
+        if line.kind == "captured":
+            return (
+                CapturedImage.objects.filter(pk=line.id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+        job = (
+            ImageBuildJob.objects.select_related("runner", "image_definition")
+            .filter(pk=line.id)
+            .first()
+        )
+        return job.owner_organization_id if job is not None else None
 
     @staticmethod
     def configured_keep(org_id: uuid.UUID) -> int | None:

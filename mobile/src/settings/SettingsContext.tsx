@@ -53,6 +53,8 @@ export interface SettingsEnvironment {
   organization: Organization | null;
   /** Admins manage organization-wide settings, runners and services. */
   isAdmin: boolean;
+  /** Instance admins manage the runners every organization shares. */
+  isInstanceAdmin: boolean;
   /** The server's web address, e.g. for handing a flow over to the webapp. */
   serverUrl: string;
   /** The server is unreachable: only what works on the device is offered. */

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 
 from apps.runners.models.images import ImageDeletionRequest
 from apps.runners.models.workspaces import (
@@ -55,10 +55,14 @@ class WorkspaceOperationRepository:
     def reserved_by_forced_deletion(
         organization_id: uuid.UUID, workspace_id: uuid.UUID
     ) -> bool:
-        """Whether a live forced image deletion approved removing the workspace."""
+        """Whether a live forced image deletion approved removing the workspace.
+
+        Deletions of the workspace's organization and of the instance count.
+        """
         approvals = (
             ImageDeletionRequest.objects.filter(
-                organization_id=organization_id, mode="force"
+                Q(organization_id=organization_id) | Q(organization__isnull=True),
+                mode="force",
             )
             .exclude(phase__in=["completed", "cancelled"])
             .values_list("approval", flat=True)

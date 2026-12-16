@@ -12,11 +12,18 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from apps.runners.enums import RunnerStatus
-from apps.runners.models.images import ImageBuildJob, ImageInstance
+from apps.runners.models.images import (
+    CapturedImage,
+    ImageBuildJob,
+    ImageDeletionRequest,
+    ImageInstance,
+)
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.locking import lock_runner
+from apps.runners.repositories.tenancy import serving_runners
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.organizations.models import Organization
@@ -71,8 +78,13 @@ class RunnerRepository:
         )
 
     @staticmethod
-    def ensure(*, organization: Organization, name: str, api_token_hash: str) -> Runner:
-        """Return the runner *name* of *organization* with exactly *api_token_hash*."""
+    def ensure(
+        *, organization: Organization | None, name: str, api_token_hash: str
+    ) -> Runner:
+        """Return the runner *name* of *organization* with exactly *api_token_hash*.
+
+        Organization ``None`` names an instance runner.
+        """
         runner, created = Runner.objects.get_or_create(
             organization=organization,
             name=name,
@@ -117,9 +129,41 @@ class RunnerRepository:
         return runner
 
     @staticmethod
-    def list_by_organization(organization_id: uuid.UUID) -> QuerySet[Runner]:
-        """Return all runners for a specific organization."""
-        return Runner.objects.filter(organization_id=organization_id)
+    def list_serving(organization_id: uuid.UUID) -> QuerySet[Runner]:
+        """Return the organization's runners and the instance runners."""
+        return Runner.objects.filter(serving_runners(organization_id))
+
+    @staticmethod
+    def set_organization(
+        runner_id: uuid.UUID, organization: Organization | None
+    ) -> Runner:
+        """Hand the runner to *organization*, or to the instance (``None``).
+
+        What other organizations hold on the runner would be stranded on a
+        runner they no longer reach, and in-flight image deletions keep the
+        owner they were approved for.
+
+        Raises:
+            ConflictError: Another organization still has live workspaces,
+                captured images or recipe builds on the runner, or image
+                deletions touching it are in progress.
+        """
+        with transaction.atomic():
+            runner = lock_runner(runner_id)
+            if organization is not None and _held_by_others(runner, organization):
+                raise ConflictError(
+                    "Other organizations still have workspaces or images on "
+                    "this runner.",
+                    code="runner_in_use",
+                )
+            if _deletions_in_progress(runner):
+                raise ConflictError(
+                    "Wait until the image deletions on this runner finish.",
+                    code="runner_in_use",
+                )
+            runner.organization = organization
+            runner.save(update_fields=["organization", "updated_at"])
+            return runner
 
     @staticmethod
     def update_heartbeat(runner: Runner) -> Runner:
@@ -202,6 +246,39 @@ class RunnerRepository:
             setattr(runner, key, value)
         runner.save(update_fields=[*fields.keys(), "updated_at"])
         return runner
+
+
+def _held_by_others(runner: Runner, organization: Organization) -> bool:
+    """Whether organizations other than *organization* hold live rows on *runner*."""
+    workspaces = (
+        Workspace.objects.filter(runner=runner)
+        .exclude(organization=organization)
+        .exclude(status=WorkspaceStatus.DELETED)
+    )
+    captures = (
+        CapturedImage.objects.filter(runner=runner)
+        .exclude(organization=organization)
+        .exclude(status=CapturedImage.Status.DELETED)
+    )
+    builds = (
+        ImageBuildJob.objects.filter(
+            runner=runner, image_definition__organization__isnull=False
+        )
+        .exclude(image_definition__organization=organization)
+        .exclude(status=ImageBuildJob.Status.DELETED)
+    )
+    return workspaces.exists() or captures.exists() or builds.exists()
+
+
+def _deletions_in_progress(runner: Runner) -> bool:
+    """Whether a live image deletion removes something on *runner*."""
+    live = ImageDeletionRequest.objects.exclude(phase__in=["completed", "cancelled"])
+    runner_id = str(runner.id)
+    return any(
+        item["runner_id"] == runner_id
+        for approval in live.values_list("approval", flat=True)
+        for item in [*approval.get("images", []), *approval.get("workspaces", [])]
+    )
 
 
 @dataclass(frozen=True)

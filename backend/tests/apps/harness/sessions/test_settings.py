@@ -31,7 +31,7 @@ def session(harness_workspace: Workspace) -> HarnessSession:
     """Persist a session without constructing a provider or starting a run."""
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="Original title",
         model="original-model",
         reasoning_effort="high",

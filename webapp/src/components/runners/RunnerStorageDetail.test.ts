@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn(),
   rebuild: vi.fn(),
   cancel: vi.fn(),
-  auth: { isAdmin: true },
+  auth: { isAdmin: true, isInstanceAdmin: false },
 }))
 const data = ref<RunnerStorage | null>(null)
 const deletions = ref<DeletionRequest[]>([])
@@ -130,6 +130,7 @@ let w: VueWrapper
 beforeEach(() => {
   vi.resetAllMocks()
   state.auth.isAdmin = true
+  state.auth.isInstanceAdmin = false
   error.value = ''
   loading.value = false
   refreshPending.value = false
@@ -351,6 +352,16 @@ describe('runner cockpit progressive disclosure and safety', () => {
     await setup()
     expect(button('Edit runner resources')).toBeUndefined()
     expect(button('Runner actions')).toBeUndefined()
+  })
+  it('leaves an instance runner to instance admins', async () => {
+    const instanceRunner = { ...runner, organization_id: null }
+    await setup(instanceRunner)
+    expect(button('Runner actions')).toBeUndefined()
+    state.auth.isAdmin = false
+    state.auth.isInstanceAdmin = true
+    await setup(instanceRunner)
+    expect(button('Edit runner resources')).toBeDefined()
+    expect(button('Runner actions')).toBeDefined()
   })
 })
 

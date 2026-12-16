@@ -233,7 +233,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
                 user_id=starter,
             ),
@@ -258,7 +258,7 @@ def _create_harness_session(harness_workspace):
 
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="mcp run",
         agent_name="build",
         mode="build",
@@ -310,7 +310,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -364,7 +364,7 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )

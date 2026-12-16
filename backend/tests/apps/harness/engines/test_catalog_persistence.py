@@ -57,7 +57,7 @@ def test_claude_catalog_is_separate_and_constrained() -> None:
 def test_repo_validates_external_session_id_and_subpath(harness_workspace) -> None:
     session = HarnessSession.objects.create(
         workspace=harness_workspace,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     with pytest.raises(ValueError, match="external_session_id"):
         HarnessEngineRepository.append_transcript_entries(

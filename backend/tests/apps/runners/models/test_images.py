@@ -15,7 +15,13 @@ from apps.runners.models.images import (
     ImageRevision,
 )
 from common.exceptions import ConflictError
-from tests.apps.runners.factories import create_built_image, create_image, make_line
+from tests.apps.runners.factories import (
+    create_built_image,
+    create_image,
+    create_org,
+    create_runner,
+    make_line,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -145,3 +151,34 @@ def test_only_one_live_deletion_per_target(organization, user):
         target_type="image",
         target_id=target,
     )
+
+
+def test_only_one_live_deletion_per_instance_target(user):
+    """The instance's requests have no organization yet stay unique per target."""
+    target = uuid.uuid4()
+    ImageDeletionRequest.objects.create(
+        organization=None, requested_by=user, target_type="image", target_id=target
+    )
+    with transaction.atomic(), pytest.raises(IntegrityError):
+        ImageDeletionRequest.objects.create(
+            organization=None, requested_by=user, target_type="image", target_id=target
+        )
+
+
+def test_versions_and_builds_belong_to_their_line_owner(runner, organization, user):
+    instance_runner = create_runner(instance=True)
+    other = create_org()
+    recipe = ImageDefinition.objects.create(name="Theirs", organization=other)
+    capture = create_image(instance_runner, user, organization=other)
+    recipe_build = create_built_image(instance_runner, definition=recipe)
+    instance_build = create_built_image(instance_runner)
+    org_build = create_built_image(runner)
+
+    assert capture.owner_organization_id == other.id
+    assert recipe_build.owner_organization_id == other.id
+    assert instance_build.owner_organization_id is None
+    assert org_build.owner_organization_id == organization.id
+    assert org_build.build_job is not None
+    assert org_build.build_job.owner_organization_id == organization.id
+    assert instance_build.build_job is not None
+    assert instance_build.build_job.owner_organization_id is None

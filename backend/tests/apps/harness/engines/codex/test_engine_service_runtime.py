@@ -549,7 +549,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
 
     data = runtime
     account = data.accounts.save_account(
-        organization_id=data.workspace.runner.organization_id,
+        organization_id=data.workspace.organization_id,
         user=data.workspace.created_by,
         provider="chatgpt",
         payload={

@@ -22,6 +22,7 @@ from apps.runners.models.inventory import InventoryResource
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task
 from apps.runners.repositories.locking import lock_runner
+from apps.runners.repositories.tenancy import serving_runners, visible_builds
 from common.exceptions import ConflictError
 
 #: Assignment states of a removal in progress or done; no build may start.
@@ -95,6 +96,7 @@ class ImageInstanceRepository:
                 "build_job",
                 "build_job__runner",
                 "build_job__image_definition",
+                "captured_image",
             )
             .first()
         )
@@ -115,6 +117,7 @@ class ImageInstanceRepository:
                 "build_job",
                 "build_job__runner",
                 "build_job__image_definition",
+                "captured_image",
             )
             .first()
         )
@@ -376,9 +379,9 @@ class ImageBuildJobRepository:
             image_definition_id=image_definition_id
         ).exclude(status=ImageBuildJob.Status.DELETED)
         if organization_id is not None:
-            queryset = queryset.filter(runner__organization_id=organization_id).filter(
-                Q(image_definition__organization_id=organization_id)
-                | Q(image_definition__organization__isnull=True)
+            queryset = queryset.filter(
+                serving_runners(organization_id, via="runner__"),
+                visible_builds(organization_id),
             )
         return (
             queryset.select_related(
@@ -404,9 +407,9 @@ class ImageBuildJobRepository:
             runner_id=runner_id,
         )
         if organization_id is not None:
-            queryset = queryset.filter(runner__organization_id=organization_id).filter(
-                Q(image_definition__organization_id=organization_id)
-                | Q(image_definition__organization__isnull=True)
+            queryset = queryset.filter(
+                serving_runners(organization_id, via="runner__"),
+                visible_builds(organization_id),
             )
         return queryset.select_related(*BUILD_JOB_RELATIONS).first()
 

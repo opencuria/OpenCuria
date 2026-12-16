@@ -140,7 +140,7 @@ def test_results_that_do_not_settle_the_current_open_task_are_ignored(
     task = _task(workspace, TaskType.STOP_WORKSPACE, WorkspaceStatus.RUNNING)
     target, sender = str(workspace.id), str(workspace.runner_id)
     if mismatch == "other_runner":
-        sender = str(create_runner(workspace.runner.organization).id)
+        sender = str(create_runner(workspace.organization).id)
     elif mismatch == "wrong_type":
         Task.objects.filter(id=task.id).update(type=TaskType.RESUME_WORKSPACE)
     elif mismatch == "closed":

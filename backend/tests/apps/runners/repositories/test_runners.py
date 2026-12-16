@@ -41,7 +41,7 @@ def test_lookups_by_id_token_and_organization(runner, organization):
     assert RunnerRepository.get_by_token_hash(runner.api_token_hash) == runner
     assert RunnerRepository.get_by_token_hash("x" * 64) is None
     create_runner()
-    assert list(RunnerRepository.list_by_organization(organization.id)) == [runner]
+    assert list(RunnerRepository.list_serving(organization.id)) == [runner]
     assert RunnerRepository.list_all().count() == 2
 
 

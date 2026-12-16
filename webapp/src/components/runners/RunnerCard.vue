@@ -7,6 +7,7 @@ import { Server, Wifi, WifiOff, Clock, Cpu, MemoryStick, HardDrive } from '@luci
 import { formatRelativeTime } from '@/lib/utils'
 import { getRunnerMetricsLatest, getRunnerMetricsHistory } from '@/services/runners.api'
 import { useAuthStore } from '@/stores/auth'
+import { canManageRunner, isInstanceRunner } from '@opencuria/chat-core/runnerAccess'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
 import SparklineChart from '@/components/charts/SparklineChart.vue'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
@@ -38,6 +39,8 @@ const diskPercent = computed(() => {
 })
 
 const isOnline = computed(() => props.runner.status === 'online')
+/** Others see the status and usage only: no settings and no storage detail. */
+const manages = computed(() => canManageRunner(props.runner, authStore))
 
 function barColor(pct: number): string {
   if (pct >= 90) return 'bg-destructive'
@@ -77,9 +80,14 @@ onUnmounted(() => {
     </template>
     <div class="min-w-0 space-y-1">
       <h3 class="text-sm font-medium text-foreground">
-        <Button variant="link" class="h-auto p-0 text-left" @click="emit('select')">{{
-          runner.name || runner.id.slice(0, 8)
-        }}</Button>
+        <Button
+          v-if="manages"
+          variant="link"
+          class="h-auto p-0 text-left"
+          @click="emit('select')"
+          >{{ runner.name || runner.id.slice(0, 8) }}</Button
+        >
+        <template v-else>{{ runner.name || runner.id.slice(0, 8) }}</template>
       </h3>
       <p class="font-mono text-xs text-muted-foreground">{{ runner.id.slice(0, 8) }}…</p>
       <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -92,13 +100,16 @@ onUnmounted(() => {
       </p>
     </div>
     <template #badges>
+      <Badge v-if="isInstanceRunner(runner)" variant="outline" title="Serves all organizations">
+        Instance
+      </Badge>
       <Badge variant="secondary">
         <component :is="isOnline ? Wifi : WifiOff" :size="12" />
         {{ runner.status }}
       </Badge>
     </template>
     <template #actions>
-      <EditRunnerResourcesDialog v-if="authStore.isAdmin" :runner="runner" />
+      <EditRunnerResourcesDialog v-if="manages" :runner="runner" />
     </template>
     <template v-if="metrics" #detail>
       <div class="grid grid-cols-3 gap-3">

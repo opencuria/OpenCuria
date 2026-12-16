@@ -36,7 +36,7 @@ def test_read_mutations_notify_after_persistence(
     """Only root read changes publish, after the updated flag is visible."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session = (
         HarnessSessionRepository.create(
@@ -82,7 +82,7 @@ def test_reading_a_root_tells_the_apps_built_on_the_harness(
     """Consumers (mobile Live Activities) learn of reads after they persist."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session = (
         HarnessSessionRepository.create(
@@ -113,7 +113,7 @@ def test_reading_a_root_tells_the_apps_built_on_the_harness(
 def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
 
     def fail(sender: object, **kwargs: object) -> None:
@@ -140,7 +140,7 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
     from apps.harness.mcp_client.session_host import session_hosts
     from apps.harness.services import HarnessService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     root = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id, organization_id=org_id
     )
@@ -184,11 +184,11 @@ async def test_deleted_member_chats_name_whoever_heard_about_them(
     from apps.harness.mcp_client.session_host import session_hosts
     from apps.harness.services import HarnessService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     owner_id = harness_workspace.created_by_id
 
     def prepare() -> tuple[int, uuid.UUID]:
-        member = create_member(harness_workspace.runner.organization)
+        member = create_member(harness_workspace.organization)
         Workspace.objects.filter(id=harness_workspace.id).update(sharing=sharing)
         root = HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
@@ -236,7 +236,7 @@ def test_notification_transport_failure_keeps_read_mutation(
     """Unavailable fan-out must not undo a persisted navigation action."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     attempted = []
 
@@ -274,7 +274,7 @@ def test_discard_unstarted_deletes_only_empty_idle_roots_its_creator_releases(
     """The creator's release runs under admission locks after harness checks."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     if state == "message":
         HarnessMessageRepository.create(

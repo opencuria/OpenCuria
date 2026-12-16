@@ -21,7 +21,7 @@ async def test_session_store_batches_idempotent_entries_and_lists_subkeys(
 ) -> None:
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     project_key = "workspace"
     external_id = str(uuid.uuid4())
@@ -82,7 +82,7 @@ async def test_session_store_rejects_invalid_project_and_path(
 ) -> None:
     session = HarnessSession.objects.create(
         workspace=harness_workspace,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     external_id = str(uuid.uuid4())
     store = HarnessClaudeSessionStore(
@@ -147,7 +147,7 @@ async def test_session_store_never_persists_inline_media(harness_workspace) -> N
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     external_id = str(uuid.uuid4())
     store = HarnessClaudeSessionStore(
@@ -179,7 +179,7 @@ async def test_session_store_keeps_rows_with_object_type_fields(
     """A ``type`` key holding an object (e.g. a JSON schema) is plain data."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     external_id = str(uuid.uuid4())
     store = HarnessClaudeSessionStore(

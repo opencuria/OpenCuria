@@ -106,7 +106,7 @@ async def test_start_run_persists_messages_parts_and_history(
         session,
         "do the thing",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -167,7 +167,7 @@ async def test_finished_run_publishes_event_and_isolates_receivers(
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -204,7 +204,7 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
         session,
         "slow run",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -214,7 +214,7 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
             session,
             "second run",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -242,7 +242,7 @@ async def test_start_run_settles_open_text_and_reasoning_parts(
         session,
         "do the thing",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -277,7 +277,7 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
         session,
         "will fail",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -320,7 +320,7 @@ async def test_provider_failures_log_without_a_traceback(
             session,
             "will fail",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -367,7 +367,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
     from apps.harness.providers.models_catalog import ProviderModel
     from apps.harness.providers.openrouter import OpenRouterAdapter
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     account = provider_account_factory("openrouter")
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -457,7 +457,7 @@ async def test_missing_provider_config_raises(harness_workspace) -> None:
             session,
             "needs config",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -475,7 +475,7 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
     """Follow-up turns emit busy/idle with the fresh assistant message id."""
     service, _, events = make_service()
     session = await acreate_session(harness_workspace)
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     first = await service.start_run(
         session,
         "first",

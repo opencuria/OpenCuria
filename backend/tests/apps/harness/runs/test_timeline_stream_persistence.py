@@ -31,7 +31,7 @@ async def close_worker_connections(transactional_db: None) -> AsyncIterator[None
 
 def _stream(workspace: Any) -> tuple[Any, HarnessMessage, HarnessPart, HarnessService]:
     session = HarnessSessionRepository.create(
-        workspace_id=workspace.id, organization_id=workspace.runner.organization_id
+        workspace_id=workspace.id, organization_id=workspace.organization_id
     )
     message = HarnessMessageRepository.create(
         session_id=session.id, role="assistant", content="existing "

@@ -9,7 +9,13 @@ import CredentialCard from './CredentialCard.vue'
 
 function signIn(role: 'admin' | 'member', userId = 7): void {
   const auth = useAuthStore()
-  auth.user = { id: userId, email: 'me@example.test', first_name: '', last_name: '' }
+  auth.user = {
+    id: userId,
+    email: 'me@example.test',
+    first_name: '',
+    last_name: '',
+    is_instance_admin: false,
+  }
   auth.organizations = [{ id: 'org-1', name: 'Acme', slug: 'acme', role, created_at: '' }]
   auth.activeOrganizationId = 'org-1'
 }

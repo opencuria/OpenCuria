@@ -35,6 +35,7 @@ export const testUser: AuthUser = {
   email: "ada@example.com",
   first_name: "Ada",
   last_name: "Lovelace",
+  is_instance_admin: false,
   organizations: [testOrganization],
 };
 
@@ -81,6 +82,7 @@ function settingsHarness({
     organizationId: organization.id,
     organization,
     isAdmin: admin,
+    isInstanceAdmin: false,
     serverUrl: "https://curia.example",
     offline: false,
     resources: new ResourceStore(),

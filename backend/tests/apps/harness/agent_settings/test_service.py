@@ -28,7 +28,7 @@ def test_resolve_strategy_effort() -> None:
 def test_agent_config_service_validation(harness_workspace) -> None:
     from apps.harness.agent_settings.service import AgentConfigService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     svc = AgentConfigService()
     # primary forces fixed
     rows = svc.save_configs(
@@ -97,7 +97,7 @@ async def test_run_subagent_inherit_uses_parent_model(
         async def chat_stream(self, model, messages, tools, opts=None):
             yield Delta(text="child output", usage=Usage(1, 1, 2))
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     ProviderConfigService().save_config(
         organization_id=org_id,
         small_model="small-model",

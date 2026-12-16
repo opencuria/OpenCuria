@@ -10,7 +10,13 @@ vi.mock('@/services/auth.api', async () => {
   return { ...actual, getMe: vi.fn(), refresh: vi.fn() }
 })
 
-const user = { id: 7, email: 'user@example.com', first_name: 'Ada', last_name: 'L' }
+const user = {
+  id: 7,
+  email: 'user@example.com',
+  first_name: 'Ada',
+  last_name: 'L',
+  is_instance_admin: false,
+}
 const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'member', created_at: '' }
 
 /** A JWT whose payload is `payload` (signature not checked by the client). */
@@ -44,6 +50,19 @@ describe('stored profile', () => {
     expect(auth.organizations).toEqual([])
     expect(readStored(STORED.user)).toBeNull()
     expect(readStored(STORED.organizations)).toBeNull()
+  })
+
+  it('knows instance admins only from a profile that says so', async () => {
+    // Profiles stored by older versions lack the flag.
+    writeStored(STORED.user, JSON.stringify({ ...user, is_instance_admin: undefined }))
+    writeStored(STORED.accessToken, jwt({ exp: nowSeconds() + 3600 }))
+    const auth = useAuthStore()
+    expect(auth.isInstanceAdmin).toBe(false)
+
+    vi.mocked(getMe).mockResolvedValueOnce({ ...user, is_instance_admin: true, organizations: [] })
+    await auth.initialize()
+    expect(auth.isInstanceAdmin).toBe(true)
+    expect(JSON.parse(readStored(STORED.user) ?? '{}')).toMatchObject({ is_instance_admin: true })
   })
 
   it('drops unparsable stored JSON', () => {

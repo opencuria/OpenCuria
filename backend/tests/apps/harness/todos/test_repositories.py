@@ -19,7 +19,7 @@ def test_django_todo_repository_replaces_list(harness_workspace) -> None:
     workspace = harness_workspace
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         title="todos",
     )
     repo = TodoRepository()

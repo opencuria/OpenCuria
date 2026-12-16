@@ -32,6 +32,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError
+from tests.apps.runners.factories import owner_of
 from tests.apps.runners.support.workflows import has_busy_agent, required, scan
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -59,6 +60,7 @@ def create(runner, user, image, requested=20):
         NewWorkspace(
             workspace_id=workspace_id,
             runner=runner,
+            organization_id=owner_of(runner).id,
             name="Sized guest",
             created_by=user,
             base_image_instance=image,

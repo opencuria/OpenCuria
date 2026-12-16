@@ -183,7 +183,7 @@ class WorkspaceConfigurationService:
             if (
                 access is None
                 or not access.allows(WorkspaceAccess.MANAGE)
-                or workspace.runner.organization_id != organization_id
+                or workspace.organization_id != organization_id
             ):
                 raise NotFoundError("Workspace", str(workspace_id))
             if changes.owner_only and access != WorkspaceAccess.OWNER:
@@ -306,7 +306,7 @@ class WorkspaceConfigurationService:
                 self.plugins.credential_removal_gaps(
                     credential,
                     workspace_id=workspace.id,
-                    org_id=workspace.runner.organization_id,
+                    org_id=workspace.organization_id,
                     owner_id=workspace.created_by_id,
                 )
             )

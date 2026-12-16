@@ -39,7 +39,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def _make_attempt(harness_workspace, *, user=None, harness_id="claude"):
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session.harness_id = harness_id
     session.status = HarnessSessionStatus.BUSY
@@ -90,7 +90,7 @@ def test_attempt_persists_owner_association_and_deletion_cascades(harness_worksp
 def test_attempt_rejects_native_mismatched_or_foreign_turns(harness_workspace):
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     assistant = HarnessMessageRepository.create(
         session_id=session.id, role=HarnessMessageRole.ASSISTANT
@@ -115,7 +115,7 @@ def test_attempt_rejects_native_mismatched_or_foreign_turns(harness_workspace):
     assistant.save(update_fields=["harness_id"])
     other = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     other.harness_id = "claude"
     other.save(update_fields=["harness_id"])
@@ -330,7 +330,7 @@ def test_owner_fenced_part_persistence_is_not_accidentally_native(harness_worksp
     """Run ownership records explicit engine state without touching native turns."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     native_message = HarnessMessageRepository.create(
         session_id=session.id, role=HarnessMessageRole.ASSISTANT

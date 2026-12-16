@@ -102,4 +102,27 @@ describe('RunnerCard', () => {
       ?.trigger('click')
     expect(wrapper.emitted('select')).toHaveLength(1)
   })
+
+  it('shows organization admins an instance runner read-only with its usage', async () => {
+    const auth = useAuthStore()
+    auth.organizations = [{ id: 'org', name: 'Org', slug: 'org', role: 'admin', created_at: '' }]
+    auth.activeOrganizationId = 'org'
+    const wrapper = mountCard({ name: 'shared-box', organization_id: null })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Instance')
+    expect(wrapper.text()).toContain('42.3%')
+    expect(wrapper.find('[data-testid="edit-resources"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some((button) => button.text() === 'shared-box')).toBe(false)
+
+    auth.user = {
+      id: 1,
+      email: 'root@example.test',
+      first_name: '',
+      last_name: '',
+      is_instance_admin: true,
+    }
+    const managed = mountCard({ name: 'shared-box', organization_id: null })
+    expect(managed.find('[data-testid="edit-resources"]').exists()).toBe(true)
+    expect(managed.findAll('button').some((button) => button.text() === 'shared-box')).toBe(true)
+  })
 })

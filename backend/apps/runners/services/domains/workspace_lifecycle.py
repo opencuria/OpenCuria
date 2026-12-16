@@ -215,9 +215,7 @@ class WorkspaceLifecycleService:
             raise WorkspaceOwnerRequiredError()
         previous_sharing = workspace.sharing
         org_id: uuid.UUID = (
-            workspace.runner.organization_id
-            if organization_id is None
-            else organization_id
+            workspace.organization_id if organization_id is None else organization_id
         )
         resolved = (
             await self.credential_sync.resolve_credential_selection(
@@ -406,9 +404,7 @@ class WorkspaceLifecycleService:
                 raise ConflictError(
                     f"Workspace '{workspace_id}' is no longer eligible for auto-stop"
                 )
-            timeout_minutes = (
-                workspace.runner.organization.workspace_auto_stop_timeout_minutes
-            )
+            timeout_minutes = workspace.organization.workspace_auto_stop_timeout_minutes
             if timeout_minutes is None or timeout_minutes <= 0:
                 raise ConflictError(
                     f"Workspace '{workspace_id}' is no longer eligible for auto-stop"
@@ -555,7 +551,7 @@ class WorkspaceLifecycleService:
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None or (
-            organization_id and workspace.runner.organization_id != organization_id
+            organization_id and workspace.organization_id != organization_id
         ):
             raise WorkspaceNotFoundError(str(workspace_id))
         runner = workspace.runner

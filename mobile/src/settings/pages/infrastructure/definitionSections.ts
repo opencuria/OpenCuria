@@ -22,6 +22,7 @@ import {
   versionRow,
 } from "./images";
 import type { ListedBuild } from "./resources";
+import { canManageImageBuild } from "@opencuria/chat-core/runnerAccess";
 
 const ACTION_SYMBOLS: Record<RunnerBuildActionId, NativeSymbol> = {
   build: "hammer",
@@ -116,6 +117,7 @@ export interface BuildView {
   definition: ImageDefinition;
   locked: boolean;
   isAdmin: boolean;
+  isInstanceAdmin: boolean;
   /** The action in flight as "<runner id>:<action>". */
   busy: string | null;
   act: (
@@ -149,7 +151,10 @@ function latestRows(
   ];
 }
 
-/** One runner: build status, latest version, actions (admins) and versions. */
+/**
+ * One runner: build status, latest version, actions and versions; only
+ * those who manage the build change it (`canManageImageBuild`).
+ */
 export function buildSection(
   runner: Runner,
   build: ListedBuild | undefined,
@@ -157,9 +162,10 @@ export function buildSection(
 ): NativeFormSection {
   const online = runner.status === "online";
   const status = getRunnerBuildStatus(build, online);
+  const manages = canManageImageBuild(view.definition, runner, view);
   const available = getRunnerBuildActions(build, {
     definitionLocked: view.locked,
-  }).filter((action) => view.isAdmin || action.id === "view_log");
+  }).filter((action) => manages || action.id === "view_log");
   return {
     id: `runner-${runner.id}`,
     title: `${runnerLabel(runner)}${online ? "" : " · Offline"}`,
@@ -191,7 +197,7 @@ export function buildSection(
         versionRow(
           version,
           view.definition.name,
-          view.isAdmin && canDeleteVersion(version, !view.locked),
+          manages && canDeleteVersion(version, !view.locked),
           view.push,
         ),
       ),

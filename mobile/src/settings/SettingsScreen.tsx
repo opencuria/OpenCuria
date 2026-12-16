@@ -3,7 +3,7 @@ import { Modal, Platform, View } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
-import { isOrganizationAdmin } from "./profile";
+import { isInstanceAdmin, isOrganizationAdmin } from "./profile";
 import { ResourceStore } from "./resources";
 import { ADMIN_PAGES, parseRoute, renderFrom } from "./routes";
 import {
@@ -183,6 +183,7 @@ function useEnvironment(
       organization:
         organizations.find((entry) => entry.id === organizationId) ?? null,
       isAdmin: isOrganizationAdmin(organizations, organizationId),
+      isInstanceAdmin: isInstanceAdmin(user),
       serverUrl,
       offline: Boolean(offline),
       resources,

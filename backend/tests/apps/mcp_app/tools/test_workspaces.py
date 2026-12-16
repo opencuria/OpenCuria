@@ -175,7 +175,7 @@ async def test_workspace_options_and_create_report_the_guest_os(world, monkeypat
         from apps.licensing.models import WindowsLicensePolicy
 
         WindowsLicensePolicy.objects.update_or_create(
-            organization_id=world.runner.organization_id,
+            organization_id=world.org.id,
             defaults={"mode": "unlicensed"},
         )
 

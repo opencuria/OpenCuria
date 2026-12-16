@@ -82,7 +82,7 @@ def _plugin(readiness: tuple[Any, ...], index: int, *, oauth: bool = False) -> P
 def _attach(workspace: Workspace, service: CredentialService) -> Credential:
     """Create a synthetic attached token, with a validated grant for OAuth."""
     credential = Credential.objects.create(
-        organization=workspace.runner.organization,
+        organization=workspace.organization,
         service=service,
         name="Synthetic token",
         encrypted_value=encrypt_value("synthetic-token"),

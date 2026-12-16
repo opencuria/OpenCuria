@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.accounts.services.admins import is_instance_admin
 from apps.organizations.services import OrganizationService
 from apps.runners.domain.guest_os import distro_guest_os, is_supported_base_distro
 from apps.runners.exceptions import (
@@ -205,7 +206,7 @@ class ImageDefinitionService:
         activate: bool = True,
         message: str = "",
     ) -> ImageBuildJob:
-        """Assign a visible recipe to an org runner and request its build."""
+        """Assign a visible recipe to a runner serving the org and request a build."""
         definition, runner = await sync_to_async(self._build_target)(
             user, organization_id, key
         )
@@ -281,20 +282,49 @@ class ImageDefinitionService:
             raise ImageRecipeNotFoundError("Runner image build")
         return build
 
+    def _require_build_admin(
+        self, user: User, organization_id: uuid.UUID, owner_id: uuid.UUID | None
+    ) -> None:
+        """Org admins change their builds; instance admins the instance's.
+
+        A global recipe's build on an instance runner (owner ``None``) serves
+        every organization, so only an instance admin changes it.
+        """
+        if owner_id is not None:
+            self._require_admin(user, organization_id)
+        elif not is_instance_admin(user):
+            raise AdminRoleRequiredError()
+
+    def _require_some_admin(self, user: User, organization_id: uuid.UUID) -> None:
+        """Refuse members who administer neither the organization nor the instance."""
+        self._organizations.require_membership(user, organization_id)
+        if not is_instance_admin(user) and (
+            self._organizations.get_user_role(user, organization_id) != "admin"
+        ):
+            raise AdminRoleRequiredError()
+
     def _build_for_admin(
         self, user: User, organization_id: uuid.UUID, key: BuildKey
     ) -> ImageBuildJob:
-        self._require_admin(user, organization_id)
-        return self._build(key, organization_id)
+        self._require_some_admin(user, organization_id)
+        build = self._build(key, organization_id)
+        self._require_build_admin(user, organization_id, build.owner_organization_id)
+        return build
 
     def _build_target(
         self, user: User, organization_id: uuid.UUID, key: BuildKey
     ) -> tuple[ImageDefinition, Runner]:
-        self._require_admin(user, organization_id)
+        self._require_some_admin(user, organization_id)
         definition = self._visible_definition(key.definition_id, organization_id)
         runner = RunnerRepository.get_by_id(key.runner_id)
-        if runner is None or runner.organization_id != organization_id:
+        if runner is None or not runner.serves(organization_id):
             raise ImageRecipeNotFoundError("Runner")
+        owner = definition.organization_id
+        self._require_build_admin(
+            user,
+            organization_id,
+            owner if owner is not None else runner.organization_id,
+        )
         return definition, runner
 
     @staticmethod

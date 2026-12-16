@@ -75,6 +75,7 @@ function setup({ offline = false } = {}) {
     email: "a@b.c",
     first_name: "",
     last_name: "",
+    is_instance_admin: false,
     organizations: [],
   });
   const reconnect = jest.fn(() => Promise.resolve());

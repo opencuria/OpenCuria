@@ -102,12 +102,18 @@ class Runner(models.Model):
     last_heartbeat_at = optional_timestamp(
         help_text="Timestamp of the last heartbeat received from this runner."
     )
-    organization: models.ForeignKey[Organization] = models.ForeignKey(
+    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="runners",
+        help_text=(
+            "The organization that owns the runner. Null: an instance runner, "
+            "managed by the instance admins and used by every organization."
+        ),
     )
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None
     created_at = creation_timestamp()
     updated_at = update_timestamp()
 
@@ -123,6 +129,15 @@ class Runner(models.Model):
     def is_online(self) -> bool:
         """Whether the runner is connected now."""
         return self.status == RunnerStatus.ONLINE.value
+
+    @property
+    def is_instance_runner(self) -> bool:
+        """Whether the runner belongs to the instance instead of one organization."""
+        return self.organization_id is None
+
+    def serves(self, organization_id: uuid.UUID) -> bool:
+        """Whether workspaces of *organization_id* may run on this runner."""
+        return self.organization_id is None or self.organization_id == organization_id
 
 
 class RunnerSystemMetrics(models.Model):

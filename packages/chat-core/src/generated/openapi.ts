@@ -1864,16 +1864,18 @@ export interface paths {
         };
         /**
          * List runners
-         * @description Return all runners for the user's active organization.
+         * @description Return the active organization's runners and the instance runners.
          */
         get: operations["apps_runners_api_runners_list_runners"];
         put?: never;
         /**
          * Register a new runner
-         * @description Register a new runner. Requires admin role in the active organization.
+         * @description Register a new runner of the active organization (admin role required).
          *
-         *     The token is shown only once — store it securely. The response also names
-         *     the OpenCuria version the runner must install to match this control plane.
+         *     With ``instance`` it is an instance runner serving every organization,
+         *     which only instance admins register. The token is shown only once — store
+         *     it securely. The response also names the OpenCuria version the runner must
+         *     install to match this control plane.
          */
         post: operations["apps_runners_api_runners_create_runner"];
         delete?: never;
@@ -1945,6 +1947,9 @@ export interface paths {
         /**
          * Update runner QEMU settings
          * @description Update per-runner QEMU resource defaults and limits (admin only).
+         *
+         *     ``instance`` hands the runner to the instance or to the active
+         *     organization; only instance admins do that.
          */
         patch: operations["apps_runners_api_runners_update_runner"];
         trace?: never;
@@ -6656,6 +6661,11 @@ export interface components {
          */
         RunnerCreateIn: {
             /**
+             * Instance
+             * @default false
+             */
+            instance?: boolean;
+            /**
              * Name
              * @default
              */
@@ -6699,11 +6709,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
-            /**
-             * Organization Id
-             * Format: uuid
-             */
-            organization_id: string;
+            /** Organization Id */
+            organization_id: string | null;
             /** Qemu Default Disk Size Gb */
             qemu_default_disk_size_gb: number;
             /** Qemu Default Memory Mb */
@@ -6803,6 +6810,8 @@ export interface components {
          * @description Request schema for updating runner QEMU resource limits/defaults.
          */
         RunnerUpdateIn: {
+            /** Instance */
+            instance?: boolean | null;
             /** Qemu Default Disk Size Gb */
             qemu_default_disk_size_gb?: number | null;
             /** Qemu Default Memory Mb */
@@ -7567,6 +7576,11 @@ export interface components {
             first_name: string;
             /** Id */
             id: number;
+            /**
+             * Is Instance Admin
+             * @default false
+             */
+            is_instance_admin: boolean;
             /** Last Name */
             last_name: string;
             /**

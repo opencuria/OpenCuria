@@ -316,3 +316,37 @@ def test_malformed_workspace_ids_grant_nothing(access, owner):
     assert not access.can_user_access_workspace(
         owner.id, "not-a-uuid", access=WorkspaceAccess.PREVIEWS
     )
+
+
+def test_workspaces_on_instance_runners_stay_in_their_organization(
+    access, organization
+):
+    instance_runner = create_runner(instance=True)
+    owner = create_member(organization)
+    workspace = create_workspace(
+        runner=instance_runner,
+        organization=organization,
+        created_by=owner,
+        sharing=WorkspaceSharing.MANAGE,
+    )
+    colleague = create_member(organization)
+    other = create_org()
+    outsider = create_member(other, role=MembershipRole.ADMIN)
+
+    assert (
+        access.get_workspace_for_user(
+            workspace.id,
+            user=colleague,
+            organization_id=organization.id,
+            access=WorkspaceAccess.MANAGE,
+        )
+        == workspace
+    )
+    assert access.user_access(outsider.id, str(workspace.id)) is None
+    with pytest.raises(WorkspaceNotFoundError):
+        access.get_workspace_for_user(
+            workspace.id,
+            user=outsider,
+            organization_id=other.id,
+            access=WorkspaceAccess.PREVIEWS,
+        )

@@ -107,14 +107,14 @@ def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None
     parent = service.create_session(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="parent",
         ),
     )
     child = service.create_session(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="child",
             parent_id=parent.id,
         ),

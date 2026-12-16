@@ -31,7 +31,7 @@ def test_activity_uses_latest_assistant_position_and_preserves_root_order(
     django_assert_num_queries: Callable[[int], AbstractContextManager[Any]],
 ) -> None:
     """Missing assistants stay active; newer users cannot hide completed turns."""
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     roots = [
         HarnessSession(
             workspace=harness_workspace, organization_id=org_id, status="busy"
@@ -82,9 +82,9 @@ def test_activity_goes_to_the_starter_while_the_share_covers_use(
 
     Once the share no longer covers use, the workspace owner hears about it.
     """
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     owner = harness_workspace.created_by_id
-    member = create_member(harness_workspace.runner.organization).id
+    member = create_member(harness_workspace.organization).id
     running = HarnessSession.objects.create(
         workspace=harness_workspace,
         organization_id=org_id,
@@ -184,9 +184,8 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
 ) -> None:
     """Narrow projections still observe completion and workspace reassignment."""
     from apps.organizations.models import Organization
-    from apps.runners.models.runners import Runner
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     session = HarnessSession.objects.create(
         workspace=harness_workspace, organization_id=org_id, status="busy"
     )
@@ -210,10 +209,7 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
     assert finished.finished_at == completed
 
     foreign_org = Organization.objects.create(name="Foreign", slug="foreign-activity")
-    foreign_runner = Runner.objects.create(
-        organization=foreign_org, api_token_hash=uuid.uuid4().hex
-    )
-    Workspace.objects.filter(pk=harness_workspace.id).update(runner=foreign_runner)
+    Workspace.objects.filter(pk=harness_workspace.id).update(organization=foreign_org)
     assert activity.source(session.id) is None
     assert activity.message_source(message.id) is None
     assert activity.active_rows(org_id, harness_workspace.created_by_id) == []

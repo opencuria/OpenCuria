@@ -460,7 +460,7 @@ async def test_chat_deletion_closes_hosts_of_the_chat_and_its_subagents(
     def create(parent=None):
         return HarnessSession.objects.create(
             workspace=harness_workspace,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             created_by=harness_workspace.created_by,
             parent=parent,
         )

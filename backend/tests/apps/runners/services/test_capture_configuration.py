@@ -60,7 +60,7 @@ def test_configuration_rechecks_capture_hold_after_stale_preflight(
             workspace.id,
             changes,
             user=user,
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
         )
     resolve.assert_not_called()
     workspace.refresh_from_db()
@@ -79,9 +79,7 @@ def test_configuration_capture_guard_preserves_authorization(workspace, user, fo
             WorkspaceChanges(name="Unauthorized"),
             user=create_user("stranger") if foreign == "user" else user,
             organization_id=(
-                uuid.uuid4()
-                if foreign == "organization"
-                else workspace.runner.organization_id
+                uuid.uuid4() if foreign == "organization" else workspace.organization_id
             ),
         )
     workspace.refresh_from_db()
@@ -94,7 +92,7 @@ def test_configuration_updates_after_capture_releases_hold(workspace, user):
         workspace.id,
         WorkspaceChanges(name="After capture", credentials=[], plugin_ids=[]),
         user=user,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
     assert updated.name == "After capture"
 

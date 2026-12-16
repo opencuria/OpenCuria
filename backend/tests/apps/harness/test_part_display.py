@@ -170,7 +170,7 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
 
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     message = await sync_to_async(HarnessMessageRepository.create)(
         session_id=session.id, role="assistant"
@@ -243,7 +243,7 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     for _ in range(2):
         session = HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
         messages.append(
             HarnessMessageRepository.create(session_id=session.id, role="assistant")

@@ -59,7 +59,7 @@ class HeartbeatReconcilerService:
         self, workspace: Workspace
     ) -> datetime | None:
         """Return the inactivity deadline for a workspace, or None when disabled."""
-        organization = getattr(getattr(workspace, "runner", None), "organization", None)
+        organization = getattr(workspace, "organization", None)
         timeout_minutes = getattr(
             organization,
             "workspace_auto_stop_timeout_minutes",

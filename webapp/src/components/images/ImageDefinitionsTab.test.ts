@@ -16,7 +16,7 @@ import {
 import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 import { buttonNamed } from '@/components/queries.fixtures'
 
-const auth = vi.hoisted(() => ({ isAdmin: true }))
+const auth = vi.hoisted(() => ({ isAdmin: true, isInstanceAdmin: false }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 vi.mock('@/services/workspaces.api', () => ({
@@ -122,6 +122,7 @@ describe('ImageDefinitionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     auth.isAdmin = true
+    auth.isInstanceAdmin = false
     listImageDefinitions.mockResolvedValue([
       makeDefinition(),
       makeDefinition({ id: 'gone', name: 'Deleted Recipe', status: 'deleted' }),
@@ -199,5 +200,33 @@ describe('ImageDefinitionsTab', () => {
     expect(row.text()).toContain('Failed')
     expect(row.find('[data-testid="image-runner-retry"]').exists()).toBe(false)
     expect(row.findAll('[role="menuitem"]').map((item) => item.text())).toEqual(['Build log'])
+  })
+
+  it('leaves builds of a global recipe on an instance runner to instance admins', async () => {
+    listImageDefinitions.mockResolvedValue([
+      makeDefinition({ organization_id: null, is_standard: true }),
+    ])
+    listRunners.mockResolvedValue([
+      makeRunner(),
+      makeRunner({ id: 'shared', name: 'shared-1', organization_id: null }),
+    ])
+    listRunnerImageBuilds.mockResolvedValue([
+      buildListedRunnerBuild({ ...BUILD, status: 'failed' }),
+      buildListedRunnerBuild({ ...BUILD, id: 'build-2', runner_id: 'shared', status: 'failed' }),
+    ])
+    const wrapper = await mountTab()
+    await expand(wrapper)
+
+    const [own, shared] = wrapper.findAll('[data-testid="image-runner-row"]')
+    expect(own?.find('[data-testid="image-runner-retry"]').exists()).toBe(true)
+    expect(shared?.text()).toContain('Instance')
+    expect(shared?.find('[data-testid="image-runner-retry"]').exists()).toBe(false)
+    expect(shared?.findAll('[role="menuitem"]').map((item) => item.text())).toEqual(['Build log'])
+
+    auth.isInstanceAdmin = true
+    const managed = await mountTab()
+    await expand(managed)
+    const sharedManaged = managed.findAll('[data-testid="image-runner-row"]')[1]
+    expect(sharedManaged?.find('[data-testid="image-runner-retry"]').exists()).toBe(true)
   })
 })

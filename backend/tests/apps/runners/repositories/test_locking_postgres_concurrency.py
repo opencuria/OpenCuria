@@ -48,6 +48,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError
+from tests.apps.runners.factories import owner_of
 from tests.apps.runners.support.workflows import (
     has_busy_agent,
     published_image,
@@ -79,6 +80,7 @@ def test_selection_vs_retirement(runner, user):
                 NewWorkspace(
                     workspace_id=uuid.uuid4(),
                     runner=runner,
+                    organization_id=owner_of(runner).id,
                     name="Selected",
                     base_image_instance=base,
                     qemu_vcpus=runner.qemu_default_vcpus,

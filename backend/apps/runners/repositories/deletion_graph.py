@@ -39,6 +39,7 @@ from apps.runners.models.inventory import (
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.locking import lock_runner
+from apps.runners.repositories.tenancy import owned_builds, owned_images
 from common.exceptions import ConflictError, NotFoundError
 from common.user_labels import owner_label
 
@@ -87,7 +88,7 @@ _Resolved = tuple[
 def _image_scope(target: DeletionTarget) -> _Resolved:
     subject = (
         ImageInstance.objects.select_related("runner")
-        .filter(pk=target.target_id, runner__organization_id=target.organization_id)
+        .filter(owned_images(target.organization_id), pk=target.target_id)
         .first()
     )
     images = ImageInstance.objects.filter(pk=target.target_id)
@@ -97,7 +98,7 @@ def _image_scope(target: DeletionTarget) -> _Resolved:
 def _assignment_scope(target: DeletionTarget) -> _Resolved:
     subject = (
         ImageBuildJob.objects.select_related("runner")
-        .filter(pk=target.target_id, runner__organization_id=target.organization_id)
+        .filter(owned_builds(target.organization_id), pk=target.target_id)
         .first()
     )
     images = ImageInstance.objects.filter(build_job_id=target.target_id)
@@ -105,13 +106,14 @@ def _assignment_scope(target: DeletionTarget) -> _Resolved:
 
 
 def _definition_scope(target: DeletionTarget) -> _Resolved:
+    # Global recipes are read-only: the instance owns no definition.
+    if target.organization_id is None:
+        return None, ImageInstance.objects.none(), ImageBuildJob.objects.none()
     subject = ImageDefinition.objects.filter(
         pk=target.target_id, organization_id=target.organization_id
     ).first()
-    jobs = ImageBuildJob.objects.filter(
-        image_definition_id=target.target_id,
-        runner__organization_id=target.organization_id,
-    )
+    # The recipe's builds on its organization's and on instance runners.
+    jobs = ImageBuildJob.objects.filter(image_definition_id=target.target_id)
     return subject, ImageInstance.objects.filter(build_job__in=jobs), jobs
 
 
@@ -218,7 +220,15 @@ class _Scan:
 
     @classmethod
     def load(cls, runner_id: uuid.UUID, runtime: InventoryRuntime) -> _Scan:
-        resources = list(runtime.resources.select_related("image", "workspace__runner"))
+        resources = list(
+            runtime.resources.select_related(
+                "image__runner",
+                "image__captured_image",
+                "image__build_job__runner",
+                "image__build_job__image_definition",
+                "workspace__runner",
+            )
+        )
         edges = [
             (source, target)
             for source, target in InventoryEdge.objects.filter(
@@ -254,9 +264,14 @@ class _Scan:
 
 @dataclass
 class _GraphBuilder:
-    """Collect the cascade of a deletion target runner by runner."""
+    """Collect the cascade of a deletion target runner by runner.
 
-    organization_id: uuid.UUID
+    An organization's deletion stops at what other owners hold; the
+    instance's (owner ``None``) may cascade into every organization, whose
+    workspaces the approval shows by owner label.
+    """
+
+    organization_id: uuid.UUID | None
     roots: list[ImageInstance]
     blockers: list[str] = field(default_factory=list[str])
     snapshots: list[GraphSnapshot] = field(default_factory=list[GraphSnapshot])
@@ -268,6 +283,10 @@ class _GraphBuilder:
 
     def __post_init__(self) -> None:
         self.images = {str(image.id): image for image in self.roots}
+
+    def _owns(self, owner_id: uuid.UUID | None) -> bool:
+        """Whether this deletion may remove what *owner_id* holds."""
+        return self.organization_id is None or owner_id == self.organization_id
 
     def add_runner(self, runner_id: uuid.UUID) -> None:
         runner = Runner.objects.get(pk=runner_id)
@@ -335,7 +354,7 @@ class _GraphBuilder:
             self._add_image_resource(scan, resource, key, aliases)
         workspace = resource.workspace
         if workspace is not None:
-            if workspace.runner.organization_id != self.organization_id:
+            if not self._owns(workspace.organization_id):
                 self.blockers.append("outside_org:" + key)
             self.workspaces[str(resource.workspace_id)] = workspace
 
@@ -355,7 +374,7 @@ class _GraphBuilder:
         image = resource.image
         if image is None:
             return
-        if image.runner.organization_id != self.organization_id:
+        if not self._owns(image.owner_organization_id):
             self.blockers.append("outside_org:" + key)
         self.images[str(resource.image_id)] = image
 
@@ -458,7 +477,7 @@ class DeletionGraphRepository:
 
     @staticmethod
     def resolve(target: DeletionTarget) -> DeletionScope:
-        """Resolve only same-organization targets (global recipes are read-only)."""
+        """Resolve only targets of the owner (global recipes are read-only)."""
         scope = _SCOPES.get(target.kind)
         if scope is None:
             raise ConflictError("Unknown deletion target type")

@@ -67,8 +67,7 @@ class WorkspaceScope:
         if workspace_id is None:
             return None
         owner_id: object = getattr(workspace, "created_by_id", None)
-        runner: object = getattr(workspace, "runner", None)
-        organization_id: object = getattr(runner, "organization_id", None)
+        organization_id: object = getattr(workspace, "organization_id", None)
         return cls(
             id=(
                 workspace_id

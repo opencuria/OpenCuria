@@ -24,6 +24,11 @@ def _migrate(targets: list[tuple[str, str]]) -> None:
     executor.migrate(targets)
 
 
+def _latest() -> list[tuple[str, str]]:
+    """The newest migration of the app, which every other test expects."""
+    return MigrationExecutor(connection).loader.graph.leaf_nodes("runners")
+
+
 def test_the_field_defaults_to_private_in_python_and_in_the_database():
     [operation] = MIGRATION.Migration.operations
     assert (operation.model_name, operation.name) == ("workspace", "sharing")
@@ -43,7 +48,7 @@ def test_workspaces_existing_before_the_migration_become_private(runner, user):
         _migrate(AFTER)
     finally:
         # Leave the schema as every other test expects it.
-        _migrate(AFTER)
+        _migrate(_latest())
 
     assert Workspace.objects.get(id=workspace.id).sharing == WorkspaceSharing.PRIVATE
 
@@ -54,8 +59,9 @@ def test_rows_inserted_without_a_sharing_are_private(runner, user):
     workspace = create_workspace(
         runner=runner, created_by=user, sharing=WorkspaceSharing.USE
     )
-    # The model as it was before the migration inserts rows without the column.
-    before = MigrationExecutor(connection).loader.project_state(BEFORE)
+    # The model without the column inserts rows without it.
+    before = MigrationExecutor(connection).loader.project_state(_latest())
+    before.remove_field("runners", "workspace", "sharing")
     previous_model = before.apps.get_model("runners", "Workspace")
     row = previous_model.objects.values().get(id=workspace.id)
     copy_id = uuid.uuid4()

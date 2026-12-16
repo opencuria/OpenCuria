@@ -25,6 +25,7 @@ import { usePolling } from '@/composables/usePolling'
 import { listRunners } from '@/services/runners.api'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useAuthStore } from '@/stores/auth'
+import { canManageImageBuild } from '@opencuria/chat-core/runnerAccess'
 import type {
   ImageInstance,
   ImageDefinition,
@@ -396,7 +397,7 @@ async function onDeletionRequested(): Promise<void> {
                   :key="runner.id"
                   :runner="runner"
                   :build="buildFor(definition.id, runner.id)"
-                  :can-manage="isAdmin"
+                  :can-manage="canManageImageBuild(definition, runner, auth)"
                   :locked="isDefinitionLocked(definition.status)"
                   :busy="busyKey === `${definition.id}:${runner.id}`"
                   @action="(action) => onRunnerAction(definition, runner, action)"

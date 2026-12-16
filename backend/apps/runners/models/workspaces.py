@@ -27,6 +27,7 @@ from .runners import Runner
 if TYPE_CHECKING:
     from apps.accounts.models import User
     from apps.credentials.models import Credential
+    from apps.organizations.models import Organization
 
 
 class Workspace(models.Model):
@@ -43,6 +44,18 @@ class Workspace(models.Model):
         related_name="workspaces",
     )
     runner_id: uuid.UUID
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
+        "organizations.Organization",
+        # An organization's own runner takes its workspaces along; one whose
+        # workspaces live on an instance runner cannot orphan their VMs.
+        on_delete=models.RESTRICT,
+        related_name="workspaces",
+        help_text=(
+            "The organization the workspace belongs to. Instance runners host "
+            "workspaces of every organization."
+        ),
+    )
+    organization_id: uuid.UUID
     status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=WorkspaceStatus.choices,

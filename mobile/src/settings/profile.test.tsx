@@ -1,4 +1,4 @@
-import { isOrganizationAdmin } from "./profile";
+import { isInstanceAdmin, isOrganizationAdmin } from "./profile";
 
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
@@ -11,5 +11,11 @@ describe("profile", () => {
     expect(isOrganizationAdmin(organizations, "a")).toBe(true);
     expect(isOrganizationAdmin(organizations, "b")).toBe(false);
     expect(isOrganizationAdmin(organizations, null)).toBe(false);
+  });
+
+  it("reads the instance admin flag, absent on older servers", () => {
+    expect(isInstanceAdmin({ is_instance_admin: true })).toBe(true);
+    expect(isInstanceAdmin({ is_instance_admin: false })).toBe(false);
+    expect(isInstanceAdmin({})).toBe(false);
   });
 });
