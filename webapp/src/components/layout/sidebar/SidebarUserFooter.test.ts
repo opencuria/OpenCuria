@@ -44,6 +44,7 @@ describe('SidebarUserFooter', () => {
       first_name: '',
       last_name: '',
       is_instance_admin: false,
+      has_password: true,
     }
     const offline = mountFooter()
     expect(offline.text()).toContain('ada@example.test')
@@ -51,6 +52,21 @@ describe('SidebarUserFooter', () => {
     expect(offline.get('[data-testid="live-dot"]').attributes('title')).toBe('Offline')
     isConnected.value = true
     expect(mountFooter().get('[data-testid="live-dot"]').attributes('title')).toBe('Live')
+  })
+
+  it('names the account by its full name once set', () => {
+    useAuthStore().user = {
+      id: 1,
+      email: 'ada@example.test',
+      first_name: 'Grace',
+      last_name: ' Hopper ',
+      is_instance_admin: false,
+      has_password: true,
+    }
+    const wrapper = mountFooter()
+    expect(wrapper.text()).toContain('Grace Hopper')
+    expect(wrapper.text()).not.toContain('ada@example.test')
+    expect(wrapper.get('[data-slot="avatar-fallback"]').text()).toBe('G')
   })
 
   it('falls back without a signed-in user', () => {

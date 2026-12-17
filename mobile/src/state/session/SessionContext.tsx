@@ -1,3 +1,7 @@
+import type {
+  PasswordChangeInput,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import React, {
   createContext,
   useCallback,
@@ -18,6 +22,12 @@ interface SessionContextValue extends SessionState {
   login: (serverUrl: string, email: string, password: string) => Promise<void>;
   retry: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Signs out every device, this one included; throws when the server cannot. */
+  signOutEverywhere: () => Promise<void>;
+  /** Saves the signed-in user's name; the session shows it at once. */
+  updateProfile: (input: ProfileUpdateInput) => Promise<void>;
+  /** Changes the password; this device continues with a new session. */
+  changePassword: (input: PasswordChangeInput) => Promise<void>;
   selectOrganization: (id: string) => Promise<void>;
   /** Creates an organization and switches to it. */
   createOrganization: (name: string) => Promise<void>;
@@ -76,6 +86,9 @@ function SessionProvider({
       login: actions.login,
       retry: actions.retry,
       signOut: actions.signOut,
+      signOutEverywhere: actions.signOutEverywhere,
+      updateProfile: actions.updateProfile,
+      changePassword: actions.changePassword,
       selectOrganization,
       createOrganization: actions.createOrganization,
       registerResource,

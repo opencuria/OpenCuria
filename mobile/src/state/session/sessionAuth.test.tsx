@@ -158,6 +158,25 @@ describe("makeClient", () => {
     expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
   });
 
+  it("takes over a new session's tokens for the current sign-in only", async () => {
+    const { handles, auth } = setup();
+    const session = signedIn();
+    handles.setCurrentSession(session);
+    const client = auth.makeClient(session, 0);
+    const notify = jest.spyOn(client.api, "notifyTokensChanged");
+    const tokens = { access_token: "a2", refresh_token: "r2" };
+    await auth.replaceTokens(client, tokens, 1);
+    expect(handles.values.session?.accessToken).toBe("access");
+    expect(notify).not.toHaveBeenCalled();
+    await auth.replaceTokens(client, tokens, 0);
+    expect(handles.values.session).toMatchObject({
+      accessToken: "a2",
+      refreshToken: "r2",
+    });
+    expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("expires the sign-in when the server rejects its refresh, unless it is over", async () => {
     const { handles, auth } = setup();
     const session = signedIn();

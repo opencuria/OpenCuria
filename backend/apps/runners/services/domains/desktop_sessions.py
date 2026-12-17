@@ -22,7 +22,7 @@ from apps.runners.repositories.lifecycle import NewTask
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
-from common.tickets import DESKTOP_TICKETS
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceAccess
@@ -227,11 +227,13 @@ class DesktopSessionsService:
         *,
         user: User,
         organization_id: uuid.UUID,
+        session: str,
     ) -> str:
         """Return a single-use ticket that opens the desktop viewer for *user*.
 
         The ticket replaces access tokens in viewer URLs; the proxy re-checks
-        workspace access when redeeming it and on every later request.
+        workspace access and the login *session* that asked for it when
+        redeeming it and on every later request.
         """
         await sync_to_async(self.workspace_access.get_workspace_for_user)(
             workspace_id,
@@ -239,7 +241,9 @@ class DesktopSessionsService:
             organization_id=organization_id,
             access=WorkspaceAccess.USE,
         )
-        return DESKTOP_TICKETS.issue_ticket(str(workspace_id), user.id)
+        return DESKTOP_TICKETS.issue_ticket(
+            str(workspace_id), EntryGrant(user_id=user.id, session=session)
+        )
 
     def get_desktop_proxy_target(self, workspace_id: str) -> DesktopProxyTarget | None:
         """Return the connected runner serving the workspace's active desktop."""

@@ -8,14 +8,17 @@ from collections.abc import Mapping
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from django.test import Client
 
-from apps.accounts.models import APIKeyPermission
+from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.services.sessions import api_key_ref, session_ref
 from apps.organizations.models import MembershipRole
 from apps.runners.api import interactive_sessions as interactive_sessions_api
 from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import RunnerStatus
 from apps.runners.services.composition import RunnerService
-from common.tickets import DESKTOP_TICKETS
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from tests.apps.runners.factories import (
     api_client,
     create_member,
@@ -285,7 +288,33 @@ def test_desktop_tickets_are_issued_to_the_owner_only(
     assert response.json()["expires_in"] == 60
     other = create_workspace(runner=workspace.runner, created_by=owner)
     assert DESKTOP_TICKETS.redeem_ticket(ticket, str(other.id)) is None
-    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == owner.id
+    # An API key's ticket ends with the key, which is managed on its own.
+    key = APIKey.objects.get(user=owner)
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == EntryGrant(
+        user_id=owner.id, session=api_key_ref(key.id)
+    )
+
+
+def test_desktop_tickets_name_the_login_session_that_asked(
+    workspace, owner, organization
+):
+    backend = DjangoJWTBackend()
+    tokens = backend.generate_tokens(owner)
+    session_id = backend.validate_access_token(tokens.access_token).session_id
+    client = Client(
+        headers={
+            "Authorization": f"Bearer {tokens.access_token}",
+            "X-Organization-Id": str(organization.id),
+        }
+    )
+
+    response = client.post(f"/api/v1/workspaces/{workspace.id}/desktop/ticket/")
+
+    assert response.status_code == 200
+    ticket = response.json()["ticket"]
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == EntryGrant(
+        user_id=owner.id, session=session_ref(session_id)
+    )
 
 
 @pytest.mark.parametrize(

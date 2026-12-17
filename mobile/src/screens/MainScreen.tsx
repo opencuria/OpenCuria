@@ -437,6 +437,7 @@ function MainSettings({
 }): React.JSX.Element {
   const { organizations, selectOrganization, createOrganization, signOut } =
     useSession();
+  const { updateProfile, changePassword, signOutEverywhere } = useSession();
   const { session, setSheet } = chat;
   return (
     <SettingsScreen
@@ -464,10 +465,14 @@ function MainSettings({
         await createOrganization(name);
         setSheet(null);
       }}
+      updateProfile={updateProfile}
+      changePassword={changePassword}
       signOut={() => {
         setSheet(null);
         void signOut();
       }}
+      // Signed out, the main screen and with it Settings go away.
+      signOutEverywhere={signOutEverywhere}
     />
   );
 }

@@ -23,6 +23,7 @@ const user: User = {
   first_name: 'Test',
   last_name: 'User',
   is_instance_admin: false,
+  has_password: true,
 }
 const org: Organization = {
   id: 'org-a',
@@ -50,13 +51,13 @@ describe('auth recent models lifecycle', () => {
     })
   })
 
-  it('forgets the recent models on logout', () => {
+  it('forgets the recent models on logout', async () => {
     const auth = useAuthStore()
     auth.user = user
     recordRecentModelUsage('openrouter/private')
     expect(recentIds()).toEqual(['openrouter/private'])
 
-    auth.logout()
+    await auth.logout()
 
     expect(recentIds()).toEqual([])
   })

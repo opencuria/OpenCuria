@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
@@ -8,7 +9,9 @@ import pytest
 import socketio
 from django.utils import timezone
 
+from apps.accounts.auth_backends import Authentication
 from apps.accounts.models import User
+from apps.accounts.services.sessions import session_ref
 from apps.organizations.models import MembershipRole
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
 from apps.runners.models.inventory import InventorySnapshot
@@ -25,6 +28,7 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
+from common.session_watch import SESSION_WATCH
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
@@ -443,7 +447,8 @@ async def test_frontend_clients_join_their_user_room(monkeypatch):
     frontend_socket.register_frontend_handlers(server)
     server.save_session = AsyncMock()
     server.enter_room = AsyncMock()
-    backend = Mock(validate_access_token=Mock(return_value=user))
+    authentication = Authentication(user=user, session_id=uuid.uuid4())
+    backend = Mock(validate_access_token=Mock(return_value=authentication))
     monkeypatch.setattr("apps.accounts.auth_backends.get_auth_backend", lambda: backend)
     connect = server.handlers["/frontend"]["connect"]
 
@@ -456,3 +461,42 @@ async def test_frontend_clients_join_their_user_room(monkeypatch):
         await connect("sid-2", {}, {})
     server.enter_room.assert_awaited_once()
     frontend_socket.drop_frontend("sid-1")
+
+
+@pytest.mark.asyncio
+async def test_frontend_clients_disconnect_when_their_session_ends(monkeypatch):
+    """Signing out closes the event stream (and terminals) of that session."""
+    user = Mock(id=7, email="sio-session@example.com")
+    server = socketio.AsyncServer(async_mode="asgi")
+    frontend_socket.register_frontend_handlers(server)
+    server.save_session = AsyncMock()
+    server.enter_room = AsyncMock()
+    server.disconnect = AsyncMock()
+    ended, kept = uuid.uuid4(), uuid.uuid4()
+    sessions = iter((ended, kept))
+    backend = Mock(
+        validate_access_token=Mock(
+            side_effect=lambda _token: Authentication(
+                user=user, session_id=next(sessions)
+            )
+        )
+    )
+    monkeypatch.setattr("apps.accounts.auth_backends.get_auth_backend", lambda: backend)
+    monkeypatch.setattr(
+        frontend_socket,
+        "get_runner_service",
+        lambda: Mock(terminal_sessions=Mock(release_frontend_terminals=AsyncMock())),
+    )
+    handlers = server.handlers["/frontend"]
+
+    await handlers["connect"]("sid-a", {}, {"token": "jwt"})
+    await handlers["connect"]("sid-b", {}, {"token": "jwt"})
+    SESSION_WATCH.end([session_ref(ended)])
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    server.disconnect.assert_awaited_once_with("sid-a", namespace="/frontend")
+    await handlers["disconnect"]("sid-a")
+    await handlers["disconnect"]("sid-b")
+    assert SESSION_WATCH.watched(session_ref(ended)) == 0
+    assert SESSION_WATCH.watched(session_ref(kept)) == 0

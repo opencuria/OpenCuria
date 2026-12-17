@@ -18,7 +18,7 @@ from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from apps.runners.services.session_state import TerminalRoute
 from common.exceptions import ConflictError
-from common.tickets import DESKTOP_TICKETS
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.support.workflows import mocked_repository
@@ -198,8 +198,11 @@ async def test_normal_terminal_input_dispatches(interaction_service):
 @pytest.mark.parametrize("scope_type", ["http", "websocket"])
 async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
     workspace_id = str(uuid.uuid4())
-    cookie = DESKTOP_TICKETS.issue_cookie(str(workspace_id), 1)
+    cookie = DESKTOP_TICKETS.issue_cookie(
+        str(workspace_id), EntryGrant(user_id=1, session="s:viewer")
+    )
     access = AsyncMock(return_value=True)
+    monkeypatch.setattr(desktop_proxy, "_grant_live", AsyncMock(return_value=True))
     monkeypatch.setattr(desktop_proxy, "_user_can_access_workspace", access)
     monkeypatch.setattr(
         desktop_proxy, "desktop_workspace_available", AsyncMock(return_value=False)

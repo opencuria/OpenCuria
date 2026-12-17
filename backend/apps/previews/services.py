@@ -4,8 +4,9 @@ The web app opens a persistent process's preview for the workspace owner and
 the members it is shared with (previews are the lowest sharing level) and
 fetches entry URLs: ``<preview>/__opencuria/auth?ticket=…`` with a single-use
 ticket (``common.tickets.PREVIEW_TICKETS``). The ingress redeems it for a
-cookie of that preview host only and checks the cookie, the origin and the
-user's access on every later request.
+cookie of that preview host only and checks the cookie, its login session,
+the origin and the user's access on every later request: signing out ends
+the preview's login too.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from urllib.parse import quote
 
 from asgiref.sync import sync_to_async
 
+from apps.accounts.services.sessions import LoginSessionService
 from apps.previews.policy import (
     AUTH_PATH,
     cookie_header,
@@ -35,7 +37,7 @@ from apps.runners.domain.previews import (
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.previews import PreviewTarget
 from common.exceptions import ConflictError, NotFoundError
-from common.tickets import PREVIEW_TICKETS
+from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
@@ -115,35 +117,37 @@ class PreviewService:
         )
 
     def entry(
-        self, label: str, path: str, *, user_id: int, organization_id: uuid.UUID
+        self, label: str, path: str, *, grant: EntryGrant, organization_id: uuid.UUID
     ) -> PreviewEntry:
         """Return a single-use URL that logs the user into the preview at *path*.
 
         *label* names the preview (its key) or one of its port views
         (``<key>-<port>``). The URL's origin comes from the preview, never
-        from the caller.
+        from the caller. The login lasts as long as the grant's session.
 
         Raises:
             NotFoundError: For unknown previews and those the user may not open.
         """
         ref = parse_label(label)
         target = None if ref is None else self.find(ref)
-        if target is None or not self.may_open(target, user_id, organization_id):
+        if target is None or not self.may_open(target, grant.user_id, organization_id):
             raise NotFoundError("Preview", label)
-        url = self.entry_url(target, path, user_id)
+        url = self.entry_url(target, path, grant)
         if url is None:
             raise NotFoundError("Preview", label)
         return PreviewEntry(url=url, expires_in=PREVIEW_TICKETS.ticket_max_age)
 
-    def entry_url(self, target: PreviewTarget, path: str, user_id: int) -> str | None:
-        """Return the single-use login URL of *target* at *path* for *user_id*.
+    def entry_url(
+        self, target: PreviewTarget, path: str, grant: EntryGrant
+    ) -> str | None:
+        """Return the single-use login URL of *target* at *path* for *grant*.
 
         The caller has checked that the user may open the preview.
         """
         origin = self.configuration().origin(target.key, target.port, target.view)
         if origin is None:
             return None
-        ticket = PREVIEW_TICKETS.issue_ticket(target.label, user_id)
+        ticket = PREVIEW_TICKETS.issue_ticket(target.label, grant)
         query = (
             f"ticket={quote(ticket, safe='')}&path={quote(safe_path(path), safe='')}"
         )
@@ -186,25 +190,41 @@ class PreviewService:
         )
 
     @staticmethod
-    def redeem(target: PreviewTarget, ticket: str) -> int | None:
-        """Return the user of a valid, unused ticket for *target*, else None."""
-        return PREVIEW_TICKETS.redeem_ticket(ticket, target.label)
+    def redeem(target: PreviewTarget, ticket: str) -> EntryGrant | None:
+        """Return the grant of a valid, unused ticket for *target*, else None.
 
-    def login_cookie(self, target: PreviewTarget, user_id: int) -> str:
-        """Return the ``Set-Cookie`` value that logs *user_id* into *target*."""
+        A ticket of a session that ended meanwhile is no longer valid.
+        """
+        return _live(PREVIEW_TICKETS.redeem_ticket(ticket, target.label))
+
+    def login_cookie(self, target: PreviewTarget, grant: EntryGrant) -> str:
+        """Return the ``Set-Cookie`` value that logs *grant* into *target*."""
         config = self.configuration()
         return cookie_header(
             config,
             cookie_name(config, target.port),
-            PREVIEW_TICKETS.issue_cookie(target.label, user_id),
+            PREVIEW_TICKETS.issue_cookie(target.label, grant),
             PREVIEW_TICKETS.cookie_max_age,
         )
 
-    def cookie_user(
+    def cookie_grant(
         self, target: PreviewTarget, headers: Iterable[tuple[bytes, bytes]]
-    ) -> int | None:
-        """Return the user of the request's preview cookie, else None."""
+    ) -> EntryGrant | None:
+        """Return the grant of the request's preview cookie, else None.
+
+        None also when the cookie's session ended: signing out logs the
+        browser out of every preview of that session.
+        """
         value = read_cookie(headers, cookie_name(self.configuration(), target.port))
-        return (
-            None if value is None else PREVIEW_TICKETS.read_cookie(value, target.label)
-        )
+        if value is None:
+            return None
+        return _live(PREVIEW_TICKETS.read_cookie(value, target.label))
+
+
+def _live(grant: EntryGrant | None) -> EntryGrant | None:
+    """Return the grant while its session lasts, else None."""
+    if grant is None or not LoginSessionService.grant_live(
+        grant.session, grant.user_id
+    ):
+        return None
+    return grant

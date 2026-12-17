@@ -8,12 +8,14 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from asgiref.sync import async_to_sync
 
+from apps.accounts.services.sessions import LoginSessionService
 from apps.previews.services import PreviewService
 from apps.runners.domain.previews import PreviewRef
 from apps.runners.models.workspaces import WorkspaceProcess
 from common.exceptions import ConflictError, NotFoundError
-from common.tickets import PREVIEW_TICKETS
+from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceSharing
+from tests.apps.accounts.factories import login_grant
 from tests.apps.previews.conftest import PREVIEW_DOMAIN, PreviewWorld, share
 
 pytestmark = pytest.mark.django_db
@@ -70,10 +72,11 @@ def test_a_full_port_pool_is_a_conflict(preview_world, settings):
 
 
 def test_entry_urls_carry_a_single_use_ticket_to_the_preview(preview_world):
+    grant = login_grant(preview_world.owner)
     entry = PreviewService().entry(
         preview_world.key,
         "//evil.example/x",
-        user_id=preview_world.owner.id,
+        grant=grant,
         organization_id=preview_world.org.id,
     )
     url = urlsplit(entry.url)
@@ -87,25 +90,53 @@ def test_entry_urls_carry_a_single_use_ticket_to_the_preview(preview_world):
     assert entry.expires_in == PREVIEW_TICKETS.ticket_max_age
     target = PreviewService().find(PreviewRef(key=preview_world.key))
     assert target is not None
-    assert PreviewService.redeem(target, query["ticket"][0]) == preview_world.owner.id
+    assert PreviewService.redeem(target, query["ticket"][0]) == grant
     assert PreviewService.redeem(target, query["ticket"][0]) is None
+
+
+def test_tickets_and_cookies_end_with_their_login_session(preview_world):
+    service = PreviewService()
+    target = service.find(PreviewRef(key=preview_world.key))
+    assert target is not None
+    grant = login_grant(preview_world.owner)
+    other_device = login_grant(preview_world.owner)
+    entry = service.entry(
+        preview_world.key, "/", grant=grant, organization_id=preview_world.org.id
+    )
+    ticket = parse_qs(urlsplit(entry.url).query)["ticket"][0]
+    name, value = service.login_cookie(target, grant).split(";")[0].split("=", 1)
+    cookie = [(b"cookie", f"{name}={value}".encode())]
+    other = service.login_cookie(target, other_device).split(";")[0].split("=", 1)
+    other_cookie = [(b"cookie", f"{other[0]}={other[1]}".encode())]
+    assert service.cookie_grant(target, cookie) == grant
+
+    LoginSessionService().end(preview_world.owner, _session_id(grant))
+
+    assert service.cookie_grant(target, cookie) is None
+    assert PreviewService.redeem(target, ticket) is None
+    # The user's other devices stay logged in.
+    assert service.cookie_grant(target, other_cookie) == other_device
+
+
+def _session_id(grant: EntryGrant) -> uuid.UUID:
+    return uuid.UUID(grant.session.removeprefix("s:"))
 
 
 def test_entry_urls_are_only_for_the_owner_in_their_organization(preview_world):
     service = PreviewService()
-    for user_id, org_id in (
-        (preview_world.stranger.id, preview_world.org.id),
-        (preview_world.owner.id, uuid.uuid4()),
+    for user, org_id in (
+        (preview_world.stranger, preview_world.org.id),
+        (preview_world.owner, uuid.uuid4()),
     ):
         with pytest.raises(NotFoundError):
             service.entry(
-                preview_world.key, "/", user_id=user_id, organization_id=org_id
+                preview_world.key, "/", grant=login_grant(user), organization_id=org_id
             )
     with pytest.raises(NotFoundError):
         service.entry(
             "unknownkey234567",
             "/",
-            user_id=preview_world.owner.id,
+            grant=login_grant(preview_world.owner),
             organization_id=preview_world.org.id,
         )
 
@@ -114,13 +145,14 @@ def test_cookies_log_in_the_owner_only(preview_world):
     service = PreviewService()
     target = service.find(PreviewRef(key=preview_world.key))
     assert target is not None
-    header = service.login_cookie(target, preview_world.owner.id)
+    grant = login_grant(preview_world.owner)
+    header = service.login_cookie(target, grant)
     name, value = header.split(";", 1)[0].split("=", 1)
     assert name == "__Host-opencuria_preview"
-    assert service.cookie_user(target, [(b"cookie", f"{name}={value}".encode())]) == (
-        preview_world.owner.id
+    assert service.cookie_grant(target, [(b"cookie", f"{name}={value}".encode())]) == (
+        grant
     )
-    assert service.cookie_user(target, []) is None
+    assert service.cookie_grant(target, []) is None
     assert service.may_open(target, preview_world.owner.id, None)
     assert not service.may_open(target, preview_world.stranger.id, None)
 
@@ -134,11 +166,12 @@ def test_members_open_previews_of_workspaces_shared_with_them(preview_world):
 
     assert service.may_open(target, member.id, preview_world.org.id)
     assert open_preview(preview_world, "web", user=member).key == preview_world.key
+    grant = login_grant(member)
     entry = service.entry(
-        preview_world.key, "/", user_id=member.id, organization_id=preview_world.org.id
+        preview_world.key, "/", grant=grant, organization_id=preview_world.org.id
     )
     ticket = parse_qs(urlsplit(entry.url).query)["ticket"][0]
-    assert PreviewService.redeem(target, ticket) == member.id
+    assert PreviewService.redeem(target, ticket) == grant
     # Another organization's id never opens it, shared or not.
     assert not service.may_open(target, member.id, uuid.uuid4())
 
@@ -161,7 +194,7 @@ def test_private_workspaces_and_inactive_members_open_no_shared_previews(
         service.entry(
             preview_world.key,
             "/",
-            user_id=member.id,
+            grant=login_grant(member),
             organization_id=preview_world.org.id,
         )
 
@@ -172,10 +205,11 @@ def test_private_workspaces_and_inactive_members_open_no_shared_previews(
 
 def test_port_views_have_entry_urls_and_logins_of_their_own(preview_world):
     service = PreviewService()
+    grant = login_grant(preview_world.owner)
     entry = service.entry(
         f"{preview_world.key}-8000",
         "/admin/",
-        user_id=preview_world.owner.id,
+        grant=grant,
         organization_id=preview_world.org.id,
     )
     url = urlsplit(entry.url)
@@ -190,18 +224,16 @@ def test_port_views_have_entry_urls_and_logins_of_their_own(preview_world):
     ticket = parse_qs(url.query)["ticket"][0]
     # A port view's ticket and cookie never open the preview's pages.
     assert PreviewService.redeem(pages, ticket) is None
-    assert PreviewService.redeem(view, ticket) == preview_world.owner.id
-    name, value = (
-        service.login_cookie(view, preview_world.owner.id).split(";")[0].split("=", 1)
-    )
+    assert PreviewService.redeem(view, ticket) == grant
+    name, value = service.login_cookie(view, grant).split(";")[0].split("=", 1)
     cookie = [(b"cookie", f"{name}={value}".encode())]
-    assert service.cookie_user(view, cookie) == preview_world.owner.id
-    assert service.cookie_user(pages, cookie) is None
+    assert service.cookie_grant(view, cookie) == grant
+    assert service.cookie_grant(pages, cookie) is None
     with pytest.raises(NotFoundError):
         service.entry(
             "not a label",
             "/",
-            user_id=preview_world.owner.id,
+            grant=grant,
             organization_id=preview_world.org.id,
         )
 

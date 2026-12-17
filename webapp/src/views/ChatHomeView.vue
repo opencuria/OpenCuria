@@ -130,10 +130,11 @@ function isWorkspaceAvailable(workspace: {
   return workspaceStore.canUseWorkspace(workspace.id) && !workspace.has_active_session
 }
 
+/** The user's first name, else the start of their email address. */
 const greetingName = computed(() => {
-  const email = authStore.user?.email ?? ''
-  const prefix = email.split('@')[0]?.trim() ?? ''
-  return prefix
+  const user = authStore.user
+  if (!user) return ''
+  return user.first_name.trim() || (user.email.split('@')[0]?.trim() ?? '')
 })
 
 const readyWorkspace = computed(() => {

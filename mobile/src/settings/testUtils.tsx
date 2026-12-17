@@ -36,6 +36,7 @@ export const testUser: AuthUser = {
   first_name: "Ada",
   last_name: "Lovelace",
   is_instance_admin: false,
+  has_password: true,
   organizations: [testOrganization],
 };
 
@@ -48,6 +49,21 @@ export function mockClient(
   create?: (options: CreateClientOptions) => OpenCuriaClient,
 ): OpenCuriaClient {
   return buildClient(overrides, create);
+}
+
+/** The callbacks the main screen gives Settings, as mocks. */
+export function testSettingsCallbacks() {
+  return {
+    refreshWorkspaces: jest.fn(() => Promise.resolve()),
+    onCatalogChanged: jest.fn(),
+    onOpenWorkspace: jest.fn(),
+    selectOrganization: jest.fn(),
+    createOrganization: jest.fn(() => Promise.resolve()),
+    updateProfile: jest.fn(() => Promise.resolve()),
+    changePassword: jest.fn(() => Promise.resolve()),
+    signOut: jest.fn(),
+    signOutEverywhere: jest.fn(() => Promise.resolve()),
+  };
 }
 
 export interface RenderSettingsOptions {
@@ -87,12 +103,7 @@ function settingsHarness({
     offline: false,
     resources: new ResourceStore(),
     workspaces: [],
-    refreshWorkspaces: jest.fn(() => Promise.resolve()),
-    onCatalogChanged: jest.fn(),
-    onOpenWorkspace: jest.fn(),
-    selectOrganization: jest.fn(),
-    createOrganization: jest.fn(() => Promise.resolve()),
-    signOut: jest.fn(),
+    ...testSettingsCallbacks(),
     ...environment,
   };
   function SettingsWrapper({ children }: { children: React.ReactNode }) {

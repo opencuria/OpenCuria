@@ -8,7 +8,11 @@ from __future__ import annotations
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.api_auth import (
+    authenticated_user,
+    check_api_key_permission,
+    entry_grant,
+)
 from apps.accounts.models import APIKeyPermission
 from apps.previews.schemas import (
     PreviewEntryIn,
@@ -98,7 +102,8 @@ def preview_entry(request: HttpRequest, key: str, payload: PreviewEntryIn) -> An
     """Return the URL that logs this browser into the preview at ``path``.
 
     Its ticket works once and for a minute; the preview then keeps the
-    browser logged in with a cookie of its own host.
+    browser logged in with a cookie of its own host until the session that
+    asked ends.
     """
     if not check_api_key_permission(request, _PERMISSION):
         return api_key_permission_denied(_PERMISSION.value)
@@ -106,7 +111,7 @@ def preview_entry(request: HttpRequest, key: str, payload: PreviewEntryIn) -> An
         entry = PreviewService().entry(
             key,
             payload.path,
-            user_id=authenticated_user(request).id,
+            grant=entry_grant(request),
             organization_id=get_organization_id(request),
         )
     except NotFoundError as exc:

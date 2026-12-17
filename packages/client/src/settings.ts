@@ -32,7 +32,11 @@ import type {
   RunnerCreateInput,
   RunnerUpdateInput,
 } from "./types/runners";
-import type { WorkspacePolicyInput } from "./types/account";
+import type {
+  PasswordChangeInput,
+  ProfileUpdateInput,
+  WorkspacePolicyInput,
+} from "./types/account";
 import type {
   ScheduledTaskInput,
   ScheduledTaskPatch,
@@ -339,6 +343,36 @@ export function createPluginsApi(getApi: () => ApiClient) {
         body: { active },
         signal,
       }),
+  };
+}
+
+/**
+ * The signed-in user's own account: name, password and signed-in devices
+ * (JWT sessions only). A password change signs out every device and answers
+ * with the tokens of a new session for this one; store them.
+ */
+export function createAccountApi(getApi: () => ApiClient) {
+  return {
+    updateProfile: (input: ProfileUpdateInput, signal?: AbortSignal) =>
+      getApi().patch("/auth/me/", { body: input, signal }),
+    changePassword: (input: PasswordChangeInput, signal?: AbortSignal) =>
+      getApi().post("/auth/password/", { body: input, signal }),
+    sessions: (signal?: AbortSignal) =>
+      getApi().get("/auth/sessions/", { signal }),
+    endSession: async (sessionId: string, signal?: AbortSignal) => {
+      await getApi().delete("/auth/sessions/{session_id}/", {
+        path: { session_id: sessionId },
+        signal,
+      });
+    },
+    /** Signs out every device, this one included. */
+    endAllSessions: async (signal?: AbortSignal) => {
+      await getApi().delete("/auth/sessions/", { signal });
+    },
+    /** Ends this device's session: its tokens, previews and desktop viewers. */
+    logout: async (signal?: AbortSignal) => {
+      await getApi().post("/auth/logout/", { signal });
+    },
   };
 }
 

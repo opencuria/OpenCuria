@@ -4,6 +4,7 @@ import { resolveSettingsTab } from './settingsTabs'
 describe('resolveSettingsTab', () => {
   it('resolves current tabs', () => {
     expect(resolveSettingsTab('plugins')).toBe('plugins')
+    expect(resolveSettingsTab('account')).toBe('account')
   })
 
   it('falls back to general for unknown values', () => {

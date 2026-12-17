@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
@@ -9,10 +11,14 @@ from ninja.errors import AuthenticationError
 
 from apps.accounts.api_auth import (
     API_KEY_ATTRIBUTE,
+    LOGIN_SESSION_ATTRIBUTE,
     authenticated_user,
     check_api_key_permission,
+    entry_grant,
+    login_session_id,
 )
 from apps.accounts.models import APIKey, APIKeyPermission
+from common.tickets import EntryGrant
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -52,3 +58,29 @@ def test_api_key_requests_pass_only_the_key_s_permissions(rf: RequestFactory) ->
 
     assert check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ)
     assert not check_api_key_permission(request, APIKeyPermission.WORKSPACES_CREATE)
+
+
+def test_entry_grants_name_the_login_session_or_api_key(rf: RequestFactory) -> None:
+    user = create_user("grants@example.com")
+    session_id = uuid.uuid4()
+    jwt_request = rf.get("/")
+    jwt_request.user = user
+    setattr(jwt_request, LOGIN_SESSION_ATTRIBUTE, session_id)
+    key_request = rf.get("/")
+    key_request.user = user
+    key = APIKey.objects.create(user=user, name="k", key_hash="h", key_prefix="kai_")
+    setattr(key_request, API_KEY_ATTRIBUTE, key)
+
+    assert login_session_id(jwt_request) == session_id
+    assert entry_grant(jwt_request) == EntryGrant(user.id, f"s:{session_id}")
+    assert login_session_id(key_request) is None
+    assert entry_grant(key_request) == EntryGrant(user.id, f"k:{key.id}")
+
+
+def test_entry_grants_need_a_session_or_key(rf: RequestFactory) -> None:
+    request = rf.get("/")
+    request.user = create_user("no-grant@example.com")
+    setattr(request, LOGIN_SESSION_ATTRIBUTE, "not-a-uuid")
+
+    with pytest.raises(AuthenticationError):
+        entry_grant(request)

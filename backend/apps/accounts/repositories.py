@@ -1,8 +1,8 @@
 """
 Repository layer for the accounts app.
 
-Encapsulates all database queries and writes for users, SSO identities and
-API keys.
+Encapsulates all database queries and writes for users, login sessions, SSO
+identities and API keys.
 """
 
 from __future__ import annotations
@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.contrib.auth.hashers import make_password
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from .models import APIKey, SsoIdentity, User
+from .models import APIKey, LoginSession, SsoIdentity, User
 
 
 class UserRepository:
@@ -89,6 +89,79 @@ class UserRepository:
         if fields:
             user.save(update_fields=list(fields))
         return user
+
+    @staticmethod
+    def set_password(user: User, password: str) -> User:
+        """Hash and persist a new password."""
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        return user
+
+
+class LoginSessionRepository:
+    """Persistence of login sessions."""
+
+    @staticmethod
+    def create(
+        user: User, *, user_agent: str, at: datetime, expires_at: datetime
+    ) -> LoginSession:
+        """Open a session of *user*, bound to the password it signed in with."""
+        return LoginSession.objects.create(
+            user=user,
+            user_agent=user_agent,
+            auth_hash=user.get_session_auth_hash(),
+            last_used_at=at,
+            expires_at=expires_at,
+        )
+
+    @staticmethod
+    def get_with_user(session_id: uuid.UUID) -> LoginSession | None:
+        """Fetch a session and its user in one query, including ended ones."""
+        return LoginSession.objects.select_related("user").filter(id=session_id).first()
+
+    @staticmethod
+    def list_open(user: User, at: datetime) -> list[LoginSession]:
+        """Return the unrevoked, unexpired sessions of *user*, recent use first."""
+        return list(
+            LoginSession.objects.select_related("user")
+            .filter(user=user, revoked_at__isnull=True, expires_at__gt=at)
+            .order_by("-last_used_at", "-created_at")
+        )
+
+    @staticmethod
+    def touch(session: LoginSession, at: datetime) -> None:
+        """Record that the session was just used."""
+        session.last_used_at = at
+        session.save(update_fields=["last_used_at"])
+
+    @staticmethod
+    def extend(session: LoginSession, at: datetime, expires_at: datetime) -> None:
+        """Record a token refresh: used now, alive until *expires_at*."""
+        session.last_used_at = at
+        session.expires_at = expires_at
+        session.save(update_fields=["last_used_at", "expires_at"])
+
+    @staticmethod
+    def revoke(
+        user: User, at: datetime, session_id: uuid.UUID | None = None
+    ) -> list[uuid.UUID]:
+        """End one open session of *user*, or all of them without *session_id*.
+
+        Returns the IDs of the sessions this call ended.
+        """
+        sessions = LoginSession.objects.filter(
+            user=user, revoked_at__isnull=True, expires_at__gt=at
+        )
+        if session_id is not None:
+            sessions = sessions.filter(id=session_id)
+        ended = list(sessions.values_list("id", flat=True))
+        LoginSession.objects.filter(id__in=ended).update(revoked_at=at)
+        return ended
+
+    @staticmethod
+    def purge_expired(user: User, at: datetime) -> None:
+        """Delete the sessions of *user* that expired; nothing can use them."""
+        LoginSession.objects.filter(user=user, expires_at__lte=at).delete()
 
 
 class SsoIdentityRepository:
@@ -178,6 +251,18 @@ class APIKeyRepository:
         api_key.is_active = False
         api_key.save(update_fields=["is_active"])
         return api_key
+
+    @staticmethod
+    def is_active_for_user(key_id: uuid.UUID, user_id: int) -> bool:
+        """Whether *user_id* owns an active, unexpired key *key_id* and is active."""
+        now = timezone.now()
+        return (
+            APIKey.objects.filter(
+                id=key_id, user_id=user_id, is_active=True, user__is_active=True
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .exists()
+        )
 
     @staticmethod
     def touch_last_used(api_key: APIKey) -> APIKey:

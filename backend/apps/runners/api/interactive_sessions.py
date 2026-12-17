@@ -10,7 +10,11 @@ from django.http import HttpRequest
 from ninja import Body, Router, Status
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.api_auth import (
+    authenticated_user,
+    check_api_key_permission,
+    entry_grant,
+)
 from apps.accounts.models import APIKeyPermission, User
 from apps.runners.models.workspaces import Task
 from apps.runners.schemas.workspaces import (
@@ -147,6 +151,7 @@ async def issue_desktop_ticket(
             workspace_id,
             user=authenticated_user(request),
             organization_id=get_organization_id(request),
+            session=entry_grant(request).session,
         )
     except NotFoundError as e:
         return error_status(404, e)

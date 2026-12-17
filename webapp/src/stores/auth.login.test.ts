@@ -34,6 +34,7 @@ describe('password login', () => {
       first_name: '',
       last_name: '',
       is_instance_admin: false,
+      has_password: true,
       organizations: [],
     })
 

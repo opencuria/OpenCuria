@@ -32,7 +32,7 @@
     "src/screens:lines": 95,
     "src/screens:statements": 95,
     "src/settings:branches": 88,
-    "src/settings:functions": 89,
+    "src/settings:functions": 90,
     "src/settings:lines": 94,
     "src/settings:statements": 94,
     "src/state:branches": 92,

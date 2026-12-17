@@ -5,6 +5,7 @@ import {
   mockClient,
   renderSettingsPage,
   testOrganization,
+  testUser,
 } from "../testUtils";
 import { RootPage } from "./RootPage";
 
@@ -56,6 +57,9 @@ describe("RootPage", () => {
       "settings-api-keys",
       "settings-credential-services",
       "settings-notifications",
+      "settings-profile",
+      "settings-password",
+      "settings-devices",
     ]);
     expect(
       screen.getByRole("link", { name: "Notifications, On" }),
@@ -76,7 +80,22 @@ describe("RootPage", () => {
       "settings-captured-images",
       "settings-api-keys",
       "settings-notifications",
+      "settings-profile",
+      "settings-password",
+      "settings-devices",
     ]);
+  });
+
+  it("offers no password change to accounts without a password", () => {
+    renderSettingsPage(<RootPage />, {
+      client: mockClient({}),
+      environment: { user: { ...testUser, has_password: false } },
+    });
+    expect(screen.getByRole("link", { name: "Profile" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Password" })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Signed-in devices" }),
+    ).toBeTruthy();
   });
 
   it("switches to another organization or creates one", () => {

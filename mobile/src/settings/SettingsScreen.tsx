@@ -23,6 +23,7 @@ import { NewOrganizationPage } from "./pages/NewOrganizationPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
 import { renderAccessRoute } from "./pages/access";
+import { renderAccountRoute } from "./pages/account";
 import { renderInfrastructureRoute } from "./pages/infrastructure";
 import { renderModelsRoute } from "./pages/models";
 
@@ -40,7 +41,10 @@ type SessionProps = Pick<
   | "onOpenWorkspace"
   | "selectOrganization"
   | "createOrganization"
+  | "updateProfile"
+  | "changePassword"
   | "signOut"
+  | "signOutEverywhere"
 >;
 
 export interface SettingsScreenProps extends SessionProps {
@@ -64,6 +68,7 @@ const SCREEN_PAGES = {
 
 const GROUPS = [
   (page: string, argument: string) => renderFrom(SCREEN_PAGES, page, argument),
+  renderAccountRoute,
   renderModelsRoute,
   renderAccessRoute,
   renderInfrastructureRoute,
@@ -173,7 +178,8 @@ function useEnvironment(
   const { client, organizationId, organizations } = props;
   const { user, serverUrl, offline, workspaces, refreshWorkspaces } = props;
   const { onCatalogChanged, onOpenWorkspace, selectOrganization } = props;
-  const { createOrganization, signOut } = props;
+  const { createOrganization, updateProfile, changePassword } = props;
+  const { signOut, signOutEverywhere } = props;
   return useMemo<SettingsEnvironment>(
     () => ({
       client,
@@ -193,7 +199,10 @@ function useEnvironment(
       onOpenWorkspace,
       selectOrganization,
       createOrganization,
+      updateProfile,
+      changePassword,
       signOut,
+      signOutEverywhere,
     }),
     [
       client,
@@ -209,7 +218,10 @@ function useEnvironment(
       onOpenWorkspace,
       selectOrganization,
       createOrganization,
+      updateProfile,
+      changePassword,
       signOut,
+      signOutEverywhere,
     ],
   );
 }

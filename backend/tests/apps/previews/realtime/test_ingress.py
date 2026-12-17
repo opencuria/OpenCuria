@@ -17,15 +17,18 @@ import pytest
 from asgiref.sync import sync_to_async
 from typing_extensions import override
 
+from apps.accounts.services.sessions import LoginSessionService
 from apps.gateway.proxy import ASGIMessage
 from apps.gateway.services.backends import WorkspaceBackendService
 from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
-from common.tickets import PREVIEW_TICKETS
+from common.session_watch import SESSION_WATCH
+from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from config import routing
+from tests.apps.accounts.factories import login_grant
 from tests.apps.gateway.backend_fixtures import FakeRunners, listening, process
 from tests.apps.gateway.upstream_fixtures import SocketStream
 from tests.apps.previews.conftest import (
@@ -118,7 +121,7 @@ def core(monkeypatch, runners, workspace_process) -> WorkspaceBackendService:
 
 
 def cookie_for(world: PreviewWorld, user=None) -> bytes:
-    value = PREVIEW_TICKETS.issue_cookie(world.key, (user or world.owner).id)
+    value = PREVIEW_TICKETS.issue_cookie(world.key, world.grant(user))
     return f"__Host-opencuria_preview={value}".encode()
 
 
@@ -213,7 +216,7 @@ async def test_navigations_without_login_go_to_the_web_app_and_back(world):
 
 async def test_a_ticket_logs_in_once_with_a_host_only_cookie(world):
     entry = await sync_to_async(PreviewService().entry)(
-        world.key, "/todos", user_id=world.owner.id, organization_id=world.org.id
+        world.key, "/todos", grant=world.grant(), organization_id=world.org.id
     )
     url = urlsplit(entry.url)
     status, headers, _ = answer(
@@ -258,7 +261,7 @@ async def test_a_ticket_logs_in_once_with_a_host_only_cookie(world):
 
 
 async def test_tickets_of_others_and_foreign_redirects_get_nowhere(world):
-    stranger = PREVIEW_TICKETS.issue_ticket(world.key, world.stranger.id)
+    stranger = PREVIEW_TICKETS.issue_ticket(world.key, world.grant(world.stranger))
     status, _, _ = answer(
         await call(
             world.host,
@@ -268,7 +271,7 @@ async def test_tickets_of_others_and_foreign_redirects_get_nowhere(world):
         )
     )
     assert status == 404
-    ticket = PREVIEW_TICKETS.issue_ticket(world.key, world.owner.id)
+    ticket = PREVIEW_TICKETS.issue_ticket(world.key, world.grant())
     status, headers, _ = answer(
         await call(
             world.host,
@@ -350,7 +353,7 @@ async def test_members_open_previews_shared_with_them_until_unshared(
     member = world.stranger
     await sync_to_async(share)(world, WorkspaceSharing.PREVIEWS)
     runners.shared = WorkspaceAccess.PREVIEWS
-    ticket = PREVIEW_TICKETS.issue_ticket(world.key, member.id)
+    ticket = PREVIEW_TICKETS.issue_ticket(world.key, world.grant(member))
     status, headers, _ = answer(
         await call(
             world.host,
@@ -376,7 +379,7 @@ async def test_members_open_previews_shared_with_them_until_unshared(
     await sync_to_async(share)(world, WorkspaceSharing.PRIVATE)
     runners.shared = None
     assert answer(await call(world.host, "/echo", headers=requests))[0] == 404
-    ticket = PREVIEW_TICKETS.issue_ticket(world.key, member.id)
+    ticket = PREVIEW_TICKETS.issue_ticket(world.key, world.grant(member))
     status, _, _ = answer(
         await call(
             world.host,
@@ -459,6 +462,72 @@ async def test_websockets_need_the_cookie_and_the_previews_origin(
         assert refused[0]["status"] in (401, 403)
 
 
+async def test_signing_out_ends_the_previews_login_on_this_device_only(world, core):
+    other_device = await sync_to_async(login_grant)(world.owner)
+    other_cookie = PREVIEW_TICKETS.issue_cookie(world.key, other_device)
+    requests = [(b"cookie", cookie_for(world))]
+    assert answer(await call(world.host, "/echo", headers=requests))[0] == 200
+
+    await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+
+    status, headers, _ = answer(
+        await call(world.host, "/todos", headers=[*NAVIGATE, *requests])
+    )
+    assert status == 302
+    assert headers[b"location"].startswith(PUBLIC_URL.encode())
+    status, _, body = answer(await call(world.host, "/echo", headers=requests))
+    assert (status, json.loads(body)["code"]) == (401, "preview_login")
+    other = [(b"cookie", f"__Host-opencuria_preview={other_cookie}".encode())]
+    assert answer(await call(world.host, "/echo", headers=other))[0] == 200
+
+
+async def test_open_websockets_close_when_their_session_ends(world, core):
+    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
+    inbox.put_nowait({"type": "websocket.connect"})
+    sent: list[ASGIMessage] = []
+    accepted = asyncio.Event()
+
+    async def send(message: ASGIMessage) -> None:
+        sent.append(message)
+        if message["type"] == "websocket.accept":
+            accepted.set()
+        elif message["type"] == "websocket.close":
+            inbox.put_nowait({"type": "websocket.disconnect", "code": 4401})
+
+    scope: ASGIMessage = {
+        "type": "websocket",
+        "scheme": "wss",
+        "path": "/socket",
+        "raw_path": b"/socket",
+        "query_string": b"",
+        "headers": [
+            (b"host", world.host.encode()),
+            (b"origin", f"https://{world.host}".encode()),
+            (b"cookie", cookie_for(world)),
+        ],
+        "subprotocols": [],
+        "extensions": {"websocket.http.response": {}},
+    }
+
+    async def serve() -> None:
+        await ROUTER(scope, inbox.get, send)
+
+    proxy = asyncio.create_task(serve())
+    await asyncio.wait_for(accepted.wait(), 5)
+    assert SESSION_WATCH.watched(world.grant().session) == 1
+
+    await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+
+    await asyncio.wait_for(proxy, 5)
+    assert {"type": "websocket.close", "code": 4401} in sent
+    assert SESSION_WATCH.watched(world.grant().session) == 0
+
+
+def _id(grant: EntryGrant) -> uuid.UUID:
+    """The login session a grant names."""
+    return uuid.UUID(grant.session.removeprefix("s:"))
+
+
 async def test_port_mode_previews_live_on_their_own_port(settings, world, core):
     settings.PUBLIC_URL = "http://10.0.0.5"
     settings.PREVIEW_DOMAIN = ""
@@ -467,7 +536,7 @@ async def test_port_mode_previews_live_on_their_own_port(settings, world, core):
         world.workspace.id, "web", user=world.owner, organization_id=world.org.id
     )
     assert opened.url == "http://10.0.0.5:8100/"
-    value = PREVIEW_TICKETS.issue_cookie(opened.key, world.owner.id)
+    value = PREVIEW_TICKETS.issue_cookie(opened.key, world.grant())
     sent = await call(
         "10.0.0.5:8100",
         "/echo",

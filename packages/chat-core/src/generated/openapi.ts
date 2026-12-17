@@ -220,9 +220,31 @@ export interface paths {
         put?: never;
         /**
          * Login with email and password
-         * @description Authenticate user and return JWT tokens.
+         * @description Authenticate user, open a login session and return its JWT tokens.
          */
         post: operations["apps_accounts_api_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out this device
+         * @description End the session of this request: its tokens, previews and desktop viewers.
+         *
+         *     The user's other devices stay signed in.
+         */
+        post: operations["apps_accounts_api_logout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -243,6 +265,33 @@ export interface paths {
         get: operations["apps_accounts_api_me"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update own profile
+         * @description Rename the signed-in user; the email address stays fixed.
+         */
+        patch: operations["apps_organizations_api_member_profile_update_me"];
+        trace?: never;
+    };
+    "/api/v1/auth/password/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change password
+         * @description Set a new password and sign out every device.
+         *
+         *     This device stays signed in: it gets the tokens of a new session. Wrong
+         *     current passwords count as failed logins of the account.
+         */
+        post: operations["apps_accounts_api_change_password"];
         delete?: never;
         options?: never;
         head?: never;
@@ -289,6 +338,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/sessions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List signed-in devices
+         * @description Return the user's live sessions, most recently used first.
+         */
+        get: operations["apps_accounts_api_list_sessions"];
+        put?: never;
+        post?: never;
+        /**
+         * Sign out everywhere
+         * @description End every session of the user, this one included, on every device.
+         */
+        delete: operations["apps_accounts_api_end_all_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{session_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out one device
+         * @description End one session of the user: its tokens, previews and desktop viewers.
+         */
+        delete: operations["apps_accounts_api_end_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/sso/callback/": {
         parameters: {
             query?: never;
@@ -300,7 +393,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange SSO authorization code for opencuria tokens
-         * @description Validate external SSO login and issue local JWT tokens.
+         * @description Validate external SSO login, open a login session and return its tokens.
          */
         post: operations["apps_accounts_api_sso_callback"];
         delete?: never;
@@ -1652,7 +1745,8 @@ export interface paths {
          * @description Return the URL that logs this browser into the preview at ``path``.
          *
          *     Its ticket works once and for a minute; the preview then keeps the
-         *     browser logged in with a cookie of its own host.
+         *     browser logged in with a cookie of its own host until the session that
+         *     asked ends.
          */
         post: operations["apps_previews_api_preview_entry"];
         delete?: never;
@@ -5561,6 +5655,37 @@ export interface components {
             password: string;
         };
         /**
+         * LoginSessionOut
+         * @description A signed-in device of the user.
+         */
+        LoginSessionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Current
+             * @description The session of this request
+             */
+            current: boolean;
+            /**
+             * Device
+             * @description Browser or app and operating system
+             */
+            device: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Last Used At
+             * Format: date-time
+             */
+            last_used_at: string;
+        };
+        /**
          * McpToolPolicy
          * @description Explicit model exposure and managed lifecycle for one MCP server.
          */
@@ -5796,6 +5921,16 @@ export interface components {
             image_versions_to_keep?: number | null;
             /** Workspace Auto Stop Timeout Minutes */
             workspace_auto_stop_timeout_minutes?: number | null;
+        };
+        /**
+         * PasswordChangeIn
+         * @description Request schema for changing one's own password.
+         */
+        PasswordChangeIn: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
         };
         /**
          * PluginActivationIn
@@ -6345,6 +6480,16 @@ export interface components {
          * @enum {string}
          */
         ProcessStatus: "running" | "exited" | "killed" | "failed";
+        /**
+         * ProfileUpdateIn
+         * @description Request schema for renaming oneself; omitted names stay.
+         */
+        ProfileUpdateIn: {
+            /** First Name */
+            first_name?: string | null;
+            /** Last Name */
+            last_name?: string | null;
+        };
         /**
          * ProviderAccountIn
          * @description Create/update payload for a named provider account.
@@ -7574,6 +7719,11 @@ export interface components {
             email: string;
             /** First Name */
             first_name: string;
+            /**
+             * Has Password
+             * @default true
+             */
+            has_password: boolean;
             /** Id */
             id: number;
             /**
@@ -9133,6 +9283,24 @@ export interface operations {
             };
         };
     };
+    apps_accounts_api_logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     apps_accounts_api_me: {
         parameters: {
             query?: never;
@@ -9149,6 +9317,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserWithOrgsOut"];
+                };
+            };
+        };
+    };
+    apps_organizations_api_member_profile_update_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserWithOrgsOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_accounts_api_change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -9197,6 +9455,75 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_accounts_api_list_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginSessionOut"][];
+                };
+            };
+        };
+    };
+    apps_accounts_api_end_all_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apps_accounts_api_end_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import uuid
@@ -11,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from asgiref.sync import sync_to_async
 
 from apps.accounts.auth_backends import get_auth_backend
 from apps.organizations.models import MembershipRole
@@ -22,10 +24,19 @@ from apps.runners.realtime.desktop_proxy import (
     desktop_proxy_app,
     inject_kasm_idle_guard,
 )
-from apps.runners.realtime.desktop_stream import DesktopScope, ServerEvent
-from common.tickets import DESKTOP_TICKETS
+from apps.runners.realtime.desktop_stream import (
+    ClientMessage,
+    DesktopScope,
+    ServerEvent,
+)
+from common.session_watch import SESSION_WATCH
+from common.tickets import DESKTOP_TICKETS, EntryGrant
+from tests.apps.accounts.factories import login_grant
 from tests.apps.runners.factories import create_member, create_user
 from tests.support.rendered_logs import SECRET, rendered_logs
+
+#: The viewer of the isolated proxy tests, whose session lasts (``_authorize``).
+GRANT = EntryGrant(user_id=1, session="s:viewer")
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +78,10 @@ def pinned_client(monkeypatch) -> dict[str, bytes]:
 
 def _authorize(monkeypatch) -> None:
     monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._grant_live",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
         AsyncMock(return_value=True),
     )
@@ -105,7 +120,7 @@ def _scope(
 ) -> DesktopScope:
     headers: list[tuple[bytes, bytes]] = []
     if cookie:
-        value = DESKTOP_TICKETS.issue_cookie(str(workspace_id), 1)
+        value = DESKTOP_TICKETS.issue_cookie(str(workspace_id), GRANT)
         headers.append((b"cookie", f"desktop_auth={value}".encode()))
     return {
         "type": kind,
@@ -171,7 +186,8 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
         AsyncMock(return_value=TARGET),
     )
     monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
-    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace.id), member.id)
+    grant = await sync_to_async(login_grant)(member)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace.id), grant)
 
     events = await _call_http(
         _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
@@ -332,7 +348,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     workspace_id = str(uuid.uuid4())
     client_id = str(uuid.uuid4())
     _authorize(monkeypatch)
-    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)
     scope = _scope(
         workspace_id,
         "/",
@@ -367,7 +383,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     ]
     cookie = headers[b"set-cookie"].decode()
     value = cookie.split(";", 1)[0].removeprefix("desktop_auth=")
-    assert DESKTOP_TICKETS.read_cookie(value, workspace_id) == 1
+    assert DESKTOP_TICKETS.read_cookie(value, workspace_id) == GRANT
     assert f"Path=/ws/desktop/{workspace_id}/" in cookie
     assert "HttpOnly" in cookie
     assert "Secure" in cookie
@@ -385,7 +401,7 @@ async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     _runner_sio(monkeypatch, _runner_answer(b"<html></html>"))
-    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)
     scope = _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
     scope["scheme"] = scheme
 
@@ -412,10 +428,11 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     if credential == "ticket":
-        query = f"ticket={DESKTOP_TICKETS.issue_ticket(str(workspace_id), 1)}"
+        query = f"ticket={DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)}"
     else:
         user = request.getfixturevalue("user")
-        query = f"token={get_auth_backend().generate_tokens(user).access_token}"
+        tokens = await sync_to_async(get_auth_backend().generate_tokens)(user)
+        query = f"token={tokens.access_token}"
     sent: list[Mapping[str, object]] = []
 
     async def send(message: ServerEvent) -> None:
@@ -520,10 +537,7 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
         return {path: hashlib.sha256(body).hexdigest() for path, body in source.items()}
 
     monkeypatch.setattr(kasmvnc_client, "client_files", files)
-    monkeypatch.setattr(
-        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
-        AsyncMock(return_value=True),
-    )
+    _authorize(monkeypatch)
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value={**TARGET, "guest_os": "windows"}),
@@ -537,3 +551,93 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
     refused = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
     assert refused.status == 404
     sio.call.assert_not_awaited()
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_tickets_and_cookies_end_with_their_login_session(monkeypatch, user):
+    """Signing out locks the viewer at once; the user's other devices stay in."""
+    from apps.accounts.services.sessions import LoginSessionService
+
+    workspace_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
+        AsyncMock(return_value=TARGET),
+    )
+    proxy_http = AsyncMock()
+    monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
+    grant = await sync_to_async(login_grant)(user)
+    other_device = await sync_to_async(login_grant)(user)
+    ticket = DESKTOP_TICKETS.issue_ticket(workspace_id, grant)
+
+    async def status(scope: DesktopScope) -> int | None:
+        """The refusal's status, None when the request reached the desktop."""
+        sent: list[ServerEvent] = []
+
+        async def send(message: ServerEvent) -> None:
+            sent.append(message)
+
+        before = proxy_http.await_count
+        await desktop_proxy_app(scope, AsyncMock(), send)
+        if proxy_http.await_count > before:
+            return None
+        start = sent[0]
+        assert start["type"] == "http.response.start"
+        return start["status"]
+
+    def with_cookie(viewer: EntryGrant) -> DesktopScope:
+        scope = _scope(workspace_id, "/vnc.html", cookie=False)
+        value = DESKTOP_TICKETS.issue_cookie(workspace_id, viewer)
+        scope["headers"] = [(b"cookie", f"desktop_auth={value}".encode())]
+        return scope
+
+    assert await status(with_cookie(grant)) is None
+    session_id = uuid.UUID(grant.session.removeprefix("s:"))
+    await sync_to_async(LoginSessionService().end)(user, session_id)
+
+    assert await status(with_cookie(grant)) == 401
+    entry = _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
+    assert await status(entry) == 401
+    assert await status(with_cookie(other_device)) is None
+
+
+async def test_the_vnc_stream_closes_when_its_session_ends(monkeypatch):
+    workspace_id = str(uuid.uuid4())
+    _authorize(monkeypatch)
+    accepted = asyncio.Event()
+
+    async def proxy_websocket(scope, receive, send, target) -> None:
+        await send({"type": "websocket.accept"})
+        accepted.set()
+        while (await receive())["type"] != "websocket.disconnect":
+            continue
+        await send({"type": "websocket.send", "text": "late frame"})
+
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy.proxy_websocket", proxy_websocket
+    )
+    inbox: asyncio.Queue[ClientMessage] = asyncio.Queue()
+    sent: list[Mapping[str, object]] = []
+
+    async def send(message: ServerEvent) -> None:
+        sent.append(message)
+        if message["type"] == "websocket.close":
+            inbox.put_nowait({"type": "websocket.disconnect", "code": 4401})
+
+    viewer = asyncio.create_task(
+        desktop_proxy_app(_scope(workspace_id, "/", kind="websocket"), inbox.get, send)
+    )
+    await asyncio.wait_for(accepted.wait(), 5)
+    assert SESSION_WATCH.watched(GRANT.session) == 1
+
+    SESSION_WATCH.end([GRANT.session])
+    await asyncio.wait_for(viewer, 5)
+
+    assert sent == [
+        {"type": "websocket.accept"},
+        {"type": "websocket.close", "code": 4401},
+    ]
+    assert SESSION_WATCH.watched(GRANT.session) == 0

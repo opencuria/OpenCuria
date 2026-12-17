@@ -47,5 +47,13 @@ export type WorkspacePolicyInput =
 
 export type AuthUser = Schemas["UserWithOrgsOut"];
 
+/** A new first or last name of the signed-in user; omitted names stay. */
+export type ProfileUpdateInput = Schemas["ProfileUpdateIn"];
+
+export type PasswordChangeInput = Schemas["PasswordChangeIn"];
+
+/** A device the user is signed in on, `current` for the asking one. */
+export type LoginSession = Schemas["LoginSessionOut"];
+
 /** The signed-in user without their organizations. */
 export type User = Omit<AuthUser, "organizations">;

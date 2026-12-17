@@ -4,7 +4,10 @@ import {
   type CreateClientOptions,
   type OpenCuriaClient,
 } from "@opencuria/client/client";
-import type { AuthUser } from "@opencuria/client/types/account";
+import type {
+  AuthUser,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import * as SecureStore from "expo-secure-store";
 import { AppState, type AppStateStatus } from "react-native";
 import { mockClient } from "../../settings/testUtils";
@@ -28,6 +31,16 @@ jest.mock("expo-secure-store", () =>
   jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
 );
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
+const mockAccount = {
+  logout: jest.fn<Promise<void>, [AbortSignal?]>(),
+  endAllSessions: jest.fn<Promise<void>, []>(),
+  updateProfile: jest.fn((input: ProfileUpdateInput) =>
+    Promise.resolve({ ...profile, first_name: input.first_name ?? "" }),
+  ),
+  changePassword: jest.fn(() =>
+    Promise.resolve({ access_token: "a2", refresh_token: "r2" }),
+  ),
+};
 const mockSaved = {
   loadProfile: jest.fn(() => Promise.resolve(null as unknown)),
   saveProfile: jest.fn(() => Promise.resolve()),
@@ -85,6 +98,7 @@ function fakeClient(options: CreateClientOptions): OpenCuriaClient {
       api: { refreshAccessToken: mocks.refresh },
       realtime: { connect: mocks.connect },
       organizations: { create: mocks.create },
+      account: mockAccount,
     },
     realCreateClient,
   );
@@ -129,6 +143,8 @@ beforeEach(() => {
   jest.mocked(SecureStore.deleteItemAsync).mockReset().mockResolvedValue();
   saveSessionInStore(null);
   mockSaved.loadProfile.mockReset().mockResolvedValue(null);
+  mockAccount.logout.mockReset().mockResolvedValue();
+  mockAccount.endAllSessions.mockReset().mockResolvedValue();
 });
 
 describe("restoring the saved sign-in", () => {
@@ -472,6 +488,51 @@ describe("retry, reconnect and sign-out", () => {
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SESSION_KEY);
   });
 
+  it("ends the session on the server after revoking the devices and before forgetting it", async () => {
+    const { handles, hook, revokeDevices } = await restored();
+    const steps: string[] = [];
+    revokeDevices.mockImplementationOnce(() => {
+      steps.push("revoke");
+      return Promise.resolve(true);
+    });
+    mockAccount.logout.mockImplementationOnce((signal) => {
+      steps.push(signal ? "logout" : "logout without a deadline");
+      return Promise.resolve();
+    });
+    jest.mocked(SecureStore.deleteItemAsync).mockImplementationOnce(() => {
+      steps.push("clear");
+      return Promise.resolve();
+    });
+    await act(() => hook.result.current.actions.signOut());
+    expect(steps).toEqual(["revoke", "logout", "clear"]);
+    expect(handles.values).toMatchObject({ user: null, session: null });
+  });
+
+  it("signs out here when the server refuses or does not answer in time", async () => {
+    const { handles, hook } = await restored();
+    mockAccount.logout.mockRejectedValueOnce(unreachable());
+    await act(() => hook.result.current.actions.signOut());
+    expect(handles.values).toMatchObject({ user: null, error: null });
+
+    const silent = await restored();
+    jest.useFakeTimers();
+    mockAccount.logout.mockImplementationOnce(
+      (signal) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new Error("Aborted"));
+          });
+        }),
+    );
+    await act(async () => {
+      const signingOut = silent.hook.result.current.actions.signOut();
+      await jest.advanceTimersByTimeAsync(3000);
+      await signingOut;
+    });
+    jest.useRealTimers();
+    expect(silent.handles.values).toMatchObject({ user: null, session: null });
+  });
+
   it("reports a saved session it could not clear on sign-out", async () => {
     const { handles, hook } = await restored();
     jest
@@ -549,5 +610,95 @@ describe("organizations", () => {
     await expect(
       hook.result.current.actions.createOrganization("Lab"),
     ).rejects.toThrow("Sign in to create an organization.");
+  });
+});
+
+describe("the account", () => {
+  it("signs out every device, this one last", async () => {
+    const { handles, hook, revokeDevices } = await restored();
+    await act(() => hook.result.current.actions.signOutEverywhere());
+    expect(revokeDevices).toHaveBeenCalledTimes(1);
+    expect(mockAccount.endAllSessions).toHaveBeenCalledTimes(1);
+    expect(mockAccount.logout).not.toHaveBeenCalled();
+    expect(handles.values).toMatchObject({ user: null, session: null });
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SESSION_KEY);
+  });
+
+  it("stays signed in when the other devices could not be signed out", async () => {
+    const { handles, hook, revokeDevices } = await restored();
+    mockAccount.endAllSessions.mockRejectedValueOnce(new Error("Busy"));
+    await act(async () => {
+      await expect(
+        hook.result.current.actions.signOutEverywhere(),
+      ).rejects.toThrow("Busy");
+    });
+    expect(handles.values.user).toBe(profile);
+    revokeDevices.mockResolvedValueOnce(false);
+    await act(() => hook.result.current.actions.signOutEverywhere());
+    expect(mockAccount.endAllSessions).toHaveBeenCalledTimes(1);
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("shows a saved name at once and keeps it for offline use", async () => {
+    const { handles, hook } = await restored();
+    await act(() =>
+      hook.result.current.actions.updateProfile({ first_name: "Grace" }),
+    );
+    expect(mockAccount.updateProfile).toHaveBeenCalledWith({
+      first_name: "Grace",
+    });
+    expect(handles.values.user?.first_name).toBe("Grace");
+    expect(mockSaved.saveProfile).toHaveBeenLastCalledWith(
+      expect.objectContaining({ first_name: "Grace" }),
+      [orgA, orgB],
+    );
+  });
+
+  it("continues with the new session after a password change", async () => {
+    const { handles, hook } = await restored();
+    const notify = jest.spyOn(latest().client.api, "notifyTokensChanged");
+    const input = { current_password: "old", new_password: "new" };
+    await act(() => hook.result.current.actions.changePassword(input));
+    expect(mockAccount.changePassword).toHaveBeenCalledWith(input);
+    expect(handles.values.session).toMatchObject({
+      accessToken: "a2",
+      refreshToken: "r2",
+    });
+    expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(
+      SESSION_KEY,
+      expect.stringContaining('"accessToken":"a2"'),
+      expect.anything(),
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the tokens when the password could not be changed", async () => {
+    const { handles, hook } = await restored();
+    mockAccount.changePassword.mockRejectedValueOnce(
+      answered("The current password is wrong.", 400),
+    );
+    await act(async () => {
+      await expect(
+        hook.result.current.actions.changePassword({
+          current_password: "wrong",
+          new_password: "new",
+        }),
+      ).rejects.toThrow("The current password is wrong.");
+    });
+    expect(handles.values.session?.accessToken).toBe("access");
+  });
+
+  it.each([
+    ["updateProfile", "Sign in to change your name."],
+    ["changePassword", "Sign in to change your password."],
+    ["signOutEverywhere", "Sign in to sign out everywhere."],
+  ] as const)("refuses %s signed out", async (action, message) => {
+    const { hook } = setup();
+    await expect(
+      hook.result.current.actions[action]({
+        current_password: "old",
+        new_password: "new",
+      }),
+    ).rejects.toThrow(message);
   });
 });

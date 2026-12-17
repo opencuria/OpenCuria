@@ -59,6 +59,7 @@ const profile: AuthUser = {
   first_name: "User",
   last_name: "",
   is_instance_admin: false,
+  has_password: true,
   organizations: [orgA, orgB],
 };
 /** A saved sign-in without the account id. */

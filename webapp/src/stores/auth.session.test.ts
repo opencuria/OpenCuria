@@ -16,6 +16,7 @@ const user = {
   first_name: 'Ada',
   last_name: 'L',
   is_instance_admin: false,
+  has_password: true,
 }
 const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'member', created_at: '' }
 

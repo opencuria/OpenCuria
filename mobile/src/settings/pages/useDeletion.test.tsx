@@ -13,7 +13,12 @@ import {
   SettingsEnvironmentContext,
   type SettingsEnvironment,
 } from "../SettingsContext";
-import { mockClient, testOrganization, testUser } from "../testUtils";
+import {
+  mockClient,
+  testOrganization,
+  testSettingsCallbacks,
+  testUser,
+} from "../testUtils";
 import { useDeletionLookup, type DeletionLookup } from "./useDeletion";
 
 function environment(
@@ -32,12 +37,7 @@ function environment(
     offline: false,
     resources: new ResourceStore(),
     workspaces: [],
-    refreshWorkspaces: jest.fn(() => Promise.resolve()),
-    onCatalogChanged: jest.fn(),
-    onOpenWorkspace: jest.fn(),
-    selectOrganization: jest.fn(),
-    createOrganization: jest.fn(() => Promise.resolve()),
-    signOut: jest.fn(),
+    ...testSettingsCallbacks(),
   };
 }
 

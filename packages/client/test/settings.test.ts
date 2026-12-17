@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../src/api";
 import {
+  createAccountApi,
   createAgentSettingsApi,
   createApiKeysApi,
   createCredentialServicesApi,
@@ -31,6 +32,7 @@ function settingsApis(
   const { api } = options.create(fetch);
   const at = () => api;
   return {
+    account: createAccountApi(at),
     agentSettings: createAgentSettingsApi(at),
     apiKeys: createApiKeysApi(at),
     credentialServices: createCredentialServicesApi(at),
@@ -62,6 +64,32 @@ describe("settings API", () => {
       init?.method ?? "GET",
       init?.body ? requestJson(init) : undefined,
     ]);
+
+  it("manages the own account: name, password and signed-in devices", async () => {
+    const fetch = recordingFetch(() => jsonResponse({}));
+    const { account } = settingsApis(fetch);
+    await account.updateProfile({ first_name: "Ada" });
+    await account.changePassword({
+      current_password: "old",
+      new_password: "new-passphrase",
+    });
+    await account.sessions();
+    await account.endSession("a/b");
+    await account.endAllSessions();
+    await account.logout();
+    expect(calls(fetch)).toEqual([
+      ["/auth/me/", "PATCH", { first_name: "Ada" }],
+      [
+        "/auth/password/",
+        "POST",
+        { current_password: "old", new_password: "new-passphrase" },
+      ],
+      ["/auth/sessions/", "GET", undefined],
+      ["/auth/sessions/a%2Fb/", "DELETE", undefined],
+      ["/auth/sessions/", "DELETE", undefined],
+      ["/auth/logout/", "POST", undefined],
+    ]);
+  });
 
   it("manages provider accounts with encoded ids and an explicit empty selection", async () => {
     const fetch = recordingFetch(() => jsonResponse({ id: "a/b" }));

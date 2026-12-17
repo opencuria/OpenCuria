@@ -5135,6 +5135,45 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "LoginSessionOut": {
+        "description": "A signed-in device of the user.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "description": "The session of this request",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "device": {
+            "description": "Browser or app and operating system",
+            "title": "Device",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "title": "Last Used At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "device",
+          "created_at",
+          "last_used_at",
+          "current"
+        ],
+        "title": "LoginSessionOut",
+        "type": "object"
+      },
       "McpToolPolicy": {
         "additionalProperties": false,
         "description": "Explicit model exposure and managed lifecycle for one MCP server.",
@@ -5619,6 +5658,25 @@
           }
         },
         "title": "OrganizationWorkspacePolicyUpdateIn",
+        "type": "object"
+      },
+      "PasswordChangeIn": {
+        "description": "Request schema for changing one's own password.",
+        "properties": {
+          "current_password": {
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeIn",
         "type": "object"
       },
       "PluginActivationIn": {
@@ -6659,6 +6717,37 @@
         ],
         "title": "ProcessStatus",
         "type": "string"
+      },
+      "ProfileUpdateIn": {
+        "description": "Request schema for renaming oneself; omitted names stay.",
+        "properties": {
+          "first_name": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          }
+        },
+        "title": "ProfileUpdateIn",
+        "type": "object"
       },
       "ProviderAccountIn": {
         "description": "Create/update payload for a named provider account.",
@@ -9503,6 +9592,11 @@
             "title": "First Name",
             "type": "string"
           },
+          "has_password": {
+            "default": true,
+            "title": "Has Password",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -9531,6 +9625,7 @@
           "first_name",
           "last_name",
           "is_instance_admin",
+          "has_password",
           "organizations"
         ],
         "title": "UserWithOrgsOut",
@@ -12457,7 +12552,7 @@
     },
     "/api/v1/auth/login/": {
       "post": {
-        "description": "Authenticate user and return JWT tokens.",
+        "description": "Authenticate user, open a login session and return its JWT tokens.",
         "operationId": "apps_accounts_api_login",
         "parameters": [],
         "requestBody": {
@@ -12512,6 +12607,27 @@
         ]
       }
     },
+    "/api/v1/auth/logout/": {
+      "post": {
+        "description": "End the session of this request: its tokens, previews and desktop viewers.\n\nThe user's other devices stay signed in.",
+        "operationId": "apps_accounts_api_logout",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Sign out this device",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/me/": {
       "get": {
         "description": "Return the authenticated user's profile with organization memberships.",
@@ -12541,6 +12657,126 @@
           }
         ],
         "summary": "Get current user",
+        "tags": [
+          "auth"
+        ]
+      },
+      "patch": {
+        "description": "Rename the signed-in user; the email address stays fixed.",
+        "operationId": "apps_organizations_api_member_profile_update_me",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserWithOrgsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Update own profile",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password/": {
+      "post": {
+        "description": "Set a new password and sign out every device.\n\nThis device stays signed in: it gets the tokens of a new session. Wrong\ncurrent passwords count as failed logins of the account.",
+        "operationId": "apps_accounts_api_change_password",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Change password",
         "tags": [
           "auth"
         ]
@@ -12614,9 +12850,104 @@
         ]
       }
     },
+    "/api/v1/auth/sessions/": {
+      "delete": {
+        "description": "End every session of the user, this one included, on every device.",
+        "operationId": "apps_accounts_api_end_all_sessions",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Sign out everywhere",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "description": "Return the user's live sessions, most recently used first.",
+        "operationId": "apps_accounts_api_list_sessions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LoginSessionOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "List signed-in devices",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/{session_id}/": {
+      "delete": {
+        "description": "End one session of the user: its tokens, previews and desktop viewers.",
+        "operationId": "apps_accounts_api_end_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Sign out one device",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/sso/callback/": {
       "post": {
-        "description": "Validate external SSO login and issue local JWT tokens.",
+        "description": "Validate external SSO login, open a login session and return its tokens.",
         "operationId": "apps_accounts_api_sso_callback",
         "parameters": [],
         "requestBody": {
@@ -18775,7 +19106,7 @@
     },
     "/api/v1/previews/{key}/entry/": {
       "post": {
-        "description": "Return the URL that logs this browser into the preview at ``path``.\n\nIts ticket works once and for a minute; the preview then keeps the\nbrowser logged in with a cookie of its own host.",
+        "description": "Return the URL that logs this browser into the preview at ``path``.\n\nIts ticket works once and for a minute; the preview then keeps the\nbrowser logged in with a cookie of its own host until the session that\nasked ends.",
         "operationId": "apps_previews_api_preview_entry",
         "parameters": [
           {

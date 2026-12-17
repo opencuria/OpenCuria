@@ -3,7 +3,8 @@
 ``config.routing`` hands over every request whose ``Host`` names a preview
 (``<key>.<PREVIEW_DOMAIN>``, or a port of ``PREVIEW_PORTS`` on the web app's
 host) before any path routing. Each request needs the preview's login
-cookie. ``/__opencuria/auth?ticket=…`` redeems a single-use ticket for it;
+cookie of a live login session; WebSockets close when it ends.
+``/__opencuria/auth?ticket=…`` redeems a single-use ticket for it;
 browsers that navigate without one go to the web app for a ticket and come
 back. Foreign origins are refused.
 
@@ -92,6 +93,8 @@ from apps.runners.domain.previews import PreviewSettings, preview_settings
 from apps.runners.services.previews import PreviewTarget
 from common.exceptions import ServiceError
 from common.origins import header_value, normalize_origin, origin_allowed
+from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
+from common.tickets import EntryGrant
 
 log = structlog.get_logger(__name__)
 
@@ -239,9 +242,12 @@ async def preview_ingress(
 async def _forward(
     request: _Request, receive: ASGIReceive, send: ASGISend, service: PreviewService
 ) -> None:
-    """Forward an authenticated request of the preview to its workspace."""
-    user_id = service.cookie_user(request.target, request.headers)
-    if user_id is None:
+    """Forward an authenticated request of the preview to its workspace.
+
+    A WebSocket closes as soon as its login session ends.
+    """
+    entry = await sync_to_async(service.cookie_grant)(request.target, request.headers)
+    if entry is None:
         if request.navigates:
             await _redirect(
                 request, send, login_url(request.target.label, request.full_path)
@@ -268,10 +274,15 @@ async def _forward(
     grant = BackendGrant(
         workspace_id=request.target.workspace_id,
         organization_id=request.target.organization_id,
-        user_id=user_id,
+        user_id=entry.user_id,
     )
-    exchange = _Exchange(request, receive, send, service, get_backend_service(), grant)
-    await exchange.run()
+    core = get_backend_service()
+    if not request.websocket:
+        await _Exchange(request, receive, send, service, core, grant, entry).run()
+        return
+    close: ASGIMessage = {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
+    async with closed_when_ended(entry.session, send, close) as guarded:
+        await _Exchange(request, receive, guarded, service, core, grant, entry).run()
 
 
 @dataclass(frozen=True)
@@ -284,6 +295,8 @@ class _Exchange:
     service: PreviewService
     core: WorkspaceBackendService
     grant: BackendGrant
+    #: The browser's login: port views it opens log in with the same session.
+    entry: EntryGrant
 
     async def run(self) -> None:
         """Forward the request to the port it names, as a browser would."""
@@ -410,7 +423,7 @@ class _Exchange:
         path = rest + (f"?{query}" if query else "")
         mode = header_value(request.headers, b"sec-fetch-mode")
         entry = (
-            self.service.entry_url(view, path, self.grant.user_id)
+            self.service.entry_url(view, path, self.entry)
             if mode == "navigate"
             else None
         )
@@ -622,9 +635,9 @@ async def _login(request: _Request, send: ASGISend, service: PreviewService) -> 
     path = safe_path((params.get("path") or ["/"])[0])
     ticket = (params.get("ticket") or [""])[0]
     target = request.target
-    user_id = await sync_to_async(service.redeem)(target, ticket) if ticket else None
-    if user_id is None:
-        if service.cookie_user(target, request.headers) is not None:
+    entry = await sync_to_async(service.redeem)(target, ticket) if ticket else None
+    if entry is None:
+        if await sync_to_async(service.cookie_grant)(target, request.headers):
             await _redirect(request, send, path)
             return
         message, code = (
@@ -639,15 +652,15 @@ async def _login(request: _Request, send: ASGISend, service: PreviewService) -> 
             retry_url=login_url(target.label, path),
         )
         return
-    if not await sync_to_async(service.may_open)(target, user_id, None):
+    if not await sync_to_async(service.may_open)(target, entry.user_id, None):
         await _refuse_request(
             request,
             send,
             GatewayError(404, "There is no preview here.", "preview_not_found"),
         )
         return
-    log.info("preview_login", key=target.key, view=target.view, user_id=user_id)
-    cookie = service.login_cookie(target, user_id)
+    log.info("preview_login", key=target.key, view=target.view, user_id=entry.user_id)
+    cookie = service.login_cookie(target, entry)
     check = f"{AUTH_PATH}?{urlencode({'path': path, 'checked': '1'})}"
     await _redirect(request, send, check, cookie=cookie)
 

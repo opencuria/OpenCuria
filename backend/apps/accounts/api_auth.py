@@ -10,6 +10,8 @@ so Django Ninja tries each in order and accepts the first that succeeds.
 
 from __future__ import annotations
 
+import uuid
+
 from django.http import HttpRequest
 from ninja.errors import AuthenticationError as NinjaAuthenticationError
 from ninja.security import APIKeyHeader, HttpBearer
@@ -17,10 +19,14 @@ from ninja.security import APIKeyHeader, HttpBearer
 from apps.accounts.auth_backends import get_auth_backend
 from apps.accounts.models import User
 from apps.accounts.services.api_keys import API_KEY_MARKER, APIKeyService
+from apps.accounts.services.sessions import api_key_ref, session_ref
 from common.exceptions import AuthenticationError
+from common.tickets import EntryGrant
 
 #: Request attribute holding the APIKey that authenticated the request.
 API_KEY_ATTRIBUTE = "api_key"
+#: Request attribute holding the ID of the login session of a JWT request.
+LOGIN_SESSION_ATTRIBUTE = "login_session_id"
 
 
 class JWTAuth(HttpBearer):
@@ -47,12 +53,13 @@ class JWTAuth(HttpBearer):
         backend = get_auth_backend()
 
         try:
-            user = backend.validate_access_token(token)
+            authentication = backend.validate_access_token(token)
         except AuthenticationError:
             return None
 
-        request.user = user
-        return user
+        request.user = authentication.user
+        setattr(request, LOGIN_SESSION_ATTRIBUTE, authentication.session_id)
+        return authentication.user
 
 
 class APIKeyBearer(HttpBearer):
@@ -126,6 +133,28 @@ def authenticated_user(request: HttpRequest) -> User:
     if not isinstance(user, User):
         raise NinjaAuthenticationError
     return user
+
+
+def login_session_id(request: HttpRequest) -> uuid.UUID | None:
+    """Return the login session of a JWT request; None for API keys."""
+    session_id = getattr(request, LOGIN_SESSION_ATTRIBUTE, None)
+    return session_id if isinstance(session_id, uuid.UUID) else None
+
+
+def entry_grant(request: HttpRequest) -> EntryGrant:
+    """Return the grant of a desktop or preview ticket this request asks for.
+
+    The ticket belongs to the request's login session, or to its API key, and
+    ends with it.
+    """
+    user = authenticated_user(request)
+    session_id = login_session_id(request)
+    if session_id is not None:
+        return EntryGrant(user_id=user.id, session=session_ref(session_id))
+    api_key = getattr(request, API_KEY_ATTRIBUTE, None)
+    if api_key is None:
+        raise NinjaAuthenticationError
+    return EntryGrant(user_id=user.id, session=api_key_ref(api_key.id))
 
 
 def check_api_key_permission(request: HttpRequest, permission: str) -> bool:

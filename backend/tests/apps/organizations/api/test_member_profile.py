@@ -76,6 +76,7 @@ def test_profile_returns_only_own_memberships_in_existing_order(
         "first_name": user.first_name,
         "last_name": user.last_name,
         "is_instance_admin": False,
+        "has_password": False,
     }
     assert len(organizations) == 2
     for actual, org, role in zip(
@@ -107,8 +108,87 @@ def test_profile_without_memberships(
         "first_name": user.first_name,
         "last_name": user.last_name,
         "is_instance_admin": False,
+        "has_password": False,
         "organizations": [],
     }
+
+
+@pytest.mark.parametrize("password", ["a-local-password", None])
+def test_profile_tells_whether_the_account_has_a_password(
+    client: Client, password: str | None
+) -> None:
+    user = create_user(email="sso-or-not@example.com", password=password)
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+
+    response = client.get(PROFILE_URL, headers={"Authorization": f"Bearer {token}"})
+
+    assert response.json()["has_password"] is (password is not None)
+
+
+def test_users_rename_themselves_but_keep_their_email(
+    client: Client, user: User
+) -> None:
+    org = Organization.objects.create(name="Org", slug="org")
+    Membership.objects.create(user=user, organization=org)
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = client.patch(
+        PROFILE_URL,
+        data={"first_name": "  Ada ", "email": "taken@example.com"},
+        content_type="application/json",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    profile = response.json()
+    assert (profile["first_name"], profile["last_name"]) == ("Ada", "Profile")
+    assert profile["email"] == "member-profile@example.com"
+    assert [o["slug"] for o in profile["organizations"]] == ["org"]
+    user.refresh_from_db()
+    assert (user.first_name, user.last_name, user.email) == (
+        "Ada",
+        "Profile",
+        "member-profile@example.com",
+    )
+
+    response = client.patch(
+        PROFILE_URL,
+        data={"last_name": ""},
+        content_type="application/json",
+        headers=headers,
+    )
+    assert response.json()["last_name"] == ""
+
+
+def test_renames_are_validated_and_need_a_login(client: Client, user: User) -> None:
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+    too_long = client.patch(
+        PROFILE_URL,
+        data={"first_name": "x" * 151},
+        content_type="application/json",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert too_long.status_code == 422
+    api_key = f"kai_{generate_api_token()}"
+    APIKey.objects.create(
+        user=user,
+        name="Profile writer",
+        key_hash=hash_token(api_key),
+        key_prefix=api_key[:12],
+        permissions=[],
+    )
+
+    by_key = client.patch(
+        PROFILE_URL,
+        data={"first_name": "Key"},
+        content_type="application/json",
+        headers={"X-API-Key": api_key},
+    )
+
+    assert by_key.status_code == 401
+    user.refresh_from_db()
+    assert user.first_name == "Member"
 
 
 @pytest.mark.parametrize("superuser", [True, False])
@@ -155,7 +235,9 @@ def test_profile_rejects_invalid_authentication(
 def test_profile_preserves_url_name_and_openapi_contract(client: Client) -> None:
     assert reverse("api:me") == PROFILE_URL
     schema = client.get("/api/v1/openapi.json").json()
-    assert schema["paths"][PROFILE_URL] == {
+    operations = schema["paths"][PROFILE_URL]
+    assert operations["patch"]["security"] == [{"JWTAuth": []}]
+    assert {"get": operations["get"]} == {
         "get": {
             "operationId": "apps_accounts_api_me",
             "summary": "Get current user",

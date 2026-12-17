@@ -76,6 +76,7 @@ function setup({ offline = false } = {}) {
     first_name: "",
     last_name: "",
     is_instance_admin: false,
+    has_password: true,
     organizations: [],
   });
   const reconnect = jest.fn(() => Promise.resolve());

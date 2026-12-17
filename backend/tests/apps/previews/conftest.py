@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
@@ -11,8 +11,10 @@ from django.test import Client
 from apps.organizations.models import Organization
 from apps.runners.models.workspaces import Workspace, WorkspaceProcess
 from apps.runners.services.composition import get_runner_service
+from common.tickets import EntryGrant
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceSharing
+from tests.apps.accounts.factories import login_grant
 from tests.apps.gateway.upstream_fixtures import workspace_process
 from tests.apps.runners.factories import (
     api_client,
@@ -37,6 +39,12 @@ class PreviewWorld:
     stranger: Any
     workspace: Workspace
     web: WorkspaceProcess
+    #: A login session of the owner and of the stranger, by user ID.
+    grants: dict[int, EntryGrant] = field(default_factory=dict[int, EntryGrant])
+
+    def grant(self, user: Any = None) -> EntryGrant:
+        """The login of *user* (default: the owner) that tickets and cookies name."""
+        return self.grants[(user or self.owner).id]
 
     @property
     def key(self) -> str:
@@ -63,7 +71,8 @@ def build_preview_world() -> PreviewWorld:
         workspace=workspace, name="web", command="npm run dev", kind="persistent"
     )
     web = get_runner_service().previews.ensure(web)
-    return PreviewWorld(org, owner, stranger, workspace, web)
+    grants = {user.id: login_grant(user) for user in (owner, stranger)}
+    return PreviewWorld(org, owner, stranger, workspace, web, grants)
 
 
 def share(world: PreviewWorld, sharing: WorkspaceSharing) -> None:

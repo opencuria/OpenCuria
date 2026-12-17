@@ -37,6 +37,16 @@ export function isInstanceAdmin(
   return user.is_instance_admin ?? false;
 }
 
+/**
+ * Accounts with a local password can change it; single sign-on accounts may
+ * have none. A profile saved by an older app version lacks the flag.
+ */
+export function canChangePassword(
+  user: Partial<Pick<AuthUser, "has_password">>,
+): boolean {
+  return user.has_password ?? true;
+}
+
 /** Org admins manage shared settings, runners and credential services. */
 export function isOrganizationAdmin(
   organizations: Organization[],

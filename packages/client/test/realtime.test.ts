@@ -118,6 +118,30 @@ describe("realtime and file transfers", () => {
     }
   });
 
+  it("reconnects after the server ended the connection, as when the login session changed", () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.connect();
+
+    // Socket.IO itself never reconnects after a server disconnect.
+    socket.connected = false;
+    socket.active = false;
+    socket.trigger("disconnect", "io server disconnect");
+    expect(socket.connectCalls).toBe(2);
+    expect(client.realtime.status).toBe("connected");
+
+    // Network drops are Socket.IO's own business.
+    socket.connected = false;
+    socket.active = true;
+    socket.trigger("disconnect", "transport close");
+    expect(socket.connectCalls).toBe(2);
+    client.realtime.dispose();
+  });
+
   it("revives a socket Socket.IO stopped retrying when files are requested", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {

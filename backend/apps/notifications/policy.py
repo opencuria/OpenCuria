@@ -67,8 +67,8 @@ def activity_expiry(finished_at: datetime) -> datetime:
 def registration_auth_hash(user: AbstractBaseUser) -> str:
     """Binds a registration to the user's current password.
 
-    Changing the password, the remedy for a lost phone, ends every session
-    (``AuthBackend.generate_tokens``) and with this every push registration.
+    Changing the password, the remedy for a lost phone, ends every login
+    session (``LoginSession.is_live``) and with this every push registration.
     """
     return salted_hmac(
         "opencuria.push.device", user.get_session_auth_hash(), algorithm="sha256"

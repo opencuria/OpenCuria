@@ -58,6 +58,35 @@ class AuthProvidersOut(Schema):
 
 
 # ---------------------------------------------------------------------------
+# Own account schemas
+# ---------------------------------------------------------------------------
+
+
+class ProfileUpdateIn(Schema):
+    """Request schema for renaming oneself; omitted names stay."""
+
+    first_name: str | None = Field(None, max_length=150)
+    last_name: str | None = Field(None, max_length=150)
+
+
+class PasswordChangeIn(Schema):
+    """Request schema for changing one's own password."""
+
+    current_password: str
+    new_password: str
+
+
+class LoginSessionOut(Schema):
+    """A signed-in device of the user."""
+
+    id: uuid.UUID
+    device: str = Field(..., description="Browser or app and operating system")
+    created_at: datetime
+    last_used_at: datetime
+    current: bool = Field(..., description="The session of this request")
+
+
+# ---------------------------------------------------------------------------
 # API key schemas
 # ---------------------------------------------------------------------------
 

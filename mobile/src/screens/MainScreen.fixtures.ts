@@ -563,6 +563,7 @@ export function sessionValue(
       first_name: "User",
       last_name: "",
       is_instance_admin: false,
+      has_password: true,
       organizations: [],
     },
   });

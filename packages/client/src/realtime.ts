@@ -326,11 +326,16 @@ export class RealtimeClient {
       )
         this.emitRoom("frontend:subscribe_workspace", workspaceId);
     });
-    socket.on("disconnect", () => {
-      if (socket === this.socket)
-        this.interrupt(
-          new FileTransferError("Socket disconnected", "disconnected"),
-        );
+    socket.on("disconnect", (reason: unknown) => {
+      if (socket !== this.socket) return;
+      this.interrupt(
+        new FileTransferError("Socket disconnected", "disconnected"),
+      );
+      // Socket.IO never reconnects after the server closed the connection,
+      // as it does when the login session ends (e.g. a password change).
+      // Reconnect with the current token: a renewed session gets through,
+      // an ended one is refused and its refresh signs the client out.
+      if (reason === "io server disconnect") this.retryHandshake(socket, 0);
     });
     socket.on("connect_error", (error: unknown) => {
       const message = error instanceof Error ? error.message : "";

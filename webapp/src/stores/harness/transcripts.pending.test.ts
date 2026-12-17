@@ -32,6 +32,7 @@ const user = {
   first_name: 'Test',
   last_name: 'User',
   is_instance_admin: false,
+  has_password: true,
 }
 
 function questionKey(overrides: Partial<HarnessQuestionRequest> = {}): string {

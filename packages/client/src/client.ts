@@ -2,6 +2,7 @@ import { ApiClient, type ApiClientOptions } from "./api";
 import { createHarnessApi } from "./harness";
 import {
   createAgentSettingsApi,
+  createAccountApi,
   createApiKeysApi,
   createCredentialServicesApi,
   createCredentialsApi,
@@ -117,6 +118,8 @@ export interface OpenCuriaClient {
   providerAccounts: ReturnType<typeof createProviderAccountsApi>;
   /** Subagent depth, Computer Use limits and voice models. */
   agentSettings: ReturnType<typeof createAgentSettingsApi>;
+  /** The signed-in user's name, password, signed-in devices and logout. */
+  account: ReturnType<typeof createAccountApi>;
   /** The signed-in user's API keys. */
   apiKeys: ReturnType<typeof createApiKeysApi>;
   /** Deferred or forced removal of images, builds and definitions. */
@@ -213,6 +216,7 @@ function settingsApis(getApi: () => ApiClient) {
     windowsLicensing: createWindowsLicensingApi(getApi),
     providerAccounts: createProviderAccountsApi(getApi),
     agentSettings: createAgentSettingsApi(getApi),
+    account: createAccountApi(getApi),
     apiKeys: createApiKeysApi(getApi),
     deletions: createDeletionsApi(getApi),
     images: createImagesApi(getApi),

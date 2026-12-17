@@ -439,7 +439,7 @@ async def test_port_mode_explains_pages_of_other_ports(settings, world, servers)
     opened = await PreviewService().open(
         world.workspace.id, "web", user=world.owner, organization_id=world.org.id
     )
-    value = PREVIEW_TICKETS.issue_cookie(opened.key, world.owner.id)
+    value = PREVIEW_TICKETS.issue_cookie(opened.key, world.grant())
     status, headers, body = answer(
         await call(
             "10.0.0.5:8100",

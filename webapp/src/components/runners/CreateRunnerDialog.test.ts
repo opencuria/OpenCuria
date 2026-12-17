@@ -73,6 +73,7 @@ describe('CreateRunnerDialog token copy', () => {
       first_name: '',
       last_name: '',
       is_instance_admin: true,
+      has_password: true,
     }
     const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
 

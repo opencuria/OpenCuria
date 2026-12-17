@@ -15,6 +15,7 @@ function signIn(role: 'admin' | 'member', userId = 7): void {
     first_name: '',
     last_name: '',
     is_instance_admin: false,
+    has_password: true,
   }
   auth.organizations = [{ id: 'org-1', name: 'Acme', slug: 'acme', role, created_at: '' }]
   auth.activeOrganizationId = 'org-1'

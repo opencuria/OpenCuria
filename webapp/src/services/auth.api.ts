@@ -1,6 +1,6 @@
-/** Authentication and API-key REST API service. */
+/** Authentication, account and API-key REST API service. */
 
-import { createApiKeysApi } from '@opencuria/client/settings'
+import { createAccountApi, createApiKeysApi } from '@opencuria/client/settings'
 import type {
   AuthProviders,
   AuthUser,
@@ -30,6 +30,15 @@ export function exchangeSsoCode(data: SsoCallbackInput): Promise<TokenPair> {
 export function getMe(): Promise<AuthUser> {
   return get('/auth/me/')
 }
+
+export const {
+  updateProfile,
+  changePassword,
+  sessions: listSessions,
+  endSession,
+  endAllSessions,
+  logout,
+} = createAccountApi(getApiClient)
 
 export const {
   list: listApiKeys,

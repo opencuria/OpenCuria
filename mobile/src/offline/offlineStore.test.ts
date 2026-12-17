@@ -43,6 +43,7 @@ const user: AuthUser = {
   first_name: "Ada",
   last_name: "Lovelace",
   is_instance_admin: false,
+  has_password: true,
   organizations: [],
 };
 

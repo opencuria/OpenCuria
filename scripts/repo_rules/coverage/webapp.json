@@ -8,7 +8,7 @@
     "src/*:lines": 91,
     "src/*:statements": 92,
     "src/components:branches": 78,
-    "src/components:functions": 81,
+    "src/components:functions": 82,
     "src/components:lines": 85,
     "src/components:statements": 83,
     "src/composables:branches": 83,
@@ -37,7 +37,7 @@
     "src/views:statements": 80,
     "total:branches": 79,
     "total:functions": 84,
-    "total:lines": 87,
+    "total:lines": 88,
     "total:statements": 85
   }
 }

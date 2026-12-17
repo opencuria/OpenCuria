@@ -8,7 +8,14 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
-import type { Organization, TokenPair, User } from '@opencuria/client/types/account'
+import type {
+  AuthUser,
+  Organization,
+  PasswordChangeInput,
+  ProfileUpdateInput,
+  TokenPair,
+  User,
+} from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
 import * as orgApi from '@/services/organizations.api'
 import { ApiRequestError } from '@opencuria/client/api'
@@ -28,6 +35,10 @@ import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
 import { isRecord } from '@opencuria/chat-core/records'
 
+/** Bound on the server logout, so signing out never waits long for an unreachable server. */
+const LOGOUT_TIMEOUT_MS = 3000
+
+/** Profiles stored by older versions may lack `is_instance_admin` and `has_password`. */
 function isStoredUser(value: unknown): value is User {
   return (
     isRecord(value) &&
@@ -79,6 +90,12 @@ function isTokenExpired(token: string): boolean {
   } catch {
     return true
   }
+}
+
+/** The stored part of a profile response: the user without their organizations. */
+function profileOf(data: AuthUser): User {
+  const { id, email, first_name, last_name, is_instance_admin, has_password } = data
+  return { id, email, first_name, last_name, is_instance_admin, has_password }
 }
 
 /** Data that belongs to one user or organization: editor tabs, drafts, unsent answers. */
@@ -173,8 +190,8 @@ function createProfileSync(session: SessionState) {
       const data = await authApi.getMe()
       const userChanged = Boolean(user.value && user.value.id !== data.id)
       if (userChanged) forgetUserData()
-      const { id, email, first_name, last_name, is_instance_admin, organizations } = data
-      session.saveProfile({ id, email, first_name, last_name, is_instance_admin }, organizations)
+      const { organizations } = data
+      session.saveProfile(profileOf(data), organizations)
       session.syncStoredTokens()
       const organizationChanged = ensureActiveOrganization(organizations)
       if (organizationChanged) useEditorStore().reset()
@@ -190,6 +207,13 @@ function createProfileSync(session: SessionState) {
     }
   }
 
+  /** Rename the signed-in user; throws the server's refusal. */
+  async function updateProfile(input: ProfileUpdateInput): Promise<void> {
+    const data = await authApi.updateProfile(input)
+    if (user.value?.id === data.id)
+      session.saveProfile(profileOf(data), session.organizations.value)
+  }
+
   function setActiveOrganization(orgId: string): void {
     const changed = Boolean(activeOrganizationId.value && activeOrganizationId.value !== orgId)
     if (changed) {
@@ -200,7 +224,7 @@ function createProfileSync(session: SessionState) {
     if (changed) notifyProviderCatalogContextChanged()
   }
 
-  return { fetchMe, setActiveOrganization }
+  return { fetchMe, updateProfile, setActiveOrganization }
 }
 
 /** Password and SSO sign-in, token refresh and the one-time start-up check. */
@@ -286,10 +310,49 @@ function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
     initialized,
     login,
     loginWithTokens,
-    logout: session.clearAuth,
     refreshAccessToken,
     initialize,
   }
+}
+
+/** Signing out of one or every device; a password change renews this device's session. */
+function createSignOut(session: SessionState) {
+  /**
+   * End this device's session on the server (best effort, bounded), then forget it here.
+   * The API client renews an expired access token on the way, as for every request.
+   */
+  async function logout(): Promise<void> {
+    if (session.accessToken.value) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => {
+        controller.abort()
+      }, LOGOUT_TIMEOUT_MS)
+      try {
+        await authApi.logout(controller.signal)
+      } catch {
+        // Offline, slow or already ended: this device signs out regardless.
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    session.clearAuth()
+  }
+
+  /** Sign out every device, this one included; throws, still signed in, when the server refuses. */
+  async function logoutEverywhere(): Promise<void> {
+    await authApi.endAllSessions()
+    session.clearAuth()
+  }
+
+  /**
+   * Change the password. The server ends every session, this device's too, and
+   * returns the tokens of a new one, which this device continues with.
+   */
+  async function changePassword(input: PasswordChangeInput): Promise<void> {
+    session.saveTokens(await authApi.changePassword(input))
+  }
+
+  return { logout, logoutEverywhere, changePassword }
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -338,6 +401,7 @@ export const useAuthStore = defineStore('auth', () => {
     hasOrganizations,
     ...profile,
     ...createSignIn(session, profile.fetchMe),
+    ...createSignOut(session),
     createOrganization,
   }
 })

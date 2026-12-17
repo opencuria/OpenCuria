@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.accounts.repositories import APIKeyRepository, NewAPIKey
+from apps.accounts.services.sessions import close_api_key_connections
 from common.exceptions import NotFoundError, ServiceError
 from common.utils import generate_api_token, hash_token
 
@@ -74,8 +75,9 @@ class APIKeyService:
         )
 
     def revoke(self, *, user: User, key_id: uuid.UUID) -> None:
-        """Deactivate a key owned by *user*."""
+        """Deactivate a key owned by *user* and close what it opened."""
         self.keys.deactivate(self._get_owned(key_id, user))
+        close_api_key_connections(key_id)
 
     def authenticate(self, token: str) -> APIKey | None:
         """Return the active, unexpired key for *token* and record its use.

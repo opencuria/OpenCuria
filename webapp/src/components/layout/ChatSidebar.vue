@@ -31,6 +31,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { usePolling } from '@/composables/usePolling'
+import { useSignOut } from '@/composables/useSignOut'
 import { useSidebarWorkspaceCollapse } from '@/composables/useSidebarWorkspaceCollapse'
 import { storeToRefs } from 'pinia'
 import {
@@ -68,6 +69,7 @@ const { tasks: scheduledTasks } = storeToRefs(scheduledTaskStore)
 const conversationStore = useHarnessConversationStore()
 const harnessStore = useHarnessStore()
 const { isMobile, setOpenMobile } = useSidebar()
+const { signOut } = useSignOut()
 
 const searchOpen = ref(false)
 const createWorkspaceOpen = ref(false)
@@ -210,9 +212,7 @@ function switchOrganization(orgId: string): void {
 }
 
 function handleLogout(): void {
-  authStore.logout()
-  disconnectSocket()
-  void router.push('/login')
+  void signOut()
 }
 
 function handleOpenSettings(): void {

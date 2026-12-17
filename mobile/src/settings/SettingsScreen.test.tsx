@@ -21,6 +21,7 @@ import {
   mockClient,
   renderSettingsPage,
   testOrganization,
+  testSettingsCallbacks,
   testUser,
 } from "./testUtils";
 
@@ -48,12 +49,7 @@ function screenProps(role = "admin", offline = false) {
     serverUrl: "https://curia.example",
     offline,
     workspaces: [],
-    refreshWorkspaces: jest.fn(() => Promise.resolve()),
-    onCatalogChanged: jest.fn(),
-    onOpenWorkspace: jest.fn(),
-    selectOrganization: jest.fn(),
-    createOrganization: jest.fn(() => Promise.resolve()),
-    signOut: jest.fn(),
+    ...testSettingsCallbacks(),
   };
 }
 

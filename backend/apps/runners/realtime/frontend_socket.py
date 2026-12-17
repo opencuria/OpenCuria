@@ -16,6 +16,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.accounts import auth_backends
+from apps.accounts.services.sessions import session_ref
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError
 from common.generated import realtime_frontend as protocol
@@ -29,6 +30,7 @@ from common.realtime import (
     workspace_room,
 )
 from common.realtime_contract import parse_payload
+from common.session_watch import SESSION_WATCH
 from common.workspace_sharing import WorkspaceAccess
 
 P = TypeVar("P")
@@ -36,6 +38,9 @@ P = TypeVar("P")
 NAMESPACE = "/frontend"
 
 logger = structlog.get_logger(__name__)
+
+#: Stop watching the login session of a connected client (by Socket.IO sid).
+_session_watches: dict[str, Callable[[], None]] = {}
 
 #: A client event handler: socket id and the parsed payload.
 Handler = Callable[[str, P], Awaitable[None]]
@@ -205,14 +210,18 @@ def _connect_handler(
     async def frontend_connect(
         sid: str, _environ: dict[str, Any], auth: dict[str, Any] | None = None
     ) -> None:
-        """Authenticate a client by the JWT in its ``auth.token``."""
+        """Authenticate a client by the JWT in its ``auth.token``.
+
+        The connection ends with the token's login session.
+        """
         token = auth.get("token") if isinstance(auth, dict) else None
         if not token:
             logger.warning("frontend_connection_rejected", reason="no token", sid=sid)
             raise ConnectionRefusedError("Authentication required")
         try:
             backend = auth_backends.get_auth_backend()
-            user = await sync_to_async(backend.validate_access_token)(token)
+            authentication = await sync_to_async(backend.validate_access_token)(token)
+            user = authentication.user
             await sio.save_session(
                 sid, {"user_id": str(user.id), "email": user.email}, namespace=NAMESPACE
             )
@@ -220,6 +229,10 @@ def _connect_handler(
             # Owner-scoped events (e.g. a workspace created on another device)
             # reach the user without a workspace subscription.
             await sio.enter_room(sid, user_room(str(user.id)), namespace=NAMESPACE)
+            _session_watches[sid] = SESSION_WATCH.watch(
+                session_ref(authentication.session_id),
+                lambda: sio.disconnect(sid, namespace=NAMESPACE),
+            )
             logger.info("frontend_connected", sid=sid, user_id=str(user.id))
         except Exception as exc:
             logger.warning(
@@ -235,6 +248,9 @@ def _connect_handler(
 
 async def _disconnect(sid: str) -> None:
     """Clean up subscriptions and terminals when a frontend disconnects."""
+    unwatch = _session_watches.pop(sid, None)
+    if unwatch is not None:
+        unwatch()
     drop_frontend(sid)
     try:
         await get_runner_service().terminal_sessions.release_frontend_terminals(sid)

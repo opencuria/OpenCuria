@@ -10,6 +10,7 @@ export const SETTINGS_CLOSED_EVENT = 'opencuria:settings-closed'
 export const SETTINGS_QUERY_PARAM = 'settings'
 
 const SETTINGS_TABS = [
+  'account',
   'general',
   'provider',
   'agents',

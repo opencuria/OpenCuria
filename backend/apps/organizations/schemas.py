@@ -52,4 +52,6 @@ class UserWithOrgsOut(Schema):
     last_name: str
     #: Whether the user administers the instance (e.g. its instance runners).
     is_instance_admin: bool = False
+    #: Whether the user signs in with a local password (SSO accounts may not).
+    has_password: bool = True
     organizations: list[UserOrgOut] = []

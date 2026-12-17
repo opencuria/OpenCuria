@@ -1,4 +1,8 @@
-import { isInstanceAdmin, isOrganizationAdmin } from "./profile";
+import {
+  canChangePassword,
+  isInstanceAdmin,
+  isOrganizationAdmin,
+} from "./profile";
 
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
@@ -17,5 +21,11 @@ describe("profile", () => {
     expect(isInstanceAdmin({ is_instance_admin: true })).toBe(true);
     expect(isInstanceAdmin({ is_instance_admin: false })).toBe(false);
     expect(isInstanceAdmin({})).toBe(false);
+  });
+
+  it("offers a password change unless the account has no password", () => {
+    expect(canChangePassword({ has_password: true })).toBe(true);
+    expect(canChangePassword({ has_password: false })).toBe(false);
+    expect(canChangePassword({})).toBe(true);
   });
 });

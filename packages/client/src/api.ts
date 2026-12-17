@@ -70,7 +70,20 @@ interface RefreshUnavailable {
 
 type RefreshOutcome = RefreshSuccess | RefreshRejected | RefreshUnavailable;
 
-const AUTH_ENDPOINT_PREFIX = "/auth/";
+/**
+ * Sign-in endpoints: a 401 there means wrong credentials, not an expired
+ * token, so it never triggers a refresh. Every other endpoint (also the own
+ * account's under /auth/: profile, sessions, password, logout) refreshes.
+ */
+const SIGN_IN_PATHS: ReadonlySet<string> = new Set([
+  "/auth/login/",
+  "/auth/refresh/",
+  "/auth/sso/callback/",
+]);
+
+function signsIn(path: string): boolean {
+  return SIGN_IN_PATHS.has(path.split("?", 1)[0] ?? path);
+}
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 /** The reason the caller aborted with; an AbortError when it gave none. */
@@ -441,10 +454,7 @@ export class ApiClient {
     const context = this.getContext();
     const response = await this.send(request, context, signal);
     assertNotAborted(signal);
-    if (
-      response.status !== 401 ||
-      request.path.startsWith(AUTH_ENDPOINT_PREFIX)
-    )
+    if (response.status !== 401 || signsIn(request.path))
       return this.toApiResponse<T>(response);
     return this.toApiResponse<T>(
       await this.afterUnauthorized(request, {

@@ -18,7 +18,7 @@ const authStore = {
   activeOrganization: { id: 'org-1', name: 'Acme', role: 'admin' },
   activeOrganizationId: 'org-1',
   isAdmin: true,
-  user: { id: 1, email: 'admin@example.com' },
+  user: { id: 1, email: 'admin@example.com', first_name: '', last_name: '' },
   setActiveOrganization: vi.fn(),
   logout: vi.fn(),
 }

@@ -27,6 +27,7 @@ import {
   Settings2,
   Shield,
   Sparkles,
+  UserRound,
 } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -41,6 +42,7 @@ import {
   type SettingsTabId,
 } from '../../lib/settingsTabs'
 
+const AccountPanel = defineAsyncComponent(() => import('./AccountPanel.vue'))
 const WorkspacePolicyTab = defineAsyncComponent(() => import('./WorkspacePolicyTab.vue'))
 const ProviderConfigTab = defineAsyncComponent(() => import('./ProviderConfigTab.vue'))
 const AgentConfigTab = defineAsyncComponent(() => import('./AgentConfigTab.vue'))
@@ -87,6 +89,7 @@ interface SettingsNavItem {
 }
 
 const navItems: SettingsNavItem[] = [
+  { id: 'account', label: 'Account', icon: UserRound },
   { id: 'general', label: 'General', icon: Settings2, adminOnly: true },
   { id: 'provider', label: 'Provider & Models', icon: Bot },
   { id: 'agents', label: 'Agents', icon: Sparkles, adminOnly: true },
@@ -237,7 +240,7 @@ watch(
     >
       <DialogTitle class="sr-only">Settings</DialogTitle>
       <DialogDescription id="settings-sheet-description" class="sr-only">
-        Organization, provider, and harness settings.
+        Account, organization, provider, and harness settings.
       </DialogDescription>
 
       <!-- Side nav: horizontal on mobile, vertical from md -->
@@ -323,7 +326,8 @@ watch(
             role="tabpanel"
             :aria-label="activeLabel"
           >
-            <WorkspacePolicyTab v-if="open && shownTab === 'general'" />
+            <AccountPanel v-if="open && shownTab === 'account'" />
+            <WorkspacePolicyTab v-else-if="open && shownTab === 'general'" />
             <ProviderConfigTab v-else-if="open && shownTab === 'provider'" />
             <AgentConfigTab v-else-if="open && shownTab === 'agents'" />
             <CredentialsPanel

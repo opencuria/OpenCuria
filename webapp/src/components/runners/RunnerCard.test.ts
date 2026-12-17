@@ -120,6 +120,7 @@ describe('RunnerCard', () => {
       first_name: '',
       last_name: '',
       is_instance_admin: true,
+      has_password: true,
     }
     const managed = mountCard({ name: 'shared-box', organization_id: null })
     expect(managed.find('[data-testid="edit-resources"]').exists()).toBe(true)

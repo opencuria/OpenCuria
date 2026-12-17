@@ -15,6 +15,7 @@ const user: AuthUser = {
   first_name: "Ada",
   last_name: "",
   is_instance_admin: false,
+  has_password: true,
   organizations: [],
 };
 

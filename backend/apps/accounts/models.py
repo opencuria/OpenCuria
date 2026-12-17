@@ -8,13 +8,19 @@ without migration headaches.
 from __future__ import annotations
 
 import enum
+import hmac
 from datetime import datetime
 from typing import ClassVar
 
 from django.contrib.auth import models as auth_models
 from django.db import models
 
-from common.models import creation_timestamp, uuid_primary_key
+from common.models import (
+    blank_char,
+    creation_timestamp,
+    optional_timestamp,
+    uuid_primary_key,
+)
 
 
 class APIKeyPermission(str, enum.Enum):
@@ -155,6 +161,55 @@ class User(auth_models.AbstractUser):
 
     def __str__(self) -> str:
         return self.email
+
+
+class LoginSession(models.Model):
+    """One sign-in of one device: its tokens, web previews and desktop viewers.
+
+    Every password or SSO login opens a session; access and refresh tokens and
+    the browser surfaces' cookies name it, so ending it ends all of them at
+    once while the user's other devices stay signed in.
+    """
+
+    id = uuid_primary_key()
+    user: models.ForeignKey[User] = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="login_sessions"
+    )
+    user_id: int
+    user_agent = blank_char(512)
+    #: The user's session auth hash at sign-in: a new password ends the session.
+    auth_hash: models.CharField[str, str] = models.CharField(max_length=128)
+    created_at = creation_timestamp()
+    last_used_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+    #: Refreshing the tokens moves it on; past it the refresh token is dead too.
+    expires_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+    revoked_at = optional_timestamp()
+
+    class Meta:
+        db_table = "accounts_loginsession"
+        verbose_name = "login session"
+        verbose_name_plural = "login sessions"
+        indexes = [
+            models.Index(
+                fields=["user", "expires_at"], name="accounts_session_user_expiry"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} ({self.id})"
+
+    def is_live(self, at: datetime) -> bool:
+        """Whether the session still signs its user in at *at*.
+
+        It ends when revoked, when it expires, when the account is disabled
+        and when the password changes by any path.
+        """
+        return (
+            self.revoked_at is None
+            and self.expires_at > at
+            and self.user.is_active
+            and hmac.compare_digest(self.auth_hash, self.user.get_session_auth_hash())
+        )
 
 
 class SsoIdentity(models.Model):

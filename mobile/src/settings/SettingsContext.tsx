@@ -1,5 +1,10 @@
 import React, { createContext, useContext } from "react";
-import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type {
+  AuthUser,
+  Organization,
+  PasswordChangeInput,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ResourceStore } from "./resources";
@@ -68,7 +73,13 @@ export interface SettingsEnvironment {
   onOpenWorkspace: (workspace: Workspace) => void;
   selectOrganization: (organizationId: string) => void;
   createOrganization: (name: string) => Promise<void>;
+  /** Saves the user's name; `user` shows it at once. */
+  updateProfile: (input: ProfileUpdateInput) => Promise<void>;
+  /** Changes the password; this device stays signed in, every other one not. */
+  changePassword: (input: PasswordChangeInput) => Promise<void>;
   signOut: () => void;
+  /** Signs out every device, this one included; throws when it could not. */
+  signOutEverywhere: () => Promise<void>;
 }
 
 const noop = () => undefined;

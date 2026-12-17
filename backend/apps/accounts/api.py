@@ -2,24 +2,31 @@
 REST API endpoints for authentication.
 
 Public endpoints (auth=None): login, refresh, providers, SSO callback.
-API key management requires a valid JWT.
+Logout, sessions, password and API key management require a valid JWT: API
+keys never manage sign-ins or credentials.
 """
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 from django.http import HttpRequest
 from ninja import Router, Status
-from ninja.throttling import AnonRateThrottle
+from ninja.errors import AuthenticationError as NinjaAuthenticationError
+from ninja.throttling import AnonRateThrottle, UserRateThrottle
 
-from apps.accounts.api_auth import JWTAuth, authenticated_user
+from apps.accounts.api_auth import JWTAuth, authenticated_user, login_session_id
 from apps.accounts.auth_backends import DjangoJWTBackend, TokenPair, get_auth_backend
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.services.account import AccountService
 from apps.accounts.services.api_keys import APIKeyService
+from apps.accounts.services.sessions import LoginSessionService
 from apps.accounts.services.sso import KeycloakSsoService, get_sso_provider_config
 from common.exceptions import (
     AuthenticationError,
+    ConflictError,
+    InvalidRequestError,
     NotFoundError,
     ServiceError,
     TooManyAttemptsError,
@@ -33,6 +40,8 @@ from .schemas import (
     APIKeyUpdateIn,
     AuthProvidersOut,
     LoginIn,
+    LoginSessionOut,
+    PasswordChangeIn,
     RefreshIn,
     SsoCallbackIn,
     SsoProviderOut,
@@ -58,6 +67,16 @@ class CredentialRateThrottle(AnonRateThrottle):
         super().__init__(self.RATE)
 
 
+class AccountRateThrottle(UserRateThrottle):
+    """Limit one credential endpoint of signed-in users per account."""
+
+    RATE = "5/m"
+
+    def __init__(self, endpoint: str) -> None:
+        self.scope = f"account-{endpoint}"
+        super().__init__(self.RATE)
+
+
 def _error(status: int, exc: ServiceError) -> Status[ErrorBody]:
     return Status(status, {"detail": exc.message, "code": exc.code})
 
@@ -70,6 +89,11 @@ def _tokens(tokens: TokenPair) -> Status[TokenOut]:
             refresh_token=tokens.refresh_token,
         ),
     )
+
+
+def _user_agent(request: HttpRequest) -> str:
+    """Return the ``User-Agent`` a new session is listed with."""
+    return request.headers.get("User-Agent", "")
 
 
 def _api_key_out(api_key: APIKey) -> APIKeyOut:
@@ -95,8 +119,7 @@ def _api_key_out(api_key: APIKey) -> APIKeyOut:
 def login(
     request: HttpRequest, payload: LoginIn
 ) -> Status[TokenOut] | Status[ErrorBody]:
-    """Authenticate user and return JWT tokens."""
-    del request  # Ninja passes the request positionally; login needs only the body.
+    """Authenticate user, open a login session and return its JWT tokens."""
     backend = get_auth_backend()
 
     try:
@@ -109,7 +132,7 @@ def login(
     except AuthenticationError as e:
         return _error(401, e)
 
-    return _tokens(backend.generate_tokens(user))
+    return _tokens(backend.generate_tokens(user, _user_agent(request)))
 
 
 @auth_router.post(
@@ -163,8 +186,7 @@ def providers(request: HttpRequest) -> AuthProvidersOut:
 def sso_callback(
     request: HttpRequest, payload: SsoCallbackIn
 ) -> Status[TokenOut] | Status[ErrorBody]:
-    """Validate external SSO login and issue local JWT tokens."""
-    del request  # Ninja passes the request positionally; the code is in the body.
+    """Validate external SSO login, open a login session and return its tokens."""
     if get_sso_provider_config() is None:
         return Status(403, {"detail": "SSO is not enabled.", "code": "sso_disabled"})
 
@@ -176,7 +198,130 @@ def sso_callback(
     except AuthenticationError as e:
         return _error(401, e)
 
-    return _tokens(DjangoJWTBackend().generate_tokens(user))
+    return _tokens(DjangoJWTBackend().generate_tokens(user, _user_agent(request)))
+
+
+# ---------------------------------------------------------------------------
+# Own sign-ins and password
+# ---------------------------------------------------------------------------
+
+
+def _current_session(request: HttpRequest) -> uuid.UUID:
+    """Return the login session of a JWT request (every route below needs one)."""
+    session_id = login_session_id(request)
+    if session_id is None:
+        raise NinjaAuthenticationError
+    return session_id
+
+
+@auth_router.post(
+    "/logout/",
+    response={204: None},
+    auth=JWTAuth(),
+    summary="Sign out this device",
+)
+def logout(request: HttpRequest) -> Status[None]:
+    """End the session of this request: its tokens, previews and desktop viewers.
+
+    The user's other devices stay signed in.
+    """
+    # A session that ended meanwhile is signed out either way.
+    with contextlib.suppress(NotFoundError):
+        LoginSessionService().end(
+            authenticated_user(request), _current_session(request)
+        )
+    return Status(204, None)
+
+
+@auth_router.get(
+    "/sessions/",
+    response=list[LoginSessionOut],
+    auth=JWTAuth(),
+    summary="List signed-in devices",
+)
+def list_sessions(request: HttpRequest) -> list[LoginSessionOut]:
+    """Return the user's live sessions, most recently used first."""
+    sessions = LoginSessionService().list(
+        authenticated_user(request), _current_session(request)
+    )
+    return [
+        LoginSessionOut(
+            id=s.id,
+            device=s.device,
+            created_at=s.created_at,
+            last_used_at=s.last_used_at,
+            current=s.current,
+        )
+        for s in sessions
+    ]
+
+
+@auth_router.delete(
+    "/sessions/",
+    response={204: None},
+    auth=JWTAuth(),
+    summary="Sign out everywhere",
+)
+def end_all_sessions(request: HttpRequest) -> Status[None]:
+    """End every session of the user, this one included, on every device."""
+    LoginSessionService().end_all(authenticated_user(request))
+    return Status(204, None)
+
+
+@auth_router.delete(
+    "/sessions/{session_id}/",
+    response={204: None, 404: dict},
+    auth=JWTAuth(),
+    summary="Sign out one device",
+)
+def end_session(
+    request: HttpRequest, session_id: uuid.UUID
+) -> Status[None] | Status[ErrorBody]:
+    """End one session of the user: its tokens, previews and desktop viewers."""
+    try:
+        LoginSessionService().end(authenticated_user(request), session_id)
+    except NotFoundError as e:
+        return _error(404, e)
+    return Status(204, None)
+
+
+@auth_router.post(
+    "/password/",
+    response={200: TokenOut, 400: dict, 409: dict, 429: dict},
+    auth=JWTAuth(),
+    throttle=AccountRateThrottle("password"),
+    summary="Change password",
+)
+def change_password(
+    request: HttpRequest, payload: PasswordChangeIn
+) -> Status[TokenOut] | Status[ErrorBody]:
+    """Set a new password and sign out every device.
+
+    This device stays signed in: it gets the tokens of a new session. Wrong
+    current passwords count as failed logins of the account.
+    """
+    user = authenticated_user(request)
+    backend = get_auth_backend()
+    account = AccountService()
+    try:
+        account.require_password(user)
+        backend.authenticate(user.email, payload.current_password)
+        account.change_password(user, payload.new_password)
+    except TooManyAttemptsError as e:
+        return _error(429, e)
+    except AuthenticationError:
+        return Status(
+            400,
+            {
+                "detail": "The current password is wrong.",
+                "code": "wrong_password",
+            },
+        )
+    except ConflictError as e:
+        return _error(409, e)
+    except InvalidRequestError as e:
+        return _error(400, e)
+    return _tokens(backend.generate_tokens(user, _user_agent(request)))
 
 
 # ---------------------------------------------------------------------------

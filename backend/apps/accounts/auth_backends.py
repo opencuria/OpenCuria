@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import hmac
 import importlib
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,8 +26,8 @@ from typing_extensions import override
 
 from common.exceptions import AuthenticationError, TooManyAttemptsError
 
-from .models import User
-from .repositories import UserRepository
+from .models import LoginSession, User
+from .repositories import LoginSessionRepository, UserRepository
 
 # ---------------------------------------------------------------------------
 # Data containers
@@ -40,6 +40,14 @@ class TokenPair:
 
     access_token: str
     refresh_token: str
+
+
+@dataclass(frozen=True)
+class Authentication:
+    """The user a valid access token signs in and the login session it belongs to."""
+
+    user: User
+    session_id: uuid.UUID
 
 
 # ---------------------------------------------------------------------------
@@ -66,23 +74,28 @@ class AuthBackend(ABC):
         """
 
     @abstractmethod
-    def generate_tokens(self, user: User) -> TokenPair:
-        """Generate an access/refresh token pair for the given user."""
+    def generate_tokens(self, user: User, user_agent: str = "") -> TokenPair:
+        """Open a login session of *user* and return its token pair.
+
+        *user_agent* names the device in the user's list of sessions.
+        """
 
     @abstractmethod
-    def validate_access_token(self, token: str) -> User:
+    def validate_access_token(self, token: str) -> Authentication:
         """
-        Validate an access token and return the associated User.
+        Validate an access token and return its user and login session.
 
-        Raises AuthenticationError if the token is invalid or expired.
+        Raises AuthenticationError if the token is invalid or expired, or its
+        session ended.
         """
 
     @abstractmethod
     def refresh_tokens(self, refresh_token: str) -> TokenPair:
         """
-        Validate a refresh token and return a new token pair.
+        Validate a refresh token and return a new pair of the same session.
 
-        Raises AuthenticationError if the refresh token is invalid or expired.
+        Raises AuthenticationError if the refresh token is invalid or expired,
+        or its session ended.
         """
 
 
@@ -136,13 +149,22 @@ class FailedLogins:
         cache.delete(self._key(email))
 
 
+#: How stale a session's "last used" may get before a request records its use.
+SESSION_TOUCH_INTERVAL = timedelta(minutes=5)
+#: Stored length of a session's ``User-Agent``.
+_USER_AGENT_LENGTH = 512
+_SESSION_ENDED = "Session ended. Please sign in again."
+
+
 class DjangoJWTBackend(AuthBackend):
     """
     JWT auth backend backed by Django's User model and PyJWT.
 
-    Tokens are self-signed with ``jwt_signing_key()``. When migrating to
-    Keycloak, replace this class with a KeycloakBackend that validates
-    Keycloak-issued JWTs instead of self-issuing them.
+    Tokens are self-signed with ``jwt_signing_key()`` and name their login
+    session (``sid``), which every validation and refresh checks: ending the
+    session ends its tokens at once. When migrating to Keycloak, replace this
+    class with a KeycloakBackend that validates Keycloak-issued JWTs instead
+    of self-issuing them.
     """
 
     def __init__(self) -> None:
@@ -182,29 +204,38 @@ class DjangoJWTBackend(AuthBackend):
     # -- Token generation ---------------------------------------------
 
     @override
-    def generate_tokens(self, user: User) -> TokenPair:
-        """Issue tokens bound to the user's current password.
+    def generate_tokens(self, user: User, user_agent: str = "") -> TokenPair:
+        """Open a session bound to the user's current password.
 
         Changing the password, by any path, ends every session it opened.
         """
         now = datetime.now(UTC)
-        password_hash = user.get_session_auth_hash()
+        LoginSessionRepository.purge_expired(user, now)
+        session = LoginSessionRepository.create(
+            user,
+            user_agent=user_agent[:_USER_AGENT_LENGTH],
+            at=now,
+            expires_at=now + self._refresh_lifetime,
+        )
+        return self._issue(session, now)
 
-        access_payload: dict[str, object] = {
-            "sub": str(user.id),
-            "email": user.email,
-            "type": "access",
-            "pwd": password_hash,
+    def _issue(self, session: LoginSession, now: datetime) -> TokenPair:
+        """Sign a token pair of *session* that is valid from *now*."""
+        claims: dict[str, object] = {
+            "sub": str(session.user_id),
+            "sid": str(session.id),
             "iat": now,
+        }
+        access_payload: dict[str, object] = {
+            **claims,
+            "email": session.user.email,
+            "type": "access",
             "exp": now + self._access_lifetime,
         }
-
         refresh_payload: dict[str, object] = {
-            "sub": str(user.id),
+            **claims,
             "type": "refresh",
-            "pwd": password_hash,
-            "iat": now,
-            "exp": now + self._refresh_lifetime,
+            "exp": session.expires_at,
         }
 
         access_token = jwt.encode(
@@ -219,21 +250,34 @@ class DjangoJWTBackend(AuthBackend):
     # -- Token validation ---------------------------------------------
 
     @override
-    def validate_access_token(self, token: str) -> User:
-        """Validate a local access JWT and resolve its active account."""
-        return self._token_user(token, "access")
+    def validate_access_token(self, token: str) -> Authentication:
+        """Validate a local access JWT and resolve its live session."""
+        now = datetime.now(UTC)
+        session = self._token_session(token, "access", now)
+        if now - session.last_used_at >= SESSION_TOUCH_INTERVAL:
+            LoginSessionRepository.touch(session, now)
+        return Authentication(user=session.user, session_id=session.id)
 
     # -- Token refresh ------------------------------------------------
 
     @override
     def refresh_tokens(self, refresh_token: str) -> TokenPair:
-        """Exchange a valid refresh JWT for tokens of its active account."""
-        return self.generate_tokens(self._token_user(refresh_token, "refresh"))
+        """Exchange a valid refresh JWT for new tokens of the same session.
 
-    def _token_user(self, token: str, token_type: str) -> User:
-        """Decode a JWT of *token_type* and return its active user.
+        The session lives on for another refresh lifetime.
+        """
+        now = datetime.now(UTC)
+        session = self._token_session(refresh_token, "refresh", now)
+        LoginSessionRepository.extend(session, now, now + self._refresh_lifetime)
+        return self._issue(session, now)
 
-        Tokens issued before the user's password last changed are refused.
+    def _token_session(
+        self, token: str, token_type: str, now: datetime
+    ) -> LoginSession:
+        """Decode a JWT of *token_type* and return its live session.
+
+        Tokens of ended sessions, and tokens that name none (issued before
+        sessions existed), are refused.
         """
         label = token_type.title()
         try:
@@ -251,21 +295,20 @@ class DjangoJWTBackend(AuthBackend):
             raise AuthenticationError("Invalid token payload")
 
         try:
-            user = UserRepository.get_by_id(int(user_id))
+            session_id = uuid.UUID(str(payload.get("sid", "")))
         except ValueError:
-            raise AuthenticationError("User not found") from None
-        if user is None:
-            raise AuthenticationError("User not found")
+            raise AuthenticationError(_SESSION_ENDED) from None
+        session = LoginSessionRepository.get_with_user(session_id)
+        if session is None or str(session.user_id) != str(user_id):
+            raise AuthenticationError(_SESSION_ENDED)
 
-        if not user.is_active:
+        if not session.user.is_active:
             raise AuthenticationError("Account is disabled")
 
-        if not hmac.compare_digest(
-            str(payload.get("pwd", "")), user.get_session_auth_hash()
-        ):
-            raise AuthenticationError("Session ended. Please sign in again.")
+        if not session.is_live(now):
+            raise AuthenticationError(_SESSION_ENDED)
 
-        return user
+        return session
 
 
 # ---------------------------------------------------------------------------

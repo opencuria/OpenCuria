@@ -8,7 +8,7 @@ import type {
 } from "../../ui/NativeForm.types";
 import { useTheme, type ThemeMode } from "../../ui/theme";
 import { useNotifications } from "../../notifications/NotificationContext";
-import { profileInitials, profileName } from "../profile";
+import { canChangePassword, profileInitials, profileName } from "../profile";
 import {
   useSettings,
   useSettingsNavigation,
@@ -76,11 +76,24 @@ function appearanceRow(
   };
 }
 
+/** The account's own pages; single sign-on accounts may have no password. */
+function accountLinks(settings: SettingsEnvironment): NativeFormRow[] {
+  if (settings.offline) return [];
+  return [
+    link("profile", "Profile", "person"),
+    ...(canChangePassword(settings.user)
+      ? [link("password", "Password", "lock")]
+      : []),
+    link("devices", "Signed-in devices", "desktopcomputer"),
+  ];
+}
+
 function accountSection(settings: SettingsEnvironment): NativeFormSection {
   return {
     id: "account",
     title: "Account",
     rows: [
+      ...accountLinks(settings),
       {
         kind: "value",
         id: "email",
@@ -94,7 +107,7 @@ function accountSection(settings: SettingsEnvironment): NativeFormSection {
         id: "role",
         label: "Role",
         value: settings.isAdmin ? "Admin" : "Member",
-        symbol: "person",
+        symbol: "person.badge.key",
       },
       {
         kind: "value",

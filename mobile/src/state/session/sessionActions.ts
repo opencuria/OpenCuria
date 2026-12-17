@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { Organization } from "@opencuria/client/types/account";
+import type {
+  Organization,
+  PasswordChangeInput,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import { isUnreachable } from "../../offline/connectivity";
 import { readWhenUnlocked } from "../../platform/keychainLock";
 import type { NativeAuthSession } from "../../platform/storage";
@@ -11,6 +15,8 @@ import { savedSession, type SessionHandles } from "./sessionState";
 
 /** A slow server does not keep saved chats away for longer than this. */
 const OFFLINE_AFTER_MS = 5_000;
+/** Signing out waits this long at most for the server to end the session. */
+const LOGOUT_TIMEOUT_MS = 3_000;
 const UNREACHABLE = "Could not reach this OpenCuria server.";
 
 /** What the session actions work with; every part is stable. */
@@ -278,8 +284,45 @@ class SessionActions {
     }
   }
 
+  /**
+   * Revoke this device's notifications (that needs its session), end the
+   * session on the server if it answers soon, then forget it here.
+   */
   readonly signOut = async (): Promise<void> => {
     if (!(await this.parts.revokeDevices())) return;
+    await this.endServerSession();
+    await this.forgetSession();
+  };
+
+  /**
+   * Sign out every device, this one included. When the server cannot end
+   * the sessions, the error is thrown and this device stays signed in.
+   */
+  readonly signOutEverywhere = async (): Promise<void> => {
+    const { instance } = this.live("Sign in to sign out everywhere.");
+    if (!(await this.parts.revokeDevices())) return;
+    await instance.account.endAllSessions();
+    await this.forgetSession();
+  };
+
+  /** Best effort: offline or refused, the tokens leave this device anyway. */
+  private async endServerSession(): Promise<void> {
+    const instance = this.handles.clientRef.current;
+    if (!instance) return;
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+    }, LOGOUT_TIMEOUT_MS);
+    try {
+      await instance.account.logout(deadline.signal);
+    } catch {
+      /* The session ends on the server when its tokens expire. */
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async forgetSession(): Promise<void> {
     this.parts.auth.resetSignedOut(null, false);
     try {
       await savedSession.clear();
@@ -288,6 +331,37 @@ class SessionActions {
         errorMessage(cause, "Could not clear the saved session."),
       );
     }
+  }
+
+  /** The live client and its sign-in; signed out, `message` is thrown. */
+  private live(message: string): {
+    instance: OpenCuriaClient;
+    generation: number;
+  } {
+    const instance = this.handles.clientRef.current;
+    if (!instance) throw new Error(message);
+    return { instance, generation: this.handles.generationRef.current };
+  }
+
+  /** Renames the signed-in user; the session shows the saved name at once. */
+  readonly updateProfile = async (input: ProfileUpdateInput): Promise<void> => {
+    const { instance, generation } = this.live("Sign in to change your name.");
+    const profile = await instance.account.updateProfile(input);
+    await this.parts.auth.applyProfile(profile, generation);
+  };
+
+  /**
+   * Changes the password. The server ends every session, this device's
+   * too, and answers with the tokens of a new one for this device.
+   */
+  readonly changePassword = async (
+    input: PasswordChangeInput,
+  ): Promise<void> => {
+    const { instance, generation } = this.live(
+      "Sign in to change your password.",
+    );
+    const tokens = await instance.account.changePassword(input);
+    await this.parts.auth.replaceTokens(instance, tokens, generation);
   };
 
   /** Switches the session to `id`; the fresh profile must list it. */
@@ -321,9 +395,8 @@ class SessionActions {
   };
 
   readonly createOrganization = async (name: string): Promise<void> => {
-    const active = this.handles.clientRef.current;
-    if (!active) throw new Error("Sign in to create an organization.");
-    const created = await active.organizations.create(name);
+    const { instance } = this.live("Sign in to create an organization.");
+    const created = await instance.organizations.create(name);
     await this.switchOrganization(created.id);
   };
 }

@@ -26,6 +26,7 @@ const user = {
   first_name: '',
   last_name: '',
   is_instance_admin: false,
+  has_password: true,
 }
 const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
 const nextOrg: Organization = { ...org, id: 'org-b' }
@@ -48,7 +49,7 @@ describe('editor authentication boundaries', () => {
       editor.updateContent(present(editor.activeTab).id, 'private draft')
       expect(editor.hasUnsavedChanges).toBe(true)
 
-      if (change === 'logout') auth.logout()
+      if (change === 'logout') await auth.logout()
       else if (change === 'organization') auth.setActiveOrganization(nextOrg.id)
       else {
         vi.mocked(getMe).mockResolvedValueOnce({

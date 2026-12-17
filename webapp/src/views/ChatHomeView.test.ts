@@ -49,7 +49,7 @@ const skillStore = {
 }
 
 const authStore = {
-  user: { email: 'Ada@example.com' },
+  user: { email: 'Ada@example.com', first_name: '' },
 }
 
 const scheduledTaskStore = {
@@ -245,6 +245,15 @@ describe('ChatHomeView', () => {
     harnessStore.activeSessionId = null
     harnessStore.createSession.mockReset()
     scheduledTaskStore.create.mockReset()
+    authStore.user = { email: 'Ada@example.com', first_name: '' }
+  })
+
+  it('greets by first name, else by the start of the email address', async () => {
+    const { wrapper } = await mountHome()
+    expect(wrapper.text()).toContain('How can I help, Ada?')
+    authStore.user = { email: 'Ada@example.com', first_name: ' Grace ' }
+    const { wrapper: named } = await mountHome()
+    expect(named.text()).toContain('How can I help, Grace?')
   })
 
   it('does not subscribe or fetch file listings when workspace loading resolves after unmount', async () => {

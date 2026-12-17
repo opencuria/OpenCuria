@@ -78,7 +78,7 @@ const authMock = {
   activeOrganizationId: 'org-1',
   activeOrganization: { id: 'org-1', name: 'Acme', role: 'admin' },
   isAdmin: true,
-  user: { email: 'admin@example.com' },
+  user: { id: 1, email: 'admin@example.com', first_name: 'Ada', last_name: '' },
 }
 
 vi.mock('@/stores/auth', () => ({
@@ -220,6 +220,7 @@ describe('SettingsSheet', () => {
   it('renders all nav items for admins', () => {
     const wrapper = mountSheet()
     for (const tab of [
+      'account',
       'general',
       'provider',
       'agents',
@@ -250,7 +251,7 @@ describe('SettingsSheet', () => {
       'windows',
     ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(false)
-    for (const tab of ['provider', 'credentials', 'plugins', 'api-keys', 'images'])
+    for (const tab of ['account', 'provider', 'credentials', 'plugins', 'api-keys', 'images'])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-nav-notifications"]').exists()).toBe(false)
     authMock.isAdmin = true
@@ -262,12 +263,12 @@ describe('SettingsSheet', () => {
     await wrapper.setProps({ open: true, tab: 'general' })
     await settleAsyncComponents()
     expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(true)
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
+    expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
     for (const tab of ['agents', 'credential-services', 'image-definitions', 'windows'] as const) {
       await wrapper.setProps({ tab })
       await settleAsyncComponents()
-      expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
       expect(wrapper.findComponent({ name: 'WindowsLicensingTab' }).exists()).toBe(false)
     }
     authMock.isAdmin = true
@@ -281,8 +282,25 @@ describe('SettingsSheet', () => {
       window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }))
       await flushPromises()
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
+      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
     }
+    authMock.isAdmin = true
+  })
+
+  it('opens General for admins by default', async () => {
+    const wrapper = mountSheet()
+    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT))
+    await settleAsyncComponents()
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('General')
+  })
+
+  it.for([true, false])('opens Account on request (admin: %s)', async (admin) => {
+    authMock.isAdmin = admin
+    const wrapper = mountSheet()
+    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'account' } }))
+    await settleAsyncComponents()
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
+    expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
     authMock.isAdmin = true
   })
 })
