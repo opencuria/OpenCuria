@@ -251,7 +251,7 @@ async def test_high_impact_calls_name_what_the_user_approves(world):
     assert await reason(ctx, "plugin_delete", plugin="Tools") == "delete plugin 'Tools'"
     assert await reason(admin, "plugin_set_active", plugin="Git", active=True) is None
     assert await reason(
-        admin, "plugin_set_active", plugin="Git", active=True, organization=True
+        admin, "plugin_set_active", plugin="Git", active=True, organization_wide=True
     ) == ("release plugin 'Git' for the whole organization")
     assert await reason(
         ctx,

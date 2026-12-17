@@ -65,8 +65,9 @@ To use your own reverse proxy instead of the bundled Caddy, remove
 backend on `127.0.0.1:8000`; point a proxy on this host at them. For a proxy on
 another host, bind a private address only (e.g. `BACKEND_PORT=10.0.0.5:8000`,
 `WEBAPP_PORT=10.0.0.5:8080`), never a public one: Docker's published ports bypass
-firewalls such as UFW. Route `/api` and `/ws` to the backend (with WebSocket
-upgrades, unbuffered) and everything else to the web app on the same origin. The
+firewalls such as UFW. Route `/api`, `/ws` and `/.well-known/oauth-*` to the
+backend (with WebSocket upgrades, unbuffered, responses allowed 120 seconds) and
+everything else to the web app on the same origin. The
 proxy must append the client address to `X-Forwarded-For` and set
 `X-Forwarded-Proto`; the backend trusts exactly one proxy hop. Workspace files stream
 through `/api/v1/workspace-files/`: allow request bodies of 500 MB there (nginx:
@@ -98,6 +99,24 @@ upgrades and unbuffered responses, and issue preview certificates on demand:
 `GET /api/v1/previews/tls/?domain=HOST` answers 204 only for existing previews
 (Caddy's `on_demand_tls ask`). The backend chooses previews by host before any
 path, so preview hosts never reach OpenCuria's API.
+
+## Use OpenCuria from Claude (MCP)
+
+Claude, Claude Code, Cursor and other MCP clients use OpenCuria's tools at
+`PUBLIC_URL/api/v1/mcp` (exactly this URL; **Settings → Connected Apps** shows it
+and lists the apps a user connected, each revocable). A client acts for the
+signing-in user in all of their organizations.
+
+- **Claude** (web, desktop, mobile): Settings → Connectors → Add custom connector
+  with the URL, then sign in to OpenCuria and allow the app. Claude connects from
+  Anthropic's cloud: `PUBLIC_URL` must be `https://` and reachable from the
+  internet. Instances without one need a tunnel such as Cloudflare Tunnel or
+  Tailscale Funnel (or Claude's MCP tunnels on the Enterprise plan).
+- **Claude Code:** `claude mcp add --transport http opencuria https://<host>/api/v1/mcp`,
+  then `/mcp` to sign in. Only that computer must reach OpenCuria, so local and
+  LAN instances work, over `http://` too. With an API key that has the MCP
+  permission, add `--header "Authorization: Bearer kai_…"` instead of signing in
+  (`X-API-Key` works as well; the same headers serve Cursor and scripts).
 
 ## First workspace
 
@@ -167,7 +186,8 @@ PostgreSQL in production.
   never sees content, but learns which servers (IP address and key) send to which
   device and when, and the device's IP and token. An empty value turns push off. Apps you build yourself need your own proxy
   ([push-proxy/README.md](push-proxy/README.md)).
-- **MCP OAuth** needs an `https://` `PUBLIC_URL`.
+- **MCP OAuth** (plugins signing in to other MCP servers) needs an `https://`
+  `PUBLIC_URL`.
 - **SSO (Keycloak OIDC):** set `SSO_ENABLED=true`, `SSO_KEYCLOAK_BASE_URL`,
   `SSO_KEYCLOAK_REALM`, `SSO_KEYCLOAK_CLIENT_ID` and, for a confidential client,
   `SSO_KEYCLOAK_CLIENT_SECRET` in `.env` (`SSO_KEYCLOAK_SCOPE` defaults to

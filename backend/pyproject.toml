@@ -26,7 +26,9 @@ layers = ["config", "apps", "common"]
 # Bounded contexts depend in one direction: the MCP adapter on the product
 # features, the features on the agent harness, the harness on runners and
 # workspaces, runners on licensing and plugins, and every context on the
-# tenancy foundation (credentials > organizations > accounts).
+# tenancy foundation (credentials > organizations > accounts). The OAuth
+# server of the public MCP endpoint fetches client metadata through the
+# credentials app's OAuth transport.
 name = "bounded contexts"
 type = "layers"
 containers = ["apps"]
@@ -37,7 +39,7 @@ layers = [
   "gateway",
   "harness",
   "runners",
-  "licensing | plugins",
+  "licensing | oauth_server | plugins",
   "credentials",
   "organizations",
   "accounts",
@@ -269,21 +271,44 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-# The MCP app is one adapter: the in-process entry point serves the server,
-# the server registers the tools, the tools share resolution and result
-# shaping over the call context.
+# The MCP app is one adapter with two entry points: in-process for workspace
+# agents and the public HTTP endpoint (http authenticates, public dispatches
+# over every organization of the user through tenancy). The server registers
+# the tools, the tools share resolution and result shaping over the context.
 name = "mcp app layers"
 type = "layers"
 containers = ["apps.mcp_app"]
 exhaustive = true
 layers = [
   "apps",
-  "inprocess",
+  "http | inprocess",
+  "public",
   "server",
+  "tenancy",
   "tools",
   "registry | resolve | results | schema",
   "context",
   "errors",
+]
+
+[[tool.importlinter.contracts]]
+# The authorization server of the public MCP endpoint: OAuth protocol views
+# and the web app's consent API over the services; metadata document fetches
+# (through the credentials OAuth transport) beside persistence; endpoints,
+# redirect rules and errors are the vocabulary.
+name = "oauth server layers"
+type = "layers"
+containers = ["apps.oauth_server"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api | views",
+  "services",
+  "schemas",
+  "client_metadata | repositories",
+  "models",
+  "endpoints | errors | redirects",
 ]
 
 [[tool.importlinter.contracts]]
@@ -460,8 +485,9 @@ type = "forbidden"
 source_modules = ["apps.harness.providers"]
 forbidden_modules = [
   "apps.accounts", "apps.credentials", "apps.licensing", "apps.mcp_app",
-  "apps.mobile_apps", "apps.notifications", "apps.organizations", "apps.plugins",
-  "apps.runners", "apps.scheduled_tasks", "apps.workspace_files", "config", "django",
+  "apps.mobile_apps", "apps.notifications", "apps.oauth_server",
+  "apps.organizations", "apps.plugins", "apps.runners", "apps.scheduled_tasks",
+  "apps.workspace_files", "config", "django",
 ]
 
 [[tool.importlinter.contracts]]
@@ -650,7 +676,7 @@ containers = ["apps.mcp_app.tools"]
 exhaustive = true
 layers = [
   "apps | chats | context | plugins | scheduled_tasks | workspaces",
-  "chat_transcripts | plugin_payloads | workspace_views",
+  "chat_transcripts | plugin_payloads | plugin_schemas | workspace_views",
 ]
 
 # Boundaries between adapters, services and persistence across apps.
@@ -1138,13 +1164,17 @@ strict = [
   "apps/mcp_app/apps.py",
   "apps/mcp_app/context.py",
   "apps/mcp_app/errors.py",
+  "apps/mcp_app/http.py",
   "apps/mcp_app/inprocess.py",
+  "apps/mcp_app/public.py",
   "apps/mcp_app/registry.py",
   "apps/mcp_app/resolve.py",
   "apps/mcp_app/schema.py",
   "apps/mcp_app/server.py",
+  "apps/mcp_app/tenancy.py",
   "apps/mcp_app/tools/__init__.py",
   "apps/mcp_app/tools/context.py",
+  "apps/mcp_app/tools/plugin_schemas.py",
   "apps/mcp_app/tools/scheduled_tasks.py",
   "apps/notifications/__init__.py",
   "apps/notifications/api.py",
@@ -1159,6 +1189,7 @@ strict = [
   "apps/notifications/services",
   "apps/notifications/vapid.py",
   "apps/gateway",
+  "apps/oauth_server",
   "apps/previews",
   "apps/mobile_apps/__init__.py",
   "apps/mobile_apps/api.py",

@@ -17,6 +17,7 @@ const SETTINGS_TABS = [
   'credentials',
   'plugins',
   'api-keys',
+  'connected-apps',
   'images',
   'runners',
   'credential-services',

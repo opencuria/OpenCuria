@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -43,6 +44,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Recorded:
         ),
     )
     monkeypatch.setattr(routing, "django_asgi", _recorder("django", recorded))
+    monkeypatch.setattr(routing, "public_mcp", _recorder("mcp", recorded))
     return recorded
 
 
@@ -84,6 +86,12 @@ async def _receive() -> ASGIReceiveEvent:
         ("/api/v1/workspaces/", "django"),
         ("/admin/", "django"),
         ("/ws/desktopx", "django"),
+        ("/api/v1/mcp", "mcp"),
+        ("/api/v1/mcp/", "mcp"),
+        # MCP OAuth (OpenCuria as a client) and the OAuth server are Django's.
+        ("/api/v1/mcp-oauth/callback/", "django"),
+        ("/api/v1/mcpx", "django"),
+        ("/.well-known/oauth-authorization-server", "django"),
     ],
 )
 async def test_paths_go_to_the_app_of_their_prefix(
@@ -195,3 +203,29 @@ async def test_lifespan_starts_and_stops_the_relay_once(
     ]
     start.assert_awaited_once_with()
     stop.assert_awaited_once_with()
+
+
+async def test_lifespan_serves_the_public_mcp_endpoint_while_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The MCP endpoint runs from startup to shutdown, in the lifespan task."""
+    monkeypatch.setattr(reply_routing, "start_runner_reply_relay", AsyncMock())
+    monkeypatch.setattr(reply_routing, "stop_runner_reply_relay", AsyncMock())
+    states: list[bool] = []
+    original = routing.public_mcp.running
+
+    @asynccontextmanager
+    async def running() -> AsyncGenerator[None]:
+        async with original():
+            states.append(True)
+            yield
+        states.append(False)
+
+    monkeypatch.setattr(routing.public_mcp, "running", running)
+
+    sent = await _lifespan(
+        [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+    )
+
+    assert sent[-1] == {"type": "lifespan.shutdown.complete"}
+    assert states == [True, False]

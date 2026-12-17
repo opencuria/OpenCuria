@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.plugins",
     "apps.mcp_app",
+    "apps.oauth_server",
     "apps.gateway",
     "apps.mobile_apps",
     "apps.previews",

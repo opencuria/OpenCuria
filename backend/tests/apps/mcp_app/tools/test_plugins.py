@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -17,7 +18,14 @@ from apps.plugins.models import OrgPluginActivation, Plugin
 from apps.runners.models.workspaces import Workspace
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
-from tests.apps.mcp_app.conftest import fails, ok, tools_of
+from tests.apps.mcp_app.conftest import (
+    fails,
+    ok,
+    principal_of,
+    public_fails,
+    public_ok,
+    tools_of,
+)
 from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -272,7 +280,7 @@ async def test_personal_plugins_are_private_to_their_owner(world):
         "plugin_set_active",
         plugin="Private",
         active=True,
-        organization=True,
+        organization_wide=True,
     )
     assert "Personal plugins" in error
 
@@ -292,7 +300,7 @@ async def test_enable_plugin_in_a_workspace(world):
         "plugin_set_active",
         plugin="Docs helper",
         active=False,
-        organization=True,
+        organization_wide=True,
     )
     assert withdrawn["active_in_organization"] is False
     ctx = world.ctx()
@@ -308,12 +316,20 @@ async def test_enable_plugin_in_a_workspace(world):
     assert "No plugin 'Docs helper' found" in not_active
     assert (await ok(ctx, "plugin_list", query="docs"))["plugins"] == []
     member_release = await fails(
-        ctx, "plugin_set_active", plugin="Docs helper", active=True, organization=True
+        ctx,
+        "plugin_set_active",
+        plugin="Docs helper",
+        active=True,
+        organization_wide=True,
     )
-    assert "'organization' was unexpected" in member_release
+    assert "'organization_wide' was unexpected" in member_release
 
     await ok(
-        admin, "plugin_set_active", plugin="Docs helper", active=True, organization=True
+        admin,
+        "plugin_set_active",
+        plugin="Docs helper",
+        active=True,
+        organization_wide=True,
     )
     enabled = await ok(
         ctx,
@@ -363,3 +379,49 @@ async def test_a_shared_workspaces_plugins_stay_its_owners_choice(world):
         assert error.endswith("this needs its owner.")
     detail = await ok(world.ctx(), "workspace_get", workspace="billing-api")
     assert "Mine" not in [plugin["name"] for plugin in detail["plugins"]]
+
+
+async def test_clients_outside_opencuria_name_the_workspace_for_plugins(world):
+    principal = await sync_to_async(principal_of)(world)
+
+    created = await public_ok(
+        principal,
+        "plugin_create",
+        name="Notes",
+        skills=[{"name": "Notes", "body": "Take notes."}],
+        workspace="billing-api",
+    )
+    only_created = await public_ok(
+        principal,
+        "plugin_create",
+        name="Drafts",
+        skills=[{"name": "Drafts", "body": "Draft."}],
+    )
+    listed = await public_ok(principal, "plugin_list", query="notes")
+    needs_workspace = await public_fails(
+        principal, "plugin_set_active", plugin="Notes", active=False
+    )
+    disabled = await public_ok(
+        principal,
+        "plugin_set_active",
+        plugin="Notes",
+        active=False,
+        workspace="billing-api",
+    )
+
+    state = created["workspace"]
+    assert (state["workspace"], state["enabled"]) == ("billing-api", True)
+    assert "current_workspace" not in state
+    assert state["note"] == (
+        "Agents in the workspace get its skills and MCP tools with their next step."
+    )
+    assert "workspace" not in only_created
+    [notes] = listed["plugins"]
+    assert "enabled_here" not in notes
+    assert notes["organization"]["name"] == "MCP Org"
+    assert "'workspace' is a required property" in needs_workspace
+    assert disabled["enabled"] is False
+    # Handlers refuse a missing workspace themselves, too.
+    outside = replace(world.ctx(), workspace_id=None)
+    refused = await fails(outside, "plugin_set_active", plugin="Notes", active=True)
+    assert "Pass workspace" in refused

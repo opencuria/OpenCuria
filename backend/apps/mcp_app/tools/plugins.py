@@ -3,6 +3,7 @@
 Agents create personal plugins for the workspace owner (admins may also
 create organization plugins) and enable them in their own workspace; the
 harness picks up the plugin's skills and MCP tools at the agent's next step.
+Clients outside OpenCuria name the workspace to enable a plugin in.
 """
 
 from __future__ import annotations
@@ -16,14 +17,17 @@ from asgiref.sync import sync_to_async
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    Merge,
+    PublicVariant,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import (
     OFFSET,
-    JsonSchema,
-    array,
-    boolean,
-    enum,
     limit,
     obj,
     string,
@@ -48,193 +52,29 @@ from .plugin_payloads import (
     plugin_identity,
     plugin_summary,
 )
+from .plugin_schemas import (
+    PLUGIN_REF,
+    UPDATE_SCHEMA,
+    activation_schema,
+    create_schema,
+)
 from .workspace_views import workspace_plugin_state
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
-
-PLUGIN_REF = string("Plugin ID, slug or exact name.")
-
-_STRING_MAP: JsonSchema = {"type": "object", "additionalProperties": {"type": "string"}}
 
 PICKUP_NOTE = (
     "Agents in the workspace, including you, get its skills and MCP tools "
     "with their next step. MCP tools are named mcp__<plugin>__<server>__<tool> "
     "or similar; servers that fail to start are reported to you."
 )
-
-PLUGIN_SKILL = obj(
-    {
-        "name": string("Skill name, e.g. 'Release checklist'.", minLength=1),
-        "description": string(
-            "What the skill does and when to use it (third person, max 1024 "
-            "characters). Agents only see this until they load the skill."
-        ),
-        "body": string(
-            "Markdown instructions. A SKILL.md with name/description "
-            "frontmatter is accepted as is.",
-            minLength=1,
-        ),
-    },
-    ("name", "body"),
+#: The pickup note for a workspace other than the caller's own.
+PICKUP_NOTE_ELSEWHERE = (
+    "Agents in the workspace get its skills and MCP tools with their next step."
 )
 
-SECRET: JsonSchema = {
-    "anyOf": [
-        {"type": "string", "minLength": 1},
-        {"type": "null"},
-        {
-            "type": "object",
-            "properties": {"credential": {"type": "string", "minLength": 1}},
-            "required": ["credential"],
-            "additionalProperties": False,
-        },
-        {
-            "type": "object",
-            "properties": {"per_user": {"const": True}},
-            "required": ["per_user"],
-            "additionalProperties": False,
-        },
-    ]
-}
-
-PLUGIN_MCP_SERVER = obj(
-    {
-        "name": string("Server name, e.g. 'GitHub'.", minLength=1),
-        "transport": enum(
-            ["stdio", "streamable_http", "sse"],
-            "'stdio' runs command inside the workspace; 'streamable_http' or "
-            "'sse' connect to url.",
-            default="stdio",
-        ),
-        "command": string(
-            "stdio only: the command line, e.g. 'npx -y @modelcontextprotocol/"
-            "server-filesystem /workspace'. Runs without a shell."
-        ),
-        "env": {
-            **_STRING_MAP,
-            "description": "stdio only: environment variables (not secret). "
-            "Values may reference a credential requirement as {{credential.KEY}}.",
-        },
-        "url": string("HTTP transports only: server URL, e.g. https://…/mcp."),
-        "headers": {
-            **_STRING_MAP,
-            "description": "HTTP only: request headers (not secret); values may "
-            "use {{credential.KEY}}.",
-        },
-        "secrets": {
-            "type": "object",
-            "additionalProperties": SECRET,
-            "description": "Secret environment variables (stdio) or headers "
-            "(HTTP), stored as credentials, e.g. {'GITHUB_TOKEN': 'ghp_…'} or "
-            "{'Authorization': 'Bearer …'}. Per name: the value (only values "
-            "the user gave you); {'credential': '<name>'} to use one of the "
-            "user's credentials (see workspace_options); {'per_user': true} to "
-            "let each workspace attach its own; null keeps what is set. Never "
-            "put secrets into env or headers.",
-        },
-        "auth_type": enum(
-            ["none", "oauth"],
-            "'oauth' lets each user sign in via OAuth (HTTP transports only; set "
-            "oauth_requirement_key).",
-            default="none",
-        ),
-        "oauth_requirement_key": string(
-            "Key of the OAuth credential requirement used by this server."
-        ),
-    },
-    ("name",),
-)
-
-PLUGIN_REQUIREMENT = obj(
-    {
-        "key": string(
-            "Stable key referenced as {{credential.KEY}}, e.g. 'github_token'.",
-            minLength=1,
-        ),
-        "service": string(
-            "Credential service ID, slug or name (the kind of credential, e.g. "
-            "'GitHub token' or an MCP OAuth service)."
-        ),
-        "credential": string(
-            "Optional credential ID or name the plugin always uses; otherwise "
-            "each workspace attaches its own."
-        ),
-        "description": string("What the credential is used for."),
-        "required": boolean(
-            "Whether the plugin cannot work without it (default true)."
-        ),
-    },
-    ("key", "service"),
-)
-
-PLUGIN_SETTING = obj(
-    {
-        "key": string(
-            "Stable key referenced as {{setting.KEY}} in MCP server URLs, args, "
-            "env and headers; setup scripts get OPENCURIA_SETTING_<KEY>.",
-            minLength=1,
-        ),
-        "label": string("Label shown when the plugin is enabled."),
-        "description": string("What to enter."),
-        "type": enum(
-            ["text", "url", "number", "boolean", "select"],
-            "Value type (never a secret).",
-            default="text",
-        ),
-        "required": boolean("Whether a value must be given."),
-        "default": string("Value used when none is given."),
-        "options": array(string("A choice."), "Choices of a select setting."),
-    },
-    ("key",),
-)
-
-COMPONENTS = {
-    "description": string("What the plugin does and when to enable it."),
-    "category": enum(
-        [
-            "development",
-            "productivity",
-            "documents",
-            "design",
-            "data",
-            "monitoring",
-            "security",
-            "testing",
-            "communication",
-            "other",
-        ],
-        "Section of the plugin lists.",
-    ),
-    "skills": array(PLUGIN_SKILL, "Skills (Markdown instructions) of the plugin."),
-    "skill_sources": array(
-        string("GitHub link, owner/repo or owner/repo/skill (skills.sh)."),
-        "Import skill folders (SKILL.md with scripts, references, assets) and add "
-        "them to the skills; third-party content, not reviewed by OpenCuria.",
-    ),
-    "settings": array(
-        PLUGIN_SETTING,
-        "Typed, non-secret values each workspace gives (site URL, region).",
-    ),
-    "setup_script_linux": string(
-        "Idempotent bash script installing what the plugin needs into Linux "
-        "workspaces; runs once per workspace and version, exit 0 means ready."
-    ),
-    "setup_script_windows": string("The same for Windows workspaces (PowerShell)."),
-    "mcp_servers": array(
-        PLUGIN_MCP_SERVER, "MCP servers whose tools agents get in the workspace."
-    ),
-    "credential_requirements": array(
-        PLUGIN_REQUIREMENT,
-        "Advanced: credential services referenced as {{credential.KEY}} or by "
-        "OAuth servers. For secret variables use the servers' secrets instead.",
-    ),
-}
-
-ENABLE = boolean(
-    "Enable the plugin in the current workspace right away (default true).",
-    default=True,
-)
+#: Tools on one plugin act in an organization that sees it.
+ON_PLUGIN = Tenancy(refs=("plugin",))
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +114,8 @@ async def _set_workspace_plugin(
                 raise ToolError(
                     f"'{plugin['name']}' is not released for the organization. "
                     + (
-                        "Release it first (plugin_set_active with organization=true)."
+                        "Release it first (plugin_set_active with "
+                        "organization_wide=true)."
                         if ctx.is_admin
                         else "Ask an organization admin to release it."
                     )
@@ -304,10 +145,12 @@ async def _set_workspace_plugin(
             None,
         )
         enabled = bool(row and row["workspace_enabled"])
+        own = ctx.workspace_id is not None and workspace.id == ctx.workspace_id
+        note = PICKUP_NOTE if own else PICKUP_NOTE_ELSEWHERE
         return compact(
             {
                 "workspace": workspace.name,
-                "current_workspace": str(workspace.id) == str(ctx.workspace_id),
+                "current_workspace": own if ctx.workspace_id is not None else None,
                 "enabled": enabled,
                 "ready": row["ready"] if row else None,
                 "missing_credentials": [
@@ -315,7 +158,7 @@ async def _set_workspace_plugin(
                     for gap in (row or {}).get("missing_required_credentials", [])
                 ]
                 or None,
-                "note": PICKUP_NOTE if enabled else None,
+                "note": note if enabled else None,
             }
         )
 
@@ -329,9 +172,34 @@ def _workspace_or_current(
 
     A workspace's plugins are its owner's choice, like its credentials.
     """
+    if not ref and ctx.workspace_id is None:
+        raise ToolError("Pass workspace: the workspace to enable the plugin in.")
     return resolve.workspace(
         ctx, ref or str(ctx.workspace_id), access=WorkspaceAccess.OWNER
     )
+
+
+#: What plugin_list lists, for admins and for members.
+_LIST_ADMIN = (
+    "List plugins: integrations from OpenCuria's catalog, the organization's and "
+    "the user's own personal plugins. A plugin bundles skills (Markdown "
+    "instructions) and MCP servers (extra tools, e.g. a browser or GitHub). "
+    "Catalog and organization plugins must be released for the organization "
+    "(active_in_organization) before workspaces can enable them; personal "
+    "plugins can always be enabled."
+)
+_LIST_MEMBER = (
+    "List the plugins the user can use: catalog integrations and organization "
+    "plugins released for the organization and the user's own personal plugins. "
+    "A plugin bundles skills (Markdown instructions) and MCP servers (extra "
+    "tools, e.g. a browser or GitHub)."
+)
+#: For agents: whether a plugin is enabled where they run.
+_ENABLED_HERE = " enabled_here tells whether it is enabled in the current workspace."
+_WITH_WORKSPACE = (
+    " With workspace: the plugins usable there with enabled, ready and "
+    "missing_credentials."
+)
 
 
 @tool(
@@ -352,25 +220,13 @@ def _workspace_or_current(
                 "offset": OFFSET,
             }
         ),
-        description="""
-            List plugins: integrations from OpenCuria's catalog, the
-            organization's and the user's own personal plugins. A plugin bundles
-            skills (Markdown instructions) and MCP servers (extra tools, e.g. a
-            browser or GitHub). Catalog and organization plugins must be released
-            for the organization
-            (active_in_organization) before workspaces can enable them; personal
-            plugins can always be enabled. enabled_here tells whether the plugin
-            is enabled in the current workspace. With workspace: the usable
-            plugins with enabled, ready and missing_credentials.
-        """,
-        member_description="""
-            List the plugins the user can use: catalog integrations and
-            organization plugins released for the organization and the user's own personal plugins. A
-            plugin bundles skills (Markdown instructions) and MCP servers (extra
-            tools, e.g. a browser or GitHub). enabled_here tells whether it is
-            enabled in the current workspace. With workspace: the usable plugins
-            with enabled, ready and missing_credentials.
-        """,
+        description=_LIST_ADMIN + _ENABLED_HERE + _WITH_WORKSPACE,
+        member_description=_LIST_MEMBER + _ENABLED_HERE + _WITH_WORKSPACE,
+        tenancy=Tenancy(refs=("workspace",), merge=Merge("plugins", sort_key="name")),
+        public=PublicVariant(
+            description=_LIST_ADMIN + _WITH_WORKSPACE,
+            member_description=_LIST_MEMBER + _WITH_WORKSPACE,
+        ),
     )
 )
 async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -389,14 +245,20 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 )
             ]
         else:
-            enabled_here = WorkspacePluginService().workspace_plugin_ids(
-                ctx.workspace_id
+            enabled_here = (
+                None
+                if ctx.workspace_id is None
+                else WorkspacePluginService().workspace_plugin_ids(ctx.workspace_id)
             )
             rows = [
-                {
-                    **plugin_summary(plugin, admin=ctx.is_admin),
-                    "enabled_here": plugin["id"] in enabled_here,
-                }
+                compact(
+                    {
+                        **plugin_summary(plugin, admin=ctx.is_admin),
+                        "enabled_here": None
+                        if enabled_here is None
+                        else plugin["id"] in enabled_here,
+                    }
+                )
                 for plugin in PluginService().list_visible(
                     org_id=ctx.organization_id, user=ctx.user, admin=ctx.is_admin
                 )
@@ -433,6 +295,7 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             configuration for the user's own plugins, names otherwise; secret
             values are never shown) and the credentials a workspace needs.
         """,
+        tenancy=ON_PLUGIN,
     )
 )
 async def plugin_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -468,19 +331,28 @@ def _delete_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
 
 def _activation_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
     """Organization releases reach every member's workspaces."""
-    if not args.get("organization"):
+    if not args.get("organization_wide"):
         return None
     verb = "release" if args.get("active") else "withdraw"
     return f"{verb} plugin '{args['plugin']}' for the whole organization"
 
 
+#: How plugin_create avoids duplicates and keeps secrets, for everyone alike.
+_CREATE_RULES = (
+    "Check plugin_list first and change an existing plugin with plugin_update "
+    "instead of duplicating it. Store API keys the user gave you as secrets, "
+    "never in env or headers."
+)
 #: What plugin_create does, for admins and members alike.
 _CREATE_DETAILS = (
     "from skills and MCP servers and, by default, enable it in the current "
     "workspace so you can use and test it right away (its tools arrive with your "
-    "next step). Check plugin_list first and change an existing plugin with "
-    "plugin_update instead of duplicating it. Store API keys the user gave you as "
-    "secrets, never in env or headers."
+    f"next step). {_CREATE_RULES}"
+)
+#: The same for clients outside OpenCuria, which name the workspace.
+_CREATE_DETAILS_PUBLIC = (
+    "from skills and MCP servers and, with workspace, enable it there: agents in "
+    f"that workspace get its skills and tools with their next step. {_CREATE_RULES}"
 )
 
 #: How plugin_update changes a plugin, for admins and members alike.
@@ -511,31 +383,38 @@ def _setup(args: dict[str, Any]) -> PluginSetup:
     )
 
 
-def _create_schema(*, admin: bool) -> JsonSchema:
-    fields: dict[str, JsonSchema] = {
-        "name": string("Plugin name, e.g. 'GitHub tools'.", minLength=1),
-        **COMPONENTS,
-        "enable": ENABLE,
-    }
-    if admin:
-        fields["scope"] = enum(
-            ["personal", "organization"],
-            "'personal' (default): only the user sees and uses it. "
-            "'organization': shared with and released for all members.",
-            default="personal",
-        )
-    return obj(fields, ("name",))
+def _create_target(
+    ctx: ToolContext, args: dict[str, Any]
+) -> resolve.VisibleWorkspace | None:
+    """Return the workspace a new plugin is enabled in, if any.
+
+    Agents enable it in their own workspace unless ``enable`` is false;
+    clients outside OpenCuria name the workspace.
+    """
+    if args.get("workspace"):
+        return _workspace_or_current(ctx, args["workspace"])
+    if ctx.workspace_id is None or not args.get("enable", True):
+        return None
+    return _workspace_or_current(ctx, None)
 
 
 @tool(
     ToolContract(
         "plugin_create",
         title="Create plugin",
-        input_schema=_create_schema(admin=True),
+        input_schema=create_schema(admin=True),
         description=f"Create a plugin {_CREATE_DETAILS}",
-        member_schema=_create_schema(admin=False),
+        member_schema=create_schema(admin=False),
         member_description=f"Create a personal plugin {_CREATE_DETAILS}",
         approval=_create_approval,
+        open_world=True,
+        tenancy=Tenancy(refs=("workspace",)),
+        public=PublicVariant(
+            description=f"Create a plugin {_CREATE_DETAILS_PUBLIC}",
+            member_description=f"Create a personal plugin {_CREATE_DETAILS_PUBLIC}",
+            input_schema=create_schema(admin=True, public=True),
+            member_schema=create_schema(admin=False, public=True),
+        ),
     )
 )
 async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -546,9 +425,7 @@ async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
         service = PluginService()
         components = plugin_components(ctx, args)
         # Resolve the workspace first: a refusal must not leave a plugin behind.
-        workspace = (
-            _workspace_or_current(ctx, None) if args.get("enable", True) else None
-        )
+        workspace = _create_target(ctx, args)
         plugin = service.create_plugin(
             PluginEditor(ctx.organization_id, ctx.user, admin=ctx.is_admin),
             PluginDraft(
@@ -575,17 +452,13 @@ async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     return result
 
 
-UPDATE_SCHEMA = obj(
-    {"plugin": PLUGIN_REF, "name": string("New name.", minLength=1), **COMPONENTS},
-    ("plugin",),
-)
-
-
 @tool(
     ToolContract(
         "plugin_update",
         title="Update plugin",
+        destructive=True,
         idempotent=True,
+        open_world=True,
         input_schema=UPDATE_SCHEMA,
         description=(
             "Change one of the user's personal plugins or (admins) an organization "
@@ -595,6 +468,7 @@ UPDATE_SCHEMA = obj(
             f"Change one of the user's personal plugins. {_UPDATE_DETAILS}"
         ),
         approval=_update_approval,
+        tenancy=ON_PLUGIN,
     )
 )
 async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -635,6 +509,7 @@ async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
             its skills and MCP servers; credentials are kept.
         """,
         approval=_delete_approval,
+        tenancy=ON_PLUGIN,
     )
 )
 async def plugin_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -650,37 +525,23 @@ async def plugin_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     return await sync_to_async(delete)()
 
 
-def _activation_schema(*, admin: bool) -> JsonSchema:
-    fields: dict[str, JsonSchema] = {
-        "plugin": PLUGIN_REF,
-        "active": boolean("true to enable, false to disable."),
-        "workspace": string("Workspace ID or name; defaults to the current workspace."),
-    }
-    if admin:
-        fields["organization"] = boolean(
-            "true releases (or withdraws) a catalog or organization plugin for "
-            "the whole organization instead of one workspace.",
-            default=False,
-        )
-    return obj(fields, ("plugin", "active"))
-
-
 @tool(
     ToolContract(
         "plugin_set_active",
         title="Enable or disable plugin",
+        destructive=True,
         idempotent=True,
-        input_schema=_activation_schema(admin=True),
+        input_schema=activation_schema(admin=True),
         description="""
             Enable or disable a plugin in a workspace (default: the current one);
             its agents get or lose the plugin's skills and MCP tools with their
-            next step. With organization=true, release or withdraw a catalog or
-            organization plugin for the whole organization (required before
+            next step. With organization_wide=true, release or withdraw a catalog
+            or organization plugin for the whole organization (required before
             workspaces can enable it). Enabling fails with the missing
             credentials listed if the workspace lacks a required credential;
             attach one with workspace_update.
         """,
-        member_schema=_activation_schema(admin=False),
+        member_schema=activation_schema(admin=False),
         member_description="""
             Enable or disable a plugin in a workspace (default: the current one);
             its agents get or lose the plugin's skills and MCP tools with their
@@ -689,12 +550,32 @@ def _activation_schema(*, admin: bool) -> JsonSchema:
             workspace_update.
         """,
         approval=_activation_approval,
+        tenancy=Tenancy(refs=("workspace", "plugin")),
+        public=PublicVariant(
+            description="""
+                Enable or disable a plugin in a workspace; its agents get or lose
+                the plugin's skills and MCP tools with their next step. With
+                organization_wide=true, release or withdraw a catalog or
+                organization plugin for the whole organization (required before
+                workspaces can enable it). Enabling fails with the missing
+                credentials listed if the workspace lacks a required credential;
+                attach one with workspace_update.
+            """,
+            member_description="""
+                Enable or disable a plugin in a workspace; its agents get or lose
+                the plugin's skills and MCP tools with their next step. Enabling
+                fails with the missing credentials listed if the workspace lacks
+                a required credential; attach one with workspace_update.
+            """,
+            input_schema=activation_schema(admin=True, public=True),
+            member_schema=activation_schema(admin=False, public=True),
+        ),
     )
 )
 async def plugin_set_active(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """Enable or disable plugin (the ``plugin_set_active`` tool)."""
     active = bool(args["active"])
-    if args.get("organization"):
+    if args.get("organization_wide"):
 
         def set_org() -> dict[str, Any]:
             ctx.require_admin("release plugins for the organization")

@@ -42,6 +42,7 @@
     "apps/mcp_app": 96,
     "apps/mobile_apps": 93,
     "apps/notifications": 96,
+    "apps/oauth_server": 99,
     "apps/organizations": 94,
     "apps/plugins": 97,
     "apps/previews": 97,

@@ -471,6 +471,34 @@ export function createApiKeysApi(getApi: () => ApiClient) {
   };
 }
 
+/**
+ * Apps connected to the signed-in user's account through OAuth (JWT sessions
+ * only), the MCP endpoint they connect to, and the consent page's requests.
+ */
+export function createConnectedAppsApi(getApi: () => ApiClient) {
+  const request = "/oauth/requests/{request_id}/" as const;
+  return {
+    list: (signal?: AbortSignal) =>
+      getApi().get("/auth/connected-apps/", { signal }),
+    /** Ends the app's access at once: all of its tokens stop working. */
+    revoke: async (grantId: string, signal?: AbortSignal) => {
+      await getApi().delete("/auth/connected-apps/{grant_id}/", {
+        path: { grant_id: grantId },
+        signal,
+      });
+    },
+    consent: (requestId: string, signal?: AbortSignal) =>
+      getApi().get(request, { path: { request_id: requestId }, signal }),
+    /** Answers with the app's URL the browser continues at. */
+    decide: (requestId: string, approve: boolean, signal?: AbortSignal) =>
+      getApi().post(`${request}decision/`, {
+        path: { request_id: requestId },
+        body: { approve },
+        signal,
+      }),
+  };
+}
+
 const IMAGE_DEFINITION = "/image-definitions/{definition_id}/" as const;
 const RUNNER_BUILDS = `${IMAGE_DEFINITION}runner-builds/` as const;
 const RUNNER_BUILD = `${RUNNER_BUILDS}{runner_id}/` as const;

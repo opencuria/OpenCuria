@@ -77,6 +77,18 @@ describe('router guard', () => {
     expect(router.currentRoute.value.matched.map((route) => route.name)).toEqual(['preview-entry'])
   })
 
+  it('keeps the way back of an app that asks to connect', async () => {
+    await router.push('/oauth/authorize?request=r1')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query['next']).toBe('/oauth/authorize?request=r1')
+    // Signed in, the consent page needs no organization.
+    Object.assign(auth, { isAuthenticated: true })
+    expect(await land('/oauth/authorize?request=r1')).toBe('/oauth/authorize?request=r1')
+    expect(router.currentRoute.value.matched.map((route) => route.name)).toEqual([
+      'oauth-authorize',
+    ])
+  })
+
   it('sends signed-in users away from guest pages', async () => {
     auth.isAuthenticated = true
     expect(await land('/sso/callback')).toBe('/create-organization')

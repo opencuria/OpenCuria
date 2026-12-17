@@ -16,7 +16,8 @@ from mcp.types import CallToolResult, TextContent
 
 from apps.accounts.models import User
 from apps.mcp_app import server
-from apps.mcp_app.context import ToolContext
+from apps.mcp_app.context import OrganizationRole, Principal, ToolContext
+from apps.mcp_app.public import call_public_tool
 from apps.mcp_app.registry import ToolArgs, ToolResult, ToolSpec
 from apps.mcp_app.server import call_tool
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -171,3 +172,80 @@ async def fails(ctx: ToolContext, tool: str, /, **arguments: Any) -> str:
     text = text_of(result)
     assert result.isError, text
     return text
+
+
+async def public_ok(
+    principal: Principal, tool: str, /, **arguments: Any
+) -> dict[str, Any]:
+    """Call a tool as a client outside OpenCuria; fail on tool errors."""
+    result = await call_public_tool(principal, tool, arguments)
+    text = text_of(result)
+    assert not result.isError, text
+    assert result.structuredContent is not None
+    assert json.loads(text) == result.structuredContent
+    return result.structuredContent
+
+
+async def public_fails(principal: Principal, tool: str, /, **arguments: Any) -> str:
+    """Call a tool as a client outside OpenCuria that must fail; return the error."""
+    result = await call_public_tool(principal, tool, arguments)
+    text = text_of(result)
+    assert result.isError, text
+    return text
+
+
+@dataclass
+class Tenant:
+    """Another organization of the world's user, with its own workspace."""
+
+    org: Organization
+    runner: Runner
+    workspace: Workspace
+
+
+def add_organization(
+    world: World, *, name: str, role: str = "member", workspace: str = "billing-api"
+) -> Tenant:
+    """Make the world's user a member of a second organization with a workspace."""
+    org = Organization.objects.create(name=name, slug=f"org-{uuid.uuid4().hex[:10]}")
+    Membership.objects.create(user=world.user, organization=org, role=role)
+    runner = Runner.objects.create(
+        organization=org,
+        name=f"{name} runner",
+        api_token_hash=uuid.uuid4().hex,
+        status=RunnerStatus.ONLINE,
+    )
+    created = create_workspace(
+        runner=runner,
+        created_by=world.user,
+        name=workspace,
+        status=WorkspaceStatus.RUNNING,
+        base_image_instance=create_image(runner),
+    )
+    return Tenant(org=org, runner=runner, workspace=created)
+
+
+def principal_of(world: World, *tenants: Tenant, role: str = "member") -> Principal:
+    """Return the world's user as a client outside OpenCuria sees them.
+
+    The user is a *role* of the world's organization and belongs to *tenants*.
+    """
+    Membership.objects.filter(user=world.user, organization=world.org).update(role=role)
+    memberships = {
+        membership.organization_id: membership.role
+        for membership in Membership.objects.filter(user=world.user)
+    }
+    organizations = [world.org, *(tenant.org for tenant in tenants)]
+    return Principal(
+        user=world.user,
+        organizations=tuple(
+            OrganizationRole(
+                organization_id=org.id,
+                name=org.name,
+                slug=org.slug,
+                role=memberships[org.id],
+            )
+            for org in organizations
+        ),
+        credential="api_key:test",
+    )

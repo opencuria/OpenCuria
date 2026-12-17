@@ -24,11 +24,19 @@ from apps.harness.sessions.settings import SessionSettingsService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    Merge,
+    PublicVariant,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate, timestamp
 from apps.mcp_app.schema import (
     OFFSET,
     WAIT_SECONDS,
+    JsonSchema,
     array,
     boolean,
     enum,
@@ -64,6 +72,9 @@ ENGINES = ["native", "claude", "codex"]
 
 CHAT_ID = string("Chat ID (UUID) from chat_list or chat_start.")
 
+#: Tools on one chat act in its workspace's organization.
+ON_CHAT = Tenancy(refs=("chat_id",))
+
 
 OwnedChat = tuple[HarnessSession, resolve.WorkspaceLabel]
 
@@ -76,13 +87,8 @@ def _owned_chat(
     These are the caller's workspaces and those shared with them for use;
     *access* asks for more.
     """
-    session_id = resolve.parse_uuid(chat_id)
-    if session_id is None:
-        raise ToolError(
-            f"'{chat_id}' is not a chat ID. Chat IDs are UUIDs; find them with "
-            "chat_list."
-        )
-    not_found = ToolError(f"Chat {session_id} not found. Find chats with chat_list.")
+    session_id = resolve.chat_id(chat_id)
+    not_found = resolve.chat_not_found(session_id)
     try:
         session = ConversationService().get_session(session_id)
         workspace = get_runner_service().workspace_access.get_workspace_for_user(
@@ -243,6 +249,10 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             waiting_for_input (it asked a question or needs a permission; answer
             with chat_respond) or idle. Read a chat with chat_read.
         """,
+        tenancy=Tenancy(
+            refs=("workspace",),
+            merge=Merge("chats", sort_key="last_message_at", descending=True),
+        ),
     )
 )
 async def chat_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -292,6 +302,7 @@ async def chat_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             finish first. Page back with before; inspect one step's full output
             with part_id.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -313,48 +324,49 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return await sync_to_async(build)()
 
 
+def _start_schema(default_mode: str) -> JsonSchema:
+    """Return chat_start's arguments; *default_mode* names the mode default."""
+    return obj(
+        {
+            "workspace": string("Workspace ID or exact name the agent works in."),
+            "prompt": string(
+                "The task for the agent, written like a message to a colleague: "
+                "goal, context, constraints and the expected result.",
+                minLength=1,
+            ),
+            "title": string("Optional chat title (derived from the prompt otherwise)."),
+            "engine": enum(
+                ENGINES,
+                "Agent engine: 'native' (default, OpenCuria agent), 'claude' "
+                "(Claude Agent) or 'codex'. External engines must be connected "
+                "(see opencuria_context).",
+                default="native",
+            ),
+            "model": string("Model ID from model_list; omit for the engine default."),
+            "reasoning_effort": string(
+                "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' "
+                "or 'ultra' when supported. Omit for the engine/agent default."
+            ),
+            "mode": enum(
+                ["build", "plan"],
+                "'build' lets the agent change files and run commands; 'plan' "
+                f"only investigates and proposes a plan. Default: {default_mode}.",
+            ),
+            "skills": string_list(
+                "Skill IDs or names (skills of the user's plugins, see "
+                "plugin_get) whose instructions the agent should follow."
+            ),
+            "wait_seconds": WAIT_SECONDS,
+        },
+        ("workspace", "prompt"),
+    )
+
+
 @tool(
     ToolContract(
         "chat_start",
         title="Start chat",
-        input_schema=obj(
-            {
-                "workspace": string("Workspace ID or exact name the agent works in."),
-                "prompt": string(
-                    "The task for the agent, written like a message to a colleague: "
-                    "goal, context, constraints and the expected result.",
-                    minLength=1,
-                ),
-                "title": string(
-                    "Optional chat title (derived from the prompt otherwise)."
-                ),
-                "engine": enum(
-                    ENGINES,
-                    "Agent engine: 'native' (default, OpenCuria agent), 'claude' "
-                    "(Claude Agent) or 'codex'. External engines must be connected "
-                    "(see opencuria_context).",
-                    default="native",
-                ),
-                "model": string(
-                    "Model ID from model_list; omit for the engine default."
-                ),
-                "reasoning_effort": string(
-                    "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' "
-                    "or 'ultra' when supported. Omit for the engine/agent default."
-                ),
-                "mode": enum(
-                    ["build", "plan"],
-                    "'build' lets the agent change files and run commands; 'plan' "
-                    "only investigates and proposes a plan. Default: your own mode.",
-                ),
-                "skills": string_list(
-                    "Skill IDs or names (skills of the user's plugins, see "
-                    "plugin_get) whose instructions the agent should follow."
-                ),
-                "wait_seconds": WAIT_SECONDS,
-            },
-            ("workspace", "prompt"),
-        ),
+        input_schema=_start_schema("your own mode"),
         description="""
             Start a new chat: an agent begins working on the prompt inside the
             workspace (which must be running). The agent works asynchronously;
@@ -362,6 +374,8 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             with chat_read (wait_seconds) and chat_respond if it asks something.
         """,
         approval=_start_approval,
+        tenancy=Tenancy(refs=("workspace",)),
+        public=PublicVariant(input_schema=_start_schema("build")),
     )
 )
 async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -458,6 +472,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             answer a question use chat_respond instead.
         """,
         approval=_send_approval,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -615,6 +630,7 @@ def _configure_turn(
             are answered by the user in OpenCuria only. The agent resumes right
             away; pass wait_seconds to get its next reply.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -691,6 +707,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     ToolContract(
         "chat_stop",
         title="Stop agent",
+        destructive=True,
         idempotent=True,
         input_schema=obj({"chat_id": CHAT_ID}, ("chat_id",)),
         description="""
@@ -699,6 +716,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
             and its history stay; continue later with chat_send. Stopping an idle
             chat is a no-op.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -728,6 +746,7 @@ async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             Permanently delete a chat and its history; a running agent is stopped
             first. Files the agent changed in the workspace are not reverted.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:

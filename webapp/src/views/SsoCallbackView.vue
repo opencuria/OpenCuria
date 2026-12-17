@@ -5,6 +5,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as authApi from '@/services/auth.api'
 import { STORED, readStored, removeStored } from '@/lib/browserStorage'
+import { loginTarget } from '@/lib/loginTarget'
 import { connect as connectSocket } from '@/services/socket'
 
 const route = useRoute()
@@ -12,6 +13,11 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const error = ref('')
+
+/** Where a signed-in user goes: the page that asked, else home or the organization setup. */
+function landing(next: string): string {
+  return !authStore.hasOrganizations && next === '/' ? '/create-organization' : next
+}
 
 onMounted(async () => {
   const { code: rawCode, state: rawState } = route.query
@@ -26,6 +32,8 @@ onMounted(async () => {
   }
 
   removeStored(STORED.ssoState)
+  const next = loginTarget(readStored(STORED.ssoNext))
+  removeStored(STORED.ssoNext)
 
   let success = false
   try {
@@ -43,11 +51,7 @@ onMounted(async () => {
   }
 
   connectSocket()
-  if (!authStore.hasOrganizations) {
-    void router.replace('/create-organization')
-    return
-  }
-  void router.replace('/')
+  void router.replace(landing(next))
 })
 </script>
 

@@ -479,6 +479,10 @@ def list_api_key_permissions(request: HttpRequest) -> list[APIKeyPermissionOut]:
         APIKeyPermission.HARNESS_RUN: "Create harness sessions and send prompts",
         APIKeyPermission.HARNESS_PERMISSIONS: "Resolve harness permission requests",
         APIKeyPermission.HARNESS_PROVIDERS: "Manage provider connections",
+        APIKeyPermission.MCP: (
+            "Use OpenCuria's MCP server (Claude, Claude Code, Cursor) with all "
+            "its tools in every organization"
+        ),
     }
 
     return [

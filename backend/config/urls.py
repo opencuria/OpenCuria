@@ -28,6 +28,9 @@ from apps.harness.api.voice import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
+from apps.oauth_server import endpoints as oauth_endpoints
+from apps.oauth_server import views as oauth_views
+from apps.oauth_server.api import connected_apps_router, oauth_router
 from apps.organizations.api.member_profile import member_profile_router
 from apps.organizations.api.organizations import org_router
 from apps.plugins.api import plugin_router, skill_router
@@ -90,6 +93,8 @@ def health_check(request: HttpRequest) -> HealthOut:  # noqa: ARG001 -- Ninja vi
 api.add_router("/auth/", auth_router)
 api.add_router("/notifications/", notification_router)
 api.add_router("/auth/", member_profile_router)
+api.add_router("/auth/", connected_apps_router)
+api.add_router("/oauth/", oauth_router)
 api.add_router("/organizations/", org_router)
 api.add_router("/licensing/", licensing_router)
 api.add_router("/runners/", runner_router)
@@ -123,7 +128,35 @@ api.add_router("/plugins/", plugin_router)
 api.add_router("/apps/", app_router)
 api.add_router("/previews/", preview_router)
 
+
+def _route(public_path: str) -> str:
+    """Return a Django URL pattern for an absolute path."""
+    return public_path.lstrip("/")
+
+
+#: The OAuth server's protocol endpoints and discovery documents (RFC 8414,
+#: RFC 9728), outside the REST API's contract.
+oauth_patterns = [
+    path(
+        _route(oauth_endpoints.AUTHORIZATION_SERVER_PATH),
+        oauth_views.authorization_server_metadata,
+    ),
+    path(
+        _route(oauth_endpoints.PROTECTED_RESOURCE_PATH),
+        oauth_views.protected_resource_metadata,
+    ),
+    path(
+        _route(oauth_endpoints.PROTECTED_RESOURCE_PATH + oauth_endpoints.MCP_PATH),
+        oauth_views.protected_resource_metadata,
+    ),
+    path(_route(oauth_endpoints.AUTHORIZE_PATH), oauth_views.authorize),
+    path(_route(oauth_endpoints.EXCHANGE_PATH), oauth_views.token),
+    path(_route(oauth_endpoints.REGISTER_PATH), oauth_views.register),
+    path(_route(oauth_endpoints.REVOKE_PATH), oauth_views.revoke),
+]
+
 urlpatterns = [
+    *oauth_patterns,
     path("api/v1/mcp-oauth/callback/", mcp_oauth_callback, name="mcp_oauth_callback"),
     path("admin/", admin.site.urls),
     path("api/v1/", api.urls),

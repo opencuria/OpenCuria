@@ -209,6 +209,46 @@ export interface paths {
         patch: operations["apps_accounts_api_update_api_key"];
         trace?: never;
     };
+    "/api/v1/auth/connected-apps/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected apps
+         * @description Return the MCP endpoint's URL and the apps connected to the account.
+         */
+        get: operations["apps_oauth_server_api_list_connected_apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/connected-apps/{grant_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an app
+         * @description End an app's access to the account at once.
+         */
+        delete: operations["apps_oauth_server_api_revoke_connected_app"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login/": {
         parameters: {
             query?: never;
@@ -1499,6 +1539,46 @@ export interface paths {
          */
         put: operations["apps_notifications_api_register_activity"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{request_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show an authorization request
+         * @description Return what an app asks the signed-in user to approve.
+         */
+        get: operations["apps_oauth_server_api_get_consent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{request_id}/decision/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or deny an authorization request
+         * @description Record the user's decision and return the app's URL to continue at.
+         */
+        post: operations["apps_oauth_server_api_decide_consent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3953,6 +4033,98 @@ export interface components {
              * @default 2400
              */
             screenshot_max_dimension: number;
+        };
+        /**
+         * ConnectedAppOut
+         * @description An app with access to the user's account through OAuth.
+         */
+        ConnectedAppOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Host
+             * @description Host vouching for the app's name, if any
+             */
+            host: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ConnectedAppsOut
+         * @description The MCP endpoint apps connect to, and the apps connected to it.
+         */
+        ConnectedAppsOut: {
+            /** Apps */
+            apps: components["schemas"]["ConnectedAppOut"][];
+            /**
+             * Mcp Url
+             * @description The URL to add in Claude and similar apps
+             */
+            mcp_url: string;
+        };
+        /**
+         * ConsentDecisionIn
+         * @description The user's decision on an authorization request.
+         */
+        ConsentDecisionIn: {
+            /** Approve */
+            approve: boolean;
+        };
+        /**
+         * ConsentDecisionOut
+         * @description Where the browser goes next: back to the app.
+         */
+        ConsentDecisionOut: {
+            /** Redirect Url */
+            redirect_url: string;
+        };
+        /**
+         * ConsentOut
+         * @description An authorization request waiting for the user's decision.
+         */
+        ConsentOut: {
+            /**
+             * Client Host
+             * @description Host of the app's metadata document URL, which vouches for the name; None for apps that registered themselves
+             */
+            client_host: string | null;
+            /**
+             * Client Name
+             * @description The name the app gives itself
+             */
+            client_name: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Loopback Only
+             * @description The app only returns to addresses on the user's device
+             */
+            loopback_only: boolean;
+            /**
+             * Redirect Host
+             * @description Where the app is sent back to
+             */
+            redirect_host: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Scopes */
+            scopes: string[];
         };
         /**
          * CorePluginIn
@@ -10199,6 +10371,57 @@ export interface operations {
             };
         };
     };
+    apps_oauth_server_api_list_connected_apps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAppsOut"];
+                };
+            };
+        };
+    };
+    apps_oauth_server_api_revoke_connected_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     apps_accounts_api_login: {
         parameters: {
             query?: never;
@@ -13941,6 +14164,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_oauth_server_api_get_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_oauth_server_api_decide_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentDecisionOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

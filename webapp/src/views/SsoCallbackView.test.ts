@@ -55,6 +55,18 @@ describe('SsoCallbackView', () => {
     expect(router.currentRoute.value.path).toBe('/')
   })
 
+  it('goes back to the consent page or preview that asked for the login', async () => {
+    writeStored(STORED.ssoState, 'state-1')
+    writeStored(STORED.ssoNext, '/oauth/authorize?request=r1')
+    const { router } = await arrive('?code=c1&state=state-1', { orgs: false })
+    expect(router.currentRoute.value.fullPath).toBe('/oauth/authorize?request=r1')
+    expect(readStored(STORED.ssoNext)).toBeNull()
+    writeStored(STORED.ssoState, 'state-2')
+    writeStored(STORED.ssoNext, 'https://evil.example/')
+    const evil = await arrive('?code=c2&state=state-2')
+    expect(evil.router.currentRoute.value.path).toBe('/')
+  })
+
   it('asks a user without an organization to create one', async () => {
     writeStored(STORED.ssoState, 'state-1')
     const { router } = await arrive('?code=c1&state=state-1', { orgs: false })

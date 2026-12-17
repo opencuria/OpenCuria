@@ -41,6 +41,8 @@ export const STORED = {
   organizations: local('opencuria:organizations'),
   /** OAuth `state` of a pending SSO login. */
   ssoState: session('opencuria:sso-state'),
+  /** The page a pending SSO login returns to (`loginTarget`). */
+  ssoNext: session('opencuria:sso-next'),
   theme: local('opencuria-theme'),
   sidePanelWidth: local('opencuria-side-panel-width'),
   sidePanelState: local('opencuria-side-panel-state'),

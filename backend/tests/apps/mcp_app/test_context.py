@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from apps.accounts.models import User
-from apps.mcp_app.context import ToolContext
+from apps.mcp_app.context import OrganizationRole, Principal, ToolContext
 from apps.mcp_app.errors import ToolError
 
 
@@ -63,3 +63,24 @@ def test_a_plan_agent_cannot_start_build_work() -> None:
         _context(mode="plan").mode_for("build")
 
     assert "Use mode 'plan'" in raised.value.message
+
+
+def test_a_principal_acts_in_each_organization_with_its_role() -> None:
+    user = User(email="client@example.com")
+    acme = OrganizationRole(uuid.uuid4(), "Acme", "acme", "member")
+    globex = OrganizationRole(uuid.uuid4(), "Globex", "globex", "admin")
+    principal = Principal(user=user, organizations=(acme, globex), credential="x")
+
+    ctx = principal.context(globex)
+
+    assert principal.is_admin_anywhere
+    assert not Principal(user=user, organizations=(acme,)).is_admin_anywhere
+    assert (ctx.organization_id, ctx.organization_name, ctx.role) == (
+        globex.organization_id,
+        "Globex",
+        "admin",
+    )
+    # Clients outside OpenCuria have no workspace of their own and build.
+    assert (ctx.workspace_id, ctx.session_id, ctx.mode) == (None, None, "build")
+    assert globex.is_admin
+    assert not acme.is_admin

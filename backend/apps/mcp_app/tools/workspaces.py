@@ -13,7 +13,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import Merge, Tenancy, ToolContract, ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.services.composition import get_runner_service
@@ -40,6 +40,9 @@ _WAIT_POLL_SECONDS = 2.0
 _STARTABLE_OR_STARTING = frozenset({"running", "stopped", "creating", "resuming"})
 
 WORKSPACE_REF = string("Workspace ID or exact workspace name.")
+
+#: Tools on one workspace act in its organization.
+ON_WORKSPACE = Tenancy(refs=("workspace",))
 
 WAIT_FOR_RUNNING = integer(
     "Seconds to wait until the workspace is running before returning "
@@ -99,6 +102,9 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             files) or manage (also start, stop, edit, delete). Use workspace_get
             for attached plugins, credentials, chats and schedules.
         """,
+        tenancy=Tenancy(
+            merge=Merge("workspaces", sort_key="created_at", descending=True)
+        ),
     )
 )
 async def workspace_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -118,6 +124,7 @@ async def workspace_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
             plugins with readiness (missing credentials), the 5 most recent chats
             and its scheduled tasks.
         """,
+        tenancy=ON_WORKSPACE,
     )
 )
 async def workspace_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -146,6 +153,7 @@ async def workspace_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
             tokens, SSH keys, env files; names only, never secrets) and the
             plugins workspaces can enable with the credentials they require.
         """,
+        tenancy=Tenancy(grouped=True),
     )
 )
 async def workspace_options(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
@@ -340,6 +348,7 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     ToolContract(
         "workspace_update",
         title="Update workspace",
+        destructive=True,
         idempotent=True,
         input_schema=obj(
             {
@@ -376,6 +385,7 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
             change its sharing, credentials or plugins.
         """,
         approval=_update_approval,
+        tenancy=ON_WORKSPACE,
     )
 )
 async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -452,6 +462,7 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
             Starting takes a few seconds to a minute; pass wait_seconds to wait
             until it runs. Starting an already running workspace is a no-op.
         """,
+        tenancy=ON_WORKSPACE,
     )
 )
 async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -480,6 +491,7 @@ async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
     ToolContract(
         "workspace_stop",
         title="Stop workspace",
+        destructive=True,
         idempotent=True,
         input_schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
         description="""
@@ -487,6 +499,7 @@ async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
             are kept; running agents and processes are interrupted. Stopping an
             already stopped workspace is a no-op.
         """,
+        tenancy=ON_WORKSPACE,
     )
 )
 async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -511,6 +524,7 @@ async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
             tasks go with it. This cannot be undone; confirm with the user first
             unless they asked for it explicitly.
         """,
+        tenancy=ON_WORKSPACE,
     )
 )
 async def workspace_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:

@@ -23,7 +23,14 @@ export const router = createRouter({
       path: '/preview/:key',
       name: 'preview-entry',
       component: () => import('@/views/PreviewEntryView.vue'),
-      meta: { requiresAuth: true, requiresOrg: true },
+      meta: { requiresAuth: true, requiresOrg: true, returnAfterLogin: true },
+    },
+    {
+      // An app (Claude, Claude Code, ...) asks the user to connect it.
+      path: '/oauth/authorize',
+      name: 'oauth-authorize',
+      component: () => import('@/views/OAuthConsentView.vue'),
+      meta: { requiresAuth: true, returnAfterLogin: true },
     },
     {
       path: '/create-organization',
@@ -100,8 +107,10 @@ router.beforeEach(async (to) => {
   if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
   if (!to.matched.some((r) => r.meta.requiresAuth)) return undefined
-  // A preview's way back survives the login (LoginView goes on to it).
-  return to.name === 'preview-entry' ? { path: '/login', query: { next: to.fullPath } } : '/login'
+  // The way back of a preview or an app's consent survives the login (LoginView goes on to it).
+  return to.meta.returnAfterLogin === true
+    ? { path: '/login', query: { next: to.fullPath } }
+    : '/login'
 })
 
 /** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */

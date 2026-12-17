@@ -227,6 +227,7 @@ describe('SettingsSheet', () => {
       'credentials',
       'plugins',
       'api-keys',
+      'connected-apps',
       'images',
       'runners',
       'credential-services',
@@ -251,7 +252,15 @@ describe('SettingsSheet', () => {
       'windows',
     ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(false)
-    for (const tab of ['account', 'provider', 'credentials', 'plugins', 'api-keys', 'images'])
+    for (const tab of [
+      'account',
+      'provider',
+      'credentials',
+      'plugins',
+      'api-keys',
+      'connected-apps',
+      'images',
+    ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-nav-notifications"]').exists()).toBe(false)
     authMock.isAdmin = true

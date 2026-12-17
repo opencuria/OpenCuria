@@ -15,7 +15,8 @@
 	@https protocol https
 	header @https Strict-Transport-Security "max-age=31536000"
 
-	@backend path /api/* /ws/*
+	# OAuth discovery of the public MCP endpoint (/api/v1/mcp) is the backend's.
+	@backend path /api/* /ws/* /.well-known/oauth-*
 	reverse_proxy @backend backend:8000
 	reverse_proxy webapp:80
 }

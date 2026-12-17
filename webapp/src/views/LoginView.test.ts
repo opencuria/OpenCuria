@@ -80,6 +80,7 @@ describe('LoginView', () => {
       ['/preview/k3x7?path=%2Ftodos', '/preview/k3x7?path=%2Ftodos'],
       ['/preview/k3x7-8000?path=%2Fadmin%2F', '/preview/k3x7-8000?path=%2Fadmin%2F'],
       ['/preview/k3x7-x?path=%2F', '/'],
+      ['/oauth/authorize?request=r1', '/oauth/authorize?request=r1'],
       ['https://evil.example/preview/k3x7', '/'],
       ['//evil.example', '/'],
       ['/workspaces', '/'],
@@ -127,6 +128,18 @@ describe('LoginView', () => {
       redirect_uri: 'https://app.example.com/sso/callback',
       state,
     })
+    expect(readStored(STORED.ssoNext)).toBe('/')
+  })
+
+  it('keeps the page that asked for the login across the SSO round trip', async () => {
+    vi.stubGlobal('location', { origin: 'https://app.example.com', href: '' })
+    const { router, wrapper } = await mountLogin(KEYCLOAK)
+    await router.push({ path: '/login', query: { next: '/oauth/authorize?request=r1' } })
+    const sso = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Sign in with Keycloak')
+    await sso?.trigger('click')
+    expect(readStored(STORED.ssoNext)).toBe('/oauth/authorize?request=r1')
   })
 
   it('hides SSO when it is off or the providers cannot be read', async () => {

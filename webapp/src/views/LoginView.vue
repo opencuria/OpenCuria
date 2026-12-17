@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { SsoProvider } from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
 import { STORED, writeStored } from '@/lib/browserStorage'
+import { loginTarget } from '@/lib/loginTarget'
 import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
@@ -16,10 +17,9 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 
-/** Where to go after the login: back to a preview (or a port view) that asked, else home. */
+/** Where to go after the login: back to a preview or an app's consent page that asked, else home. */
 function afterLogin(): string {
-  const next = route.query['next']
-  return typeof next === 'string' && /^\/preview\/[a-z0-9]+(-\d+)?(\?|$)/.test(next) ? next : '/'
+  return loginTarget(route.query['next'])
 }
 
 const email = ref('')
@@ -40,7 +40,9 @@ async function handleLogin() {
     return
   }
   connectSocket()
-  void router.push(authStore.hasOrganizations ? afterLogin() : '/create-organization')
+  const target = afterLogin()
+  // Pages that need an organization send users without one to its setup.
+  void router.push(!authStore.hasOrganizations && target === '/' ? '/create-organization' : target)
 }
 
 async function loadProviders() {
@@ -67,6 +69,7 @@ function startSsoLogin() {
 
   const state = buildRandomState()
   writeStored(STORED.ssoState, state)
+  writeStored(STORED.ssoNext, afterLogin())
 
   const redirectUri = `${window.location.origin}/sso/callback`
   const query = new URLSearchParams({

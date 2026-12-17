@@ -8,11 +8,19 @@ from asgiref.sync import sync_to_async
 
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    Merge,
+    PublicVariant,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate, preview
 from apps.mcp_app.schema import (
     OFFSET,
     WAIT_SECONDS,
+    JsonSchema,
     array,
     boolean,
     enum,
@@ -34,6 +42,9 @@ tool = registrar(TOOLS)
 
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 TASK_REF = string("Scheduled task ID or exact name.")
+
+#: Tools on one scheduled task act in its organization.
+ON_TASK = Tenancy(refs=("scheduled_task",))
 
 SCHEDULE_FIELDS = {
     "recurrence": enum(
@@ -65,23 +76,26 @@ SCHEDULE_FIELDS = {
     ),
 }
 
-RUN_FIELDS = {
-    "engine": enum(
-        ["native", "claude", "codex"],
-        "Agent engine (default native); external engines must be connected.",
-    ),
-    "model": string("Model ID from model_list; omit for the engine default."),
-    "reasoning_effort": string(
-        "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' or "
-        "'ultra' when supported. An empty string uses the engine/agent default; "
-        "omitting it on update keeps the saved effort."
-    ),
-    "mode": enum(
-        ["build", "plan"],
-        "'build' or 'plan' (read-only); new tasks default to your own mode.",
-    ),
-    "skills": string_list("Skill IDs or names the agent should follow."),
-}
+
+def _run_fields(default_mode: str) -> dict[str, JsonSchema]:
+    """Return the agent settings of a task; *default_mode* names the default."""
+    return {
+        "engine": enum(
+            ["native", "claude", "codex"],
+            "Agent engine (default native); external engines must be connected.",
+        ),
+        "model": string("Model ID from model_list; omit for the engine default."),
+        "reasoning_effort": string(
+            "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' or "
+            "'ultra' when supported. An empty string uses the engine/agent "
+            "default; omitting it on update keeps the saved effort."
+        ),
+        "mode": enum(
+            ["build", "plan"],
+            f"'build' or 'plan' (read-only); new tasks default to {default_mode}.",
+        ),
+        "skills": string_list("Skill IDs or names the agent should follow."),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +251,10 @@ def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
             weekly or cron). Use scheduled_task_get for the full prompt and the
             run history.
         """,
+        tenancy=Tenancy(
+            refs=("workspace",),
+            merge=Merge("scheduled_tasks", sort_key="next_run_at"),
+        ),
     )
 )
 async def scheduled_task_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -286,6 +304,7 @@ async def scheduled_task_list(ctx: ToolContext, args: dict[str, Any]) -> dict[st
             most recent runs with status and the chat_id each run created (read
             the outcome with chat_read).
         """,
+        tenancy=ON_TASK,
     )
 )
 async def scheduled_task_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -298,27 +317,49 @@ async def scheduled_task_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str
     return await sync_to_async(build)()
 
 
+def _create_schema(default_mode: str) -> JsonSchema:
+    """Return scheduled_task_create's arguments for a mode default."""
+    return obj(
+        {
+            "name": string("Short name, e.g. 'Nightly dependency check'.", minLength=1),
+            "workspace": string("Workspace ID or exact name the agent runs in."),
+            "prompt": string(
+                "The task the agent receives on every run; make it self-contained "
+                "(it starts a fresh chat without earlier context).",
+                minLength=1,
+            ),
+            **SCHEDULE_FIELDS,
+            **_run_fields(default_mode),
+            "enabled": boolean("Whether the schedule is active (default true)."),
+        },
+        ("name", "workspace", "prompt", "recurrence"),
+    )
+
+
+def _update_schema(default_mode: str) -> JsonSchema:
+    """Return scheduled_task_update's arguments for a mode default."""
+    return obj(
+        {
+            "scheduled_task": TASK_REF,
+            "name": string("New name.", minLength=1),
+            "workspace": string("Move the task to another workspace (ID or name)."),
+            "prompt": string("New prompt.", minLength=1),
+            **SCHEDULE_FIELDS,
+            **_run_fields(default_mode),
+            "enabled": boolean(
+                "false pauses the schedule, true resumes it (a one-time task "
+                "needs a future run_date and time to be re-enabled)."
+            ),
+        },
+        ("scheduled_task",),
+    )
+
+
 @tool(
     ToolContract(
         "scheduled_task_create",
         title="Create scheduled task",
-        input_schema=obj(
-            {
-                "name": string(
-                    "Short name, e.g. 'Nightly dependency check'.", minLength=1
-                ),
-                "workspace": string("Workspace ID or exact name the agent runs in."),
-                "prompt": string(
-                    "The task the agent receives on every run; make it self-contained "
-                    "(it starts a fresh chat without earlier context).",
-                    minLength=1,
-                ),
-                **SCHEDULE_FIELDS,
-                **RUN_FIELDS,
-                "enabled": boolean("Whether the schedule is active (default true)."),
-            },
-            ("name", "workspace", "prompt", "recurrence"),
-        ),
+        input_schema=_create_schema("your own mode"),
         description="""
             Schedule a prompt: on each occurrence OpenCuria starts a new chat in
             the workspace (starting a stopped workspace first). Examples:
@@ -327,6 +368,8 @@ async def scheduled_task_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str
             cron_expression='0 9 * * 1-5'. Always pass the user's timezone.
         """,
         approval=_create_approval,
+        tenancy=Tenancy(refs=("workspace",)),
+        public=PublicVariant(input_schema=_create_schema("build")),
     )
 )
 async def scheduled_task_create(
@@ -354,28 +397,17 @@ async def scheduled_task_create(
     ToolContract(
         "scheduled_task_update",
         title="Update scheduled task",
+        destructive=True,
         idempotent=True,
-        input_schema=obj(
-            {
-                "scheduled_task": TASK_REF,
-                "name": string("New name.", minLength=1),
-                "workspace": string("Move the task to another workspace (ID or name)."),
-                "prompt": string("New prompt.", minLength=1),
-                **SCHEDULE_FIELDS,
-                **RUN_FIELDS,
-                "enabled": boolean(
-                    "false pauses the schedule, true resumes it (a one-time task "
-                    "needs a future run_date and time to be re-enabled)."
-                ),
-            },
-            ("scheduled_task",),
-        ),
+        input_schema=_update_schema("your own mode"),
         description="""
             Change a scheduled task; only the fields you pass change. Pause or
             resume it with enabled. When changing the cadence pass recurrence
             together with its fields (run_date, weekdays or cron_expression).
         """,
         approval=_update_approval,
+        tenancy=ON_TASK,
+        public=PublicVariant(input_schema=_update_schema("build")),
     )
 )
 async def scheduled_task_update(
@@ -409,6 +441,7 @@ async def scheduled_task_update(
             runs are kept. To stop it only temporarily use scheduled_task_update
             with enabled=false.
         """,
+        tenancy=ON_TASK,
     )
 )
 async def scheduled_task_delete(
@@ -437,6 +470,7 @@ async def scheduled_task_delete(
             works for paused tasks). Starts a new chat; the result includes its
             chat_id and, with wait_seconds, the agent's reply.
         """,
+        tenancy=ON_TASK,
     )
 )
 async def scheduled_task_run_now(

@@ -22,6 +22,7 @@ import {
   KeyRound,
   Layers,
   Monitor,
+  Plug,
   Puzzle,
   Server,
   Settings2,
@@ -50,6 +51,7 @@ const CredentialServicesTab = defineAsyncComponent(() => import('./CredentialSer
 const CredentialsPanel = defineAsyncComponent(() => import('./CredentialsPanel.vue'))
 const PluginsPanel = defineAsyncComponent(() => import('./PluginsPanel.vue'))
 const ApiKeysPanel = defineAsyncComponent(() => import('./ApiKeysPanel.vue'))
+const ConnectedAppsPanel = defineAsyncComponent(() => import('./ConnectedAppsPanel.vue'))
 const CapturedImagesPanel = defineAsyncComponent(() => import('./CapturedImagesPanel.vue'))
 const RunnersPanel = defineAsyncComponent(() => import('./RunnersPanel.vue'))
 const ImageDefinitionsTab = defineAsyncComponent(
@@ -96,6 +98,7 @@ const navItems: SettingsNavItem[] = [
   { id: 'credentials', label: 'Credentials', icon: KeyRound },
   { id: 'plugins', label: 'Plugins', icon: Puzzle },
   { id: 'api-keys', label: 'API Keys', icon: Key },
+  { id: 'connected-apps', label: 'Connected Apps', icon: Plug },
   { id: 'images', label: 'Captured Images', icon: Camera },
   { id: 'runners', label: 'Runners', icon: Server, adminOnly: true },
   { id: 'credential-services', label: 'Credential Services', icon: Shield, adminOnly: true },
@@ -345,6 +348,7 @@ watch(
               @detail-change="setDetailOpen('plugins', $event)"
             />
             <ApiKeysPanel v-else-if="open && shownTab === 'api-keys'" />
+            <ConnectedAppsPanel v-else-if="open && shownTab === 'connected-apps'" />
             <CapturedImagesPanel v-else-if="open && shownTab === 'images'" />
             <RunnersPanel
               v-else-if="open && shownTab === 'runners'"

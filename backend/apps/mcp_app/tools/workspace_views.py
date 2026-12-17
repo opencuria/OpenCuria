@@ -44,6 +44,7 @@ def workspace_summary(workspace: resolve.VisibleWorkspace) -> dict[str, Any]:
             "image": summary["base_image_name"],
             "needs_intervention": workspace.needs_intervention or None,
             "last_activity_at": workspace.last_activity_at,
+            "created_at": workspace.created_at,
             "owner": workspace.owner if shared else None,
             "access": workspace.access.value if shared else None,
         }

@@ -4,6 +4,7 @@ import {
   createAgentSettingsApi,
   createAccountApi,
   createApiKeysApi,
+  createConnectedAppsApi,
   createCredentialServicesApi,
   createCredentialsApi,
   createDeletionsApi,
@@ -122,6 +123,8 @@ export interface OpenCuriaClient {
   account: ReturnType<typeof createAccountApi>;
   /** The signed-in user's API keys. */
   apiKeys: ReturnType<typeof createApiKeysApi>;
+  /** Apps connected through OAuth, the MCP endpoint and app consent. */
+  connectedApps: ReturnType<typeof createConnectedAppsApi>;
   /** Deferred or forced removal of images, builds and definitions. */
   deletions: ReturnType<typeof createDeletionsApi>;
   /** Captured images, image definitions and their builds on runners. */
@@ -218,6 +221,7 @@ function settingsApis(getApi: () => ApiClient) {
     agentSettings: createAgentSettingsApi(getApi),
     account: createAccountApi(getApi),
     apiKeys: createApiKeysApi(getApi),
+    connectedApps: createConnectedAppsApi(getApi),
     deletions: createDeletionsApi(getApi),
     images: createImagesApi(getApi),
     scheduledTasks: createScheduledTasksApi(getApi),

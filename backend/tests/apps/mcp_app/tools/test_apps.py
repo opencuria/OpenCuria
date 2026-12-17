@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
+from asgiref.sync import sync_to_async
 
 from apps.mobile_apps.services import published_apps as services
 from apps.mobile_apps.services.export import ExportError
 from apps.runners.exceptions import RunnerOfflineError
 from tests.apps.accounts.factories import create_user
-from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok, principal_of, public_ok
 from tests.apps.mobile_apps.conftest import FakeReader, build_files
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -117,3 +120,27 @@ def test_publish_description_names_only_modules_the_runtime_lacks():
     assert [
         name for name in names if name.startswith("expo-") and name in packages
     ] == []
+
+
+async def test_clients_outside_opencuria_name_the_workspace(world, monkeypatch):
+    files, package = build_files()
+    reader = FakeReader(files, package)
+    use_reader(monkeypatch, reader)
+    principal = await sync_to_async(principal_of)(world)
+
+    published = await public_ok(
+        principal,
+        "app_publish",
+        workspace="billing-api",
+        project_path="/workspace/todo",
+    )
+    # The in-process contract has no workspace: the handler still refuses.
+    missing = await fails(
+        replace(world.ctx(), workspace_id=None),
+        "app_publish",
+        project_path="/workspace/todo",
+    )
+
+    assert published["version"] == 1
+    assert reader.calls == [(world.workspace.id, "/workspace/todo", "dist")]
+    assert "Pass workspace" in missing

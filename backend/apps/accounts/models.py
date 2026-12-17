@@ -27,7 +27,7 @@ class APIKeyPermission(str, enum.Enum):
     """
     Fine-grained permissions that can be assigned to an API key.
 
-    Applies to the REST API.
+    Apply to the REST API; ``MCP`` opens the public MCP endpoint instead.
     """
 
     # Workspaces
@@ -86,6 +86,10 @@ class APIKeyPermission(str, enum.Enum):
     HARNESS_RUN = "harness:run"
     HARNESS_PERMISSIONS = "harness:permissions"
     HARNESS_PROVIDERS = "harness:providers"
+
+    # Public MCP endpoint: every MCP tool in all of the user's organizations
+    # (additive; existing keys are never auto-granted it)
+    MCP = "mcp"
 
     @classmethod
     def all_values(cls) -> list[str]:

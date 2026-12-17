@@ -4,6 +4,7 @@ import {
   createAccountApi,
   createAgentSettingsApi,
   createApiKeysApi,
+  createConnectedAppsApi,
   createCredentialServicesApi,
   createCredentialsApi,
   createDeletionsApi,
@@ -35,6 +36,7 @@ function settingsApis(
     account: createAccountApi(at),
     agentSettings: createAgentSettingsApi(at),
     apiKeys: createApiKeysApi(at),
+    connectedApps: createConnectedAppsApi(at),
     credentialServices: createCredentialServicesApi(at),
     credentials: createCredentialsApi(at),
     deletions: createDeletionsApi(at),
@@ -88,6 +90,21 @@ describe("settings API", () => {
       ["/auth/sessions/a%2Fb/", "DELETE", undefined],
       ["/auth/sessions/", "DELETE", undefined],
       ["/auth/logout/", "POST", undefined],
+    ]);
+  });
+
+  it("lists and disconnects connected apps and answers app consent", async () => {
+    const fetch = recordingFetch(() => jsonResponse({}));
+    const { connectedApps } = settingsApis(fetch);
+    await connectedApps.list();
+    await connectedApps.revoke("g/1");
+    await connectedApps.consent("r/1");
+    await connectedApps.decide("r/1", false);
+    expect(calls(fetch)).toEqual([
+      ["/auth/connected-apps/", "GET", undefined],
+      ["/auth/connected-apps/g%2F1/", "DELETE", undefined],
+      ["/oauth/requests/r%2F1/", "GET", undefined],
+      ["/oauth/requests/r%2F1/decision/", "POST", { approve: false }],
     ]);
   });
 

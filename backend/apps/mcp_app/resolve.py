@@ -4,7 +4,8 @@ Models refer to things the way users do, by name. Every resolver accepts an
 ID or an exact (case-insensitive) name, is scoped to the caller's
 organization and ownership (workspaces: also those shared with them), and
 fails with a message that lists the closest matches and the tool that lists
-all candidates. All functions are synchronous; call them from
+all candidates. The :class:`Listed` kinds let callers search every
+organization of a user. All functions are synchronous; call them from
 ``sync_to_async`` blocks.
 """
 
@@ -61,6 +62,7 @@ class VisibleWorkspace(WorkspaceLabel):
     agent_running: bool
     needs_intervention: bool
     last_activity_at: datetime | None
+    created_at: datetime
     #: What the caller may do in it; each level includes the ones before.
     access: WorkspaceAccess
     #: How far its owner shares it with the organization's members.
@@ -82,6 +84,8 @@ class Match(Generic[T]):
     list_tool: str
     id_of: Callable[[T], object]
     names_of: Callable[[T], Iterable[str | None]]
+    #: Where a candidate lives (its organization), named in error messages.
+    where: Callable[[T], str] | None = None
 
     def matching(self, candidates: list[T], needle: str) -> list[T]:
         """Return the candidates whose ID, or else an exact name, is *needle*."""
@@ -103,12 +107,21 @@ class Match(Generic[T]):
         ]
 
     def label(self, item: T) -> str:
-        """Return ``'name' (id)`` for error messages."""
+        """Return ``'name' (id)`` (and where it lives) for error messages."""
         name = next((str(n) for n in self.names_of(item) if n), "")
-        return f"'{name}' ({self.id_of(item)})"
+        label = f"'{name}' ({self.id_of(item)})"
+        return label if self.where is None else f"{label} in '{self.where(item)}'"
 
     def _folded_names(self, item: T) -> list[str]:
         return [str(name).casefold() for name in self.names_of(item) if name]
+
+
+@dataclass(frozen=True)
+class Listed(Generic[T]):
+    """A kind of object the caller names, and how to list it in one organization."""
+
+    match: Match[T]
+    candidates: Callable[[ToolContext], list[T]]
 
 
 def parse_uuid(value: str) -> uuid.UUID | None:
@@ -117,6 +130,25 @@ def parse_uuid(value: str) -> uuid.UUID | None:
         return uuid.UUID(str(value).strip())
     except (TypeError, ValueError):
         return None
+
+
+def chat_id(ref: str) -> uuid.UUID:
+    """Return a chat reference as chat ID; chats have IDs only.
+
+    Raises:
+        ToolError: When *ref* is no UUID.
+    """
+    session_id = parse_uuid(ref)
+    if session_id is None:
+        raise ToolError(
+            f"'{ref}' is not a chat ID. Chat IDs are UUIDs; find them with chat_list."
+        )
+    return session_id
+
+
+def chat_not_found(session_id: uuid.UUID) -> ToolError:
+    """Return the error for a chat the caller cannot reach (or that is gone)."""
+    return ToolError(f"Chat {session_id} not found. Find chats with chat_list.")
 
 
 def pick(items: Iterable[T], ref: str, match: Match[T]) -> T:
@@ -211,6 +243,7 @@ def list_workspaces(ctx: ToolContext) -> list[VisibleWorkspace]:
             agent_running=bool(getattr(workspace, "has_active_harness_session", False)),
             needs_intervention=workspace.intervention_required,
             last_activity_at=workspace.last_activity_at,
+            created_at=workspace.created_at,
             access=access,
             sharing=workspace.sharing,
             owner=owner_label(workspace.created_by),
@@ -327,12 +360,18 @@ def credential_ids(ctx: ToolContext, refs: list[str]) -> list[uuid.UUID]:
     return resolved
 
 
+def _scheduled_tasks(ctx: ToolContext) -> list[ScheduledTask]:
+    return ScheduledTaskService().list(
+        organization_id=ctx.organization_id, owner_id=ctx.user.id
+    )
+
+
 def scheduled_task(ctx: ToolContext, ref: str) -> ScheduledTask:
     """Resolve one of the caller's scheduled tasks by ID or name."""
-    return pick(
-        ScheduledTaskService().list(
-            organization_id=ctx.organization_id, owner_id=ctx.user.id
-        ),
-        ref,
-        _SCHEDULED_TASK,
-    )
+    return pick(_scheduled_tasks(ctx), ref, _SCHEDULED_TASK)
+
+
+#: Objects whose ID or name tells the organization a call acts in.
+WORKSPACES = Listed(_WORKSPACE, list_workspaces)
+PLUGINS = Listed(_PLUGIN, _visible_plugins)
+SCHEDULED_TASKS = Listed(_SCHEDULED_TASK, _scheduled_tasks)

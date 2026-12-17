@@ -1163,6 +1163,169 @@
         "title": "ComputerUseConfigOut",
         "type": "object"
       },
+      "ConnectedAppOut": {
+        "description": "An app with access to the user's account through OAuth.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Host vouching for the app's name, if any",
+            "title": "Host"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "host",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "ConnectedAppOut",
+        "type": "object"
+      },
+      "ConnectedAppsOut": {
+        "description": "The MCP endpoint apps connect to, and the apps connected to it.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectedAppOut"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "mcp_url": {
+            "description": "The URL to add in Claude and similar apps",
+            "title": "Mcp Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mcp_url",
+          "apps"
+        ],
+        "title": "ConnectedAppsOut",
+        "type": "object"
+      },
+      "ConsentDecisionIn": {
+        "description": "The user's decision on an authorization request.",
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "title": "ConsentDecisionIn",
+        "type": "object"
+      },
+      "ConsentDecisionOut": {
+        "description": "Where the browser goes next: back to the app.",
+        "properties": {
+          "redirect_url": {
+            "title": "Redirect Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_url"
+        ],
+        "title": "ConsentDecisionOut",
+        "type": "object"
+      },
+      "ConsentOut": {
+        "description": "An authorization request waiting for the user's decision.",
+        "properties": {
+          "client_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Host of the app's metadata document URL, which vouches for the name; None for apps that registered themselves",
+            "title": "Client Host"
+          },
+          "client_name": {
+            "description": "The name the app gives itself",
+            "title": "Client Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "loopback_only": {
+            "description": "The app only returns to addresses on the user's device",
+            "title": "Loopback Only",
+            "type": "boolean"
+          },
+          "redirect_host": {
+            "description": "Where the app is sent back to",
+            "title": "Redirect Host",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "client_name",
+          "client_host",
+          "redirect_host",
+          "loopback_only",
+          "scopes",
+          "expires_at"
+        ],
+        "title": "ConsentOut",
+        "type": "object"
+      },
       "CorePluginIn": {
         "description": "Switch a core capability on or off for the organization.",
         "properties": {
@@ -13826,6 +13989,78 @@
         ]
       }
     },
+    "/api/v1/auth/connected-apps/": {
+      "get": {
+        "description": "Return the MCP endpoint's URL and the apps connected to the account.",
+        "operationId": "apps_oauth_server_api_list_connected_apps",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedAppsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "List connected apps",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/connected-apps/{grant_id}/": {
+      "delete": {
+        "description": "End an app's access to the account at once.",
+        "operationId": "apps_oauth_server_api_revoke_connected_app",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Disconnect an app",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/login/": {
       "post": {
         "description": "Authenticate user, open a login session and return its JWT tokens.",
@@ -19477,6 +19712,118 @@
         "summary": "Register Activity",
         "tags": [
           "mobile notifications"
+        ]
+      }
+    },
+    "/api/v1/oauth/requests/{request_id}/": {
+      "get": {
+        "description": "Return what an app asks the signed-in user to approve.",
+        "operationId": "apps_oauth_server_api_get_consent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Show an authorization request",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/api/v1/oauth/requests/{request_id}/decision/": {
+      "post": {
+        "description": "Record the user's decision and return the app's URL to continue at.",
+        "operationId": "apps_oauth_server_api_decide_consent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentDecisionOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          }
+        ],
+        "summary": "Approve or deny an authorization request",
+        "tags": [
+          "oauth"
         ]
       }
     },

@@ -55,5 +55,11 @@ export type PasswordChangeInput = Schemas["PasswordChangeIn"];
 /** A device the user is signed in on, `current` for the asking one. */
 export type LoginSession = Schemas["LoginSessionOut"];
 
+/** An app (Claude, Claude Code, ...) with access to the user's account through OAuth. */
+export type ConnectedApp = Schemas["ConnectedAppOut"];
+
+/** An app's sign-in request waiting for the user's decision on the consent page. */
+export type OAuthConsent = Schemas["ConsentOut"];
+
 /** The signed-in user without their organizations. */
 export type User = Omit<AuthUser, "organizations">;

@@ -113,7 +113,9 @@ async def test_other_users_and_unreleased_skills_are_not_selectable(world, runs)
     )
 
     # Organization plugin skills are selectable only while released.
-    await ok(admin, "plugin_set_active", plugin="Team", active=False, organization=True)
+    await ok(
+        admin, "plugin_set_active", plugin="Team", active=False, organization_wide=True
+    )
     withdrawn = await fails(
         world.ctx(),
         "chat_start",
@@ -123,7 +125,9 @@ async def test_other_users_and_unreleased_skills_are_not_selectable(world, runs)
     )
     assert "No skill 'Team rules' found" in withdrawn
 
-    await ok(admin, "plugin_set_active", plugin="Team", active=True, organization=True)
+    await ok(
+        admin, "plugin_set_active", plugin="Team", active=True, organization_wide=True
+    )
     started = await ok(
         world.ctx(),
         "chat_start",
