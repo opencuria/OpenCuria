@@ -25,10 +25,7 @@ async function isSvg(file: File): Promise<boolean> {
  * A PNG of the icon for native lists. The image manipulator decodes no SVG,
  * so SVG is drawn by react-native-svg (`rasterizeSvg`).
  */
-async function rasterizeIcon(
-  source: File,
-  target: File,
-): Promise<boolean> {
+async function rasterizeIcon(source: File, target: File): Promise<boolean> {
   if (!(await isSvg(source)))
     return shrinkIcon(source.uri, target, LIST_ICON_PIXELS);
   const png = await rasterizeSvg(await source.text(), LIST_ICON_PIXELS);
