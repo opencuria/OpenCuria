@@ -169,7 +169,7 @@ function availabilityNote(plugin: Plugin): string {
         :description="selectedPlugin.description"
         @back="backToList"
       >
-        <template #icon><PluginIcon :plugin="selectedPlugin" size="lg" /></template>
+        <template #icon><PluginIcon :plugin="selectedPlugin" size="xl" /></template>
         <template #meta>
           <span>{{ pluginOriginLabel(selectedPlugin.origin) }}</span>
           <span v-if="pluginContents(selectedPlugin)" aria-hidden="true">·</span>

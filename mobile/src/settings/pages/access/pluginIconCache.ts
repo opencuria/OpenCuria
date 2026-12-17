@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { shrinkIcon } from "../../../apps/appIcons";
+import { rasterizeSvg } from "./svgRaster";
 
 /** Edge of list icons in pixels: sharp at 44 points on 3× screens. */
 const LIST_ICON_PIXELS = 144;
@@ -12,6 +13,29 @@ export interface PluginIconSource {
 
 async function downloadPublic(url: string, target: File): Promise<void> {
   await File.downloadFileAsync(url, target, { idempotent: true });
+}
+
+/** Whether an icon file is SVG markup (the server stores SVG or PNG). */
+async function isSvg(file: File): Promise<boolean> {
+  const head = (await file.text()).slice(0, 256).trimStart();
+  return head.startsWith("<svg") || head.startsWith("<?xml");
+}
+
+/**
+ * A PNG of the icon for native lists. The image manipulator decodes no SVG,
+ * so SVG is drawn by react-native-svg (`rasterizeSvg`).
+ */
+async function rasterizeIcon(
+  source: File,
+  target: File,
+): Promise<boolean> {
+  if (!(await isSvg(source)))
+    return shrinkIcon(source.uri, target, LIST_ICON_PIXELS);
+  const png = await rasterizeSvg(await source.text(), LIST_ICON_PIXELS);
+  if (!png) return false;
+  target.create({ overwrite: true });
+  target.write(png, { encoding: "base64" });
+  return true;
 }
 
 /** The content hash in `…/plugins/icons/<sha256>/`, which names the cached copy. */
@@ -33,10 +57,9 @@ export class PluginIconCache {
       "opencuria-plugin-icons",
     ),
     private readonly shrink: (
-      source: string,
+      source: File,
       target: File,
-    ) => Promise<boolean> = (source, target) =>
-      shrinkIcon(source, target, LIST_ICON_PIXELS),
+    ) => Promise<boolean> = rasterizeIcon,
     private readonly download: (
       url: string,
       target: File,
@@ -78,7 +101,7 @@ export class PluginIconCache {
     const download = new File(this.directory, `${hash}.download`);
     try {
       await this.download(url, download);
-      return (await this.shrink(download.uri, target)) ? target.uri : null;
+      return (await this.shrink(download, target)) ? target.uri : null;
     } catch {
       return null;
     } finally {

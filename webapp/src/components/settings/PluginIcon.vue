@@ -11,7 +11,8 @@ import { cn } from '@/lib/utils'
 const props = withDefaults(
   defineProps<{
     plugin: Pick<Plugin, 'name' | 'icon_url'>
-    size?: 'sm' | 'md' | 'lg'
+    /** sm 32 px (selection rows), md 40 px (lists), lg 48 px (tiles), xl 64 px (details). */
+    size?: 'sm' | 'md' | 'lg' | 'xl'
   }>(),
   { size: 'md' },
 )
@@ -26,14 +27,14 @@ watch(
 const src = computed(() =>
   props.plugin.icon_url && !failed.value ? `${getConfig().apiBaseUrl}${props.plugin.icon_url}` : '',
 )
-const tile = computed(
-  () =>
-    ({
-      sm: 'size-7 rounded-md text-xs',
-      md: 'size-9 rounded-md text-sm',
-      lg: 'size-11 rounded-xl text-base',
-    })[props.size],
-)
+/** Tile edge, corner and initial size, plus the padding around a logo. */
+const SIZES = {
+  sm: { tile: 'size-8 rounded-md text-sm', pad: 'p-1' },
+  md: { tile: 'size-10 rounded-lg text-base', pad: 'p-1.5' },
+  lg: { tile: 'size-12 rounded-xl text-lg', pad: 'p-1.5' },
+  xl: { tile: 'size-16 rounded-2xl text-2xl', pad: 'p-2' },
+} as const
+const tile = computed(() => SIZES[props.size])
 </script>
 
 <template>
@@ -41,8 +42,8 @@ const tile = computed(
     :class="
       cn(
         'flex shrink-0 items-center justify-center overflow-hidden font-semibold',
-        tile,
-        src ? 'bg-white p-1.5 ring-1 ring-border' : 'bg-muted text-muted-foreground',
+        tile.tile,
+        src ? `bg-white ring-1 ring-border ${tile.pad}` : 'bg-muted text-muted-foreground',
       )
     "
     data-testid="plugin-icon"

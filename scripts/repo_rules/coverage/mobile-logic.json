@@ -34,7 +34,7 @@
     "src/settings:branches": 77,
     "src/settings:functions": 73,
     "src/settings:lines": 75,
-    "src/settings:statements": 73,
+    "src/settings:statements": 74,
     "src/state:branches": 69,
     "src/state:functions": 84,
     "src/state:lines": 83,

@@ -10,6 +10,7 @@ import { loadFailure, refreshError, withFooter } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { pluginIconCache } from "./pluginIconCache";
+import { SvgRasterizer } from "./SvgRasterizer";
 import { usePluginIcons } from "./usePluginIcons";
 import { pluginSummary } from "./plugins";
 import { usePlugins } from "./resources";
@@ -63,24 +64,27 @@ export function PluginsPage(): React.JSX.Element {
     },
   };
   return (
-    <SettingsPage
-      title="Plugins"
-      sections={
-        failure ? [] : [...refreshError("plugins", plugins), ...sections]
-      }
-      loading={!plugins.data && !plugins.error}
-      onRefresh={plugins.reload}
-      empty={
-        failure ?? {
-          title: "No plugins yet",
-          description:
-            "Plugins add skills and tools to your agents. Create one, or ask an agent to build one for you.",
-          symbol: "puzzlepiece.extension",
-          action: { ...create, testID: "empty-new-plugin" },
+    <>
+      <SettingsPage
+        title="Plugins"
+        sections={
+          failure ? [] : [...refreshError("plugins", plugins), ...sections]
         }
-      }
-      primaryAction={{ ...create, testID: "new-plugin" }}
-      testID="settings-plugins"
-    />
+        loading={!plugins.data && !plugins.error}
+        onRefresh={plugins.reload}
+        empty={
+          failure ?? {
+            title: "No plugins yet",
+            description:
+              "Plugins add skills and tools to your agents. Create one, or ask an agent to build one for you.",
+            symbol: "puzzlepiece.extension",
+            action: { ...create, testID: "empty-new-plugin" },
+          }
+        }
+        primaryAction={{ ...create, testID: "new-plugin" }}
+        testID="settings-plugins"
+      />
+      <SvgRasterizer />
+    </>
   );
 }

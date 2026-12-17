@@ -6,12 +6,12 @@ import PluginIcon from './PluginIcon.vue'
 describe('PluginIcon', () => {
   it('loads the logo from our own API and falls back to the initial', async () => {
     const wrapper = mount(PluginIcon, {
-      props: { plugin: { name: 'notion', icon_url: '/plugins/icons/abc/' }, size: 'lg' },
+      props: { plugin: { name: 'notion', icon_url: '/plugins/icons/abc/' }, size: 'xl' },
     })
     const img = wrapper.get('img')
     expect(img.attributes('src')).toBe('/api/v1/plugins/icons/abc/')
     expect(img.attributes('referrerpolicy')).toBe('no-referrer')
-    expect(wrapper.classes()).toContain('size-11')
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['size-16', 'p-2']))
 
     await img.trigger('error')
     expect(wrapper.find('img').exists()).toBe(false)
@@ -27,9 +27,12 @@ describe('PluginIcon', () => {
     })
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.text()).toBe('A')
-    expect(wrapper.classes()).toContain('size-7')
+    expect(wrapper.classes()).toContain('size-8')
     expect(
       mount(PluginIcon, { props: { plugin: { name: 'x', icon_url: null } } }).classes(),
-    ).toContain('size-9')
+    ).toContain('size-10')
+    expect(
+      mount(PluginIcon, { props: { plugin: { name: 'x', icon_url: null }, size: 'lg' } }).classes(),
+    ).toContain('size-12')
   })
 })
