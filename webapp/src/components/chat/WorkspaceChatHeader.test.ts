@@ -89,12 +89,39 @@ describe('WorkspaceChatHeader', () => {
     })
     const user = mountHeader(shared('use'))
     expect(user.find('[data-testid="workspace-chat-header-more"]').exists()).toBe(false)
+    expect(user.find('[data-testid="workspace-chat-header-edit-workspace"]').exists()).toBe(false)
     expect(user.get('[data-testid="workspace-shared-mark"]').attributes('title')).toBe(
       'Shared by Ada',
     )
     const manager = mountHeader(shared('manage'))
     expect(manager.find('[data-testid="workspace-chat-header-stop"]').exists()).toBe(true)
+    expect(manager.find('[data-testid="workspace-chat-header-edit-workspace"]').exists()).toBe(true)
     expect(manager.find('[data-testid="workspace-chat-header-capture-image"]').exists()).toBe(false)
+  })
+
+  it('opens the workspace settings from the overflow menu', async () => {
+    const wrapper = mountHeader()
+    const edit = wrapper.get('[data-testid="workspace-chat-header-edit-workspace"]')
+    expect(edit.text()).toBe('Edit workspace')
+    expect(edit.attributes('disabled')).toBeUndefined()
+    await edit.trigger('click')
+    expect(wrapper.emitted('edit-workspace')).toEqual([[]])
+  })
+
+  it.each([
+    ['an offline runner', { runnerOffline: true }],
+    ['a workspace that is still being created', { workspace: { status: 'creating' } }],
+    ['a workspace that is being deleted', { workspace: { status: 'deleting' } }],
+  ])('does not offer editing for %s', async (_case, overrides) => {
+    const { workspace, ...rest } = overrides as {
+      workspace?: Partial<Workspace>
+      runnerOffline?: boolean
+    }
+    const wrapper = mountHeader({ ...rest, workspace: { ...makeWorkspace(), ...workspace } })
+    const edit = wrapper.get('[data-testid="workspace-chat-header-edit-workspace"]')
+    expect(edit.attributes('disabled')).toBeDefined()
+    await edit.trigger('click')
+    expect(wrapper.emitted('edit-workspace')).toBeUndefined()
   })
 
   it('shows a start action in the overflow menu for a stopped workspace', async () => {
@@ -196,6 +223,7 @@ it('disables actions including an already-open rename during capture', async () 
     'toggle-side-panel',
     'name-input',
     'name-save',
+    'edit-workspace',
     'delete-workspace',
   ]) {
     expect(

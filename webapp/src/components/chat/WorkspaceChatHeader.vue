@@ -8,7 +8,8 @@
  * next to it.
  * Inside a subagent session the title becomes a breadcrumb (root › … › parent
  * › current) with a back-arrow to the direct parent. On the right: new chat,
- * background processes, `…` menu with start/stop, capture and delete, then
+ * background processes, `…` menu with start/stop, edit, capture, reset and
+ * delete, then
  * the side-panel toggle. The header only spans the chat area — with the side
  * panel open these buttons always sit to the left of the panel, whose own
  * tab bar (Git/Desktop/Terminal/Files) takes the full panel width. The chat
@@ -77,6 +78,7 @@ const emit = defineEmits<{
   'start-workspace': []
   'stop-workspace': []
   'save-workspace-name': [name: string]
+  'edit-workspace': []
   'toggle-side-panel': []
   'toggle-processes': []
   'capture-image': []
@@ -385,6 +387,15 @@ watch(
             {{ showStopButton ? 'Stop workspace' : 'Start workspace' }}
           </DropdownMenuItem>
           <DropdownMenuSeparator v-if="showStopButton || showStartButton" />
+          <DropdownMenuItem
+            class="text-xs"
+            data-testid="workspace-chat-header-edit-workspace"
+            :disabled="!actions.edit"
+            @select="emit('edit-workspace')"
+          >
+            <Pencil :size="14" />
+            Edit workspace
+          </DropdownMenuItem>
           <DropdownMenuItem
             v-if="owns"
             class="text-xs"

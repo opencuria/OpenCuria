@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useHarnessStore } from '@/stores/harness'
@@ -40,7 +40,9 @@ const renamingWorkspace = ref(false)
 const processesOpen = ref(false)
 const imageInstanceDialogOpen = ref(false)
 const recreateDialogOpen = ref(false)
-const editDialogOpen = ref(false)
+const editDialog = ref<{ show: () => Promise<void> } | null>(null)
+/** The edit dialog focuses the storage size (opened from the full-disk hint). */
+const editFocusesDisk = ref(false)
 const confirmingRemove = ref(false)
 /** Header entrance animation only when arriving from the home composer send. */
 const animateEntrance = ref(isComposerTransitionPending())
@@ -103,10 +105,20 @@ function handleNewHarnessChat(): void {
   harnessStore.setActiveSession(null)
 }
 
-async function handleIncreaseDisk(): Promise<void> {
+async function openEditDialog(focusDisk: boolean): Promise<void> {
+  editFocusesDisk.value = focusDisk
   // Resource limits come from the runner; load them before the form renders.
   if (!runnerStore.runners.length) await runnerStore.fetchRunners()
-  editDialogOpen.value = true
+  await nextTick()
+  await editDialog.value?.show()
+}
+
+function handleEditWorkspace(): Promise<void> {
+  return openEditDialog(false)
+}
+
+function handleIncreaseDisk(): Promise<void> {
+  return openEditDialog(true)
 }
 
 function handleDeleteWorkspace(): void {
@@ -326,6 +338,7 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
           @start-workspace="handleStartWorkspace"
           @stop-workspace="handleStopWorkspace"
           @save-workspace-name="handleSaveWorkspaceName"
+          @edit-workspace="handleEditWorkspace"
           @toggle-side-panel="canPrompt && sidePanelStore.toggle()"
           @toggle-processes="toggleProcessesPanel"
           @capture-image="imageInstanceDialogOpen = true"
@@ -368,10 +381,10 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
   <!-- Stays mounted: the closed dialog keeps its form in sync with the workspace. -->
   <EditWorkspaceDialog
     v-if="workspace"
-    v-model:open="editDialogOpen"
+    ref="editDialog"
     :workspace="workspace"
     hide-trigger
-    focus-disk
+    :focus-disk="editFocusesDisk"
   />
   <ConfirmDialog
     v-model:open="confirmingRemove"

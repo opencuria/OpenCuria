@@ -61,6 +61,8 @@ const processes = reactive({
   reset: vi.fn(),
 })
 const runners = reactive({ runners: [] as unknown[], fetchRunners: vi.fn(() => Promise.resolve()) })
+/** Records whether the dialog focused the disk when it was shown. */
+const showEditDialog = vi.fn<(focusDisk: boolean) => Promise<void>>(() => Promise.resolve())
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => workspaces }))
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 vi.mock('@/stores/harnessConversations', () => ({
@@ -92,8 +94,13 @@ const stubs = {
   WorkspaceChatHeader: HeaderStub,
   HarnessChatPanel: true,
   EditWorkspaceDialog: {
-    props: ['open'],
-    template: '<div data-testid="edit" :data-open="String(open)" />',
+    props: { focusDisk: Boolean },
+    methods: {
+      show(this: { focusDisk: boolean }) {
+        return showEditDialog(this.focusDisk)
+      },
+    },
+    template: '<div data-testid="edit" />',
   },
   WorkspaceImageInstanceDialog: true,
   WorkspaceRecreateDialog: true,
@@ -225,14 +232,32 @@ describe('WorkspaceDetailView', () => {
   })
 
   it('loads runner limits before opening the disk dialog and toggles processes', async () => {
-    const { header, wrapper } = await mountView()
+    const { header } = await mountView()
+    runners.fetchRunners.mockImplementationOnce(() => {
+      expect(showEditDialog).not.toHaveBeenCalled()
+      return Promise.resolve()
+    })
     header().vm.$emit('increase-disk')
     await flushPromises()
     expect(runners.fetchRunners).toHaveBeenCalledOnce()
-    expect(wrapper.get('[data-testid="edit"]').attributes('data-open')).toBe('true')
+    expect(showEditDialog.mock.calls).toEqual([[true]])
     header().vm.$emit('toggle-processes')
     expect(processes.fetchProcesses).toHaveBeenCalledWith('ws-1')
     expect(header().props('runningProcessCount')).toBe(2)
+  })
+
+  it('opens the workspace settings from the header without focusing the disk', async () => {
+    const { header } = await mountView()
+    header().vm.$emit('edit-workspace')
+    await flushPromises()
+    expect(runners.fetchRunners).toHaveBeenCalledOnce()
+    runners.runners = [{ id: 'runner-1' }]
+    header().vm.$emit('increase-disk')
+    await flushPromises()
+    header().vm.$emit('edit-workspace')
+    await flushPromises()
+    expect(showEditDialog.mock.calls).toEqual([[false], [true], [false]])
+    expect(runners.fetchRunners).toHaveBeenCalledOnce()
   })
 
   it('names an auto stop within ten minutes and a runner that went offline', async () => {
