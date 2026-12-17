@@ -22,6 +22,7 @@ from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from common.utils import generate_api_token, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.apps.plugins.factories import without_core_plugins
 from tests.apps.runners.factories import create_workspace
 
 PLUGINS = "/api/v1/plugins/"
@@ -68,9 +69,12 @@ class Caller:
 
 
 def make_org(name: str = "Org") -> Organization:
-    return Organization.objects.create(
+    """Create an organization without core plugins (tests name their plugins)."""
+    org = Organization.objects.create(
         name=f"{name} {uuid.uuid4().hex[:6]}", slug=f"org-{uuid.uuid4().hex[:10]}"
     )
+    without_core_plugins(org)
+    return org
 
 
 def make_caller(

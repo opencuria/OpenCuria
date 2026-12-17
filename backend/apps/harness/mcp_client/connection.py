@@ -457,10 +457,11 @@ class McpServerConnection:
             raise McpServerHealthError(
                 "Configured MCP tools are missing from discovery"
             )
+        hidden = internal | set(policy.hidden_tools)
         return [
             tool
             for tool in self.tools
-            if tool.name not in internal and (exposed is None or tool.name in exposed)
+            if tool.name not in hidden and (exposed is None or tool.name in exposed)
         ]
 
     def _request_meta(self) -> dict[str, Any] | None:

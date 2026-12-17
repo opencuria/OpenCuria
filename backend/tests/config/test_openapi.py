@@ -23,6 +23,9 @@ NON_JSON_OPERATIONS: dict[str, str] = {
     "GET /api/v1/apps/{app_id}/versions/{version_id}/files/{sha256}/": (
         "streams one content-addressed app bundle file as bytes"
     ),
+    "GET /api/v1/plugins/icons/{sha256}/": (
+        "serves one content-addressed plugin icon as SVG or PNG"
+    ),
 }
 
 _RUNNER_RESULT = (

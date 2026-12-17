@@ -17,8 +17,13 @@ from apps.mcp_app.context import ContextError
 from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.tools import TOOLS
 from apps.organizations.models import Membership
-from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
-from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
+from apps.plugins.bundled import apps as bundled_apps
+from apps.plugins.bundled import control
+from apps.plugins.models import (
+    OrgPluginActivation,
+    OrgPluginOptOut,
+    WorkspacePluginActivation,
+)
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_plugin_runtime import (
@@ -26,18 +31,20 @@ from apps.runners.services.workspace_plugin_runtime import (
 )
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
+from tests.apps.plugins.factories import without_core_plugins
 from tests.apps.runners.factories import create_member
 
 from .conftest import World
 
 
 def _enable_plugin(world: World) -> None:
-    """Switch the seeded built-in plugin on (flushes re-run the seeding)."""
+    """Switch OpenCuria Control on, the core plugins off (flushes re-seed them)."""
+    without_core_plugins(world.org)
     OrgPluginActivation.objects.create(
-        organization=world.org, plugin_id=OPENCURIA_PLUGIN_ID
+        organization=world.org, plugin_id=control.PLUGIN_ID
     )
     WorkspacePluginActivation.objects.create(
-        workspace=world.workspace, plugin_id=OPENCURIA_PLUGIN_ID
+        workspace=world.workspace, plugin_id=control.PLUGIN_ID
     )
 
 
@@ -162,11 +169,19 @@ async def test_enabled_plugin_gives_the_agent_every_mcp_tool(world):
         names = runtime.register_tools(ToolRegistry())
 
         assert runtime.skipped == []
-        # The workspace owner is a member: every tool except admin-only ones;
-        # members manage their personal plugins themselves.
-        assert len(names) == len([tool for tool in TOOLS if not tool.admin_only])
+        # The workspace owner is a member: every tool except admin-only ones
+        # and the app tools of the Apps core plugin; members manage their
+        # personal plugins themselves.
+        assert len(names) == len(
+            [
+                tool
+                for tool in TOOLS
+                if not tool.admin_only and tool.name not in bundled_apps.TOOLS
+            ]
+        )
         assert "mcp_opencuria_mcp_workspace_list" in names
         assert "mcp_opencuria_mcp_plugin_create" in names
+        assert "mcp_opencuria_mcp_app_publish" not in names
         connection = runtime.connections[0]
         context = json.loads(
             (await connection.call_tool("opencuria_context", {})).output
@@ -189,7 +204,7 @@ async def test_plugin_is_switched_per_organization_and_workspace(world):
     assert not (await sync_to_async(_prepare_run)(world)).snapshot.plugins
 
     await sync_to_async(WorkspacePluginActivation.objects.create)(
-        workspace=world.workspace, plugin_id=OPENCURIA_PLUGIN_ID
+        workspace=world.workspace, plugin_id=control.PLUGIN_ID
     )
     await sync_to_async(
         OrgPluginActivation.objects.filter(organization=world.org).delete
@@ -212,3 +227,37 @@ async def test_unbound_server_is_skipped_without_failing_the_run(world):
         assert [s["plugin"] for s in runtime.skipped] == ["opencuria"]
     finally:
         await runtime.aclose()
+
+
+def _core_apps_only(world: World) -> None:
+    """Keep Apps on and Computer Use off (its stdio server needs a workspace)."""
+    without_core_plugins(world.org)
+    OrgPluginOptOut.objects.filter(
+        organization=world.org, plugin_id=bundled_apps.PLUGIN_ID
+    ).delete()
+
+
+async def test_apps_is_on_without_any_activation_and_shows_only_app_tools(world):
+    await sync_to_async(_core_apps_only)(world)
+    prepared = await sync_to_async(_prepare_run)(world)
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(prepared, MissingAccessor(str(world.workspace.id)))
+        names = runtime.register_tools(ToolRegistry())
+    finally:
+        await runtime.aclose()
+
+    assert sorted(names) == ["mcp_apps_mcp_app_list", "mcp_apps_mcp_app_publish"]
+
+
+async def test_switching_apps_off_keeps_the_app_tools_out_of_control(world):
+    await sync_to_async(_enable_plugin)(world)
+    prepared = await sync_to_async(_prepare_run)(world)
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(prepared, MissingAccessor(str(world.workspace.id)))
+        names = runtime.register_tools(ToolRegistry())
+    finally:
+        await runtime.aclose()
+
+    assert not [name for name in names if "app_publish" in name or "app_list" in name]

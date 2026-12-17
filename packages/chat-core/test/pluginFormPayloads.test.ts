@@ -153,6 +153,7 @@ describe("plugin <-> form", () => {
   it("reads URL servers, unbound requirements and per-workspace secrets", () => {
     const model = pluginToForm(
       savedPlugin({
+        origin: "catalog",
         scope: "builtin",
         mcp_servers: [
           buildPluginMcpServer({
@@ -306,5 +307,41 @@ describe("plugin <-> form", () => {
         credential_id: "c-y",
       },
     ]);
+  });
+});
+
+describe("registry sources", () => {
+  const source = {
+    icon: "a".repeat(64),
+    registryName: "app.linear/linear",
+    registryVersion: "1.0.2",
+    websiteUrl: "https://linear.app",
+    repositoryUrl: "",
+  };
+
+  it("sends where a new plugin came from, its icon only when it has one", () => {
+    const payload = formToCreateIn(pluginForm({ name: "Linear", source }));
+
+    expect(payload).toMatchObject({
+      icon: source.icon,
+      registry_name: "app.linear/linear",
+      registry_version: "1.0.2",
+      website_url: "https://linear.app",
+      repository_url: "",
+    });
+    expect(
+      formToCreateIn(pluginForm({ source: { ...source, icon: null } })),
+    ).not.toHaveProperty("icon");
+    expect(formToCreateIn(pluginForm({}))).not.toHaveProperty("registry_name");
+  });
+
+  it("replaces the icon of an edited plugin only when it was imported again", () => {
+    expect(formToUpdateIn(pluginForm({ source })).icon).toBe(source.icon);
+    expect(
+      formToUpdateIn(pluginForm({ source: { ...source, icon: null } })).icon,
+    ).toBe("");
+    const untouched = formToUpdateIn(pluginToForm(savedPlugin()));
+    expect(untouched).not.toHaveProperty("icon");
+    expect(untouched).not.toHaveProperty("registry_name");
   });
 });

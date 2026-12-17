@@ -1,0 +1,171 @@
+{
+  "registry": "https://registry.modelcontextprotocol.io",
+  "servers": {
+    "app.linear/linear": {
+      "auth": "oauth",
+      "icon": {
+        "content_type": "image/svg+xml",
+        "file": "linear.svg",
+        "sha256": "8711c3502b24df198c880ade0a5dcdd9708a5cd0722d7a6c7702c497a5785066",
+        "source": "registry"
+      },
+      "server": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        "description": "Find and manage issues, projects, and documents in your Linear workspace.",
+        "icons": [
+          {
+            "mimeType": "image/svg+xml",
+            "sizes": [
+              "any"
+            ],
+            "src": "https://static.linear.app/integrations/mcp/icon.svg"
+          },
+          {
+            "mimeType": "image/png",
+            "sizes": [
+              "256x256"
+            ],
+            "src": "https://static.linear.app/integrations/mcp/icon-256.png"
+          }
+        ],
+        "name": "app.linear/linear",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.linear.app/mcp"
+          },
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.linear.app/mcp/readonly"
+          }
+        ],
+        "title": "Linear",
+        "version": "1.0.2",
+        "websiteUrl": "https://linear.app"
+      },
+      "version": "1.0.2"
+    },
+    "com.notion/mcp": {
+      "auth": "oauth",
+      "icon": {
+        "content_type": "image/svg+xml",
+        "file": "notion.svg",
+        "sha256": "519c5bc4aa3c69abeb56452d12792e35ed9d333d6eba54de58dcff15b4613f3d",
+        "source": "simple-icons:notion"
+      },
+      "server": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+        "description": "Notion's official MCP server: search, read, and update your Notion workspace from AI tools.",
+        "name": "com.notion/mcp",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.notion.com/mcp"
+          },
+          {
+            "type": "sse",
+            "url": "https://mcp.notion.com/sse"
+          }
+        ],
+        "version": "1.2.0"
+      },
+      "version": "1.2.0"
+    },
+    "io.github.getsentry/sentry-mcp": {
+      "auth": "oauth",
+      "icon": {
+        "content_type": "image/png",
+        "file": "sentry.png",
+        "sha256": "4892151deae7c31f8395ef38dea9366a98463f98adf59821f34f25e396a4c7ef",
+        "source": "registry"
+      },
+      "server": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        "description": "MCP server for Sentry - error monitoring, issue tracking, and debugging for AI assistants",
+        "icons": [
+          {
+            "mimeType": "image/png",
+            "sizes": [
+              "256x256"
+            ],
+            "src": "https://mcp.sentry.dev/sentry-icon.png"
+          }
+        ],
+        "name": "io.github.getsentry/sentry-mcp",
+        "packages": [
+          {
+            "environmentVariables": [
+              {
+                "description": "Sentry auth token. Optional after `npx -y @sentry/mcp-server auth login`.",
+                "format": "string",
+                "isSecret": true,
+                "name": "SENTRY_AUTH_TOKEN"
+              },
+              {
+                "description": "Self-hosted Sentry hostname or URL. Takes precedence over SENTRY_URL. Defaults to sentry.io.",
+                "format": "string",
+                "name": "SENTRY_HOST"
+              },
+              {
+                "description": "Self-hosted Sentry URL, such as https://sentry.example.com. Defaults to sentry.io.",
+                "format": "string",
+                "name": "SENTRY_URL"
+              }
+            ],
+            "identifier": "@sentry/mcp-server",
+            "registryType": "npm",
+            "transport": {
+              "type": "stdio"
+            },
+            "version": "4.8.0"
+          }
+        ],
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.sentry.dev/mcp"
+          }
+        ],
+        "repository": {
+          "source": "github",
+          "subfolder": "packages/mcp-server",
+          "url": "https://github.com/getsentry/toolkit"
+        },
+        "title": "Sentry",
+        "version": "4.8.0",
+        "websiteUrl": "https://mcp.sentry.dev"
+      },
+      "version": "4.8.0"
+    },
+    "io.github.microsoft/playwright-mcp": {
+      "auth": "none",
+      "icon": {
+        "content_type": "image/svg+xml",
+        "file": "playwright.svg",
+        "sha256": "ffd4a6be65c5a7bb1f7c1d251aa0212144b76d6b96a460167857d09e472fce6e",
+        "source": "simple-icons:playwright"
+      },
+      "server": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        "description": "Playwright Tools for MCP",
+        "name": "io.github.microsoft/playwright-mcp",
+        "packages": [
+          {
+            "identifier": "@playwright/mcp",
+            "registryType": "npm",
+            "transport": {
+              "type": "stdio"
+            },
+            "version": "0.0.86"
+          }
+        ],
+        "repository": {
+          "source": "github",
+          "url": "https://github.com/microsoft/playwright-mcp"
+        },
+        "version": "0.0.86"
+      },
+      "version": "0.0.86"
+    }
+  }
+}

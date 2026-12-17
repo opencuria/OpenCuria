@@ -70,7 +70,7 @@ onMounted(async () => {
     <SettingsSection
       v-else
       title="Computer Use"
-      description="Activate the Computer Use plugin in a workspace to control its desktop."
+      description="Agents control the workspace desktop with Computer Use; admins can switch it off under General."
     >
       <div class="divide-y divide-border rounded-lg border border-border bg-card">
         <div class="flex items-center justify-between gap-4 px-4 py-4">

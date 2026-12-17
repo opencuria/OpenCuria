@@ -128,6 +128,28 @@ describe("settings API", () => {
     ]);
   });
 
+  it("switches core capabilities and fills plugins from the MCP Registry", async () => {
+    const fetch = recordingFetch(() => jsonResponse([]));
+    const { plugins } = settingsApis(fetch);
+    await plugins.listCore();
+    await plugins.setCore("core 1", false);
+    await plugins.searchRegistry("linear app");
+    await plugins.importFromRegistry("app.linear/linear", "latest");
+    expect(plugins.iconUrl("/plugins/icons/abc/")).toBe(
+      "https://api.example/api/v1/plugins/icons/abc/",
+    );
+    expect(calls(fetch)).toEqual([
+      ["/plugins/core/", "GET", undefined],
+      ["/plugins/core/core%201/", "PUT", { enabled: false }],
+      ["/plugins/registry/?search=linear+app", "GET", undefined],
+      [
+        "/plugins/registry/import/",
+        "POST",
+        { name: "app.linear/linear", version: "latest" },
+      ],
+    ]);
+  });
+
   it("covers credentials, services, plugins, API keys and organization policy", async () => {
     const fetch = recordingFetch(() => jsonResponse({}));
     const client = settingsApis(fetch);

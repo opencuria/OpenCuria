@@ -26,13 +26,20 @@ def _windows_accessor(world: DesktopWorld) -> LedgerAccessor:
     return LedgerAccessor(world.runner, guest=WINDOWS_GUEST)
 
 
+def _playwright_args(*, windows: bool) -> list[str]:
+    from apps.plugins.services.catalog import CATALOG, PLAYWRIGHT_PLUGIN_ID
+
+    entry = next(item for item in CATALOG if item.id == PLAYWRIGHT_PLUGIN_ID)
+    extra = entry.windows_args or () if windows else entry.args
+    return ["-y", f"@playwright/mcp@{entry.version}", *extra]
+
+
 def _guest_aware_plugins() -> tuple[EffectivePluginSnapshot, ...]:
-    from apps.plugins.services.catalog import PLAYWRIGHT_MCP_ARGS
-    from apps.plugins.services.runtime import GLOBAL_SERVER_GUEST_OVERRIDES
+    from apps.plugins.services.catalog import guest_overrides
 
     servers = {
         "computer-use": ("cua_repl", ["--stdio"]),
-        "playwright": ("playwright", PLAYWRIGHT_MCP_ARGS),
+        "playwright": ("playwright", _playwright_args(windows=False)),
     }
     return tuple(
         EffectivePluginSnapshot(
@@ -53,9 +60,7 @@ def _guest_aware_plugins() -> tuple[EffectivePluginSnapshot, ...]:
                     resources=PluginResourcesSnapshot(
                         desktop=DesktopResourceSnapshot(activation="first_tool")
                     ),
-                    guest_overrides=dict(
-                        GLOBAL_SERVER_GUEST_OVERRIDES[(plugin, server)]
-                    ),
+                    guest_overrides=dict(guest_overrides()[(plugin, server)]),
                 ),
             ),
         )
@@ -67,8 +72,6 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
     desktop_workspace, monkeypatch
 ):
     """Windows: no Computer Use, Edge Playwright, no X11 env, working leases."""
-    from apps.plugins.services.catalog import PLAYWRIGHT_MCP_WINDOWS_ARGS
-
     world = desktop_workspace
     accessor = _windows_accessor(world)
     opened = []
@@ -100,7 +103,7 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
             }
         ]
         assert [conn.plugin_slug for conn in opened] == ["playwright"]
-        assert opened[0].command == ["npx", *PLAYWRIGHT_MCP_WINDOWS_ARGS]
+        assert opened[0].command == ["npx", *_playwright_args(windows=True)]
         assert "--no-sandbox" not in opened[0].command
         assert "--executable-path" not in opened[0].command
         assert runtime.desktop is not None

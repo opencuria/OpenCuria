@@ -8,4 +8,8 @@ export const {
   update: updatePlugin,
   delete: deletePlugin,
   setActive: togglePluginActivation,
+  listCore: listCorePlugins,
+  setCore: setCorePlugin,
+  searchRegistry,
+  importFromRegistry,
 } = createPluginsApi(getApiClient)

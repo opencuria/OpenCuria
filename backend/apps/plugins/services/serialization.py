@@ -20,6 +20,7 @@ from apps.plugins.schemas import (
     RequirementPayload,
     SkillPayload,
 )
+from apps.plugins.services.icons import icon_url
 
 
 @dataclass
@@ -98,7 +99,13 @@ def serialize_plugin(
         name=plugin.name,
         slug=plugin.slug,
         description=plugin.description,
+        origin=plugin.origin,
         scope=scope,
+        icon_url=icon_url(plugin.icon.sha256) if plugin.icon else None,
+        website_url=plugin.website_url,
+        repository_url=plugin.repository_url,
+        registry_name=plugin.registry_name,
+        registry_version=plugin.registry_version,
         enabled=plugin.enabled,
         published=plugin.published,
         organization_id=plugin.organization_id,

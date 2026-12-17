@@ -357,6 +357,8 @@ def _runtime(
         raise ValueError("The lifecycle tool must be declared internal")
     if set(policy.internal_tools) & set(policy.exposed_tools or []):
         raise ValueError("Internal tools cannot be exposed to the model")
+    if set(policy.hidden_tools) & set(policy.exposed_tools or []):
+        raise ValueError("Hidden tools cannot be exposed to the model")
     if policy.exclusive_input and resources.desktop is None:
         raise ValueError("Exclusive input requires a managed desktop")
     if policy.desktop_kind == "computeruse" and resources.desktop is None:

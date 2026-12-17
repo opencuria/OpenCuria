@@ -4,11 +4,12 @@
   credentials. Every credential belongs to the plugin the same way: a
   credential service, optionally with the credential the plugin always
   uses. MCP servers can be pasted as JSON (Claude, Cursor, VS Code), a URL
-  or a command line.
+  or a command line, or come from the MCP Registry (not reviewed: the user
+  checks them before saving).
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronRight, ClipboardPaste, KeyRound, Plus } from '@lucide/vue'
+import { ChevronRight, ClipboardPaste, KeyRound, Library, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -23,6 +24,7 @@ import {
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import PluginAboutFields from './PluginAboutFields.vue'
 import PluginMcpImport from './PluginMcpImport.vue'
+import PluginRegistryImport from './PluginRegistryImport.vue'
 import PluginSectionHeader from './PluginSectionHeader.vue'
 import PluginMcpServerEditor from './PluginMcpServerEditor.vue'
 import PluginRequirementEditor from './PluginRequirementEditor.vue'
@@ -31,7 +33,7 @@ import PluginSkillEditor from './PluginSkillEditor.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCredentialStore } from '@/stores/credentials'
 import { usePluginStore } from '@/stores/plugins'
-import type { Plugin } from '@opencuria/chat-core/plugins'
+import type { Plugin, RegistryImport } from '@opencuria/chat-core/plugins'
 import {
   PLACEHOLDER_EXAMPLE,
   emptyMcpForm,
@@ -43,7 +45,7 @@ import {
   keepUsableCredentials,
   type PluginFormModel,
 } from '@opencuria/chat-core/pluginForms'
-import { parseMcpConfig } from '@opencuria/chat-core/pluginFormImports'
+import { applyRegistryImport, parseMcpConfig } from '@opencuria/chat-core/pluginFormImports'
 import {
   formToCreateIn,
   formToUpdateIn,
@@ -74,6 +76,8 @@ const expanded = ref<string[]>([])
 const importOpen = ref(false)
 const importText = ref('')
 const importError = ref<string | null>(null)
+const registryOpen = ref(false)
+const oauthUnavailable = ref(false)
 const advancedOpen = ref(false)
 
 const isEdit = computed(() => props.plugin !== null)
@@ -121,6 +125,8 @@ function reset(): void {
   importOpen.value = false
   importText.value = ''
   importError.value = null
+  registryOpen.value = false
+  oauthUnavailable.value = false
   advancedOpen.value = next.requirements.length > 0
   // New plugins start with nothing expanded; existing ones show their content collapsed.
   expanded.value = []
@@ -179,6 +185,16 @@ function importServers(): void {
   importOpen.value = false
   importText.value = ''
   importError.value = null
+}
+function importRegistryEntry(entry: RegistryImport): void {
+  const result = applyRegistryImport(form, entry, services.value)
+  Object.assign(form, result.form)
+  result.servers.forEach((server) => {
+    setExpanded(server.uid, true)
+  })
+  oauthUnavailable.value = result.oauthUnavailable
+  if (result.form.requirements.length) advancedOpen.value = true
+  registryOpen.value = false
 }
 function addRequirement(): void {
   form.requirements.push(emptyRequirementForm())
@@ -307,9 +323,18 @@ async function save(): Promise<void> {
                 size="sm"
                 variant="ghost"
                 type="button"
+                data-testid="plugin-import-registry"
+                :disabled="submitting"
+                @click="((registryOpen = !registryOpen), (importOpen = false))"
+                ><Library /> Registry</Button
+              >
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
                 data-testid="plugin-import-mcp"
                 :disabled="submitting"
-                @click="importOpen = !importOpen"
+                @click="((importOpen = !importOpen), (registryOpen = false))"
                 ><ClipboardPaste /> Paste</Button
               >
               <Button
@@ -322,6 +347,24 @@ async function save(): Promise<void> {
                 ><Plus /> Server</Button
               >
             </PluginSectionHeader>
+            <PluginRegistryImport
+              v-if="registryOpen"
+              @imported="importRegistryEntry"
+              @cancel="registryOpen = false"
+            />
+            <p
+              v-if="form.source"
+              class="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
+              data-testid="plugin-registry-notice"
+            >
+              From the MCP Registry ({{ form.source.registryName }}
+              {{ form.source.registryVersion }}), not reviewed by OpenCuria. Check the servers
+              before you save.
+              <template v-if="oauthUnavailable">
+                It signs in with OAuth: an admin first adds an MCP OAuth credential service for its
+                URL.</template
+              >
+            </p>
             <PluginMcpImport
               v-if="importOpen"
               v-model="importText"

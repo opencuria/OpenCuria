@@ -20,6 +20,7 @@ from apps.plugins.repositories.plugins import (
 )
 from apps.plugins.schemas import CredentialRemovalGap, PluginGap, WorkspacePluginView
 from apps.plugins.services.credential_links import usable_credential
+from apps.plugins.services.icons import icon_url
 from common.exceptions import ConflictError, NotFoundError
 
 
@@ -165,7 +166,8 @@ class WorkspacePluginService:
     ) -> list[Plugin]:
         """Return the plugins a workspace of *owner_id* may enable, by name.
 
-        *visible* reuses an already loaded ``list_visible`` result.
+        Core plugins are no choice: they are on unless the organization opts
+        out. *visible* reuses an already loaded ``list_visible`` result.
         """
         released = self.org_activations.enabled_plugin_ids(org_id)
         if visible is None:
@@ -243,7 +245,9 @@ class WorkspacePluginService:
                 description=plugin.description,
                 organization_id=plugin.organization_id,
                 is_global=plugin.scope == SCOPE_BUILTIN,
+                origin=plugin.origin,
                 scope=plugin.scope,
+                icon_url=icon_url(plugin.icon.sha256) if plugin.icon else None,
                 workspace_enabled=plugin.id in ws_enabled,
                 missing_required_credentials=gaps[plugin.id],
                 ready=not gaps[plugin.id],

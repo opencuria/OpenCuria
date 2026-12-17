@@ -1,0 +1,84 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Directory, File } from "expo-file-system";
+import {
+  __files,
+  __setDownload,
+} from "../../../platform/test-mocks/expo-file-system";
+import { PluginIconCache, pluginIconCache } from "./pluginIconCache";
+
+const ROOT = "file:///cache/opencuria-plugin-icons";
+const HASH = "a".repeat(64);
+const URL = `https://curia.test/api/v1/plugins/icons/${HASH}/`;
+
+function cache(shrinks = true) {
+  const shrink = vi.fn((source: string, target: File) => {
+    if (!shrinks) return Promise.resolve(false);
+    target.create();
+    target.write(`small:${source}`);
+    return Promise.resolve(true);
+  });
+  const download = vi.fn((url: string, target: File) => {
+    target.create();
+    target.write(`icon:${url}`);
+    return Promise.resolve();
+  });
+  return {
+    shrink,
+    download,
+    icons: new PluginIconCache(new Directory(ROOT), shrink, download),
+  };
+}
+
+describe("PluginIconCache", () => {
+  beforeEach(() => {
+    __files.clear();
+  });
+
+  it("downloads each icon once, names it by its hash and drops the original", async () => {
+    const { icons, download, shrink } = cache();
+
+    const found = await icons.icons([
+      { pluginId: "notion", url: URL },
+      { pluginId: "copy", url: URL },
+    ]);
+
+    expect(found).toEqual({
+      notion: `${ROOT}/${HASH}.png`,
+      copy: `${ROOT}/${HASH}.png`,
+    });
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(shrink).toHaveBeenCalledTimes(1);
+    expect(await new File(`${ROOT}/${HASH}.png`).text()).toBe(
+      `small:${ROOT}/${HASH}.download`,
+    );
+    expect(new File(`${ROOT}/${HASH}.download`).exists).toBe(false);
+  });
+
+  it("leaves the symbol for icons it cannot use", async () => {
+    const undecodable = cache(false);
+    expect(
+      await undecodable.icons.icons([{ pluginId: "svg", url: URL }]),
+    ).toEqual({});
+
+    const failing = cache();
+    failing.download.mockRejectedValueOnce(new Error("offline"));
+    expect(await failing.icons.icons([{ pluginId: "x", url: URL }])).toEqual(
+      {},
+    );
+    expect(
+      await failing.icons.icons([
+        { pluginId: "odd", url: "https://curia.test/elsewhere.png" },
+      ]),
+    ).toEqual({});
+  });
+
+  it("downloads public icons and shares one cache", async () => {
+    __setDownload((url) => `icon:${url}`);
+    const shared = pluginIconCache();
+
+    expect(pluginIconCache()).toBe(shared);
+    expect(await shared.icons([{ pluginId: "notion", url: URL }])).toEqual({
+      notion: `file:///cache/opencuria-plugin-icons/${HASH}.png`,
+    });
+  });
+});

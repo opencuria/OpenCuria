@@ -17,6 +17,8 @@ import {
 import { authMock, pluginStoreMock } from './PluginEditorDialog.stores.fixtures'
 import { buildMcpToolPolicy } from '@opencuria/chat-core/plugins.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
+import type { RegistryImport } from '@opencuria/chat-core/plugins'
+import { flushPromises } from '@vue/test-utils'
 
 vi.mock(
   'vue-sonner',
@@ -28,7 +30,67 @@ vi.mock('@/stores/credentials', () => import('./PluginEditorDialog.stores.fixtur
 
 beforeEach(resetEditorMocks)
 
+const registryEntry: RegistryImport = {
+  name: 'Linear',
+  description: 'Issues and projects.',
+  registry_name: 'app.linear/linear',
+  registry_version: '1.0.2',
+  website_url: 'https://linear.app',
+  repository_url: '',
+  icon: 'c'.repeat(64),
+  icon_url: null,
+  mcp_config: {
+    mcpServers: { linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } },
+  },
+  auth: 'oauth',
+  oauth_service_id: null,
+}
+const RegistryStub = {
+  name: 'PluginRegistryImport',
+  emits: ['imported', 'cancel'],
+  template: '<div data-testid="registry-stub" />',
+}
+
 describe('PluginEditorDialog', () => {
+  it('fills a new plugin from the MCP Registry and flags it as not reviewed', async () => {
+    const wrapper = mountEditor(null, { PluginRegistryImport: RegistryStub })
+    await wrapper.get('[data-testid="plugin-import-registry"]').trigger('click')
+    wrapper.getComponent(RegistryStub).vm.$emit('imported', registryEntry)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="registry-stub"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="plugin-registry-notice"]').text()).toContain(
+      'not reviewed by OpenCuria',
+    )
+    expect(wrapper.get('[data-testid="plugin-registry-notice"]').text()).toContain(
+      'signs in with OAuth',
+    )
+    await save(wrapper)
+    expect(created()).toMatchObject({
+      name: 'Linear',
+      description: 'Issues and projects.',
+      icon: 'c'.repeat(64),
+      registry_name: 'app.linear/linear',
+      registry_version: '1.0.2',
+      website_url: 'https://linear.app',
+      mcp_servers: [{ transport: 'streamable_http', url: 'https://mcp.linear.app/mcp' }],
+    })
+  })
+
+  it('switches between the registry search and pasting', async () => {
+    const wrapper = mountEditor(null, { PluginRegistryImport: RegistryStub })
+    await wrapper.get('[data-testid="plugin-import-registry"]').trigger('click')
+    await wrapper.get('[data-testid="plugin-import-mcp"]').trigger('click')
+    expect(wrapper.find('[data-testid="registry-stub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="plugin-import-panel"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="plugin-import-registry"]').trigger('click')
+    expect(wrapper.find('[data-testid="plugin-import-panel"]').exists()).toBe(false)
+    wrapper.getComponent(RegistryStub).vm.$emit('cancel')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="registry-stub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="plugin-registry-notice"]').exists()).toBe(false)
+  })
+
   it('keeps edits local until Save and discards cancelled drafts', async () => {
     vi.useFakeTimers()
     const wrapper = mountEditor(makePlugin())

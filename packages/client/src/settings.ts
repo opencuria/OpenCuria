@@ -321,11 +321,33 @@ export function createCredentialServicesApi(getApi: () => ApiClient) {
   };
 }
 
-/** The plugin catalog; edits and activation are for organization admins. */
+/**
+ * The plugin catalog; edits and activation are for organization admins, and
+ * so are the core capabilities (`listCore`, `setCore`). Registry search and
+ * import fill the editor of an own plugin; icons are public URLs relative to
+ * the API base.
+ */
 export function createPluginsApi(getApi: () => ApiClient) {
   const plugin = "/plugins/{plugin_id}/" as const;
   return {
     list: (signal?: AbortSignal) => getApi().get("/plugins/", { signal }),
+    listCore: (signal?: AbortSignal) =>
+      getApi().get("/plugins/core/", { signal }),
+    setCore: (pluginId: string, enabled: boolean, signal?: AbortSignal) =>
+      getApi().put("/plugins/core/{plugin_id}/", {
+        path: { plugin_id: pluginId },
+        body: { enabled },
+        signal,
+      }),
+    searchRegistry: (search: string, signal?: AbortSignal) =>
+      getApi().get("/plugins/registry/", { query: { search }, signal }),
+    importFromRegistry: (name: string, version: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/registry/import/", {
+        body: { name, version },
+        signal,
+      }),
+    /** The absolute URL of a plugin's public `icon_url` (relative to the API base). */
+    iconUrl: (path: string) => `${getApi().getContext().baseUrl}${path}`,
     create: (input: PluginCreateIn, signal?: AbortSignal) =>
       getApi().post("/plugins/", { body: input, signal }),
     update: (pluginId: string, input: PluginUpdateIn, signal?: AbortSignal) =>

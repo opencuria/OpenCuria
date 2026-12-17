@@ -300,7 +300,7 @@ def test_published_app_projection_offers_the_install():
         input_data={"tool": APP_PUBLISH_TOOL, "arguments": {}},
         output=output,
     )
-    assert APP_PUBLISH_TOOL == "mcp_opencuria_mcp_app_publish"
+    assert APP_PUBLISH_TOOL == "mcp_apps_mcp_app_publish"
     assert display["app"] == {
         "app_id": "a" * 36,
         "version_id": "b" * 36,

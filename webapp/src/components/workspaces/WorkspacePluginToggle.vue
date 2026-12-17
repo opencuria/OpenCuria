@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** A plugin's on/off row in the workspace selection. */
-import { AlertCircle, Puzzle } from '@lucide/vue'
+import { AlertCircle } from '@lucide/vue'
 import type { Plugin } from '@opencuria/chat-core/plugins'
+import PluginIcon from '@/components/settings/PluginIcon.vue'
 
 defineProps<{
   plugin: Plugin
@@ -25,12 +26,7 @@ const emit = defineEmits<{ toggle: [] }>()
     :aria-pressed="enabled"
     @click="emit('toggle')"
   >
-    <span
-      class="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
-      :class="enabled ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'"
-      aria-hidden="true"
-      ><Puzzle :size="16"
-    /></span>
+    <PluginIcon :plugin="plugin" size="sm" aria-hidden="true" />
     <span class="min-w-0 flex-1">
       <span class="block truncate text-sm font-medium text-foreground">{{ plugin.name }}</span>
       <span v-if="!available" class="block truncate text-xs text-destructive"

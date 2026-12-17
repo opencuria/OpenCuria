@@ -1163,6 +1163,50 @@
         "title": "ComputerUseConfigOut",
         "type": "object"
       },
+      "CorePluginIn": {
+        "description": "Switch a core capability on or off for the organization.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "CorePluginIn",
+        "type": "object"
+      },
+      "CorePluginOut": {
+        "description": "A core capability and whether the organization keeps it on.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "enabled"
+        ],
+        "title": "CorePluginOut",
+        "type": "object"
+      },
       "CredentialCreateIn": {
         "description": "Payload for creating a new credential.",
         "properties": {
@@ -5116,6 +5160,7 @@
         "title": "ImageVersionRefOut",
         "type": "object"
       },
+      "JsonValue": {},
       "LoginIn": {
         "description": "Request schema for login.",
         "properties": {
@@ -5176,7 +5221,7 @@
       },
       "McpToolPolicy": {
         "additionalProperties": false,
-        "description": "Explicit model exposure and managed lifecycle for one MCP server.",
+        "description": "Explicit model exposure and managed lifecycle for one MCP server.\n\n``exposed_tools`` (None: all) limits what the model sees;\n``hidden_tools`` are never shown to it.",
         "properties": {
           "desktop_kind": {
             "default": "mcp",
@@ -5226,6 +5271,13 @@
               }
             ],
             "title": "Exposed Tools"
+          },
+          "hidden_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Tools",
+            "type": "array"
           },
           "internal_tools": {
             "items": {
@@ -5307,6 +5359,13 @@
             ],
             "title": "Exposed Tools"
           },
+          "hidden_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Tools",
+            "type": "array"
+          },
           "internal_tools": {
             "items": {
               "type": "string"
@@ -5333,6 +5392,7 @@
         },
         "required": [
           "exposed_tools",
+          "hidden_tools",
           "internal_tools",
           "desktop_tools",
           "execution_tools",
@@ -5694,7 +5754,7 @@
         "type": "object"
       },
       "PluginCreateIn": {
-        "description": "Payload for creating a personal or organization plugin.",
+        "description": "Payload for creating a personal or organization plugin.\n\n``icon`` names an icon the registry import stored; ``registry_*`` and the\nlinks record which MCP Registry entry the plugin was made from.",
         "properties": {
           "credential_requirements": {
             "default": [],
@@ -5714,6 +5774,18 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "icon": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
           "mcp_servers": {
             "default": [],
             "items": {
@@ -5730,6 +5802,24 @@
             "default": true,
             "title": "Published",
             "type": "boolean"
+          },
+          "registry_name": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Registry Name",
+            "type": "string"
+          },
+          "registry_version": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Registry Version",
+            "type": "string"
+          },
+          "repository_url": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Repository Url",
+            "type": "string"
           },
           "scope": {
             "default": "personal",
@@ -5751,6 +5841,12 @@
           "slug": {
             "default": "",
             "title": "Slug",
+            "type": "string"
+          },
+          "website_url": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Website Url",
             "type": "string"
           }
         },
@@ -6126,7 +6222,7 @@
         "type": "object"
       },
       "PluginOut": {
-        "description": "A plugin with nested components and availability.\n\n``available``: can be enabled in the caller's workspaces (personal\nplugins always; others once released for the organization).\n``editable``: the caller may change or delete it.",
+        "description": "A plugin with nested components and availability.\n\n``origin``: ``catalog`` (integrations OpenCuria curates),\n``organization`` or ``personal``; core plugins are not listed.\n``scope`` says who manages it (``builtin``: OpenCuria).\n``available``: can be enabled in the caller's workspaces (personal\nplugins always; others once released for the organization).\n``editable``: the caller may change or delete it. ``icon_url`` is\nrelative to the API base URL and public.",
         "properties": {
           "available": {
             "default": false,
@@ -6158,6 +6254,17 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
           },
           "id": {
             "format": "uuid",
@@ -6198,9 +6305,35 @@
             ],
             "title": "Organization Id"
           },
+          "origin": {
+            "default": "catalog",
+            "enum": [
+              "core",
+              "catalog",
+              "organization",
+              "personal"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "published": {
             "title": "Published",
             "type": "boolean"
+          },
+          "registry_name": {
+            "default": "",
+            "title": "Registry Name",
+            "type": "string"
+          },
+          "registry_version": {
+            "default": "",
+            "title": "Registry Version",
+            "type": "string"
+          },
+          "repository_url": {
+            "default": "",
+            "title": "Repository Url",
+            "type": "string"
           },
           "scope": {
             "default": "builtin",
@@ -6228,6 +6361,11 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "website_url": {
+            "default": "",
+            "title": "Website Url",
+            "type": "string"
           }
         },
         "required": [
@@ -6238,7 +6376,13 @@
           "enabled",
           "published",
           "organization_id",
+          "origin",
           "scope",
+          "icon_url",
+          "website_url",
+          "repository_url",
+          "registry_name",
+          "registry_version",
           "is_global",
           "org_enabled",
           "available",
@@ -6372,7 +6516,7 @@
         "type": "object"
       },
       "PluginTransport": {
-        "description": "Supported MCP transports for a plugin MCP server.\n\n``builtin`` is reserved for the seeded OpenCuria plugin: OpenCuria's own\nmanagement MCP server, served in-process to the workspace agent.",
+        "description": "Supported MCP transports for a plugin MCP server.\n\n``builtin`` is reserved for plugins OpenCuria ships (OpenCuria Control,\nApps): OpenCuria's own MCP server, served in-process to the workspace\nagent.",
         "enum": [
           "stdio",
           "streamable_http",
@@ -6383,7 +6527,7 @@
         "type": "string"
       },
       "PluginUpdateIn": {
-        "description": "Payload for replacing plugin metadata + full component lists.",
+        "description": "Payload for replacing plugin metadata + full component lists.\n\nOmitted fields stay; an empty ``icon`` removes the icon.",
         "properties": {
           "credential_requirements": {
             "anyOf": [
@@ -6421,6 +6565,18 @@
             ],
             "title": "Enabled"
           },
+          "icon": {
+            "anyOf": [
+              {
+                "pattern": "^([0-9a-f]{64})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
           "mcp_servers": {
             "anyOf": [
               {
@@ -6457,6 +6613,42 @@
             ],
             "title": "Published"
           },
+          "registry_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Name"
+          },
+          "registry_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Version"
+          },
+          "repository_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Url"
+          },
           "skills": {
             "anyOf": [
               {
@@ -6481,6 +6673,18 @@
               }
             ],
             "title": "Slug"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
           }
         },
         "title": "PluginUpdateIn",
@@ -7164,6 +7368,185 @@
           "refresh_token"
         ],
         "title": "RefreshIn",
+        "type": "object"
+      },
+      "RegistryImportIn": {
+        "description": "The registry entry to fill the plugin editor with.",
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 3,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "default": "latest",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RegistryImportIn",
+        "type": "object"
+      },
+      "RegistryImportOut": {
+        "description": "Editor values from a registry entry; nothing is saved yet.\n\n``mcp_config`` is an ``mcpServers`` JSON (values the user must give are\n``${NAME}``); ``auth`` says whether the remote signs in with OAuth and\n``oauth_service_id`` names a matching MCP OAuth service, if one exists.",
+        "properties": {
+          "auth": {
+            "default": "none",
+            "enum": [
+              "none",
+              "oauth"
+            ],
+            "title": "Auth",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "mcp_config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Mcp Config",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "oauth_service_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Service Id"
+          },
+          "registry_name": {
+            "title": "Registry Name",
+            "type": "string"
+          },
+          "registry_version": {
+            "title": "Registry Version",
+            "type": "string"
+          },
+          "repository_url": {
+            "default": "",
+            "title": "Repository Url",
+            "type": "string"
+          },
+          "website_url": {
+            "default": "",
+            "title": "Website Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "registry_name",
+          "registry_version",
+          "website_url",
+          "repository_url",
+          "icon",
+          "icon_url",
+          "mcp_config",
+          "auth",
+          "oauth_service_id"
+        ],
+        "title": "RegistryImportOut",
+        "type": "object"
+      },
+      "RegistryServerOut": {
+        "description": "An MCP Registry search result (third-party metadata, not reviewed).\n\n``integration_id`` names the catalog integration of the same entry.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "integration_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integration Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remote": {
+            "default": false,
+            "title": "Remote",
+            "type": "boolean"
+          },
+          "repository_url": {
+            "default": "",
+            "title": "Repository Url",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "website_url": {
+            "default": "",
+            "title": "Website Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "title",
+          "description",
+          "website_url",
+          "repository_url",
+          "remote",
+          "integration_id"
+        ],
+        "title": "RegistryServerOut",
         "type": "object"
       },
       "RunnerActivityOut": {
@@ -18629,7 +19012,7 @@
     },
     "/api/v1/plugins/": {
       "get": {
-        "description": "Return built-in, organization and the caller's personal plugins.\n\nMembers get only built-in and organization plugins released for the\norganization, without their MCP server configuration.",
+        "description": "Return catalog, organization and the caller's personal plugins.\n\nMembers get only catalog and organization plugins released for the\norganization, without their MCP server configuration. Core capabilities\nare not plugins to choose; admins manage them under ``core/``.",
         "operationId": "apps_plugins_api_list_plugins",
         "parameters": [],
         "responses": {
@@ -18742,6 +19125,305 @@
           }
         ],
         "summary": "Create a plugin",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/core/": {
+      "get": {
+        "description": "Return Computer Use, Apps & co. and whether they are on (admin only).\n\nCore capabilities are on in every workspace unless switched off here.",
+        "operationId": "apps_plugins_api_list_core_plugins",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CorePluginOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the organization's core capabilities",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/core/{plugin_id}/": {
+      "put": {
+        "description": "Switch a core capability on or off for every workspace (admin only).",
+        "operationId": "apps_plugins_api_set_core_plugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorePluginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorePluginOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Switch a core capability on or off",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/icons/{sha256}/": {
+      "get": {
+        "description": "Serve a sanitized plugin icon by its content hash (public, cacheable).",
+        "operationId": "apps_plugins_api_plugin_icon",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "Download a plugin icon",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/registry/": {
+      "get": {
+        "description": "Search the official MCP Registry (third-party entries, not reviewed).",
+        "operationId": "apps_plugins_api_search_registry",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Search",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RegistryServerOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Search the MCP Registry",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/registry/import/": {
+      "post": {
+        "description": "Return editor values for a registry entry and store its icon.\n\nNothing else is saved: a person reviews the plugin before creating it.",
+        "operationId": "apps_plugins_api_import_registry_server",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryImportOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Fill the plugin editor from an MCP Registry entry",
         "tags": [
           "plugins"
         ]
@@ -18910,7 +19592,7 @@
     },
     "/api/v1/plugins/{plugin_id}/activation/": {
       "post": {
-        "description": "Release or withdraw a built-in/organization plugin (admin only).\n\nEnabling requires an enabled+published definition (409\n``plugin_not_available`` otherwise); disabling always succeeds.",
+        "description": "Release or withdraw a catalog or organization plugin (admin only).\n\nEnabling requires an enabled+published definition (409\n``plugin_not_available`` otherwise); disabling always succeeds.",
         "operationId": "apps_plugins_api_toggle_plugin_activation",
         "parameters": [
           {

@@ -1,12 +1,18 @@
 """
 Database models for the plugins app.
 
-A ``Plugin`` has one of three scopes:
+A ``Plugin`` has one of four origins (:class:`PluginOrigin`):
 
-- built-in (``organization`` and ``owner`` null, managed by platform staff),
+- core (``organization`` and ``owner`` null, defined in code): capabilities
+  every workspace has unless an organization opts out (``OrgPluginOptOut``),
+- catalog (``organization`` and ``owner`` null): integrations OpenCuria
+  curates from the MCP Registry, released by organization admins,
 - organization (``organization`` set, managed by its admins),
 - personal (``owner`` set, visible to and managed by that user in all of
   their organizations).
+
+``PluginIcon`` holds sanitized logos, addressed by their content hash and
+served from OpenCuria's own domain, never hot-linked from third parties.
 
 Plugins carry relational components:
 
@@ -24,20 +30,23 @@ Plugins carry relational components:
 
 Activations:
 
-- ``OrgPluginActivation`` -- row existence means a built-in or organization
+- ``OrgPluginActivation`` -- row existence means a catalog or organization
   plugin is released org-wide. Personal plugins need no release.
 - ``WorkspacePluginActivation`` -- per-workspace opt-in. Rows survive org
   deactivation (temporarily ineffective until re-enabled).
+- ``OrgPluginOptOut`` -- row existence switches a core plugin off for an
+  organization; core plugins need no release or workspace opt-in.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from django.conf import settings
 from django.db import models
 from pydantic import JsonValue
+from typing_extensions import override
 
 from apps.organizations.models import optional_organization
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
@@ -52,8 +61,11 @@ if TYPE_CHECKING:
 SCOPE_PERSONAL: Final = "personal"
 SCOPE_ORGANIZATION: Final = "organization"
 SCOPE_BUILTIN: Final = "builtin"
-#: Who manages a plugin: its owner, its organization's admins, or staff.
+#: Who manages a plugin: its owner, its organization's admins, or OpenCuria
+#: (core and catalog plugins, both ``builtin``).
 PluginScope = Literal["personal", "organization", "builtin"]
+#: Where a plugin comes from (:class:`PluginOrigin` values).
+PluginOriginValue = Literal["core", "catalog", "organization", "personal"]
 #: A JSON object column (MCP resources, tool policy, runtime artifact).
 JsonObject = dict[str, JsonValue]
 #: MCP server environment variables or HTTP headers; values may hold
@@ -61,11 +73,41 @@ JsonObject = dict[str, JsonValue]
 ConfigMap = dict[str, str]
 
 
+class PluginOrigin(models.TextChoices):
+    """Where a plugin comes from; drives its activation rules and UI section."""
+
+    CORE = "core", "Core"
+    CATALOG = "catalog", "Catalog"
+    ORGANIZATION = "organization", "Organization"
+    PERSONAL = "personal", "Personal"
+
+
+#: Origins of the plugins OpenCuria ships (no organization, no owner).
+SHIPPED_ORIGINS: Final = (PluginOrigin.CORE.value, PluginOrigin.CATALOG.value)
+
+
+class PluginIcon(models.Model):
+    """A sanitized plugin logo, stored once per content hash."""
+
+    id = uuid_primary_key()
+    sha256: models.CharField[str, str] = models.CharField(max_length=64, unique=True)
+    content_type: models.CharField[str, str] = models.CharField(max_length=64)
+    data: models.BinaryField[bytes, bytes] = models.BinaryField()
+    created_at = creation_timestamp()
+
+    class Meta:
+        db_table = "plugins_icon"
+
+    def __str__(self) -> str:
+        return f"{self.sha256[:12]} ({self.content_type})"
+
+
 class PluginTransport(models.TextChoices):
     """Supported MCP transports for a plugin MCP server.
 
-    ``builtin`` is reserved for the seeded OpenCuria plugin: OpenCuria's own
-    management MCP server, served in-process to the workspace agent.
+    ``builtin`` is reserved for plugins OpenCuria ships (OpenCuria Control,
+    Apps): OpenCuria's own MCP server, served in-process to the workspace
+    agent.
     """
 
     STDIO = "stdio", "STDIO"
@@ -75,7 +117,7 @@ class PluginTransport(models.TextChoices):
 
 
 class Plugin(models.Model):
-    """A plugin definition (built-in, organization or personal)."""
+    """A plugin definition (core, catalog, organization or personal)."""
 
     id = uuid_primary_key()
     organization = optional_organization(
@@ -111,6 +153,36 @@ class Plugin(models.Model):
         default=True,
         help_text="Whether the plugin is visible for org/workspace activation.",
     )
+    origin: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=PluginOrigin.choices,
+        default=PluginOrigin.CATALOG,
+        help_text="Core or catalog for plugins without organization and owner; "
+        "otherwise organization or personal (kept in step on save).",
+    )
+    registry_name: models.CharField[str, str] = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="MCP Registry server name the plugin was made from.",
+    )
+    registry_version: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    website_url: models.URLField[str, str] = models.URLField(
+        max_length=2048, blank=True, default=""
+    )
+    repository_url: models.URLField[str, str] = models.URLField(
+        max_length=2048, blank=True, default=""
+    )
+    icon: models.ForeignKey[PluginIcon | None] = models.ForeignKey(
+        PluginIcon,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="plugins",
+    )
+    icon_id: uuid.UUID | None
     created_at = creation_timestamp()
     updated_at = update_timestamp()
 
@@ -137,6 +209,20 @@ class Plugin(models.Model):
                 condition=~models.Q(organization__isnull=False, owner__isnull=False),
                 name="plugin_scope_exclusive",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(origin=PluginOrigin.PERSONAL, owner__isnull=False)
+                    | models.Q(
+                        origin=PluginOrigin.ORGANIZATION, organization__isnull=False
+                    )
+                    | models.Q(
+                        origin__in=SHIPPED_ORIGINS,
+                        organization__isnull=True,
+                        owner__isnull=True,
+                    )
+                ),
+                name="plugin_origin_matches_scope",
+            ),
         ]
 
     # Reverse relations of the components (declared for the type checker).
@@ -147,12 +233,30 @@ class Plugin(models.Model):
     def __str__(self) -> str:
         return self.name
 
+    @override
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Keep ``origin`` in step with ``owner`` and ``organization``."""
+        if self.owner_id is not None:
+            self.origin = PluginOrigin.PERSONAL.value
+        elif self.organization_id is not None:
+            self.origin = PluginOrigin.ORGANIZATION.value
+        elif self.origin not in SHIPPED_ORIGINS:
+            self.origin = PluginOrigin.CATALOG.value
+        super().save(*args, **kwargs)
+
     @property
     def scope(self) -> PluginScope:
-        """``personal``, ``organization`` or ``builtin``."""
-        if self.owner_id is not None:
+        """Who manages it: ``personal``, ``organization`` or ``builtin``."""
+        if self.origin == PluginOrigin.PERSONAL.value:
             return SCOPE_PERSONAL
-        return SCOPE_ORGANIZATION if self.organization_id is not None else SCOPE_BUILTIN
+        if self.origin == PluginOrigin.ORGANIZATION.value:
+            return SCOPE_ORGANIZATION
+        return SCOPE_BUILTIN
+
+    @property
+    def is_core(self) -> bool:
+        """Whether every workspace has it unless the organization opts out."""
+        return self.origin == PluginOrigin.CORE.value
 
 
 class PluginSkill(models.Model):
@@ -424,3 +528,43 @@ class WorkspacePluginActivation(models.Model):
             f"WorkspacePluginActivation(ws={self.workspace_id}, "
             f"plugin={self.plugin_id})"
         )
+
+
+class OrgPluginOptOut(models.Model):
+    """An organization switched a core plugin off (row existence = off)."""
+
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
+        "organizations.Organization",
+        on_delete=models.CASCADE,
+        related_name="plugin_opt_outs",
+    )
+    organization_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
+        Plugin,
+        on_delete=models.CASCADE,
+        related_name="org_opt_outs",
+    )
+    plugin_id: uuid.UUID
+    disabled_by: models.ForeignKey[User | None] = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="org_plugin_opt_outs",
+    )
+    disabled_by_id: int | None
+    created_at = creation_timestamp()
+
+    class Meta:
+        db_table = "plugins_org_opt_out"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "plugin"],
+                name="unique_org_plugin_opt_out",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"OrgPluginOptOut(org={self.organization_id}, plugin={self.plugin_id})"

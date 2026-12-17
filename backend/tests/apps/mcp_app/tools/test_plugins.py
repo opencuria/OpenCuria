@@ -112,11 +112,11 @@ async def test_builtin_plugins_are_read_only(world):
         error = await fails(
             world.ctx(role=role), "plugin_update", plugin="Browser", name="Mine"
         )
-        assert "built-in plugin" in error
+        assert "integration OpenCuria ships" in error
     admin_error = await fails(
         world.ctx(role="admin"), "plugin_delete", plugin="Browser"
     )
-    assert "built-in plugin" in admin_error
+    assert "integration OpenCuria ships" in admin_error
 
 
 async def test_member_creates_a_personal_plugin_enabled_in_the_workspace(world):

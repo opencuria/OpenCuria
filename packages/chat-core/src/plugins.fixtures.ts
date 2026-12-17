@@ -16,6 +16,7 @@ export function buildMcpToolPolicy(
     exclusive_input: false,
     execution_tools: [],
     exposed_tools: null,
+    hidden_tools: [],
     internal_tools: [],
     omit_tools_from: [],
     on_run_end: "",

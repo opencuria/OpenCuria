@@ -15,7 +15,7 @@ class McpAppConfig(AppConfig):
     verbose_name = "MCP server"
 
     def ready(self) -> None:
-        """Serve the built-in OpenCuria plugin to harness runs in-process."""
+        """Serve OpenCuria's MCP server (Control, Apps) to harness runs in-process."""
         from apps.harness.mcp_client.builtin import register_builtin_server
 
         from .inprocess import connect

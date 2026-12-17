@@ -60,6 +60,7 @@ def plugin(**fields: Any) -> dict[str, Any]:
         "name": "Acme",
         "slug": "acme",
         "description": "Deploys the Acme app. " * 20,
+        "origin": "organization",
         "scope": "organization",
         "editable": False,
         "org_enabled": True,

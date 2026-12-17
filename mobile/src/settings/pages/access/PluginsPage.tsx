@@ -1,33 +1,41 @@
 import React from "react";
 import {
-  PLUGIN_SCOPES,
-  pluginsOfScope,
-  type PluginScope,
+  PLUGIN_ORIGINS,
+  pluginsOfOrigin,
+  type PluginOrigin,
 } from "@opencuria/chat-core/plugins";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { route } from "../../routes";
 import { loadFailure, refreshError, withFooter } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { pluginIconCache } from "./pluginIconCache";
+import { usePluginIcons } from "./usePluginIcons";
 import { pluginSummary } from "./plugins";
 import { usePlugins } from "./resources";
 import { openPluginEditor } from "./usePluginDraft";
 
-const SECTION_TITLES: Record<PluginScope, string> = {
+const SECTION_TITLES: Record<PluginOrigin, string> = {
+  catalog: "Integrations",
+  core: "Integrations",
   personal: "Your plugins",
   organization: "Organization",
-  builtin: "Built-in",
 };
 
-/** The user's own, the organization's and the built-in plugins. */
+/** OpenCuria's integrations, then the user's own and the organization's plugins. */
 export function PluginsPage(): React.JSX.Element {
-  const { resources, isAdmin } = useSettings();
+  const { client, resources, isAdmin } = useSettings();
   const navigation = useSettingsNavigation();
   const plugins = usePlugins();
-  const scopes: NativeFormSection[] = PLUGIN_SCOPES.map((scope) => ({
-    id: scope,
-    title: SECTION_TITLES[scope],
-    rows: pluginsOfScope(plugins.data ?? [], scope).map((plugin) => {
+  const icons = usePluginIcons(
+    plugins.data ?? [],
+    client.plugins.iconUrl,
+    pluginIconCache(),
+  );
+  const origins: NativeFormSection[] = PLUGIN_ORIGINS.map((origin) => ({
+    id: origin,
+    title: SECTION_TITLES[origin],
+    rows: pluginsOfOrigin(plugins.data ?? [], origin).map((plugin) => {
       const summary = pluginSummary(plugin, isAdmin);
       return {
         kind: "item" as const,
@@ -36,13 +44,16 @@ export function PluginsPage(): React.JSX.Element {
         title: plugin.name,
         subtitle: summary.text || undefined,
         subtitleTone: summary.tone,
+        symbol: "puzzlepiece.extension" as const,
+        tile: true,
+        image: icons[plugin.id],
         onPress: () => {
           navigation.push(route("plugin", plugin.id));
         },
       };
     }),
   })).filter((section) => section.rows.length);
-  const sections = withFooter(scopes, "Enable plugins per workspace.");
+  const sections = withFooter(origins, "Enable plugins per workspace.");
   const failure = plugins.data ? undefined : loadFailure("plugins", plugins);
   const create = {
     title: "New plugin",

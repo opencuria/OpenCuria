@@ -101,6 +101,8 @@ export function pluginToForm(plugin: Plugin): PluginFormModel {
   );
   const bound = boundRequirementKeys(plugin);
   return {
+    // Imports set it; stored plugins keep their source unless re-imported.
+    source: undefined,
     name: plugin.name,
     description: plugin.description,
     scope: plugin.scope === "organization" ? "organization" : "personal",
@@ -260,6 +262,7 @@ function formRequirements(
 
 /** The fields a create and an update payload share. */
 function formPayload(form: PluginFormModel) {
+  const source = form.source;
   return {
     name: form.name.trim(),
     slug: "",
@@ -267,15 +270,30 @@ function formPayload(form: PluginFormModel) {
     skills: form.skills.map(skillToIn),
     mcp_servers: form.mcps.map(mcpToIn),
     credential_requirements: formRequirements(form),
+    ...(source
+      ? {
+          registry_name: source.registryName,
+          registry_version: source.registryVersion,
+          website_url: source.websiteUrl,
+          repository_url: source.repositoryUrl,
+        }
+      : {}),
   };
 }
 
 /** Normalize the form into a create payload. */
 export function formToCreateIn(form: PluginFormModel): PluginCreateIn {
-  return { ...formPayload(form), scope: form.scope };
+  const icon = form.source?.icon;
+  return { ...formPayload(form), scope: form.scope, ...(icon ? { icon } : {}) };
 }
 
-/** Normalize the form into an update payload (lists replace fully). */
+/**
+ * Normalize the form into an update payload (lists replace fully). A
+ * registry import also replaces the icon; without one it is removed.
+ */
 export function formToUpdateIn(form: PluginFormModel): PluginUpdateIn {
-  return formPayload(form);
+  return {
+    ...formPayload(form),
+    ...(form.source ? { icon: form.source.icon ?? "" } : {}),
+  };
 }

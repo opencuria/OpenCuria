@@ -1,4 +1,4 @@
-"""Plugin catalog: visibility, edit rights, create/update/delete and release."""
+"""Plugins: visibility, edit rights, create/update/delete, release and opt-out."""
 
 from __future__ import annotations
 
@@ -17,16 +17,18 @@ from apps.plugins.models import (
     Plugin,
     PluginMcpServer,
 )
+from apps.plugins.repositories.icons import PluginIconRepository
 from apps.plugins.repositories.plugins import (
     NewPlugin,
     OrgPluginActivationRepository,
+    OrgPluginOptOutRepository,
     PluginCredentialRequirementRepository,
     PluginFields,
     PluginMcpServerRepository,
     PluginRepository,
     PluginSkillRepository,
 )
-from apps.plugins.schemas import PluginPayload
+from apps.plugins.schemas import CorePluginOut, PluginPayload
 from apps.plugins.services.requirements import (
     PluginRequirementService,
     PreparedRequirement,
@@ -84,6 +86,21 @@ class PluginComponents:
 
 
 @dataclass(frozen=True)
+class PluginSource:
+    """Where a plugin came from: its icon, links and MCP Registry entry.
+
+    ``icon`` is the hash of a stored icon (the registry import stores it);
+    None keeps the stored value on updates, an empty string removes it.
+    """
+
+    icon: str | None = None
+    registry_name: str | None = None
+    registry_version: str | None = None
+    website_url: str | None = None
+    repository_url: str | None = None
+
+
+@dataclass(frozen=True)
 class PluginDraft:
     """A new plugin's metadata."""
 
@@ -93,6 +110,7 @@ class PluginDraft:
     description: str = ""
     enabled: bool = True
     published: bool = True
+    source: PluginSource = field(default_factory=PluginSource)
 
 
 @dataclass(frozen=True)
@@ -107,6 +125,7 @@ class PluginChanges:
     description: str | None = None
     enabled: bool | None = None
     published: bool | None = None
+    source: PluginSource = field(default_factory=PluginSource)
 
 
 @dataclass
@@ -124,6 +143,40 @@ def _description(value: str) -> str:
     if len(description) > MAX_DESCRIPTION_LENGTH:
         raise ValueError("Plugin description is too long")
     return description
+
+
+def _link(value: str, field_name: str) -> str:
+    """Return an HTTPS link (or nothing) shown with the plugin."""
+    link = (value or "").strip()
+    if link and (not link.startswith("https://") or len(link) > 2048):
+        raise ValueError(f"{field_name} must be an HTTPS URL")
+    return link
+
+
+def _icon_id(icon: str) -> uuid.UUID | None:
+    """Return the stored icon a hash names (empty: no icon)."""
+    if not icon:
+        return None
+    stored = PluginIconRepository.get(icon)
+    if stored is None:
+        raise ValueError("Unknown icon; import it from the MCP Registry again")
+    return stored.id
+
+
+def _source_fields(source: PluginSource) -> PluginFields:
+    """Validate where a plugin came from into the fields to write."""
+    fields = PluginFields()
+    if source.icon is not None:
+        fields["icon_id"] = _icon_id(source.icon)
+    if source.registry_name is not None:
+        fields["registry_name"] = source.registry_name.strip()[:255]
+    if source.registry_version is not None:
+        fields["registry_version"] = source.registry_version.strip()[:64]
+    if source.website_url is not None:
+        fields["website_url"] = _link(source.website_url, "Website URL")
+    if source.repository_url is not None:
+        fields["repository_url"] = _link(source.repository_url, "Repository URL")
+    return fields
 
 
 def _mappings(items: Sequence[object] | None) -> list[Payload]:
@@ -170,10 +223,11 @@ def _stored_mcp(server: PluginMcpServer) -> McpServerValues:
 class PluginService:
     """Business logic for plugins and their activations.
 
-    Visibility: built-in plugins, the organization's plugins and the
-    caller's own personal plugins. Built-in and organization plugins are
+    Visibility: catalog plugins, the organization's plugins and the
+    caller's own personal plugins. Catalog and organization plugins are
     *available* in workspaces once released for the organization (admin
-    setting); personal plugins are always available to their owner.
+    setting); personal plugins are always available to their owner. Core
+    plugins are in no list: they are on unless an admin switches them off.
     """
 
     def __init__(self) -> None:
@@ -191,7 +245,7 @@ class PluginService:
     ) -> list[PluginPayload]:
         """Return the plugins the caller sees, serialized for them.
 
-        Members (``admin=False``) see built-in and organization plugins only
+        Members (``admin=False``) see catalog and organization plugins only
         once they are released for the organization, and none of the MCP
         server configuration admins maintain. Everyone sees their own
         personal plugins in full.
@@ -265,7 +319,7 @@ class PluginService:
             raise NotFoundError("Plugin", str(plugin_id))
         if plugin.owner_id is None and plugin.organization_id is None:
             raise PluginPermissionError(
-                "Built-in plugins cannot be changed; create a personal or "
+                "Integrations OpenCuria ships cannot be changed; create a personal or "
                 "organization plugin instead"
             )
         if not self.can_edit(plugin, user_id=editor.user.id, admin=editor.admin):
@@ -326,6 +380,7 @@ class PluginService:
         )
         validate_oauth_requirements(mcps, requirements, organization_id=editor.org_id)
         validate_no_oauth_placeholders(mcps, requirements)
+        source = _source_fields(draft.source)
         plugin = self.plugins.create(
             NewPlugin(
                 name=name,
@@ -336,6 +391,11 @@ class PluginService:
                 created_by=editor.user,
                 enabled=bool(draft.enabled),
                 published=bool(draft.published),
+                registry_name=source.get("registry_name", ""),
+                registry_version=source.get("registry_version", ""),
+                website_url=source.get("website_url", ""),
+                repository_url=source.get("repository_url", ""),
+                icon_id=source.get("icon_id"),
             )
         )
         # New plugins never adopt component IDs a client sent.
@@ -361,6 +421,7 @@ class PluginService:
             fields["enabled"] = bool(changes.enabled)
         if changes.published is not None:
             fields["published"] = bool(changes.published)
+        fields.update(_source_fields(changes.source))
         return fields
 
     def _renamed_slug(self, plugin: Plugin, slug: str, fields: PluginFields) -> str:
@@ -427,7 +488,7 @@ class PluginService:
         """Replace plugin metadata and full component lists, atomically.
 
         Owners change personal plugins, admins organization plugins;
-        built-in plugins are read-only (403). Component lists that are sent
+        catalog integrations are read-only (403). Component lists that are sent
         replace the stored lists; omitted lists are kept.
         """
         plugin = self._editable_model(plugin_id, editor)
@@ -474,7 +535,7 @@ class PluginService:
         user: User,
         active: bool,
     ) -> PluginPayload:
-        """Release or withdraw a built-in/organization plugin org-wide.
+        """Release or withdraw a catalog or organization plugin org-wide.
 
         Workspace selections are kept. Activation requires an enabled and
         published definition (409 ``plugin_not_available`` otherwise);
@@ -497,6 +558,47 @@ class PluginService:
             org_id=org_id, plugin=plugin, enabled_by=user, active=bool(active)
         )
         return self._serialized(plugin.id, PluginEditor(org_id, user, admin=True))
+
+    # -- Core capabilities ---------------------------------------------------
+
+    def list_core(self, *, org_id: uuid.UUID) -> list[CorePluginOut]:
+        """Return the core plugins and whether the organization keeps them on."""
+        opted_out = OrgPluginOptOutRepository.plugin_ids(org_id)
+        return [
+            CorePluginOut(
+                id=plugin.id,
+                name=plugin.name,
+                description=plugin.description,
+                enabled=plugin.id not in opted_out,
+            )
+            for plugin in self.plugins.list_core()
+        ]
+
+    def set_core_enabled(
+        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: User, enabled: bool
+    ) -> CorePluginOut:
+        """Switch a core plugin on or off for every workspace of the organization.
+
+        The caller checks the admin role.
+        """
+        plugin = self.plugins.get_core(plugin_id)
+        if plugin is None:
+            raise NotFoundError("Core capability", str(plugin_id))
+        OrgPluginOptOutRepository.set_opted_out(
+            org_id=org_id, plugin=plugin, user=user, opted_out=not enabled
+        )
+        logger.info(
+            "core_plugin_switched",
+            plugin_id=str(plugin.id),
+            organization_id=str(org_id),
+            enabled=enabled,
+        )
+        return CorePluginOut(
+            id=plugin.id,
+            name=plugin.name,
+            description=plugin.description,
+            enabled=enabled,
+        )
 
     # -- Internal helpers ----------------------------------------------------
 

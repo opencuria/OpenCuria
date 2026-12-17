@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { emptySkillForm } from "../src/pluginForms";
 import {
+  emptyMcpForm,
+  emptyPluginForm,
+  emptySkillForm,
+} from "../src/pluginForms";
+import type { RegistryImport } from "../src/plugins";
+import { credentialService } from "./pluginForms.fixtures";
+import {
+  applyRegistryImport,
   applySkillMarkdown,
   parseMcpConfig,
   parseSkillMarkdown,
@@ -182,5 +189,117 @@ describe("MCP imports", () => {
     const unterminated = parseMcpConfig('npx "oops');
     expect(unterminated.servers).toEqual([]);
     expect(unterminated.error).toMatch(/Unterminated/);
+  });
+});
+
+describe("MCP Registry imports", () => {
+  const entry: RegistryImport = {
+    name: "Linear",
+    description: "Issues and projects.",
+    registry_name: "app.linear/linear",
+    registry_version: "1.0.2",
+    website_url: "https://linear.app",
+    repository_url: "",
+    icon: "b".repeat(64),
+    icon_url: `/plugins/icons/${"b".repeat(64)}/`,
+    mcp_config: {
+      mcpServers: {
+        linear: { type: "http", url: "https://mcp.linear.app/mcp" },
+      },
+    },
+    auth: "none",
+    oauth_service_id: null,
+  };
+  const oauthService = credentialService({
+    id: "svc-linear",
+    name: "Linear OAuth",
+    credential_type: "mcp_oauth",
+    oauth_server_url: "https://mcp.linear.app/mcp",
+    organization_id: null,
+  });
+
+  it("fills an empty name and description, adds the server and the source", () => {
+    const { form, servers, oauthUnavailable } = applyRegistryImport(
+      emptyPluginForm(),
+      entry,
+      [],
+    );
+
+    expect(form.name).toBe("Linear");
+    expect(form.description).toBe("Issues and projects.");
+    expect(form.mcps).toEqual(servers);
+    expect(servers[0]).toMatchObject({
+      url: "https://mcp.linear.app/mcp",
+      transport: "streamable_http",
+      authType: "none",
+    });
+    expect(form.source).toEqual({
+      icon: entry.icon,
+      registryName: "app.linear/linear",
+      registryVersion: "1.0.2",
+      websiteUrl: "https://linear.app",
+      repositoryUrl: "",
+    });
+    expect(oauthUnavailable).toBe(false);
+  });
+
+  it("keeps what the user typed and the servers they added", () => {
+    const typed = {
+      ...emptyPluginForm(),
+      name: "Mine",
+      description: "Own words",
+      mcps: [emptyMcpForm()],
+    };
+
+    const { form } = applyRegistryImport(typed, { ...entry, icon: null }, []);
+
+    expect([form.name, form.description, form.mcps.length]).toEqual([
+      "Mine",
+      "Own words",
+      2,
+    ]);
+    expect(form.source?.icon).toBeNull();
+  });
+
+  it("signs an OAuth remote in through the matching service", () => {
+    const { form, oauthUnavailable } = applyRegistryImport(
+      emptyPluginForm(),
+      { ...entry, auth: "oauth", oauth_service_id: "svc-linear" },
+      [oauthService],
+    );
+
+    const [requirement] = form.requirements;
+    expect(requirement).toMatchObject({
+      serviceId: "svc-linear",
+      credentialType: "mcp_oauth",
+      reqKey: "linear_oauth",
+    });
+    expect(form.mcps[0]).toMatchObject({
+      authType: "oauth",
+      oauthRequirementKey: "linear_oauth",
+    });
+    expect(oauthUnavailable).toBe(false);
+  });
+
+  it("tells when no OAuth service exists for the remote", () => {
+    const { form, oauthUnavailable } = applyRegistryImport(
+      emptyPluginForm(),
+      { ...entry, auth: "oauth" },
+      [oauthService],
+    );
+
+    expect(oauthUnavailable).toBe(true);
+    expect(form.requirements).toEqual([]);
+    expect(form.mcps[0]?.authType).toBe("none");
+  });
+
+  it("adds nothing for a config without servers", () => {
+    const { form, oauthUnavailable } = applyRegistryImport(
+      emptyPluginForm(),
+      { ...entry, auth: "oauth", mcp_config: {} },
+      [oauthService],
+    );
+
+    expect([form.mcps, oauthUnavailable]).toEqual([[], false]);
   });
 });

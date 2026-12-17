@@ -2,7 +2,9 @@
  * Plugin catalog types shared by the web and native clients. A plugin
  * bundles skills (Markdown instructions agents load on demand) and MCP
  * servers (tools), plus the credentials they need. Plugins are personal,
- * shared with the organization, or built into OpenCuria.
+ * shared with the organization, or integrations OpenCuria curates from the
+ * MCP Registry. Core capabilities (Computer Use, Apps) are no plugins to
+ * choose: admins switch them off per organization.
  */
 
 import type { components } from "./generated/openapi";
@@ -13,6 +15,8 @@ export type PluginCredentialServiceType = Schemas["CredentialType"];
 export type PluginMcpAuthType = Schemas["PluginMcpServerOut"]["auth_type"];
 /** Who owns a plugin: the user, the organization or OpenCuria. */
 export type PluginScope = Schemas["PluginOut"]["scope"];
+/** Where a listed plugin comes from: OpenCuria's catalog, the organization or the user. */
+export type PluginOrigin = Schemas["PluginOut"]["origin"];
 
 export type PluginSkillIn = Schemas["PluginSkillIn"];
 
@@ -47,6 +51,15 @@ export type CredentialService = Schemas["CredentialServiceWithActivationOut"];
 /** A skill the user can select for a chat or scheduled task. */
 export type SelectableSkill = Schemas["SkillOut"];
 
+/** A core capability and whether the organization keeps it on (admins). */
+export type CorePlugin = Schemas["CorePluginOut"];
+
+/** An MCP Registry search result (third-party, not reviewed). */
+export type RegistryServer = Schemas["RegistryServerOut"];
+
+/** Plugin editor values from a registry entry; nothing is saved yet. */
+export type RegistryImport = Schemas["RegistryImportOut"];
+
 const BOUND_PLACEHOLDER = /^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$/;
 
 /** Requirement key of a value that is exactly `{{credential.KEY}}`, else `null`. */
@@ -77,27 +90,45 @@ export function credentialSourceLabel(
     : "Each workspace adds its own";
 }
 
-/** "Personal", "Organization" or "Built-in". */
-export function pluginScopeLabel(scope: PluginScope): string {
-  if (scope === "personal") return "Personal";
-  return scope === "organization" ? "Organization" : "Built-in";
+/** "Integration", "Organization" or "Personal". */
+export function pluginOriginLabel(origin: PluginOrigin): string {
+  if (origin === "catalog" || origin === "core") return "Integration";
+  return origin === "organization" ? "Organization" : "Personal";
 }
 
-/** Section order of the plugin catalog: own plugins first. */
-export const PLUGIN_SCOPES: PluginScope[] = [
+/** Section order of the plugin catalog: integrations, then own plugins. */
+export const PLUGIN_ORIGINS: PluginOrigin[] = [
+  "catalog",
   "personal",
   "organization",
-  "builtin",
 ];
 
-/** Plugins of one scope, by name. */
-export function pluginsOfScope<P extends Pick<Plugin, "scope" | "name">>(
+/** Plugins of one origin, by name. */
+export function pluginsOfOrigin<P extends Pick<Plugin, "origin" | "name">>(
   plugins: P[],
-  scope: PluginScope,
+  origin: PluginOrigin,
 ): P[] {
   return plugins
-    .filter((plugin) => plugin.scope === scope)
+    .filter((plugin) => plugin.origin === origin)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The letter a plugin without an icon shows. */
+export function pluginInitial(name: string): string {
+  for (const char of name) {
+    if (/\d/.test(char) || char.toLowerCase() !== char.toUpperCase())
+      return char.toUpperCase();
+  }
+  return "?";
+}
+
+/** "From the MCP Registry: app.linear/linear 1.0.2" for plugins made from it. */
+export function registrySourceLabel(
+  plugin: Pick<Plugin, "registry_name" | "registry_version">,
+): string {
+  if (!plugin.registry_name) return "";
+  const version = plugin.registry_version ? ` ${plugin.registry_version}` : "";
+  return `From the MCP Registry: ${plugin.registry_name}${version}`;
 }
 
 /** "1 skill · 2 MCP servers"; empty parts are left out. */

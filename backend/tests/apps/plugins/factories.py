@@ -8,6 +8,7 @@ from apps.credentials.models import Credential, CredentialService
 from apps.organizations.models import Organization
 from apps.plugins.models import (
     OrgPluginActivation,
+    OrgPluginOptOut,
     Plugin,
     PluginCredentialRequirement,
     PluginMcpServer,
@@ -107,3 +108,9 @@ def create_runtime_plugin(
             description=f"Requirement for {plugin.slug}: {key}",
         )
     return plugin
+
+
+def without_core_plugins(organization: Organization) -> None:
+    """Switch the core plugins off, so snapshots hold only a test's plugins."""
+    for plugin in Plugin.objects.filter(origin="core"):
+        OrgPluginOptOut.objects.get_or_create(organization=organization, plugin=plugin)

@@ -135,7 +135,8 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-# bundled: identities of the integrations shipped with OpenCuria.
+# bundled: identities, catalog lock and icons of the integrations shipped
+# with OpenCuria.
 name = "plugins layers"
 type = "layers"
 containers = ["apps.plugins"]
@@ -143,7 +144,7 @@ exhaustive = true
 exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
-  "admin | api",
+  "admin | api | management",
   "services",
   "schemas",
   "repositories",

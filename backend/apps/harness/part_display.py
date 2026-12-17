@@ -22,6 +22,7 @@ from typing import Any, Protocol, TypedDict, Unpack
 
 from apps.harness.json_types import is_array, is_object
 from apps.harness.tool_names import mcp_tool_name
+from apps.plugins.bundled import apps as bundled_apps
 
 #: Part types whose full text travels with the lightweight timeline.
 TIMELINE_TEXT_PART_TYPES = ("text", "steer")
@@ -29,8 +30,10 @@ DISPLAY_TEXT_LIMIT = 240
 QUESTION_TEXT_LIMIT = 500
 PATCH_PREVIEW_LINES = 4
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-#: The built-in OpenCuria MCP tool that sends an app to the user's phone.
-APP_PUBLISH_TOOL = mcp_tool_name("opencuria", "mcp", "app_publish")
+#: The Apps core plugin's tool that sends an app to the user's phone.
+APP_PUBLISH_TOOL = mcp_tool_name(
+    bundled_apps.PLUGIN_SLUG, bundled_apps.SERVER_SLUG, "app_publish"
+)
 #: The harness tool that points the user at an element of a web preview
 #: (bridged engines may prefix it).
 PREVIEW_SHOW_TOOL = "preview_show"

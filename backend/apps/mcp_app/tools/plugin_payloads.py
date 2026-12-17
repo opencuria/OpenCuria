@@ -19,16 +19,24 @@ from apps.plugins.services.validation import placeholder_keys
 _EXACT_PLACEHOLDER = re.compile(r"^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$")
 
 
+def plugin_identity(plugin: Mapping[str, Any]) -> dict[str, Any]:
+    """Name a plugin: id, name, slug, short description, origin and scope."""
+    return {
+        "plugin_id": plugin["id"],
+        "name": plugin["name"],
+        "slug": plugin["slug"],
+        "description": preview(plugin["description"], 200),
+        "origin": plugin["origin"],
+        "scope": plugin["scope"],
+    }
+
+
 def plugin_summary(plugin: Mapping[str, Any], *, admin: bool = True) -> dict[str, Any]:
     """Summarize a plugin; organization release is an admin setting."""
     shared = plugin["scope"] != "personal"
     return compact(
         {
-            "plugin_id": plugin["id"],
-            "name": plugin["name"],
-            "slug": plugin["slug"],
-            "description": preview(plugin["description"], 200),
-            "scope": plugin["scope"],
+            **plugin_identity(plugin),
             "editable": plugin["editable"] or None,
             "active_in_organization": plugin["org_enabled"]
             if admin and shared

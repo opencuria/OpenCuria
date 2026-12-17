@@ -17,7 +17,7 @@ from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
-from apps.mcp_app.results import compact, paginate, preview
+from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import (
     OFFSET,
     JsonSchema,
@@ -41,7 +41,12 @@ from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from common.workspace_sharing import WorkspaceAccess
 
-from .plugin_payloads import plugin_components, plugin_details, plugin_summary
+from .plugin_payloads import (
+    plugin_components,
+    plugin_details,
+    plugin_identity,
+    plugin_summary,
+)
 from .workspace_views import workspace_plugin_state
 
 TOOLS: list[ToolSpec] = []
@@ -190,7 +195,8 @@ def _editable(ctx: ToolContext, ref: str, action: str) -> PluginPayload:
     plugin = resolve.plugin(ctx, ref)
     if plugin["scope"] == "builtin":
         raise ToolError(
-            f"'{plugin['name']}' is a built-in plugin and cannot be changed; "
+            f"'{plugin['name']}' is an integration OpenCuria ships and cannot be "
+            "changed; "
             "create your own plugin instead."
         )
     if not plugin["editable"]:
@@ -296,18 +302,19 @@ def _workspace_or_current(
             }
         ),
         description="""
-            List plugins: built-in ones, the organization's and the user's own
-            personal plugins. A plugin bundles skills (Markdown instructions) and
-            MCP servers (extra tools, e.g. a browser or GitHub). Built-in and
-            organization plugins must be released for the organization
+            List plugins: integrations from OpenCuria's catalog, the
+            organization's and the user's own personal plugins. A plugin bundles
+            skills (Markdown instructions) and MCP servers (extra tools, e.g. a
+            browser or GitHub). Catalog and organization plugins must be released
+            for the organization
             (active_in_organization) before workspaces can enable them; personal
             plugins can always be enabled. enabled_here tells whether the plugin
             is enabled in the current workspace. With workspace: the usable
             plugins with enabled, ready and missing_credentials.
         """,
         member_description="""
-            List the plugins the user can use: built-in and organization plugins
-            released for the organization and the user's own personal plugins. A
+            List the plugins the user can use: catalog integrations and
+            organization plugins released for the organization and the user's own personal plugins. A
             plugin bundles skills (Markdown instructions) and MCP servers (extra
             tools, e.g. a browser or GitHub). enabled_here tells whether it is
             enabled in the current workspace. With workspace: the usable plugins
@@ -325,16 +332,7 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 ctx, args["workspace"], access=WorkspaceAccess.OWNER
             )
             rows: list[dict[str, Any]] = [
-                compact(
-                    {
-                        "plugin_id": plugin["id"],
-                        "name": plugin["name"],
-                        "slug": plugin["slug"],
-                        "description": preview(plugin["description"], 200),
-                        "scope": plugin["scope"],
-                        **workspace_plugin_state(plugin),
-                    }
-                )
+                compact({**plugin_identity(plugin), **workspace_plugin_state(plugin)})
                 for plugin in WorkspacePluginService().list_workspace_plugins(
                     workspace=workspace.record, org_id=ctx.organization_id
                 )
@@ -524,7 +522,7 @@ UPDATE_SCHEMA = obj(
         input_schema=UPDATE_SCHEMA,
         description=(
             "Change one of the user's personal plugins or (admins) an organization "
-            f"plugin; built-in plugins are read-only. {_UPDATE_DETAILS}"
+            f"plugin; catalog integrations are read-only. {_UPDATE_DETAILS}"
         ),
         member_description=(
             f"Change one of the user's personal plugins. {_UPDATE_DETAILS}"
@@ -592,7 +590,7 @@ def _activation_schema(*, admin: bool) -> JsonSchema:
     }
     if admin:
         fields["organization"] = boolean(
-            "true releases (or withdraws) a built-in or organization plugin for "
+            "true releases (or withdraws) a catalog or organization plugin for "
             "the whole organization instead of one workspace.",
             default=False,
         )
@@ -608,7 +606,7 @@ def _activation_schema(*, admin: bool) -> JsonSchema:
         description="""
             Enable or disable a plugin in a workspace (default: the current one);
             its agents get or lose the plugin's skills and MCP tools with their
-            next step. With organization=true, release or withdraw a built-in or
+            next step. With organization=true, release or withdraw a catalog or
             organization plugin for the whole organization (required before
             workspaces can enable it). Enabling fails with the missing
             credentials listed if the workspace lacks a required credential;

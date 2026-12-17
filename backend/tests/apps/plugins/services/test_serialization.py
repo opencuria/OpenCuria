@@ -30,6 +30,7 @@ def plugin(**fields: Any) -> Plugin:
         "name": "Acme",
         "slug": "acme",
         "organization_id": ORG,
+        "origin": "organization",
         "enabled": True,
         "published": True,
         **fields,
@@ -84,9 +85,19 @@ def credential(**fields: Any) -> Credential:
         ({}, False, "organization", False),
         ({"enabled": False}, True, "organization", False),
         ({"published": False}, True, "organization", False),
-        ({"organization_id": None, "owner_id": 7}, False, "personal", True),
-        ({"organization_id": None, "enabled": False}, True, "builtin", False),
-        ({"organization_id": None}, True, "builtin", True),
+        (
+            {"organization_id": None, "owner_id": 7, "origin": "personal"},
+            False,
+            "personal",
+            True,
+        ),
+        (
+            {"organization_id": None, "enabled": False, "origin": "catalog"},
+            True,
+            "builtin",
+            False,
+        ),
+        ({"organization_id": None, "origin": "catalog"}, True, "builtin", True),
     ],
 )
 def test_availability_depends_on_scope_activation_and_state(

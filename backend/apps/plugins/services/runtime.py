@@ -26,7 +26,6 @@ from apps.credentials.domain import WorkspaceScope
 from apps.credentials.models import Credential
 from apps.credentials.oauth.tokens import oauth_credential_status
 from apps.credentials.services.credentials import CredentialSvc
-from apps.plugins.bundled import computer_use
 from apps.plugins.models import (
     Plugin,
     PluginCredentialRequirement,
@@ -34,16 +33,14 @@ from apps.plugins.models import (
 )
 from apps.plugins.repositories.plugins import (
     OrgPluginActivationRepository,
+    OrgPluginOptOutRepository,
     PluginCredentialRequirementRepository,
     PluginMcpServerRepository,
     PluginRepository,
     PluginSkillRepository,
     WorkspacePluginActivationRepository,
 )
-from apps.plugins.services.catalog import (
-    PLAYWRIGHT_MCP_WINDOWS_ARGS,
-    PLAYWRIGHT_PLUGIN_SLUG,
-)
+from apps.plugins.services.catalog import guest_overrides
 from apps.plugins.services.credential_links import usable_credential
 from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
@@ -59,25 +56,9 @@ from apps.plugins.services.runtime_snapshot import (
 from apps.plugins.services.serialization import LoadedComponents
 from apps.plugins.services.validation import PLACEHOLDER_RE, placeholder_keys
 from common.exceptions import ConflictError
-from common.guest_os import WINDOWS
 from common.utils import decrypt_value
 
 logger = structlog.get_logger(__name__)
-
-
-#: Guest OS deviations of seeded global MCP servers, by (plugin, server) slug.
-GLOBAL_SERVER_GUEST_OVERRIDES: dict[
-    tuple[str, str], dict[str, McpServerGuestOverride]
-] = {
-    (PLAYWRIGHT_PLUGIN_SLUG, "playwright"): {
-        WINDOWS: McpServerGuestOverride(args=tuple(PLAYWRIGHT_MCP_WINDOWS_ARGS))
-    },
-    (computer_use.PLUGIN_SLUG, computer_use.SERVER_SLUG): {
-        WINDOWS: McpServerGuestOverride(
-            unavailable="Computer Use is not available for Windows workspaces"
-        )
-    },
-}
 
 
 class PluginCredentialConfigError(ValueError):
@@ -111,31 +92,41 @@ def _verify_workspace_org(workspace: object, org_id: uuid.UUID) -> WorkspaceScop
 def _guest_overrides(
     plugin: Plugin, server: PluginMcpServer
 ) -> dict[str, McpServerGuestOverride]:
-    """Return the guest OS deviations of a seeded built-in MCP server."""
+    """Return the guest OS deviations of a shipped (core or catalog) MCP server."""
     if plugin.scope != "builtin":
         return {}
-    return dict(GLOBAL_SERVER_GUEST_OVERRIDES.get((plugin.slug, server.slug), {}))
+    return dict(guest_overrides().get((plugin.slug, server.slug), {}))
 
 
 def _effective_plugins(scope: WorkspaceScope, org_id: uuid.UUID) -> list[Plugin]:
-    """Return the workspace-activated plugins that are effective for its owner."""
+    """Return the plugins effective in the workspace for its owner.
+
+    Core plugins need no release or workspace opt-in; the organization may
+    switch them off. All others must be enabled in the workspace and be the
+    owner's personal plugins or released for the organization.
+    """
     owner_id = scope.owner_id
     visible = [
         plugin
         for plugin in PluginRepository.list_visible(
-            scope.organization_id or org_id, owner_id
+            scope.organization_id or org_id, owner_id, core=True
         )
         if plugin.owner_id is not None or (plugin.enabled and plugin.published)
     ]
     if not visible:
         return []
     org_enabled = OrgPluginActivationRepository.enabled_plugin_ids(org_id)
+    opted_out = OrgPluginOptOutRepository.plugin_ids(org_id)
     ws_enabled = WorkspacePluginActivationRepository.enabled_plugin_ids(scope.id)
     return [
         p
         for p in visible
-        if p.id in ws_enabled
-        and (p.id in org_enabled or (owner_id and p.owner_id == owner_id))
+        if (p.is_core and p.id not in opted_out)
+        or (
+            not p.is_core
+            and p.id in ws_enabled
+            and (p.id in org_enabled or (owner_id and p.owner_id == owner_id))
+        )
     ]
 
 
@@ -295,9 +286,10 @@ def build_workspace_plugin_snapshot(
 ) -> WorkspacePluginSnapshot:
     """Return the immutable snapshot of effective plugins for *workspace*.
 
-    Effective = workspace-activated AND either a personal plugin of the
-    workspace owner, or a built-in/organization plugin of *org_id* that is
-    ``enabled`` + ``published`` AND org-activated. Skills/servers/
+    Effective = a core plugin *org_id* did not switch off, or
+    workspace-activated AND either a personal plugin of the workspace owner,
+    or a catalog/organization plugin of *org_id* that is ``enabled`` +
+    ``published`` AND org-activated. Skills/servers/
     requirements are ordered deterministically (by name / position / key).
     Components are loaded once per kind, not per plugin.
     """

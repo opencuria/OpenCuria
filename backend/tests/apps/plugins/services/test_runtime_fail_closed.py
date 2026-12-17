@@ -12,6 +12,7 @@ from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
 from apps.plugins.services.plugins import PluginComponents, PluginDraft, PluginEditor
 from tests.apps.accounts.factories import create_user
+from tests.apps.plugins.factories import without_core_plugins
 from tests.apps.runners.factories import create_workspace
 
 # -- snapshot fail-closed -------------------------------------------------------
@@ -54,6 +55,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
 
     user = create_user(f"fc-{_uuid.uuid4().hex[:8]}@example.com", "s")
     org = Organization.objects.create(name="O", slug=f"o-{_uuid.uuid4().hex[:8]}")
+    without_core_plugins(org)
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
     other = Organization.objects.create(name="X", slug=f"x-{_uuid.uuid4().hex[:8]}")
     runner = Runner.objects.create(

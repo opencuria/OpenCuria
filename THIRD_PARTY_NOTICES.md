@@ -164,6 +164,21 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## Integration logos (plugin catalog)
+
+`backend/apps/plugins/bundled/icons/` holds the logos of the catalog
+integrations, written by `manage.py sync_mcp_catalog` (`catalog.lock.json`
+records each file's source):
+
+- Logos from **Simple Icons** ([upstream](https://github.com/simple-icons/simple-icons))
+  are released under **CC0 1.0**; Simple Icons asks users to respect the brand
+  guidelines of each brand.
+- Logos from a server's **MCP Registry** entry are published by that server's
+  vendor.
+
+All brand names and logos belong to their owners. OpenCuria shows them only to
+identify an integration; they imply no partnership or endorsement.
+
 ## Mobile application (Expo / React Native)
 
 The native client is under `mobile/`; the root `package-lock.json` pins the npm workspace dependency tree. It uses the following direct UI/runtime components (versions are pinned in `mobile/package.json` and `package-lock.json`):

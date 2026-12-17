@@ -9,6 +9,12 @@ vi.mock('@/services/organizations.api', () => ({
   getOrganization: vi.fn(),
   updateOrganizationWorkspacePolicy: vi.fn(),
 }))
+vi.mock('@/services/plugins.api', () => ({
+  listCorePlugins: vi.fn(() =>
+    Promise.resolve([{ id: 'cua', name: 'Computer Use', description: 'Desktop.', enabled: true }]),
+  ),
+  setCorePlugin: vi.fn(),
+}))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -55,6 +61,7 @@ describe('WorkspacePolicyTab', () => {
     await autosave()
     expect(updatePolicyMock).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('Save Policy')
+    expect(wrapper.get('[data-testid="core-capabilities"]').text()).toContain('Computer Use')
     expect(wrapper.get('#workspace-auto-stop').attributes('aria-checked')).toBe('false')
     await wrapper.get('#workspace-auto-stop').trigger('click')
     await autosave()

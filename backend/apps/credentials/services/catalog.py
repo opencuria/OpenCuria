@@ -20,7 +20,8 @@ from apps.credentials.repositories.catalog import (
     CredentialServiceSeed,
 )
 
-NOTION_OAUTH_SERVICE_ID = uuid.UUID("3293653a-257a-4f20-92fb-7d363c7c765f")
+#: Namespace of the ids of MCP OAuth services made for catalog integrations.
+OAUTH_SERVICE_NAMESPACE = uuid.UUID("064ef2a8-a18f-47a7-8a26-c7ff40954ff1")
 
 CREDENTIAL_SERVICES = (
     CredentialServiceSeed(
@@ -64,21 +65,34 @@ CREDENTIAL_SERVICES = (
         target_path="~/.codex/auth.json",
         label="auth.json",
     ),
-    CredentialServiceSeed(
-        id=NOTION_OAUTH_SERVICE_ID,
-        name="Notion OAuth",
-        slug="notion-oauth",
-        credential_type=CredentialType.MCP_OAUTH,
-        description="Server-side OAuth authorization for Notion MCP.",
-        oauth_server_url="https://mcp.notion.com/mcp",
-        label="Connect Notion",
-    ),
 )
 
 
 def seed_credential_services(using: str) -> None:
     """Create missing catalog services and activate them for existing orgs."""
     CredentialCatalogRepository.create_missing(CREDENTIAL_SERVICES, using=using)
+
+
+def ensure_mcp_oauth_service(
+    *, title: str, slug: str, oauth_server_url: str, using: str
+) -> uuid.UUID:
+    """Return the global MCP OAuth service of an MCP server URL, creating it.
+
+    Catalog integrations that sign in with OAuth get theirs generically:
+    discovery and dynamic client registration run on the server URL.
+    """
+    return CredentialCatalogRepository.ensure_oauth_service(
+        CredentialServiceSeed(
+            id=uuid.uuid5(OAUTH_SERVICE_NAMESPACE, oauth_server_url),
+            name=f"{title} OAuth",
+            slug=f"{slug}-oauth",
+            credential_type=CredentialType.MCP_OAUTH,
+            description=f"Server-side OAuth authorization for {title} MCP.",
+            oauth_server_url=oauth_server_url,
+            label=f"Connect {title}",
+        ),
+        using=using,
+    )
 
 
 def seed(

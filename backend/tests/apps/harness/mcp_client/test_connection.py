@@ -276,6 +276,12 @@ def test_model_tools_follow_the_exposure_policy() -> None:
     connection.tool_policy = {"exposed_tools": ["missing"]}
     with pytest.raises(McpServerHealthError, match="missing from discovery"):
         connection.model_tools()
+    # Hidden tools never reach the model, discovered or not.
+    connection.tool_policy = {
+        "hidden_tools": ["write", "absent"],
+        "internal_tools": ["turn_ended"],
+    }
+    assert [tool.name for tool in connection.model_tools()] == ["read"]
 
 
 def test_the_computer_use_desktop_tool_counts_as_discovered() -> None:

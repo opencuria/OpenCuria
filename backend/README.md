@@ -15,6 +15,13 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
   `apps/mobile_apps`, `apps/workspace_files`: feature apps on top of the above.
 - `common/`: app-neutral helpers (errors, egress pinning, realtime transport).
 
+Plugins are core capabilities (on unless an organization opts out), catalog
+integrations or the users' own. Catalog integrations come from the MCP Registry:
+`CATALOG` in `apps/plugins/services/catalog.py` pins each server's version and adds
+only what the registry does not know. `manage.py sync_mcp_catalog` writes
+`apps/plugins/bundled/catalog.lock.json` and the icons (review the diff like code);
+`--check` verifies them offline, as the tests do. Every `migrate` seeds them.
+
 Each app keeps `api` (routing, validation) → services → repositories (ORM only);
 the import-linter contracts (`pyproject.toml`) and `tests/project/test_boundaries.py`
 enforce the layering and security boundaries.

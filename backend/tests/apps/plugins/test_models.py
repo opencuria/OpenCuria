@@ -179,3 +179,36 @@ def test_member_orgs_do_not_auto_enable_playwright():
     assert not OrgPluginActivation.objects.filter(
         organization=org, plugin=playwright
     ).exists()
+
+
+@pytest.mark.django_db
+def test_saving_keeps_the_origin_in_step_with_owner_and_organization():
+    owner = create_user(email=f"origin-{uuid.uuid4().hex[:8]}@t.local")
+    org = Organization.objects.create(name="Origin", slug=f"o-{uuid.uuid4().hex[:8]}")
+
+    personal = Plugin.objects.create(name="P", slug="p", owner=owner, origin="core")
+    shared = Plugin.objects.create(name="O", slug="o", organization=org)
+    catalog = Plugin.objects.create(name="C", slug="c", origin="personal")
+    core = Plugin.objects.create(name="K", slug="k", origin="core")
+
+    assert [p.origin for p in (personal, shared, catalog, core)] == [
+        "personal",
+        "organization",
+        "catalog",
+        "core",
+    ]
+    assert [p.scope for p in (personal, shared, catalog, core)] == [
+        "personal",
+        "organization",
+        "builtin",
+        "builtin",
+    ]
+    assert core.is_core
+    assert not catalog.is_core
+
+
+@pytest.mark.django_db
+def test_the_database_refuses_an_origin_that_contradicts_the_scope():
+    plugin = Plugin.objects.create(name="C", slug=f"c-{uuid.uuid4().hex[:6]}")
+    with transaction.atomic(), pytest.raises(IntegrityError):
+        Plugin.objects.filter(id=plugin.id).update(origin="personal")

@@ -7,11 +7,14 @@ from datetime import datetime
 from typing import Literal
 
 from ninja import Schema
-from pydantic import ConfigDict, Field, model_serializer
+from pydantic import ConfigDict, Field, JsonValue, model_serializer
 from typing_extensions import TypedDict
 
 from apps.credentials.enums import CredentialType
-from apps.plugins.models import PluginScope, PluginTransport
+from apps.plugins.models import PluginOriginValue, PluginScope, PluginTransport
+
+#: An icon reference: the SHA-256 of a stored, sanitized icon.
+IconRef = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class DesktopResource(Schema):
@@ -55,10 +58,15 @@ class PluginResourcesOut(PluginResources):
 
 
 class McpToolPolicy(Schema):
-    """Explicit model exposure and managed lifecycle for one MCP server."""
+    """Explicit model exposure and managed lifecycle for one MCP server.
+
+    ``exposed_tools`` (None: all) limits what the model sees;
+    ``hidden_tools`` are never shown to it.
+    """
 
     model_config = ConfigDict(extra="forbid")
     exposed_tools: list[str] | None = None
+    hidden_tools: list[str] = Field(default_factory=list)
     internal_tools: list[str] = Field(default_factory=list)
     desktop_tools: list[str] | None = None
     execution_tools: list[str] = Field(default_factory=list)
@@ -212,7 +220,11 @@ class PluginCredentialRequirementOut(Schema):
 
 
 class PluginCreateIn(Schema):
-    """Payload for creating a personal or organization plugin."""
+    """Payload for creating a personal or organization plugin.
+
+    ``icon`` names an icon the registry import stored; ``registry_*`` and the
+    links record which MCP Registry entry the plugin was made from.
+    """
 
     name: str
     slug: str = ""
@@ -220,19 +232,32 @@ class PluginCreateIn(Schema):
     description: str = ""
     enabled: bool = True
     published: bool = True
+    icon: str | None = IconRef
+    registry_name: str = Field(default="", max_length=255)
+    registry_version: str = Field(default="", max_length=64)
+    website_url: str = Field(default="", max_length=2048)
+    repository_url: str = Field(default="", max_length=2048)
     skills: list[PluginSkillIn] = []
     mcp_servers: list[PluginMcpServerIn] = []
     credential_requirements: list[PluginCredentialRequirementIn] = []
 
 
 class PluginUpdateIn(Schema):
-    """Payload for replacing plugin metadata + full component lists."""
+    """Payload for replacing plugin metadata + full component lists.
+
+    Omitted fields stay; an empty ``icon`` removes the icon.
+    """
 
     name: str | None = None
     slug: str | None = None
     description: str | None = None
     enabled: bool | None = None
     published: bool | None = None
+    icon: str | None = Field(default=None, pattern=r"^([0-9a-f]{64})?$")
+    registry_name: str | None = Field(default=None, max_length=255)
+    registry_version: str | None = Field(default=None, max_length=64)
+    website_url: str | None = Field(default=None, max_length=2048)
+    repository_url: str | None = Field(default=None, max_length=2048)
     skills: list[PluginSkillIn] | None = None
     mcp_servers: list[PluginMcpServerIn] | None = None
     credential_requirements: list[PluginCredentialRequirementIn] | None = None
@@ -241,9 +266,13 @@ class PluginUpdateIn(Schema):
 class PluginOut(Schema):
     """A plugin with nested components and availability.
 
+    ``origin``: ``catalog`` (integrations OpenCuria curates),
+    ``organization`` or ``personal``; core plugins are not listed.
+    ``scope`` says who manages it (``builtin``: OpenCuria).
     ``available``: can be enabled in the caller's workspaces (personal
     plugins always; others once released for the organization).
-    ``editable``: the caller may change or delete it.
+    ``editable``: the caller may change or delete it. ``icon_url`` is
+    relative to the API base URL and public.
     """
 
     id: uuid.UUID
@@ -253,7 +282,13 @@ class PluginOut(Schema):
     enabled: bool
     published: bool
     organization_id: uuid.UUID | None = None
+    origin: PluginOriginValue = "catalog"
     scope: Literal["personal", "organization", "builtin"] = "builtin"
+    icon_url: str | None = None
+    website_url: str = ""
+    repository_url: str = ""
+    registry_name: str = ""
+    registry_version: str = ""
     is_global: bool = False
     org_enabled: bool = False
     available: bool = False
@@ -269,6 +304,65 @@ class PluginActivationIn(Schema):
     """Toggle org-wide activation of a plugin."""
 
     active: bool
+
+
+class CorePluginOut(Schema):
+    """A core capability and whether the organization keeps it on."""
+
+    id: uuid.UUID
+    name: str
+    description: str
+    enabled: bool
+
+
+class CorePluginIn(Schema):
+    """Switch a core capability on or off for the organization."""
+
+    enabled: bool
+
+
+class RegistryServerOut(Schema):
+    """An MCP Registry search result (third-party metadata, not reviewed).
+
+    ``integration_id`` names the catalog integration of the same entry.
+    """
+
+    name: str
+    version: str
+    title: str
+    description: str
+    website_url: str = ""
+    repository_url: str = ""
+    remote: bool = False
+    integration_id: uuid.UUID | None = None
+
+
+class RegistryImportIn(Schema):
+    """The registry entry to fill the plugin editor with."""
+
+    name: str = Field(min_length=3, max_length=255)
+    version: str = Field(default="latest", min_length=1, max_length=64)
+
+
+class RegistryImportOut(Schema):
+    """Editor values from a registry entry; nothing is saved yet.
+
+    ``mcp_config`` is an ``mcpServers`` JSON (values the user must give are
+    ``${NAME}``); ``auth`` says whether the remote signs in with OAuth and
+    ``oauth_service_id`` names a matching MCP OAuth service, if one exists.
+    """
+
+    name: str
+    description: str
+    registry_name: str
+    registry_version: str
+    website_url: str = ""
+    repository_url: str = ""
+    icon: str | None = None
+    icon_url: str | None = None
+    mcp_config: dict[str, JsonValue]
+    auth: Literal["none", "oauth"] = "none"
+    oauth_service_id: uuid.UUID | None = None
 
 
 # --- Service payloads (serialized for REST and MCP callers) ---
@@ -343,7 +437,13 @@ class PluginPayload(TypedDict):
     name: str
     slug: str
     description: str
+    origin: str
     scope: PluginScope
+    icon_url: str | None
+    website_url: str
+    repository_url: str
+    registry_name: str
+    registry_version: str
     enabled: bool
     published: bool
     organization_id: uuid.UUID | None
@@ -389,7 +489,9 @@ class WorkspacePluginView(TypedDict):
     description: str
     organization_id: uuid.UUID | None
     is_global: bool
+    origin: str
     scope: str
+    icon_url: str | None
     workspace_enabled: bool
     missing_required_credentials: list[PluginGap]
     ready: bool

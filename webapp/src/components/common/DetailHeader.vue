@@ -2,7 +2,8 @@
   DetailHeader — standard header for detail views opened from a list
   (e.g. runner or plugin detail): back link, icon, title, meta line, actions.
 
-  Slots: `meta` (inline facts under the title), `actions` (right-aligned controls).
+  Slots: `icon` (replaces the `icon` tile, e.g. a logo), `meta` (inline facts
+  under the title), `actions` (right-aligned controls).
 -->
 <script setup lang="ts">
 import type { Component } from 'vue'
@@ -16,7 +17,7 @@ defineProps<{
   description?: string
 }>()
 const emit = defineEmits<{ back: [] }>()
-const slots = defineSlots<{ meta?(): unknown; actions?(): unknown }>()
+const slots = defineSlots<{ icon?(): unknown; meta?(): unknown; actions?(): unknown }>()
 </script>
 
 <template>
@@ -31,8 +32,9 @@ const slots = defineSlots<{ meta?(): unknown; actions?(): unknown }>()
     >
     <div class="flex min-w-0 flex-wrap items-start justify-between gap-3">
       <div class="flex min-w-0 flex-1 basis-64 items-center gap-3">
+        <slot v-if="slots.icon" name="icon" />
         <div
-          v-if="icon"
+          v-else-if="icon"
           class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
         >
           <component :is="icon" :size="21" />

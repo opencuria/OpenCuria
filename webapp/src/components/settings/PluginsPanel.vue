@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Pencil, Plus, Puzzle, Trash2 } from '@lucide/vue'
+import { ArrowLeft, ExternalLink, Pencil, Plus, Puzzle, Trash2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -19,17 +19,20 @@ import SettingsSection from './SettingsSection.vue'
 import PluginCatalogRow from './PluginCatalogRow.vue'
 import PluginContentsDetail from './PluginContentsDetail.vue'
 import PluginEditorDialog from './PluginEditorDialog.vue'
+import PluginIcon from './PluginIcon.vue'
+import PluginIntegrationTile from './PluginIntegrationTile.vue'
 import { usePluginStore } from '@/stores/plugins'
 import { useAuthStore } from '@/stores/auth'
 import {
-  PLUGIN_SCOPES,
+  PLUGIN_ORIGINS,
   canTogglePlugin,
   pluginAvailability,
   pluginContents,
-  pluginScopeLabel,
-  pluginsOfScope,
+  pluginOriginLabel,
+  pluginsOfOrigin,
+  registrySourceLabel,
   type Plugin,
-  type PluginScope,
+  type PluginOrigin,
 } from '@opencuria/chat-core/plugins'
 
 const props = defineProps<{ initialPluginId?: string | undefined; contextVersion?: number }>()
@@ -69,17 +72,18 @@ const editingPlugin = ref<Plugin | null>(null)
 const deletingPlugin = ref<Plugin | null>(null)
 const deleting = ref(false)
 
-const SECTION_TITLES: Record<PluginScope, string> = {
+const SECTION_TITLES: Record<PluginOrigin, string> = {
+  catalog: 'Integrations',
+  core: 'Integrations',
   personal: 'Your plugins',
   organization: 'Organization',
-  builtin: 'Built-in',
 }
 const sections = computed(() =>
-  PLUGIN_SCOPES.map((scope) => ({
-    scope,
-    title: SECTION_TITLES[scope],
-    plugins: pluginsOfScope(pluginStore.plugins, scope),
-  })).filter((section) => section.scope === 'personal' || section.plugins.length),
+  PLUGIN_ORIGINS.map((origin) => ({
+    origin,
+    title: SECTION_TITLES[origin],
+    plugins: pluginsOfOrigin(pluginStore.plugins, origin),
+  })).filter((section) => section.origin === 'personal' || section.plugins.length),
 )
 
 watch(
@@ -150,7 +154,7 @@ async function handleDelete(): Promise<void> {
 }
 /** "Not released" or "Unpublished" for admins; nothing when usable. */
 function availabilityNote(plugin: Plugin): string {
-  if (!isAdmin.value || plugin.scope === 'personal') return ''
+  if (!isAdmin.value || plugin.origin === 'personal') return ''
   const status = pluginAvailability(plugin)
   return status === 'Available' ? '' : status
 }
@@ -162,18 +166,30 @@ function availabilityNote(plugin: Plugin): string {
       <DetailHeader
         :title="selectedPlugin.name"
         back-label="Plugins"
-        :icon="Puzzle"
         :description="selectedPlugin.description"
         @back="backToList"
       >
+        <template #icon><PluginIcon :plugin="selectedPlugin" size="lg" /></template>
         <template #meta>
-          <span>{{ pluginScopeLabel(selectedPlugin.scope) }}</span>
+          <span>{{ pluginOriginLabel(selectedPlugin.origin) }}</span>
           <span v-if="pluginContents(selectedPlugin)" aria-hidden="true">·</span>
           <span v-if="pluginContents(selectedPlugin)">{{ pluginContents(selectedPlugin) }}</span>
+          <template v-if="selectedPlugin.website_url || selectedPlugin.repository_url">
+            <span aria-hidden="true">·</span>
+            <a
+              :href="selectedPlugin.website_url || selectedPlugin.repository_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 hover:text-foreground"
+              data-testid="plugin-website"
+              >{{ selectedPlugin.website_url ? 'Website' : 'Source' }}
+              <ExternalLink :size="11" aria-hidden="true"
+            /></a>
+          </template>
         </template>
         <template #actions>
           <label
-            v-if="isAdmin && selectedPlugin.scope !== 'personal'"
+            v-if="isAdmin && selectedPlugin.origin !== 'personal'"
             class="flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs"
           >
             <span>{{ selectedPlugin.org_enabled ? 'Available to members' : 'Not released' }}</span>
@@ -214,6 +230,13 @@ function availabilityNote(plugin: Plugin): string {
         </template>
       </DetailHeader>
 
+      <p
+        v-if="selectedPlugin.origin !== 'catalog' && registrySourceLabel(selectedPlugin)"
+        class="text-xs text-muted-foreground"
+        data-testid="plugin-registry-source"
+      >
+        {{ registrySourceLabel(selectedPlugin) }} · not reviewed by OpenCuria
+      </p>
       <PluginContentsDetail
         :key="selectedPlugin.id"
         :plugin="selectedPlugin"
@@ -223,7 +246,7 @@ function availabilityNote(plugin: Plugin): string {
 
     <SettingsSection
       v-else
-      description="Plugins give your agents skills and tools (MCP servers). Enable them per workspace."
+      description="Integrations and plugins give your agents skills and tools (MCP servers). Enable them per workspace."
     >
       <template #actions>
         <Button size="sm" data-testid="plugin-create" @click="createPlugin"
@@ -257,10 +280,28 @@ function availabilityNote(plugin: Plugin): string {
         >
       </div>
       <div v-else class="space-y-6" data-testid="plugin-catalog">
-        <section v-for="section in sections" :key="section.scope" class="space-y-2">
+        <section
+          v-for="section in sections"
+          :key="section.origin"
+          class="space-y-2"
+          :data-testid="`plugin-section-${section.origin}`"
+        >
           <h4 class="text-xs font-medium text-muted-foreground">{{ section.title }}</h4>
           <div
-            v-if="section.plugins.length"
+            v-if="section.origin === 'catalog'"
+            class="grid gap-2 sm:grid-cols-2"
+            data-testid="plugin-integrations"
+          >
+            <PluginIntegrationTile
+              v-for="plugin in section.plugins"
+              :key="plugin.id"
+              :plugin="plugin"
+              :note="availabilityNote(plugin)"
+              @open="openPlugin"
+            />
+          </div>
+          <div
+            v-else-if="section.plugins.length"
             class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
           >
             <PluginCatalogRow

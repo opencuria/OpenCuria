@@ -99,10 +99,14 @@ def test_snapshot_refreshes_edits_and_revoked_activation(runtime_catalogue) -> N
 def test_snapshot_queries_are_bounded(
     runtime_catalogue, count: int, django_assert_num_queries
 ) -> None:
-    """One query per component kind, independent of effective plugin count."""
+    """One query per component kind, independent of effective plugin count.
+
+    Plugins, releases, core opt-outs, workspace selection and the three
+    component kinds.
+    """
     org, _, workspace, services = runtime_catalogue
     for index in range(count):
         create_runtime_plugin(workspace, services, index)
-    with django_assert_num_queries(6):
+    with django_assert_num_queries(7):
         snapshot = build_workspace_plugin_snapshot(workspace=workspace, org_id=org.id)
     assert len(snapshot.plugins) == count

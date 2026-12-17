@@ -36,6 +36,7 @@ from apps.runners.models.runners import Runner
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value, hash_token
 from tests.apps.accounts.factories import create_user
+from tests.apps.plugins.factories import without_core_plugins
 from tests.apps.runners.factories import create_workspace
 
 
@@ -69,6 +70,7 @@ def org_ctx(db):
         organization=org,
     )
     workspace = create_workspace(runner=runner, name="rt-ws", created_by=user)
+    without_core_plugins(org)
     return {"user": user, "org": org, "workspace": workspace}
 
 
@@ -622,12 +624,9 @@ def test_plugin_runtime_rejects_internal_provider_attachments(
 
 @pytest.mark.django_db
 def test_seeded_servers_carry_their_windows_deviations(org_ctx):
-    """Global Playwright and Computer Use resolve per guest OS; org copies do not."""
-    from apps.plugins.bundled import computer_use
-    from apps.plugins.services.catalog import (
-        PLAYWRIGHT_MCP_ARGS,
-        PLAYWRIGHT_MCP_WINDOWS_ARGS,
-    )
+    """Catalog Playwright and core Computer Use resolve per guest OS; copies do not."""
+    from apps.plugins.models import OrgPluginOptOut
+    from apps.plugins.services.catalog import CATALOG, PLAYWRIGHT_PLUGIN_ID
     from apps.plugins.services.runtime_snapshot import McpServerUnavailableError
     from apps.runners.services.workspace_configuration import (
         WorkspaceChanges,
@@ -635,7 +634,9 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     )
 
     org, user = org_ctx["org"], org_ctx["user"]
-    playwright = Plugin.objects.get(slug="playwright", organization__isnull=True)
+    OrgPluginOptOut.objects.filter(organization=org).delete()
+    entry = next(item for item in CATALOG if item.id == PLAYWRIGHT_PLUGIN_ID)
+    package = ["-y", f"@playwright/mcp@{entry.version}"]
     copy = PluginService().create_plugin(
         PluginEditor(org.id, user, admin=True),
         PluginDraft(name="Playwright copy", slug="playwright", scope="organization"),
@@ -651,7 +652,7 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
             ],
         ),
     )
-    plugin_ids = [playwright.id, computer_use.PLUGIN_ID, uuid.UUID(str(copy["id"]))]
+    plugin_ids = [PLAYWRIGHT_PLUGIN_ID, uuid.UUID(str(copy["id"]))]
     for plugin_id in plugin_ids:
         PluginService().set_org_activation(
             plugin_id, org_id=org.id, user=user, active=True
@@ -671,13 +672,14 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     }
     seeded = servers[(True, "playwright")]
     assert seeded.for_guest("linux") is seeded
-    assert list(seeded.for_guest("linux").args) == PLAYWRIGHT_MCP_ARGS
+    assert list(seeded.for_guest("linux").args) == [*package, *entry.args]
     windows = seeded.for_guest("windows")
-    assert list(windows.args) == PLAYWRIGHT_MCP_WINDOWS_ARGS
+    assert list(windows.args) == [*package, *(entry.windows_args or ())]
     assert windows.command == seeded.command
     assert windows.env == seeded.env
     assert "--no-sandbox" not in windows.args
     assert "--executable-path" not in windows.args
+    assert servers[(False, "playwright")].guest_overrides == {}
     cua = servers[(True, "computer-use")]
     assert cua.runs_on("linux")
     assert not cua.runs_on("windows")

@@ -26,11 +26,14 @@ def runtime_catalogue(db: None) -> RuntimeCatalogue:
 def test_run_preparation_queries_are_bounded(
     runtime_catalogue, count: int, django_assert_num_queries
 ) -> None:
-    """Exercise run preparation including workspace reads and real decryption."""
+    """Exercise run preparation including workspace reads and real decryption.
+
+    The organization's core opt-outs are one query whatever the count.
+    """
     org, _, workspace, services = runtime_catalogue
     for index in range(count):
         create_runtime_plugin(workspace, services, index)
-    with django_assert_num_queries(10):
+    with django_assert_num_queries(11):
         prepared = WorkspacePluginRuntimeService().prepare(workspace.id, org.id)
     assert len(prepared.snapshot.plugins) == count
     assert all(

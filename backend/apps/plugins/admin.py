@@ -1,8 +1,9 @@
 """Django admin configuration for the plugins app.
 
-Global plugins are editable by staff here; org-owned plugins are managed
-by org admins through the REST API. The built-in OpenCuria plugin and its
-MCP server cannot be deleted.
+Staff see every plugin here; org-owned plugins are managed by org admins
+through the REST API. Shipped plugins (core and catalog) follow the code and
+lock file on every ``migrate``, so they and their MCP servers cannot be
+deleted; staff may switch catalog plugins off (``enabled``, ``published``).
 """
 
 from __future__ import annotations
@@ -12,17 +13,23 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from typing_extensions import override
 
+from apps.plugins.bundled import control
 from apps.plugins.models import (
     OrgPluginActivation,
+    OrgPluginOptOut,
     Plugin,
     PluginCredentialRequirement,
     PluginMcpServer,
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.services.catalog import BUILTIN_PLUGINS
+from apps.plugins.services.catalog import CATALOG, CORE_PLUGINS
 
-BUILTIN_PLUGIN_IDS = {seed.id for seed in BUILTIN_PLUGINS}
+SHIPPED_PLUGIN_IDS = frozenset(
+    {seed.id for seed in CORE_PLUGINS}
+    | {entry.id for entry in CATALOG}
+    | {control.PLUGIN_ID}
+)
 
 
 class PluginSkillInline(admin.TabularInline[PluginSkill, Plugin]):
@@ -34,7 +41,7 @@ class PluginSkillInline(admin.TabularInline[PluginSkill, Plugin]):
 
 
 class PluginMcpServerInline(admin.TabularInline[PluginMcpServer, Plugin]):
-    """A plugin's MCP servers; the built-in plugins keep theirs."""
+    """A plugin's MCP servers; shipped plugins keep theirs."""
 
     model = PluginMcpServer
     extra = 0
@@ -44,7 +51,7 @@ class PluginMcpServerInline(admin.TabularInline[PluginMcpServer, Plugin]):
     def has_delete_permission(
         self, request: HttpRequest, obj: Plugin | None = None
     ) -> bool:
-        if obj is not None and obj.id in BUILTIN_PLUGIN_IDS:
+        if obj is not None and obj.id in SHIPPED_PLUGIN_IDS:
             return False
         return super().has_delete_permission(request, obj)
 
@@ -61,17 +68,18 @@ class PluginCredentialRequirementInline(
 
 @admin.register(Plugin)
 class PluginAdmin(admin.ModelAdmin[Plugin]):
-    """Global plugins for staff; the built-in plugins cannot be deleted."""
+    """Every plugin for staff; shipped plugins cannot be deleted."""
 
     list_display = [
         "name",
         "slug",
+        "origin",
         "organization",
         "enabled",
         "published",
         "created_at",
     ]
-    list_filter = ["enabled", "published", "organization"]
+    list_filter = ["origin", "enabled", "published", "organization"]
     search_fields = ["name", "slug", "organization__name"]
     prepopulated_fields = {"slug": ("name",)}
     readonly_fields = ["id", "created_at", "updated_at"]
@@ -85,7 +93,7 @@ class PluginAdmin(admin.ModelAdmin[Plugin]):
     def has_delete_permission(
         self, request: HttpRequest, obj: Plugin | None = None
     ) -> bool:
-        if obj is not None and obj.id in BUILTIN_PLUGIN_IDS:
+        if obj is not None and obj.id in SHIPPED_PLUGIN_IDS:
             return False
         return super().has_delete_permission(request, obj)
 
@@ -108,7 +116,7 @@ class PluginSkillAdmin(admin.ModelAdmin[PluginSkill]):
 
 @admin.register(PluginMcpServer)
 class PluginMcpServerAdmin(admin.ModelAdmin[PluginMcpServer]):
-    """MCP servers of every plugin; those of built-in plugins stay."""
+    """MCP servers of every plugin; those of shipped plugins stay."""
 
     list_display = ["name", "slug", "plugin", "transport"]
     list_filter = ["transport", "plugin"]
@@ -119,7 +127,7 @@ class PluginMcpServerAdmin(admin.ModelAdmin[PluginMcpServer]):
     def has_delete_permission(
         self, request: HttpRequest, obj: PluginMcpServer | None = None
     ) -> bool:
-        if obj is not None and obj.plugin_id in BUILTIN_PLUGIN_IDS:
+        if obj is not None and obj.plugin_id in SHIPPED_PLUGIN_IDS:
             return False
         return super().has_delete_permission(request, obj)
 
@@ -148,6 +156,15 @@ class OrgPluginActivationAdmin(admin.ModelAdmin[OrgPluginActivation]):
     list_display = ["id", "organization", "plugin", "created_at"]
     list_filter = ["organization", "plugin"]
     readonly_fields = ["id", "created_at", "updated_at"]
+
+
+@admin.register(OrgPluginOptOut)
+class OrgPluginOptOutAdmin(admin.ModelAdmin[OrgPluginOptOut]):
+    """Which core plugins each organization switched off."""
+
+    list_display = ["id", "organization", "plugin", "created_at"]
+    list_filter = ["organization", "plugin"]
+    readonly_fields = ["id", "created_at"]
 
 
 @admin.register(WorkspacePluginActivation)

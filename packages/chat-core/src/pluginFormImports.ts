@@ -1,20 +1,24 @@
 /**
- * Imports for the plugin editors: SKILL.md files and pasted MCP
- * configurations (the `mcpServers` JSON of Claude, Cursor and VS Code, a
- * command line or a URL).
+ * Imports for the plugin editors: SKILL.md files, pasted MCP configurations
+ * (the `mcpServers` JSON of Claude, Cursor and VS Code, a command line or a
+ * URL) and MCP Registry entries.
  */
 
 import { itemAt } from "./lists";
 import {
   emptyMcpForm,
+  emptyRequirementForm,
   emptyVariableRow,
   joinCommandLine,
   looksSecret,
+  setRequirementService,
   splitCommandLine,
+  type PluginFormModel,
   type PluginMcpForm,
   type PluginSkillForm,
   type VariableRow,
 } from "./pluginForms";
+import type { CredentialService, RegistryImport } from "./plugins";
 
 /** A SKILL.md split into frontmatter name/description and body. */
 export interface SkillDocument {
@@ -307,4 +311,63 @@ export function parseMcpConfig(text: string): McpImport {
   if (/^https?:\/\//i.test(source))
     return { servers: [serverFromConfig("", { url: source })] };
   return parseCommandLine(source);
+}
+
+/** A form filled from a registry entry, and what the user still has to do. */
+export interface RegistryFormImport {
+  form: PluginFormModel;
+  /** Servers the import added (to show expanded). */
+  servers: PluginMcpForm[];
+  /** The remote signs in with OAuth but no matching OAuth service exists. */
+  oauthUnavailable: boolean;
+}
+
+/**
+ * Fill a plugin form from an MCP Registry entry: an empty name and
+ * description, its server (added to the others) and where it came from.
+ * An OAuth remote signs in through the matching MCP OAuth service, when one
+ * exists among `services`.
+ */
+export function applyRegistryImport(
+  form: PluginFormModel,
+  imported: RegistryImport,
+  services: readonly CredentialService[],
+): RegistryFormImport {
+  const { servers } = parseMcpConfig(JSON.stringify(imported.mcp_config));
+  let next: PluginFormModel = {
+    ...form,
+    name: form.name.trim() ? form.name : imported.name,
+    description: form.description.trim()
+      ? form.description
+      : imported.description,
+    mcps: [...form.mcps, ...servers],
+    source: {
+      icon: imported.icon ?? null,
+      registryName: imported.registry_name,
+      registryVersion: imported.registry_version,
+      websiteUrl: imported.website_url,
+      repositoryUrl: imported.repository_url,
+    },
+  };
+  const service = services.find(
+    (item) => item.id === imported.oauth_service_id,
+  );
+  const [server] = servers;
+  if (imported.auth !== "oauth" || !server) {
+    return { form: next, servers, oauthUnavailable: false };
+  }
+  if (!service) return { form: next, servers, oauthUnavailable: true };
+  const requirement = emptyRequirementForm();
+  next = {
+    ...next,
+    requirements: [...next.requirements, requirement],
+    mcps: next.mcps.map((mcp) =>
+      mcp.uid === server.uid ? { ...mcp, authType: "oauth" } : mcp,
+    ),
+  };
+  return {
+    form: setRequirementService(next, requirement.uid, service),
+    servers,
+    oauthUnavailable: false,
+  };
 }

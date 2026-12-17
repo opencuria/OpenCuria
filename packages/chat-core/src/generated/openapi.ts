@@ -1620,10 +1620,11 @@ export interface paths {
         };
         /**
          * List plugins
-         * @description Return built-in, organization and the caller's personal plugins.
+         * @description Return catalog, organization and the caller's personal plugins.
          *
-         *     Members get only built-in and organization plugins released for the
-         *     organization, without their MCP server configuration.
+         *     Members get only catalog and organization plugins released for the
+         *     organization, without their MCP server configuration. Core capabilities
+         *     are not plugins to choose; admins manage them under ``core/``.
          */
         get: operations["apps_plugins_api_list_plugins"];
         put?: never;
@@ -1632,6 +1633,110 @@ export interface paths {
          * @description Create a personal plugin, or (admins only) an organization plugin.
          */
         post: operations["apps_plugins_api_create_plugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/core/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's core capabilities
+         * @description Return Computer Use, Apps & co. and whether they are on (admin only).
+         *
+         *     Core capabilities are on in every workspace unless switched off here.
+         */
+        get: operations["apps_plugins_api_list_core_plugins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/core/{plugin_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch a core capability on or off
+         * @description Switch a core capability on or off for every workspace (admin only).
+         */
+        put: operations["apps_plugins_api_set_core_plugin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/icons/{sha256}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a plugin icon
+         * @description Serve a sanitized plugin icon by its content hash (public, cacheable).
+         */
+        get: operations["apps_plugins_api_plugin_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/registry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the MCP Registry
+         * @description Search the official MCP Registry (third-party entries, not reviewed).
+         */
+        get: operations["apps_plugins_api_search_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/registry/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill the plugin editor from an MCP Registry entry
+         * @description Return editor values for a registry entry and store its icon.
+         *
+         *     Nothing else is saved: a person reviews the plugin before creating it.
+         */
+        post: operations["apps_plugins_api_import_registry_server"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1676,7 +1781,7 @@ export interface paths {
         put?: never;
         /**
          * Release a plugin for the organization
-         * @description Release or withdraw a built-in/organization plugin (admin only).
+         * @description Release or withdraw a catalog or organization plugin (admin only).
          *
          *     Enabling requires an enabled+published definition (409
          *     ``plugin_not_available`` otherwise); disabling always succeeds.
@@ -3664,6 +3769,31 @@ export interface components {
             screenshot_max_dimension: number;
         };
         /**
+         * CorePluginIn
+         * @description Switch a core capability on or off for the organization.
+         */
+        CorePluginIn: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * CorePluginOut
+         * @description A core capability and whether the organization keeps it on.
+         */
+        CorePluginOut: {
+            /** Description */
+            description: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * CredentialCreateIn
          * @description Payload for creating a new credential.
          */
@@ -5644,6 +5774,7 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        JsonValue: unknown;
         /**
          * LoginIn
          * @description Request schema for login.
@@ -5688,6 +5819,9 @@ export interface components {
         /**
          * McpToolPolicy
          * @description Explicit model exposure and managed lifecycle for one MCP server.
+         *
+         *     ``exposed_tools`` (None: all) limits what the model sees;
+         *     ``hidden_tools`` are never shown to it.
          */
         McpToolPolicy: {
             /**
@@ -5707,6 +5841,8 @@ export interface components {
             execution_tools?: string[];
             /** Exposed Tools */
             exposed_tools?: string[] | null;
+            /** Hidden Tools */
+            hidden_tools?: string[];
             /** Internal Tools */
             internal_tools?: string[];
             /** Omit Tools From */
@@ -5739,6 +5875,8 @@ export interface components {
             execution_tools: string[];
             /** Exposed Tools */
             exposed_tools: string[] | null;
+            /** Hidden Tools */
+            hidden_tools: string[];
             /** Internal Tools */
             internal_tools: string[];
             /** Omit Tools From */
@@ -5943,6 +6081,9 @@ export interface components {
         /**
          * PluginCreateIn
          * @description Payload for creating a personal or organization plugin.
+         *
+         *     ``icon`` names an icon the registry import stored; ``registry_*`` and the
+         *     links record which MCP Registry entry the plugin was made from.
          */
         PluginCreateIn: {
             /**
@@ -5960,6 +6101,8 @@ export interface components {
              * @default true
              */
             enabled?: boolean;
+            /** Icon */
+            icon?: string | null;
             /**
              * Mcp Servers
              * @default []
@@ -5972,6 +6115,21 @@ export interface components {
              * @default true
              */
             published?: boolean;
+            /**
+             * Registry Name
+             * @default
+             */
+            registry_name?: string;
+            /**
+             * Registry Version
+             * @default
+             */
+            registry_version?: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url?: string;
             /**
              * Scope
              * @default personal
@@ -5988,6 +6146,11 @@ export interface components {
              * @default
              */
             slug?: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url?: string;
         };
         /**
          * PluginCredentialRequirementIn
@@ -6181,9 +6344,13 @@ export interface components {
          * PluginOut
          * @description A plugin with nested components and availability.
          *
+         *     ``origin``: ``catalog`` (integrations OpenCuria curates),
+         *     ``organization`` or ``personal``; core plugins are not listed.
+         *     ``scope`` says who manages it (``builtin``: OpenCuria).
          *     ``available``: can be enabled in the caller's workspaces (personal
          *     plugins always; others once released for the organization).
-         *     ``editable``: the caller may change or delete it.
+         *     ``editable``: the caller may change or delete it. ``icon_url`` is
+         *     relative to the API base URL and public.
          */
         PluginOut: {
             /**
@@ -6210,6 +6377,8 @@ export interface components {
             editable: boolean;
             /** Enabled */
             enabled: boolean;
+            /** Icon Url */
+            icon_url: string | null;
             /**
              * Id
              * Format: uuid
@@ -6234,8 +6403,29 @@ export interface components {
             org_enabled: boolean;
             /** Organization Id */
             organization_id: string | null;
+            /**
+             * Origin
+             * @default catalog
+             * @enum {string}
+             */
+            origin: "core" | "catalog" | "organization" | "personal";
             /** Published */
             published: boolean;
+            /**
+             * Registry Name
+             * @default
+             */
+            registry_name: string;
+            /**
+             * Registry Version
+             * @default
+             */
+            registry_version: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
             /**
              * Scope
              * @default builtin
@@ -6254,6 +6444,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
         };
         /**
          * PluginResources
@@ -6332,14 +6527,17 @@ export interface components {
          * PluginTransport
          * @description Supported MCP transports for a plugin MCP server.
          *
-         *     ``builtin`` is reserved for the seeded OpenCuria plugin: OpenCuria's own
-         *     management MCP server, served in-process to the workspace agent.
+         *     ``builtin`` is reserved for plugins OpenCuria ships (OpenCuria Control,
+         *     Apps): OpenCuria's own MCP server, served in-process to the workspace
+         *     agent.
          * @enum {string}
          */
         PluginTransport: "stdio" | "streamable_http" | "sse" | "builtin";
         /**
          * PluginUpdateIn
          * @description Payload for replacing plugin metadata + full component lists.
+         *
+         *     Omitted fields stay; an empty ``icon`` removes the icon.
          */
         PluginUpdateIn: {
             /** Credential Requirements */
@@ -6348,16 +6546,26 @@ export interface components {
             description?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Icon */
+            icon?: string | null;
             /** Mcp Servers */
             mcp_servers?: components["schemas"]["PluginMcpServerIn"][] | null;
             /** Name */
             name?: string | null;
             /** Published */
             published?: boolean | null;
+            /** Registry Name */
+            registry_name?: string | null;
+            /** Registry Version */
+            registry_version?: string | null;
+            /** Repository Url */
+            repository_url?: string | null;
             /** Skills */
             skills?: components["schemas"]["PluginSkillIn"][] | null;
             /** Slug */
             slug?: string | null;
+            /** Website Url */
+            website_url?: string | null;
         };
         /**
          * PreviewEntryIn
@@ -6756,6 +6964,96 @@ export interface components {
         RefreshIn: {
             /** Refresh Token */
             refresh_token: string;
+        };
+        /**
+         * RegistryImportIn
+         * @description The registry entry to fill the plugin editor with.
+         */
+        RegistryImportIn: {
+            /** Name */
+            name: string;
+            /**
+             * Version
+             * @default latest
+             */
+            version?: string;
+        };
+        /**
+         * RegistryImportOut
+         * @description Editor values from a registry entry; nothing is saved yet.
+         *
+         *     ``mcp_config`` is an ``mcpServers`` JSON (values the user must give are
+         *     ``${NAME}``); ``auth`` says whether the remote signs in with OAuth and
+         *     ``oauth_service_id`` names a matching MCP OAuth service, if one exists.
+         */
+        RegistryImportOut: {
+            /**
+             * Auth
+             * @default none
+             * @enum {string}
+             */
+            auth: "none" | "oauth";
+            /** Description */
+            description: string;
+            /** Icon */
+            icon: string | null;
+            /** Icon Url */
+            icon_url: string | null;
+            /** Mcp Config */
+            mcp_config: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Name */
+            name: string;
+            /** Oauth Service Id */
+            oauth_service_id: string | null;
+            /** Registry Name */
+            registry_name: string;
+            /** Registry Version */
+            registry_version: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
+        };
+        /**
+         * RegistryServerOut
+         * @description An MCP Registry search result (third-party metadata, not reviewed).
+         *
+         *     ``integration_id`` names the catalog integration of the same entry.
+         */
+        RegistryServerOut: {
+            /** Description */
+            description: string;
+            /** Integration Id */
+            integration_id: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Remote
+             * @default false
+             */
+            remote: boolean;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
         };
         /**
          * RunnerActivityOut
@@ -13327,6 +13625,192 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_list_core_plugins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePluginOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_set_core_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorePluginIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePluginOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_plugin_icon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_search_registry: {
+        parameters: {
+            query?: {
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryServerOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_registry_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistryImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

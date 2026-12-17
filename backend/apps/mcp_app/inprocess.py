@@ -1,10 +1,11 @@
 """In-process access to the management MCP server for workspace agents.
 
-The built-in OpenCuria plugin (MCP transport ``builtin``) connects a harness
-run to the server over in-memory streams. The agent acts as the member who
-started the run (the workspace owner, or a member it is shared with for use),
-bounded by that member's role in the workspace's organization and by its own
-chat: it never drives that chat's tree, never works in a looser mode and asks
+The plugins OpenCuria ships with the MCP transport ``builtin`` (OpenCuria
+Control, Apps) connect a harness run to the server over in-memory streams;
+each shows the agent only its own tools (``tool_policy``). The agent acts as
+the member who started the run (the workspace owner, or a member it is shared
+with for use), bounded by that member's role in the workspace's organization
+and by its own chat: it never drives that chat's tree, never works in a looser mode and asks
 the user before the tools' high-impact calls (``ToolSpec.approval``).
 """
 

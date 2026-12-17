@@ -96,6 +96,18 @@ export interface PluginRequirementForm {
   credentialId: string;
 }
 
+/**
+ * The MCP Registry entry a plugin was made from, with its stored icon (a
+ * content hash) and links; sent with the plugin when set.
+ */
+interface PluginFormSource {
+  icon: string | null;
+  registryName: string;
+  registryVersion: string;
+  websiteUrl: string;
+  repositoryUrl: string;
+}
+
 export interface PluginFormModel {
   name: string;
   description: string;
@@ -105,6 +117,8 @@ export interface PluginFormModel {
   mcps: PluginMcpForm[];
   requirements: PluginRequirementForm[];
   availableServices?: CredentialService[] | undefined;
+  /** Set by a registry import; kept as stored otherwise. */
+  source?: PluginFormSource | undefined;
 }
 
 let uidCounter = 0;
@@ -209,6 +223,7 @@ export function emptyPluginForm(
     skills: [],
     mcps: [],
     requirements: [],
+    source: undefined,
   };
 }
 

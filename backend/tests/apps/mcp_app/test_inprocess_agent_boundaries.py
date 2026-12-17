@@ -22,13 +22,14 @@ from apps.harness.tools.base import ToolRegistry
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.server import approval_reason
+from apps.plugins.bundled import control
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
-from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
 from apps.scheduled_tasks.models import ScheduledTask
 from common.workspace_lifecycle import WorkspaceStatus
+from tests.apps.plugins.factories import without_core_plugins
 from tests.apps.runners.factories import create_workspace
 
 from .conftest import fails, ok
@@ -267,11 +268,12 @@ async def test_high_impact_calls_name_what_the_user_approves(world):
 
 
 def _enable_builtin(world) -> None:
+    without_core_plugins(world.org)
     OrgPluginActivation.objects.create(
-        organization=world.org, plugin_id=OPENCURIA_PLUGIN_ID
+        organization=world.org, plugin_id=control.PLUGIN_ID
     )
     WorkspacePluginActivation.objects.create(
-        workspace=world.workspace, plugin_id=OPENCURIA_PLUGIN_ID
+        workspace=world.workspace, plugin_id=control.PLUGIN_ID
     )
 
 
