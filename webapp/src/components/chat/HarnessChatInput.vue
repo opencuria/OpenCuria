@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { toReactive } from '@vueuse/core'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import VoiceInputControl from '@/components/chat/VoiceInputControl.vue'
@@ -24,9 +23,7 @@ import { useComposerAvailability } from '@/composables/composer/useComposerAvail
 import type { ComposerRunState } from '@/composables/composer/useComposerAvailability'
 import { useComposerContext } from '@/composables/composer/useComposerContext'
 import { useComposerMentions } from '@/composables/composer/useComposerMentions'
-import type { ComposerMentionProps } from '@/composables/composer/useComposerMentions'
 import { openProviderSettings, useComposerModels } from '@/composables/composer/useComposerModels'
-import type { ComposerSelectionProps } from '@/composables/composer/useComposerModels'
 import { useComposerSkills } from '@/composables/composer/useComposerSkills'
 import { useComposerTaskSync } from '@/composables/composer/useComposerTaskSync'
 import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
@@ -35,6 +32,7 @@ import { useComposerUploads } from '@/composables/composer/useComposerUploads'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import { elementRef } from '@/components/elementRef'
 import type { ComposerDraft } from './composerDraft'
+import { flattenComposerProps } from './composerProps'
 import type {
   ChatUploadDragState,
   ComposerContextUsage,
@@ -84,7 +82,11 @@ const emit = defineEmits<{
 }>()
 
 const isScheduledTask = computed(() => props.task !== undefined)
-const workspaceId = computed(() => props.session?.workspaceId)
+const {
+  workspaceId,
+  selection: selectionProps,
+  mentions: mentionProps,
+} = flattenComposerProps(props)
 /** Run state with every flag spelled out (absent means false). */
 const run = computed(() => {
   const state: ComposerRunState = props.run ?? {}
@@ -131,21 +133,6 @@ const { loadFromCache, saveToCache, clearCache } = useChatInputCache(
   () => workspaceId.value ?? '',
   () => props.session?.sessionId,
   () => localHarnessId.value,
-)
-
-/** The grouped props in the flat shape the composer composables read. */
-const selectionProps = toReactive(
-  computed<ComposerSelectionProps>(() => ({ ...props.session, ...props.selection })),
-)
-const mentionProps = toReactive(
-  computed<ComposerMentionProps>(() => ({
-    workspaceId: workspaceId.value,
-    files: props.files,
-    skillOptions: props.skillOptions,
-    mentionControlled: props.mentionControl !== undefined,
-    mentionActiveIndex: props.mentionControl?.activeIndex,
-    filesAvailable: props.task?.filesAvailable,
-  })),
 )
 
 const models = useComposerModels(

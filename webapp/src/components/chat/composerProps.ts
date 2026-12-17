@@ -1,5 +1,11 @@
 /** Grouped props of the shared chat composer (`HarnessChatInput`). */
+import { computed, reactive, type ComputedRef } from 'vue'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
+import type { ComposerMentionProps } from '@/composables/composer/useComposerMentions'
+import type { ComposerSelectionProps } from '@/composables/composer/useComposerModels'
+import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
+import type { FileNode } from '@/types'
 
 /** Where the composer sends: workspace, chat and what of the chat is fixed. */
 export interface ComposerSession {
@@ -55,4 +61,51 @@ export interface ComposerEditor {
   setCursor(offset: number): void
   resize(): void
   el: HTMLElement | null
+}
+
+/** The grouped props `flattenComposerProps` reads. */
+interface GroupedComposerProps {
+  session?: ComposerSession | undefined
+  selection?: ComposerSelection | undefined
+  files?: FileNode[] | undefined
+  skillOptions?: SelectableSkill[] | undefined
+  mentionControl?: ComposerMentionControl | undefined
+  task?: ComposerTask | undefined
+}
+
+/**
+ * The grouped props in the flat shapes the composer's composables read, one
+ * computed per field. Hosts pass fresh group objects on every render, so a
+ * reader must rerun only when its own value changes: otherwise each host
+ * render rebuilds the `@`/`/` list the host mirrors into its sheet stack,
+ * which renders the host again, without end.
+ */
+export function flattenComposerProps(props: GroupedComposerProps): {
+  workspaceId: ComputedRef<string | undefined>
+  selection: Readonly<ComposerSelectionProps>
+  mentions: Readonly<ComposerMentionProps>
+} {
+  const workspaceId = computed(() => props.session?.workspaceId)
+  return {
+    workspaceId,
+    selection: reactive({
+      workspaceId,
+      sessionId: computed(() => props.session?.sessionId),
+      sessionModel: computed(() => props.session?.sessionModel),
+      engineLocked: computed(() => props.session?.engineLocked),
+      restoreLastSelection: computed(() => props.session?.restoreLastSelection),
+      model: computed(() => props.selection?.model),
+      effort: computed(() => props.selection?.effort),
+      mode: computed(() => props.selection?.mode),
+      harnessId: computed(() => props.selection?.harnessId),
+    }),
+    mentions: reactive({
+      workspaceId,
+      files: computed(() => props.files),
+      skillOptions: computed(() => props.skillOptions),
+      mentionControlled: computed(() => props.mentionControl !== undefined),
+      mentionActiveIndex: computed(() => props.mentionControl?.activeIndex),
+      filesAvailable: computed(() => props.task?.filesAvailable),
+    }),
+  }
 }
