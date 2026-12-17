@@ -28,8 +28,8 @@ from .process_launch import ProcessStreamLaunch
 SKILL_TREE_ROOT = "/workspace/.opencuria/"
 #: Where the native engine's skill tool writes the folders it loads.
 NATIVE_SKILLS_ROOT = "/workspace/.opencuria/skills"
-#: Folders older versions wrote for Codex, pruned like marked ones.
-_LEGACY = re.compile(r"^opencuria-skill-\d{3}$")
+#: Unmarked folders earlier releases wrote for Codex, pruned like marked ones.
+_UNMARKED = re.compile(r"^opencuria-skill-\d{3}$")
 MAX_TREE_PAYLOAD = 96 * 1024 * 1024
 TREE_TIMEOUT = 120.0
 
@@ -178,11 +178,11 @@ try:
         request = json.loads(sys.stdin.buffer.read())
         keep = set(request['keep'])
         prune = request['prune']
-        legacy = re.compile(r'^opencuria-skill-\d{3}$')
+        unmarked = re.compile(r'^opencuria-skill-\d{3}$')
         for entry in os.listdir(fd) if prune else []:
             if entry in keep:
                 continue
-            managed = bool(digest_of(fd, entry)) or bool(legacy.match(entry))
+            managed = bool(digest_of(fd, entry)) or bool(unmarked.match(entry))
             if prune == 'all' or managed or entry.startswith(('.tmp-', '.old-')):
                 remove(fd, entry)
         for folder in request['write']:
@@ -302,7 +302,7 @@ async def sync_skill_folders(
     ]
     stale = bool(prune) and any(
         name not in names
-        and (prune == "all" or digest or _LEGACY.match(name) is not None)
+        and (prune == "all" or digest or _UNMARKED.match(name) is not None)
         for name, digest in current.items()
     )
     if not changed and not stale:

@@ -8,8 +8,8 @@ prunes what the mode says (``all``: everything else, ``managed``: marked and
 numbered folders plus leftovers, ``""``: nothing) and never follows a symlink.
 
 The first tests script the process stream; the others run the reviewed
-program as a local subprocess in a private directory below
-``/workspace/.opencuria`` that the ``sandbox`` fixture creates and removes.
+program as a local subprocess below a private base (the ``sandbox``
+fixture) that stands in for ``/workspace/.opencuria``.
 """
 
 from __future__ import annotations
@@ -20,10 +20,8 @@ import contextlib
 import hashlib
 import json
 import os
-import shutil
 import stat
 import uuid
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +30,6 @@ import pytest
 from apps.harness.access import skill_trees
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.skill_trees import (
-    SKILL_TREE_ROOT,
     TREE_TIMEOUT,
     Prune,
     SkillFolder,
@@ -449,12 +446,11 @@ class LocalOpener:
 
 
 @pytest.fixture
-def sandbox() -> Iterator[Path]:
-    """A private directory below /workspace/.opencuria, removed afterwards."""
-    base = Path(SKILL_TREE_ROOT) / f"test-skill-trees-{uuid.uuid4().hex}"
-    base.mkdir(parents=True)
-    yield base
-    shutil.rmtree(base)
+def sandbox(tmp_path: Path) -> Path:
+    """A private base standing in for /workspace/.opencuria."""
+    base = tmp_path / "opencuria"
+    base.mkdir()
+    return base
 
 
 @pytest.fixture
@@ -474,6 +470,7 @@ def _tree(folder: Path) -> list[str]:
 
 
 async def _sync(
+    sandbox: Path,
     opener: LocalOpener,
     root: Path,
     folders: dict[str, SkillPackage],
@@ -483,10 +480,16 @@ async def _sync(
 ) -> list[str]:
     return await sync_skill_folders(
         opener,
-        SkillRoot(str(root), prune=prune),
+        SkillRoot(str(root), prune=prune, base=f"{sandbox}/"),
         [SkillFolder(name, package) for name, package in folders.items()],
         load=blobs or Blobs(RUN, GUIDE, NOTES),
     )
+
+
+async def _current(
+    sandbox: Path, opener: LocalOpener, root: Path | str
+) -> dict[str, str]:
+    return await current_digests(opener, str(root), base=f"{sandbox}/")
 
 
 async def test_first_sync_writes_skill_md_files_modes_and_marker(
@@ -495,7 +498,9 @@ async def test_first_sync_writes_skill_md_files_modes_and_marker(
     opener = LocalOpener()
     blobs = Blobs(RUN, GUIDE)
     root = sandbox / "skills"
-    assert await _sync(opener, root, {"deploy": DEPLOY}, blobs=blobs) == ["deploy"]
+    assert await _sync(sandbox, opener, root, {"deploy": DEPLOY}, blobs=blobs) == [
+        "deploy"
+    ]
     folder = root / "deploy"
     assert os.listdir(root) == ["deploy"]
     assert _tree(folder) == [
@@ -516,17 +521,17 @@ async def test_first_sync_writes_skill_md_files_modes_and_marker(
     assert _mode(folder / MARK) == 0o644 & ~umask
     assert blobs.requests == [sorted([_sha(RUN), _sha(GUIDE)])]
     assert opener.actions == ["digests", "sync"]
-    assert await current_digests(opener, str(root)) == {"deploy": DEPLOY.digest}
+    assert await _current(sandbox, opener, root) == {"deploy": DEPLOY.digest}
 
 
 async def test_a_second_sync_of_the_same_folders_writes_nothing(sandbox: Path) -> None:
     opener = LocalOpener()
     root = sandbox / "skills"
     folders = {"deploy": DEPLOY, "notes": NOTES_SKILL}
-    assert await _sync(opener, root, folders) == ["deploy", "notes"]
+    assert await _sync(sandbox, opener, root, folders) == ["deploy", "notes"]
     inodes = {name: (root / name).stat().st_ino for name in folders}
     blobs = Blobs(RUN, GUIDE, NOTES)
-    assert await _sync(opener, root, folders, blobs=blobs, prune="all") == []
+    assert await _sync(sandbox, opener, root, folders, blobs=blobs, prune="all") == []
     assert opener.actions == ["digests", "sync", "digests"]
     assert blobs.requests == []
     assert {name: (root / name).stat().st_ino for name in folders} == inodes
@@ -537,7 +542,7 @@ async def test_a_changed_folder_is_swapped_in_and_the_others_stay(
 ) -> None:
     opener = LocalOpener()
     root = sandbox / "skills"
-    assert await _sync(opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL})
+    assert await _sync(sandbox, opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL})
     notes_inode = (root / "notes").stat().st_ino
     changed = _package(
         "deploy",
@@ -546,7 +551,7 @@ async def test_a_changed_folder_is_swapped_in_and_the_others_stay(
     )
     blobs = Blobs(RUN, GUIDE, NOTES)
     written = await _sync(
-        opener, root, {"deploy": changed, "notes": NOTES_SKILL}, blobs=blobs
+        sandbox, opener, root, {"deploy": changed, "notes": NOTES_SKILL}, blobs=blobs
     )
     assert written == ["deploy"]
     assert blobs.requests == [[_sha(RUN)]]
@@ -554,7 +559,7 @@ async def test_a_changed_folder_is_swapped_in_and_the_others_stay(
     assert _tree(root / "deploy") == [MARK, "SKILL.md", "scripts", "scripts/run.sh"]
     assert (root / "deploy/SKILL.md").read_text() == changed.markdown
     assert (root / "notes").stat().st_ino == notes_inode
-    assert await current_digests(opener, str(root)) == {
+    assert await _current(sandbox, opener, root) == {
         "deploy": changed.digest,
         "notes": NOTES_SKILL.digest,
     }
@@ -585,7 +590,9 @@ async def test_prune_modes_remove_what_they_name(
 ) -> None:
     opener = LocalOpener()
     root = sandbox / "skills"
-    await _sync(opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL}, prune="")
+    await _sync(
+        sandbox, opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL}, prune=""
+    )
     (root / "mine").mkdir()
     (root / "mine/own.md").write_text("mine")
     (root / "notes.txt").write_text("foreign file")
@@ -600,7 +607,9 @@ async def test_prune_modes_remove_what_they_name(
     changed = _package(
         "deploy", "Changed.", _ref("scripts/run.sh", RUN, executable=True)
     )
-    assert await _sync(opener, root, {"deploy": changed}, prune=prune) == ["deploy"]
+    assert await _sync(sandbox, opener, root, {"deploy": changed}, prune=prune) == [
+        "deploy"
+    ]
     assert sorted(os.listdir(root)) == remaining
     assert (root / "deploy/SKILL.md").read_text() == changed.markdown
     assert (sandbox / "digest.txt").read_text() == NOTES_SKILL.digest
@@ -611,9 +620,9 @@ async def test_prune_modes_remove_what_they_name(
 async def test_a_stale_managed_folder_alone_is_pruned(sandbox: Path) -> None:
     opener = LocalOpener()
     root = sandbox / "skills"
-    await _sync(opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL})
+    await _sync(sandbox, opener, root, {"deploy": DEPLOY, "notes": NOTES_SKILL})
     blobs = Blobs(RUN, GUIDE, NOTES)
-    assert await _sync(opener, root, {"deploy": DEPLOY}, blobs=blobs) == []
+    assert await _sync(sandbox, opener, root, {"deploy": DEPLOY}, blobs=blobs) == []
     assert os.listdir(root) == ["deploy"]
     assert opener.actions[-2:] == ["digests", "sync"]
     assert all(not request for request in blobs.requests)
@@ -624,7 +633,7 @@ async def test_digests_of_a_missing_root_are_empty_and_create_nothing(
 ) -> None:
     opener = LocalOpener()
     root = sandbox / "absent" / "skills"
-    assert await current_digests(opener, str(root)) == {}
+    assert await _current(sandbox, opener, root) == {}
     assert not (sandbox / "absent").exists()
     assert opener.errors() == [b""]
 
@@ -632,12 +641,12 @@ async def test_digests_of_a_missing_root_are_empty_and_create_nothing(
 async def test_digests_list_only_skill_names(sandbox: Path) -> None:
     opener = LocalOpener()
     root = sandbox / "skills"
-    await _sync(opener, root, {"deploy": DEPLOY})
+    await _sync(sandbox, opener, root, {"deploy": DEPLOY})
     (root / "Upper").mkdir()
     (root / "file-entry").write_text("not a folder")
     (root / ".hidden").mkdir()
     (root / "bare").mkdir()
-    assert await current_digests(opener, str(root)) == {
+    assert await _current(sandbox, opener, root) == {
         "deploy": DEPLOY.digest,
         "file-entry": "",
         "bare": "",
@@ -652,7 +661,7 @@ async def test_a_symlinked_root_is_refused(sandbox: Path, root: str) -> None:
     (sandbox / "via").symlink_to(target, target_is_directory=True)
     opener = LocalOpener()
     with pytest.raises(SkillTreeError, match="Writing skill folders"):
-        await _sync(opener, sandbox / root, {"deploy": DEPLOY})
+        await _sync(sandbox, opener, sandbox / root, {"deploy": DEPLOY})
     assert opener.actions == ["digests", "sync"]
     assert os.listdir(target) == []
     assert all(error for error in opener.errors())
@@ -669,8 +678,10 @@ async def test_symlinks_in_the_root_are_replaced_or_removed_not_followed(
     (root / "deploy").symlink_to(outside, target_is_directory=True)
     (root / "stray").symlink_to(outside, target_is_directory=True)
     opener = LocalOpener()
-    assert await current_digests(opener, str(root)) == {"deploy": "", "stray": ""}
-    assert await _sync(opener, root, {"deploy": DEPLOY}, prune="all") == ["deploy"]
+    assert await _current(sandbox, opener, root) == {"deploy": "", "stray": ""}
+    assert await _sync(sandbox, opener, root, {"deploy": DEPLOY}, prune="all") == [
+        "deploy"
+    ]
     assert os.listdir(root) == ["deploy"]
     assert not (root / "deploy").is_symlink()
     assert (root / "deploy/SKILL.md").read_text() == DEPLOY.markdown
@@ -685,18 +696,18 @@ async def test_a_root_escaping_through_dotdot_is_refused_by_the_program(
     # process, and the program itself normalizes and refuses as well.
     name = f"escape-{uuid.uuid4().hex}"
     root = f"{sandbox}/../../{name}"
-    assert root.startswith(SKILL_TREE_ROOT)
-    workspace = Path(SKILL_TREE_ROOT).parent
+    assert root.startswith(f"{sandbox}/")
+    workspace = sandbox.parent.parent
     opener = LocalOpener()
     with pytest.raises(SkillTreeError, match="only written below their base"):
         await sync_skill_folders(
             opener,
-            SkillRoot(root, prune=""),
+            SkillRoot(root, prune="", base=f"{sandbox}/"),
             [SkillFolder("deploy", DEPLOY)],
             load=Blobs(RUN, GUIDE),
         )
     assert opener.actions == []
-    assert await current_digests(opener, root) == {}
+    assert await _current(sandbox, opener, root) == {}
     assert opener.actions == ["digests"]
     assert name not in os.listdir(workspace)
     assert all(b"AssertionError" in error for error in opener.errors())

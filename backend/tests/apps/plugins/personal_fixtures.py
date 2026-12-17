@@ -129,7 +129,7 @@ def create_plugin(service_user: Any, org: Organization, **values: Any) -> Plugin
     admin = values.pop("admin", False)
     components = {
         key: values.pop(key)
-        for key in ("skills", "mcp_servers", "credential_requirements")
+        for key in ("skills", "mcp_servers", "credential_requirements", "settings")
         if key in values
     }
     values.setdefault("name", "Personal")
