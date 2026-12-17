@@ -323,12 +323,17 @@ export function createCredentialServicesApi(getApi: () => ApiClient) {
 
 /**
  * The plugin catalog; edits and activation are for organization admins, and
- * so are the core capabilities (`listCore`, `setCore`). Registry search and
- * import fill the editor of an own plugin; icons are public URLs relative to
- * the API base.
+ * so are the core capabilities (`listCore`, `setCore`). Registry search,
+ * skill imports (GitHub, skills.sh, ZIP) and Claude Code plugin imports fill
+ * the editor of an own plugin; skill files are stored first and saved with
+ * the plugin by hash. Icons are public URLs relative to the API base. The
+ * `workspace*` calls are the owner's view of the plugins inside one
+ * workspace: their setup state and setting values.
  */
 export function createPluginsApi(getApi: () => ApiClient) {
   const plugin = "/plugins/{plugin_id}/" as const;
+  const setups = "/workspaces/{workspace_id}/plugin-setups/" as const;
+  const settings = "/workspaces/{workspace_id}/plugin-settings/" as const;
   return {
     list: (signal?: AbortSignal) => getApi().get("/plugins/", { signal }),
     listCore: (signal?: AbortSignal) =>
@@ -344,6 +349,48 @@ export function createPluginsApi(getApi: () => ApiClient) {
     importFromRegistry: (name: string, version: string, signal?: AbortSignal) =>
       getApi().post("/plugins/registry/import/", {
         body: { name, version },
+        signal,
+      }),
+    /** Store one skill file (base64); save it with the plugin by its hash. */
+    uploadSkillFile: (contentBase64: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/files/", {
+        body: { content_base64: contentBase64 },
+        signal,
+      }),
+    /** Skills from a GitHub link, `owner/repo` or `owner/repo/skill`. */
+    importSkills: (source: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/import/", { body: { source }, signal }),
+    importSkillsZip: (contentBase64: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/import/zip/", {
+        body: { content_base64: contentBase64 },
+        signal,
+      }),
+    /** Editor values from a Claude Code plugin on GitHub. */
+    importPlugin: (source: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/import/", { body: { source }, signal }),
+    workspaceSetups: (workspaceId: string, signal?: AbortSignal) =>
+      getApi().get(setups, { path: { workspace_id: workspaceId }, signal }),
+    /** Run a plugin's setup in the workspace again (in the background). */
+    rerunWorkspaceSetup: (
+      workspaceId: string,
+      pluginId: string,
+      signal?: AbortSignal,
+    ) =>
+      getApi().post(`${setups}{plugin_id}/run/`, {
+        path: { workspace_id: workspaceId, plugin_id: pluginId },
+        signal,
+      }),
+    workspaceSettings: (workspaceId: string, signal?: AbortSignal) =>
+      getApi().get(settings, { path: { workspace_id: workspaceId }, signal }),
+    setWorkspaceSettings: (
+      workspaceId: string,
+      pluginId: string,
+      values: Record<string, string>,
+      signal?: AbortSignal,
+    ) =>
+      getApi().put(`${settings}{plugin_id}/`, {
+        path: { workspace_id: workspaceId, plugin_id: pluginId },
+        body: { values },
         signal,
       }),
     /** The absolute URL of a plugin's public `icon_url` (relative to the API base). */

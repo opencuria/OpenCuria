@@ -11,6 +11,7 @@ from apps.plugins.services.catalog_lock import CatalogLockError
 from apps.plugins.services.catalog_sync import check_catalog, sync_catalog
 from apps.plugins.services.registry import RegistryUnavailableError
 from apps.plugins.services.registry_servers import RegistryEntryError
+from apps.plugins.services.skill_imports import SkillImportError
 
 
 class Command(BaseCommand):
@@ -18,8 +19,9 @@ class Command(BaseCommand):
 
     help = (
         "Fetch the allowlisted MCP Registry entries (pinned versions), probe "
-        "their sign-in, resolve their icons and rewrite the catalog lock file. "
-        "--check verifies the lock against the allowlist without network."
+        "their sign-in, resolve their icons, vendor the allowlisted skill "
+        "folders (pinned commits, license checked) and rewrite the catalog lock "
+        "file. --check verifies the lock against the allowlist without network."
     )
 
     @override
@@ -43,8 +45,17 @@ class Command(BaseCommand):
             return
         try:
             result = sync_catalog()
-        except (RegistryEntryError, RegistryUnavailableError, CatalogLockError) as exc:
+        except (
+            RegistryEntryError,
+            RegistryUnavailableError,
+            CatalogLockError,
+            SkillImportError,
+        ) as exc:
             raise CommandError(str(exc)) from None
         for name, entry in sorted(result.entries.items()):
             icon = entry.icon.source if entry.icon else "letter avatar"
             self.stdout.write(f"{name} {entry.version}: auth {entry.auth}, icon {icon}")
+        for key, source in sorted(result.skills.items()):
+            self.stdout.write(
+                f"{key}: {len(source.folders)} skill(s), license {source.license}"
+            )

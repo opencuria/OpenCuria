@@ -45,6 +45,7 @@ from apps.harness.repositories.sessions import (
     HarnessSessionRepository,
     SessionFields,
 )
+from apps.plugins.services.skill_documents import SkillPackage
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
@@ -422,7 +423,7 @@ class SessionLifecycle:
                 raise AuthenticationError(
                     "A user is required to validate selected skills"
                 )
-            bodies: list[str] = []
+            bodies: list[SkillPackage] = []
         else:
             bodies = await sync_to_async(self.ports.skills.resolve_bodies)(
                 effective_skill_ids, user_id=user_id, organization_id=organization_id

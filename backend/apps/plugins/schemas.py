@@ -11,10 +11,28 @@ from pydantic import ConfigDict, Field, JsonValue, model_serializer
 from typing_extensions import TypedDict
 
 from apps.credentials.enums import CredentialType
+from apps.plugins.enums import DEFAULT_SETUP_TIMEOUT_SECONDS, MAX_SETUP_TIMEOUT_SECONDS
 from apps.plugins.models import PluginOriginValue, PluginScope, PluginTransport
 
 #: An icon reference: the SHA-256 of a stored, sanitized icon.
 IconRef = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+#: Content hash of a stored skill file.
+BlobRef = Field(pattern=r"^[0-9a-f]{64}$")
+#: Sections of the plugin lists ("" when uncategorized).
+PluginCategoryValue = Literal[
+    "",
+    "development",
+    "productivity",
+    "documents",
+    "design",
+    "data",
+    "monitoring",
+    "security",
+    "testing",
+    "communication",
+    "other",
+]
+PluginSettingTypeValue = Literal["text", "url", "number", "boolean", "select"]
 
 
 class DesktopResource(Schema):
@@ -90,12 +108,35 @@ class RuntimeArtifact(Schema):
     version: str = Field(min_length=1, max_length=64)
 
 
+class PluginSkillFileIn(Schema):
+    """A supporting file of a skill folder: its path and stored content hash.
+
+    Upload the bytes first (``POST /plugins/skills/files/``) or keep the
+    hash of a stored file; ``executable`` marks scripts.
+    """
+
+    path: str = Field(min_length=1, max_length=255)
+    sha256: str = BlobRef
+    executable: bool = False
+
+
+class PluginSkillFileOut(Schema):
+    """A supporting file of a skill folder (without its bytes)."""
+
+    path: str
+    sha256: str
+    size: int
+    executable: bool = False
+
+
 class PluginSkillIn(Schema):
     """Nested skill definition for plugin create/replace.
 
     ``id`` keeps an existing skill (and chat selections of it) across
     renames. A body starting with SKILL.md frontmatter may fill an empty
-    name or description.
+    name, description and the other frontmatter fields. Omitted (null)
+    ``files`` and frontmatter fields keep what an existing skill has;
+    ``files: []`` removes its files.
     """
 
     id: uuid.UUID | None = None
@@ -104,10 +145,20 @@ class PluginSkillIn(Schema):
     description: str = ""
     body: str
     position: int = 0
+    license: str | None = Field(default=None, max_length=255)
+    compatibility: str | None = Field(default=None, max_length=500)
+    metadata: dict[str, str] | None = None
+    allowed_tools: str | None = Field(default=None, max_length=1024)
+    source_url: str | None = Field(default=None, max_length=2048)
+    files: list[PluginSkillFileIn] | None = None
 
 
 class PluginSkillOut(Schema):
-    """A skill of a plugin."""
+    """A skill of a plugin: SKILL.md fields and its supporting files.
+
+    ``allowed_tools`` is informational: OpenCuria's permission gates decide
+    what the agent may run. ``source_url`` names where it was imported from.
+    """
 
     id: uuid.UUID
     name: str
@@ -115,6 +166,93 @@ class PluginSkillOut(Schema):
     description: str = ""
     body: str
     position: int
+    license: str = ""
+    compatibility: str = ""
+    metadata: dict[str, str] = {}
+    allowed_tools: str = ""
+    source_url: str = ""
+    files: list[PluginSkillFileOut] = []
+
+
+class SkillDraftOut(Schema):
+    """An imported skill to fill the plugin editor with (not saved yet).
+
+    Its files are stored already; save them with the plugin by hash.
+    """
+
+    name: str
+    description: str
+    body: str
+    license: str = ""
+    compatibility: str = ""
+    metadata: dict[str, str] = {}
+    allowed_tools: str = ""
+    source_url: str = ""
+    files: list[PluginSkillFileOut] = []
+
+
+class SkillImportIn(Schema):
+    """Where to import skills from.
+
+    A GitHub URL (repository, folder or SKILL.md), ``owner/repo`` or
+    ``owner/repo/skill`` (the skills.sh form).
+    """
+
+    source: str = Field(min_length=3, max_length=2048)
+
+
+class SkillImportOut(Schema):
+    """Skills found at an import source, not reviewed by OpenCuria."""
+
+    skills: list[SkillDraftOut]
+    notices: list[str] = []
+
+
+class SkillBlobIn(Schema):
+    """One skill file to store, base64 encoded (at most 8 MiB)."""
+
+    content_base64: str = Field(min_length=0, max_length=11_200_000)
+
+
+class SkillBlobOut(Schema):
+    """A stored skill file: the hash to save it with and its size."""
+
+    sha256: str
+    size: int
+
+
+class SkillZipImportIn(Schema):
+    """A ZIP archive of skill folders, base64 encoded (at most 8 MiB)."""
+
+    content_base64: str = Field(min_length=4, max_length=11_200_000)
+
+
+class PluginSettingIn(Schema):
+    """A typed, non-secret setting of a plugin (never a secret).
+
+    MCP servers reference it as ``{{setting.KEY}}``; setup scripts get
+    ``OPENCURIA_SETTING_<KEY>``. ``options`` lists the choices of a select.
+    """
+
+    key: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=255)
+    description: str = Field(default="", max_length=2000)
+    type: PluginSettingTypeValue = "text"
+    required: bool = False
+    default: str = Field(default="", max_length=1024)
+    options: list[str] = []
+
+
+class PluginSettingOut(Schema):
+    """A setting of a plugin."""
+
+    key: str
+    label: str
+    description: str = ""
+    type: PluginSettingTypeValue = "text"
+    required: bool = False
+    default: str = ""
+    options: list[str] = []
 
 
 class SkillOut(Schema):
@@ -216,6 +354,32 @@ class PluginCredentialRequirementOut(Schema):
     credential_scope: Literal["personal", "organization", ""] = ""
 
 
+class PluginImportIn(Schema):
+    """A Claude Code plugin on GitHub: its folder link or ``owner/repo/name``."""
+
+    source: str = Field(min_length=3, max_length=2048)
+
+
+class PluginImportOut(Schema):
+    """Editor values from a Claude Code plugin; nothing is saved yet.
+
+    ``mcp_config`` is an ``mcpServers`` JSON (secrets the user gives are
+    ``${NAME}``, settings ``{{setting.KEY}}``). ``notices`` name what was
+    converted or left out.
+    """
+
+    name: str
+    description: str = ""
+    category: PluginCategoryValue = ""
+    website_url: str = ""
+    repository_url: str = ""
+    skills: list[SkillDraftOut] = []
+    mcp_config: dict[str, JsonValue] = {}
+    settings: list[PluginSettingOut] = []
+    setup_script_linux: str = ""
+    notices: list[str] = []
+
+
 # --- Plugin inputs / outputs ---
 
 
@@ -237,9 +401,16 @@ class PluginCreateIn(Schema):
     registry_version: str = Field(default="", max_length=64)
     website_url: str = Field(default="", max_length=2048)
     repository_url: str = Field(default="", max_length=2048)
+    category: PluginCategoryValue = ""
     skills: list[PluginSkillIn] = []
     mcp_servers: list[PluginMcpServerIn] = []
     credential_requirements: list[PluginCredentialRequirementIn] = []
+    settings: list[PluginSettingIn] = []
+    setup_script_linux: str = ""
+    setup_script_windows: str = ""
+    setup_timeout_seconds: int = Field(
+        default=DEFAULT_SETUP_TIMEOUT_SECONDS, ge=30, le=MAX_SETUP_TIMEOUT_SECONDS
+    )
 
 
 class PluginUpdateIn(Schema):
@@ -258,9 +429,16 @@ class PluginUpdateIn(Schema):
     registry_version: str | None = Field(default=None, max_length=64)
     website_url: str | None = Field(default=None, max_length=2048)
     repository_url: str | None = Field(default=None, max_length=2048)
+    category: PluginCategoryValue | None = None
     skills: list[PluginSkillIn] | None = None
     mcp_servers: list[PluginMcpServerIn] | None = None
     credential_requirements: list[PluginCredentialRequirementIn] | None = None
+    settings: list[PluginSettingIn] | None = None
+    setup_script_linux: str | None = None
+    setup_script_windows: str | None = None
+    setup_timeout_seconds: int | None = Field(
+        default=None, ge=30, le=MAX_SETUP_TIMEOUT_SECONDS
+    )
 
 
 class PluginOut(Schema):
@@ -272,7 +450,8 @@ class PluginOut(Schema):
     ``available``: can be enabled in the caller's workspaces (personal
     plugins always; others once released for the organization).
     ``editable``: the caller may change or delete it. ``icon_url`` is
-    relative to the API base URL and public.
+    relative to the API base URL and public. ``has_setup``: the plugin
+    installs software into workspaces (members do not get the scripts).
     """
 
     id: uuid.UUID
@@ -289,6 +468,7 @@ class PluginOut(Schema):
     repository_url: str = ""
     registry_name: str = ""
     registry_version: str = ""
+    category: PluginCategoryValue = ""
     is_global: bool = False
     org_enabled: bool = False
     available: bool = False
@@ -296,6 +476,11 @@ class PluginOut(Schema):
     skills: list[PluginSkillOut] = []
     mcp_servers: list[PluginMcpServerOut] = []
     credential_requirements: list[PluginCredentialRequirementOut] = []
+    settings: list[PluginSettingOut] = []
+    has_setup: bool = False
+    setup_script_linux: str = ""
+    setup_script_windows: str = ""
+    setup_timeout_seconds: int = DEFAULT_SETUP_TIMEOUT_SECONDS
     created_at: datetime
     updated_at: datetime
 
@@ -347,8 +532,8 @@ class RegistryImportIn(Schema):
 class RegistryImportOut(Schema):
     """Editor values from a registry entry; nothing is saved yet.
 
-    ``mcp_config`` is an ``mcpServers`` JSON (values the user must give are
-    ``${NAME}``); ``auth`` says whether the remote signs in with OAuth and
+    ``mcp_config`` is an ``mcpServers`` JSON (secrets the user must give are
+    ``${NAME}``, other values ``{{setting.KEY}}`` of ``settings``); ``auth`` says whether the remote signs in with OAuth and
     ``oauth_service_id`` names a matching MCP OAuth service, if one exists.
     """
 
@@ -361,6 +546,7 @@ class RegistryImportOut(Schema):
     icon: str | None = None
     icon_url: str | None = None
     mcp_config: dict[str, JsonValue]
+    settings: list[PluginSettingOut] = []
     auth: Literal["none", "oauth"] = "none"
     oauth_service_id: uuid.UUID | None = None
 
@@ -378,10 +564,50 @@ class SkillFields(TypedDict):
     position: int
 
 
+class SkillFilePayload(TypedDict):
+    """A supporting file of a skill as callers see it."""
+
+    path: str
+    sha256: str
+    size: int
+    executable: bool
+
+
+class SkillExtras(TypedDict, total=False):
+    """Frontmatter fields of a skill beyond name and description.
+
+    Absent keys keep what a stored skill has.
+    """
+
+    license: str
+    compatibility: str
+    metadata: dict[str, str]
+    allowed_tools: str
+    source_url: str
+
+
 class SkillPayload(SkillFields):
     """A plugin skill as callers see it."""
 
     id: uuid.UUID
+    license: str
+    compatibility: str
+    metadata: dict[str, str]
+    allowed_tools: str
+    source_url: str
+    files: list[SkillFilePayload]
+
+
+class SettingPayload(TypedDict):
+    """A plugin setting as callers see it."""
+
+    key: str
+    label: str
+    description: str
+    type: str
+    required: bool
+    default: str
+    options: list[str]
 
 
 class McpServerFields(TypedDict):
@@ -444,6 +670,7 @@ class PluginPayload(TypedDict):
     repository_url: str
     registry_name: str
     registry_version: str
+    category: str
     enabled: bool
     published: bool
     organization_id: uuid.UUID | None
@@ -454,6 +681,11 @@ class PluginPayload(TypedDict):
     skills: list[SkillPayload]
     mcp_servers: list[McpServerPayload]
     credential_requirements: list[RequirementPayload]
+    settings: list[SettingPayload]
+    has_setup: bool
+    setup_script_linux: str
+    setup_script_windows: str
+    setup_timeout_seconds: int
     created_at: datetime
     updated_at: datetime
 

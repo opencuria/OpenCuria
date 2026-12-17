@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -11,6 +10,9 @@ import structlog
 from django.db import transaction
 
 from apps.accounts.models import User
+from apps.plugins.enums import (
+    DEFAULT_SETUP_TIMEOUT_SECONDS,
+)
 from apps.plugins.models import (
     SCOPE_ORGANIZATION,
     SCOPE_PERSONAL,
@@ -18,6 +20,7 @@ from apps.plugins.models import (
     PluginMcpServer,
 )
 from apps.plugins.repositories.icons import PluginIconRepository
+from apps.plugins.repositories.plugin_settings import PluginSettingRepository
 from apps.plugins.repositories.plugins import (
     NewPlugin,
     OrgPluginActivationRepository,
@@ -28,15 +31,30 @@ from apps.plugins.repositories.plugins import (
     PluginRepository,
     PluginSkillRepository,
 )
+from apps.plugins.repositories.setups import WorkspacePluginSetupRepository
 from apps.plugins.schemas import CorePluginOut, PluginPayload
+from apps.plugins.services.plugin_parts import (
+    PluginSetup,
+    check_setting_references,
+    check_skill_files,
+    plugin_category,
+    plugin_settings,
+    prune_skill_blobs,
+    setup_fields,
+    stored_settings,
+    write_skill_files,
+)
 from apps.plugins.services.requirements import (
     PluginRequirementService,
     PreparedRequirement,
 )
 from apps.plugins.services.serialization import (
-    LoadedComponents,
+    load_components,
     member_view,
     serialize_plugin,
+)
+from apps.plugins.services.setting_values import (
+    SettingFields,
 )
 from apps.plugins.services.validation import (
     McpServerValues,
@@ -83,6 +101,7 @@ class PluginComponents:
     skills: Sequence[object] | None = None
     mcp_servers: Sequence[object] | None = None
     credential_requirements: Sequence[object] | None = None
+    settings: Sequence[object] | None = None
 
 
 @dataclass(frozen=True)
@@ -110,7 +129,9 @@ class PluginDraft:
     description: str = ""
     enabled: bool = True
     published: bool = True
+    category: str = ""
     source: PluginSource = field(default_factory=PluginSource)
+    setup: PluginSetup = field(default_factory=PluginSetup)
 
 
 @dataclass(frozen=True)
@@ -125,7 +146,9 @@ class PluginChanges:
     description: str | None = None
     enabled: bool | None = None
     published: bool | None = None
+    category: str | None = None
     source: PluginSource = field(default_factory=PluginSource)
+    setup: PluginSetup = field(default_factory=PluginSetup)
 
 
 @dataclass
@@ -135,6 +158,7 @@ class _Validated:
     skills: list[SkillValues] | None = None
     mcps: list[McpServerValues] | None = None
     requirements: list[PreparedRequirement] | None = None
+    settings: list[SettingFields] | None = None
     stored_servers: list[PluginMcpServer] = field(default_factory=list[PluginMcpServer])
 
 
@@ -369,8 +393,13 @@ class PluginService:
         ):
             raise ConflictError(f"A plugin named '{name}' already exists")
         description = _description(draft.description)
+        category = plugin_category(draft.category)
+        setup = setup_fields(draft.setup)
         skills = _skills(components.skills or [])
+        check_skill_files(skills)
         mcps = _mcps(components.mcp_servers or [])
+        settings = plugin_settings(components.settings or [])
+        check_setting_references(mcps, settings)
         # Validate + prepare credential requirements before writing anything.
         requirements = self.requirement_links.prepare(
             components.credential_requirements or [],
@@ -396,11 +425,21 @@ class PluginService:
                 website_url=source.get("website_url", ""),
                 repository_url=source.get("repository_url", ""),
                 icon_id=source.get("icon_id"),
+                category=category,
+                setup_script_linux=setup.get("setup_script_linux", ""),
+                setup_script_windows=setup.get("setup_script_windows", ""),
+                setup_timeout_seconds=setup.get(
+                    "setup_timeout_seconds", DEFAULT_SETUP_TIMEOUT_SECONDS
+                ),
             )
         )
         # New plugins never adopt component IDs a client sent.
-        self.skills.replace_for_plugin(plugin, [{**s, "id": None} for s in skills])
+        stored = self.skills.replace_for_plugin(
+            plugin, [{**s, "id": None} for s in skills]
+        )
+        write_skill_files(stored, skills)
         self.mcp_servers.replace_for_plugin(plugin, [{**m, "id": None} for m in mcps])
+        PluginSettingRepository.replace_for_plugin(plugin, settings)
         self.requirement_links.store_values(
             plugin, requirements, org_id=editor.org_id, user=editor.user
         )
@@ -421,7 +460,10 @@ class PluginService:
             fields["enabled"] = bool(changes.enabled)
         if changes.published is not None:
             fields["published"] = bool(changes.published)
+        if changes.category is not None:
+            fields["category"] = plugin_category(changes.category)
         fields.update(_source_fields(changes.source))
+        fields.update(setup_fields(changes.setup))
         return fields
 
     def _renamed_slug(self, plugin: Plugin, slug: str, fields: PluginFields) -> str:
@@ -449,8 +491,11 @@ class PluginService:
         validated = _Validated(stored_servers=self.mcp_servers.list_existing(plugin.id))
         if components.skills is not None:
             validated.skills = _skills(components.skills)
+            check_skill_files(validated.skills)
         if components.mcp_servers is not None:
             validated.mcps = _mcps(components.mcp_servers)
+        if components.settings is not None:
+            validated.settings = plugin_settings(components.settings)
         if components.credential_requirements is not None:
             validated.requirements = self.requirement_links.prepare(
                 components.credential_requirements,
@@ -475,6 +520,12 @@ class PluginService:
             effective_mcps, effective_reqs, organization_id=editor.org_id
         )
         validate_no_oauth_placeholders(effective_mcps, effective_reqs)
+        effective_settings = (
+            validated.settings
+            if validated.settings is not None
+            else stored_settings(plugin.id)
+        )
+        check_setting_references(effective_mcps, effective_settings)
         return validated
 
     @transaction.atomic
@@ -492,6 +543,7 @@ class PluginService:
         replace the stored lists; omitted lists are kept.
         """
         plugin = self._editable_model(plugin_id, editor)
+        scripts = (plugin.setup_script_linux, plugin.setup_script_windows)
         fields = self._metadata_fields(plugin, changes or PluginChanges())
         if fields:
             self.plugins.update(plugin, **fields)
@@ -501,9 +553,15 @@ class PluginService:
             plugin, editor, components or PluginComponents()
         )
         if validated.skills is not None:
-            self.skills.replace_for_plugin(plugin, validated.skills)
+            stored = self.skills.replace_for_plugin(plugin, validated.skills)
+            write_skill_files(stored, validated.skills)
         if validated.mcps is not None:
             self.mcp_servers.replace_for_plugin(plugin, validated.mcps)
+        if validated.settings is not None:
+            PluginSettingRepository.replace_for_plugin(plugin, validated.settings)
+        if scripts != (plugin.setup_script_linux, plugin.setup_script_windows):
+            # A new setup version runs again wherever the plugin is set up.
+            WorkspacePluginSetupRepository.request_again(plugin.id)
         if validated.requirements is not None:
             self.requirement_links.store_values(
                 plugin, validated.requirements, org_id=editor.org_id, user=editor.user
@@ -522,6 +580,7 @@ class PluginService:
         plugin = self._editable_model(plugin_id, PluginEditor(org_id, user, admin))
         self.requirements.delete_for_plugin(plugin.id)
         self.plugins.delete(plugin.id)
+        prune_skill_blobs()
         logger.info("plugin_deleted", plugin_id=str(plugin_id))
         return plugin
 
@@ -629,13 +688,7 @@ class PluginService:
         if not plugins:
             return []
         plugin_ids = [plugin.id for plugin in plugins]
-        loaded: defaultdict[uuid.UUID, LoadedComponents] = defaultdict(LoadedComponents)
-        for skill in self.skills.list_for_plugins(plugin_ids):
-            loaded[skill.plugin_id].skills.append(skill)
-        for server in self.mcp_servers.list_for_plugins(plugin_ids):
-            loaded[server.plugin_id].mcps.append(server)
-        for requirement in self.requirements.list_for_plugins(plugin_ids):
-            loaded[requirement.plugin_id].reqs.append(requirement)
+        loaded = load_components(plugin_ids)
         enabled_ids = self.org_activations.enabled_plugin_ids(
             org_id, plugin_ids=plugin_ids
         )

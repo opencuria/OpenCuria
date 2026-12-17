@@ -1701,6 +1701,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill the plugin editor from a Claude Code plugin
+         * @description Convert a Claude Code plugin on GitHub into editor values.
+         *
+         *     Skills, commands (as skills), MCP servers, user config (as settings) and
+         *     ``bin/`` (as setup) are taken over; ``notices`` name what was left out.
+         */
+        post: operations["apps_plugins_api_import_plugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugins/registry/": {
         parameters: {
             query?: never;
@@ -1737,6 +1760,69 @@ export interface paths {
          *     Nothing else is saved: a person reviews the plugin before creating it.
          */
         post: operations["apps_plugins_api_import_registry_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/files/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store a skill file
+         * @description Store the bytes of a skill file; save it with a plugin by its hash.
+         */
+        post: operations["apps_plugins_api_upload_skill_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import skills from GitHub or skills.sh
+         * @description Read skill folders from a public GitHub repository (pinned commit).
+         *
+         *     Nothing is saved but the files: the editor shows the skills, marked as
+         *     not reviewed by OpenCuria, and saves them with the plugin.
+         */
+        post: operations["apps_plugins_api_import_skills"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/import/zip/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import skills from a ZIP archive
+         * @description Read the skill folders of an uploaded ZIP archive.
+         */
+        post: operations["apps_plugins_api_import_skills_zip"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1787,6 +1873,26 @@ export interface paths {
          *     ``plugin_not_available`` otherwise); disabling always succeeds.
          */
         post: operations["apps_plugins_api_toggle_plugin_activation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{plugin_id}/skills/{skill_id}/file/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a file of a skill
+         * @description Return one supporting file of a skill as an attachment.
+         */
+        get: operations["apps_plugins_api_skill_file"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2903,6 +3009,86 @@ export interface paths {
          * @description Capture an image instance from a workspace.
          */
         post: operations["apps_runners_api_images_create_workspace_image_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the plugin settings of a workspace
+         * @description Return the settings of every enabled plugin that has some, with values.
+         */
+        get: operations["apps_runners_api_workspace_plugins_list_plugin_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/{plugin_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the plugin settings of a workspace
+         * @description Store the setting values of a plugin enabled in the workspace.
+         */
+        put: operations["apps_runners_api_workspace_plugins_update_plugin_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugin setups of a workspace
+         * @description Return the setup state of every enabled plugin that installs software.
+         */
+        get: operations["apps_runners_api_workspace_plugins_list_plugin_setups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/{plugin_id}/run/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set up a plugin in a workspace again
+         * @description Run a plugin's setup script again (it runs in the background).
+         */
+        post: operations["apps_runners_api_workspace_plugins_rerun_plugin_setup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6087,6 +6273,12 @@ export interface components {
          */
         PluginCreateIn: {
             /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category?: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
+            /**
              * Credential Requirements
              * @default []
              */
@@ -6136,6 +6328,26 @@ export interface components {
              * @enum {string}
              */
             scope?: "personal" | "organization";
+            /**
+             * Settings
+             * @default []
+             */
+            settings?: components["schemas"]["PluginSettingIn"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux?: string;
+            /**
+             * Setup Script Windows
+             * @default
+             */
+            setup_script_windows?: string;
+            /**
+             * Setup Timeout Seconds
+             * @default 900
+             */
+            setup_timeout_seconds?: number;
             /**
              * Skills
              * @default []
@@ -6222,6 +6434,74 @@ export interface components {
             service_name: string;
             /** Service Slug */
             service_slug: string;
+        };
+        /**
+         * PluginImportIn
+         * @description A Claude Code plugin on GitHub: its folder link or ``owner/repo/name``.
+         */
+        PluginImportIn: {
+            /** Source */
+            source: string;
+        };
+        /**
+         * PluginImportOut
+         * @description Editor values from a Claude Code plugin; nothing is saved yet.
+         *
+         *     ``mcp_config`` is an ``mcpServers`` JSON (secrets the user gives are
+         *     ``${NAME}``, settings ``{{setting.KEY}}``). ``notices`` name what was
+         *     converted or left out.
+         */
+        PluginImportOut: {
+            /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Mcp Config
+             * @default {}
+             */
+            mcp_config: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Name */
+            name: string;
+            /**
+             * Notices
+             * @default []
+             */
+            notices: string[];
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux: string;
+            /**
+             * Skills
+             * @default []
+             */
+            skills: components["schemas"]["SkillDraftOut"][];
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
         };
         /**
          * PluginMcpServerIn
@@ -6350,7 +6630,8 @@ export interface components {
          *     ``available``: can be enabled in the caller's workspaces (personal
          *     plugins always; others once released for the organization).
          *     ``editable``: the caller may change or delete it. ``icon_url`` is
-         *     relative to the API base URL and public.
+         *     relative to the API base URL and public. ``has_setup``: the plugin
+         *     installs software into workspaces (members do not get the scripts).
          */
         PluginOut: {
             /**
@@ -6358,6 +6639,12 @@ export interface components {
              * @default false
              */
             available: boolean;
+            /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
             /**
              * Created At
              * Format: date-time
@@ -6377,6 +6664,11 @@ export interface components {
             editable: boolean;
             /** Enabled */
             enabled: boolean;
+            /**
+             * Has Setup
+             * @default false
+             */
+            has_setup: boolean;
             /** Icon Url */
             icon_url: string | null;
             /**
@@ -6433,6 +6725,26 @@ export interface components {
              */
             scope: "personal" | "organization" | "builtin";
             /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux: string;
+            /**
+             * Setup Script Windows
+             * @default
+             */
+            setup_script_windows: string;
+            /**
+             * Setup Timeout Seconds
+             * @default 900
+             */
+            setup_timeout_seconds: number;
+            /**
              * Skills
              * @default []
              */
@@ -6466,23 +6778,150 @@ export interface components {
         };
         PluginResourcesOut: components["schemas"]["PluginResourcesDict"];
         /**
-         * PluginSkillIn
-         * @description Nested skill definition for plugin create/replace.
+         * PluginSettingIn
+         * @description A typed, non-secret setting of a plugin (never a secret).
          *
-         *     ``id`` keeps an existing skill (and chat selections of it) across
-         *     renames. A body starting with SKILL.md frontmatter may fill an empty
-         *     name or description.
+         *     MCP servers reference it as ``{{setting.KEY}}``; setup scripts get
+         *     ``OPENCURIA_SETTING_<KEY>``. ``options`` lists the choices of a select.
          */
-        PluginSkillIn: {
-            /** Body */
-            body: string;
+        PluginSettingIn: {
+            /**
+             * Default
+             * @default
+             */
+            default?: string;
             /**
              * Description
              * @default
              */
             description?: string;
+            /** Key */
+            key: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Options
+             * @default []
+             */
+            options?: string[];
+            /**
+             * Required
+             * @default false
+             */
+            required?: boolean;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type?: "text" | "url" | "number" | "boolean" | "select";
+        };
+        /**
+         * PluginSettingOut
+         * @description A setting of a plugin.
+         */
+        PluginSettingOut: {
+            /**
+             * Default
+             * @default
+             */
+            default: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Options
+             * @default []
+             */
+            options: string[];
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type: "text" | "url" | "number" | "boolean" | "select";
+        };
+        /**
+         * PluginSkillFileIn
+         * @description A supporting file of a skill folder: its path and stored content hash.
+         *
+         *     Upload the bytes first (``POST /plugins/skills/files/``) or keep the
+         *     hash of a stored file; ``executable`` marks scripts.
+         */
+        PluginSkillFileIn: {
+            /**
+             * Executable
+             * @default false
+             */
+            executable?: boolean;
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+        };
+        /**
+         * PluginSkillFileOut
+         * @description A supporting file of a skill folder (without its bytes).
+         */
+        PluginSkillFileOut: {
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * PluginSkillIn
+         * @description Nested skill definition for plugin create/replace.
+         *
+         *     ``id`` keeps an existing skill (and chat selections of it) across
+         *     renames. A body starting with SKILL.md frontmatter may fill an empty
+         *     name, description and the other frontmatter fields. Omitted (null)
+         *     ``files`` and frontmatter fields keep what an existing skill has;
+         *     ``files: []`` removes its files.
+         */
+        PluginSkillIn: {
+            /** Allowed Tools */
+            allowed_tools?: string | null;
+            /** Body */
+            body: string;
+            /** Compatibility */
+            compatibility?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /** Files */
+            files?: components["schemas"]["PluginSkillFileIn"][] | null;
             /** Id */
             id?: string | null;
+            /** License */
+            license?: string | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
             /**
              * Name
              * @default
@@ -6498,30 +6937,67 @@ export interface components {
              * @default
              */
             slug?: string;
+            /** Source Url */
+            source_url?: string | null;
         };
         /**
          * PluginSkillOut
-         * @description A skill of a plugin.
+         * @description A skill of a plugin: SKILL.md fields and its supporting files.
+         *
+         *     ``allowed_tools`` is informational: OpenCuria's permission gates decide
+         *     what the agent may run. ``source_url`` names where it was imported from.
          */
         PluginSkillOut: {
+            /**
+             * Allowed Tools
+             * @default
+             */
+            allowed_tools: string;
             /** Body */
             body: string;
+            /**
+             * Compatibility
+             * @default
+             */
+            compatibility: string;
             /**
              * Description
              * @default
              */
             description: string;
             /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["PluginSkillFileOut"][];
+            /**
              * Id
              * Format: uuid
              */
             id: string;
+            /**
+             * License
+             * @default
+             */
+            license: string;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: string;
+            };
             /** Name */
             name: string;
             /** Position */
             position: number;
             /** Slug */
             slug: string;
+            /**
+             * Source Url
+             * @default
+             */
+            source_url: string;
         };
         /**
          * PluginTransport
@@ -6540,6 +7016,8 @@ export interface components {
          *     Omitted fields stay; an empty ``icon`` removes the icon.
          */
         PluginUpdateIn: {
+            /** Category */
+            category?: ("" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other") | null;
             /** Credential Requirements */
             credential_requirements?: components["schemas"]["PluginCredentialRequirementIn"][] | null;
             /** Description */
@@ -6560,6 +7038,14 @@ export interface components {
             registry_version?: string | null;
             /** Repository Url */
             repository_url?: string | null;
+            /** Settings */
+            settings?: components["schemas"]["PluginSettingIn"][] | null;
+            /** Setup Script Linux */
+            setup_script_linux?: string | null;
+            /** Setup Script Windows */
+            setup_script_windows?: string | null;
+            /** Setup Timeout Seconds */
+            setup_timeout_seconds?: number | null;
             /** Skills */
             skills?: components["schemas"]["PluginSkillIn"][] | null;
             /** Slug */
@@ -6982,8 +7468,8 @@ export interface components {
          * RegistryImportOut
          * @description Editor values from a registry entry; nothing is saved yet.
          *
-         *     ``mcp_config`` is an ``mcpServers`` JSON (values the user must give are
-         *     ``${NAME}``); ``auth`` says whether the remote signs in with OAuth and
+         *     ``mcp_config`` is an ``mcpServers`` JSON (secrets the user must give are
+         *     ``${NAME}``, other values ``{{setting.KEY}}`` of ``settings``); ``auth`` says whether the remote signs in with OAuth and
          *     ``oauth_service_id`` names a matching MCP OAuth service, if one exists.
          */
         RegistryImportOut: {
@@ -7016,6 +7502,11 @@ export interface components {
              * @default
              */
             repository_url: string;
+            /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
             /**
              * Website Url
              * @default
@@ -7531,6 +8022,94 @@ export interface components {
             trigger: "scheduled" | "manual";
         };
         /**
+         * SkillBlobIn
+         * @description One skill file to store, base64 encoded (at most 8 MiB).
+         */
+        SkillBlobIn: {
+            /** Content Base64 */
+            content_base64: string;
+        };
+        /**
+         * SkillBlobOut
+         * @description A stored skill file: the hash to save it with and its size.
+         */
+        SkillBlobOut: {
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * SkillDraftOut
+         * @description An imported skill to fill the plugin editor with (not saved yet).
+         *
+         *     Its files are stored already; save them with the plugin by hash.
+         */
+        SkillDraftOut: {
+            /**
+             * Allowed Tools
+             * @default
+             */
+            allowed_tools: string;
+            /** Body */
+            body: string;
+            /**
+             * Compatibility
+             * @default
+             */
+            compatibility: string;
+            /** Description */
+            description: string;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["PluginSkillFileOut"][];
+            /**
+             * License
+             * @default
+             */
+            license: string;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: string;
+            };
+            /** Name */
+            name: string;
+            /**
+             * Source Url
+             * @default
+             */
+            source_url: string;
+        };
+        /**
+         * SkillImportIn
+         * @description Where to import skills from.
+         *
+         *     A GitHub URL (repository, folder or SKILL.md), ``owner/repo`` or
+         *     ``owner/repo/skill`` (the skills.sh form).
+         */
+        SkillImportIn: {
+            /** Source */
+            source: string;
+        };
+        /**
+         * SkillImportOut
+         * @description Skills found at an import source, not reviewed by OpenCuria.
+         */
+        SkillImportOut: {
+            /**
+             * Notices
+             * @default []
+             */
+            notices: string[];
+            /** Skills */
+            skills: components["schemas"]["SkillDraftOut"][];
+        };
+        /**
          * SkillOut
          * @description A skill the user can select for a chat or scheduled task.
          */
@@ -7556,6 +8135,14 @@ export interface components {
              * @enum {string}
              */
             scope: "personal" | "organization" | "builtin";
+        };
+        /**
+         * SkillZipImportIn
+         * @description A ZIP archive of skill folders, base64 encoded (at most 8 MiB).
+         */
+        SkillZipImportIn: {
+            /** Content Base64 */
+            content_base64: string;
         };
         /**
          * SsoCallbackIn
@@ -8854,6 +9441,83 @@ export interface components {
              */
             updated_at: string;
             windows_license: components["schemas"]["WorkspaceWindowsLicenseOut"] | null;
+        };
+        /**
+         * WorkspacePluginSettingsIn
+         * @description The values of an enabled plugin's settings, by key (never secrets).
+         */
+        WorkspacePluginSettingsIn: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * WorkspacePluginSettingsOut
+         * @description An enabled plugin's settings and their values in a workspace.
+         *
+         *     ``values`` holds every setting (defaults where none was given);
+         *     ``missing`` names required settings without a value -- the plugin
+         *     waits for them.
+         */
+        WorkspacePluginSettingsOut: {
+            /**
+             * Missing
+             * @default []
+             */
+            missing: string[];
+            /**
+             * Plugin Id
+             * Format: uuid
+             */
+            plugin_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Settings */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * WorkspacePluginSetupOut
+         * @description A plugin's setup in a workspace.
+         *
+         *     ``current``: the state belongs to the plugin's current script, settings
+         *     and image (otherwise it runs again). ``log`` is the tail of the output.
+         */
+        WorkspacePluginSetupOut: {
+            /**
+             * Current
+             * @default true
+             */
+            current: boolean;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Icon Url */
+            icon_url: string | null;
+            /**
+             * Log
+             * @default
+             */
+            log: string;
+            /**
+             * Plugin Id
+             * Format: uuid
+             */
+            plugin_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "ready" | "failed";
         };
         /**
          * WorkspaceRecreateIn
@@ -13729,6 +14393,48 @@ export interface operations {
             };
         };
     };
+    apps_plugins_api_import_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_plugins_api_search_registry: {
         parameters: {
             query?: {
@@ -13811,6 +14517,132 @@ export interface operations {
             };
             /** @description Bad Gateway */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_upload_skill_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillBlobIn"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillBlobOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_skills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_skills_zip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillZipImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13973,6 +14805,40 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_skill_file: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                plugin_id: string;
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17909,6 +18775,181 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_list_plugin_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSettingsOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_update_plugin_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspacePluginSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSettingsOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_list_plugin_setups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSetupOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_rerun_plugin_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSetupOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

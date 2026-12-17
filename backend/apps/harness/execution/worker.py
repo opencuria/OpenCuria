@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 import structlog
@@ -70,6 +70,16 @@ class ExecutionScheduler(Protocol):
         ...
 
 
+class _IdleWorker:
+    """A background job slot nothing fills."""
+
+    async def start(self) -> None:
+        """Do nothing."""
+
+    async def stop(self) -> None:
+        """Do nothing."""
+
+
 @dataclass(frozen=True)
 class SupervisedJobs:
     """The background lifecycles one execution process starts and stops."""
@@ -77,6 +87,8 @@ class SupervisedJobs:
     scheduler: ExecutionScheduler
     notifications: BackgroundWorker
     recovery: BackgroundWorker
+    #: Runs queued plugin setups in workspaces.
+    plugin_setups: BackgroundWorker = field(default_factory=_IdleWorker)
 
 
 @dataclass(frozen=True)
@@ -135,6 +147,7 @@ class ExecutionWorker:
         self.scheduler = jobs.scheduler
         self.notifications = jobs.notifications
         self.recovery = jobs.recovery
+        self.plugin_setups = jobs.plugin_setups
         self.owner_id = uuid.uuid4()
         self.dispatcher = HarnessCommandDispatcher(service)
         self.start_transport = settings.start_transport
@@ -154,6 +167,7 @@ class ExecutionWorker:
             await self.start_transport()
             await self.scheduler.start(before_dispatch=self._recover)
             await self.notifications.start()
+            await self.plugin_setups.start()
             # Publish presence before claiming so API waiters see a live owner.
             await sync_to_async(self.heartbeats.beat)(self.owner_id)
             self._heartbeat = asyncio.create_task(
@@ -164,6 +178,7 @@ class ExecutionWorker:
             )
             self._started = True
         except BaseException:
+            await self.plugin_setups.stop()
             await self.notifications.stop()
             await self.recovery.stop()
             await self.scheduler.stop()
@@ -186,6 +201,7 @@ class ExecutionWorker:
                 await self._poller
             self._poller = None
         await self.scheduler.stop()
+        await self.plugin_setups.stop()
         await self.notifications.stop()
         await self.recovery.stop()
         # Commands are independently supervised so an abort/question can proceed

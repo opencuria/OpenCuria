@@ -173,7 +173,7 @@ def test_snapshot_only_effective_plugins(org_ctx):
     assert desktop is not None
     assert desktop.activation == "first_tool"
     assert snapshot.plugin_skills
-    assert "guide" in snapshot.plugin_skills[0].lower()
+    assert "guide" in snapshot.plugin_skills[0].markdown.lower()
 
 
 @pytest.mark.django_db

@@ -4,7 +4,11 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
 import { mockClient, testCredential, testService } from "../../testUtils";
 import type { PluginDraft } from "./pluginDraft";
-import { buildPluginMcpServer } from "@opencuria/chat-core/plugins.fixtures";
+import {
+  buildPluginMcpServer,
+  pluginExtras,
+  buildPluginSkill,
+} from "@opencuria/chat-core/plugins.fixtures";
 
 export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   id: "p1",
@@ -26,14 +30,14 @@ export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   available: false,
   editable: true,
   skills: [
-    {
+    buildPluginSkill({
       id: "k1",
       name: "Basics",
       slug: "basics",
       description: "Opens and reads web pages.",
       body: "Use the browser.",
       position: 0,
-    },
+    }),
   ],
   mcp_servers: [
     buildPluginMcpServer({
@@ -74,6 +78,7 @@ export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
       credential_scope: "organization",
     },
   ],
+  ...pluginExtras(),
   created_at: "2026-10-01T00:00:00Z",
   updated_at: "2026-10-01T00:00:00Z",
   ...overrides,

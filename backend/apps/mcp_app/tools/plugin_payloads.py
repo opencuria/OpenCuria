@@ -14,6 +14,8 @@ from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.results import compact, preview
+from apps.plugins.services.skill_imports import SkillImportError
+from apps.plugins.services.skill_store import SkillStoreService
 from apps.plugins.services.validation import placeholder_keys
 
 _EXACT_PLACEHOLDER = re.compile(r"^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$")
@@ -41,8 +43,12 @@ def plugin_summary(plugin: Mapping[str, Any], *, admin: bool = True) -> dict[str
             "active_in_organization": plugin["org_enabled"]
             if admin and shared
             else None,
+            "category": plugin.get("category") or None,
             "skills": [skill["name"] for skill in plugin["skills"]],
             "mcp_servers": [server["name"] for server in plugin["mcp_servers"]],
+            "settings": [setting["key"] for setting in plugin.get("settings", [])]
+            or None,
+            "has_setup": plugin.get("has_setup") or None,
             "required_credentials": [
                 requirement["service_name"]
                 for requirement in plugin["credential_requirements"]
@@ -125,10 +131,29 @@ def plugin_details(plugin: Mapping[str, Any], *, admin: bool = True) -> dict[str
                 "name": skill["name"],
                 "description": skill["description"],
                 "body": skill["body"],
+                "license": skill.get("license") or None,
+                "source_url": skill.get("source_url") or None,
+                "files": [item["path"] for item in skill.get("files", [])] or None,
             }
         )
         for skill in plugin["skills"]
     ]
+    data["settings"] = [
+        compact(
+            {
+                "key": setting["key"],
+                "label": setting["label"],
+                "type": setting["type"],
+                "required": setting["required"] or None,
+                "default": setting["default"] or None,
+                "options": setting["options"] or None,
+            }
+        )
+        for setting in plugin.get("settings", [])
+    ] or None
+    if full_config and plugin.get("has_setup"):
+        data["setup_script_linux"] = plugin.get("setup_script_linux") or None
+        data["setup_script_windows"] = plugin.get("setup_script_windows") or None
     requirements = {
         requirement["key"]: requirement
         for requirement in plugin["credential_requirements"]
@@ -344,16 +369,44 @@ def _servers(
     return result
 
 
+def _kept_skill(skill: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a stored skill as an update keeps it (its files by hash)."""
+    return {
+        "name": skill["name"],
+        "description": skill["description"],
+        "body": skill["body"],
+    }
+
+
+def _imported_skills(sources: list[str]) -> list[dict[str, Any]]:
+    """Import skill folders from GitHub or skills.sh sources (files stored)."""
+    skills: list[dict[str, Any]] = []
+    store = SkillStoreService()
+    for source in sources:
+        try:
+            drafts, _ = store.import_git(source)
+        except SkillImportError as exc:
+            raise ValueError(f"Skill source {source!r}: {exc}") from None
+        skills.extend(dict(draft) for draft in drafts)
+    return skills
+
+
 def plugin_components(
     ctx: ToolContext, args: dict[str, Any], current: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Return create/update keyword arguments for the given component fields."""
     values: dict[str, Any] = {}
-    if "skills" in args:
+    if "skills" in args or args.get("skill_sources"):
         known = {
             skill["name"].casefold(): skill["id"]
             for skill in (current or {}).get("skills", [])
         }
+        given = (
+            args["skills"]
+            if "skills" in args
+            else [_kept_skill(skill) for skill in (current or {}).get("skills", [])]
+        )
+        given = [*given, *_imported_skills(args.get("skill_sources") or [])]
         values["skills"] = [
             {
                 **skill,
@@ -364,8 +417,10 @@ def plugin_components(
                     else {}
                 ),
             }
-            for index, skill in enumerate(args["skills"])
+            for index, skill in enumerate(given)
         ]
+    if "settings" in args:
+        values["settings"] = list(args["settings"])
     if "mcp_servers" in args:
         values["mcp_servers"] = _servers(
             args["mcp_servers"], (current or {}).get("mcp_servers")

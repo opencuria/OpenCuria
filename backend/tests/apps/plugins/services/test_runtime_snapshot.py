@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -15,6 +16,7 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+from apps.plugins.services.skill_documents import SkillFileRef, SkillPackage
 
 
 def _plugin(slug: str, *skills: str) -> EffectivePluginSnapshot:
@@ -90,15 +92,24 @@ def test_a_duplicate_within_one_plugin_is_numbered() -> None:
 
 
 def test_skill_documents_carry_the_unique_identifier_and_description() -> None:
+    script = SkillFileRef("scripts/run.sh", "a" * 64, 12, executable=True)
+    mine = _plugin("mine", "review")
+    with_files = replace(mine, skills=(replace(mine.skills[0], files=(script,)),))
     snapshot = WorkspacePluginSnapshot(
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
-        plugins=(_plugin("mine", "review"), _plugin("team", "review")),
+        plugins=(with_files, _plugin("team", "review")),
     )
 
+    # Each skill is a folder: its SKILL.md and its supporting files.
     assert snapshot.plugin_skills == [
-        '---\nname: mine-review\ndescription: "About review"\n---\n\nUse review.\n',
-        '---\nname: team-review\ndescription: "About review"\n---\n\nUse review.\n',
+        SkillPackage(
+            '---\nname: mine-review\ndescription: "About review"\n---\n\nUse review.\n',
+            files=(script,),
+        ),
+        SkillPackage(
+            '---\nname: team-review\ndescription: "About review"\n---\n\nUse review.\n'
+        ),
     ]
     assert snapshot.skill_entries[1].plugin_name == "Team"
     assert snapshot.skill_entries[1].name == "review skill"

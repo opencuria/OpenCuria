@@ -4,6 +4,7 @@ of usable skills.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any
 
@@ -17,6 +18,7 @@ from apps.plugins.models import (
     Plugin,
     PluginSkill,
 )
+from apps.plugins.repositories.skill_files import SkillBlobRepository
 from apps.plugins.schemas import PluginPayload
 from apps.plugins.services.plugins import (
     PluginChanges,
@@ -24,6 +26,7 @@ from apps.plugins.services.plugins import (
     PluginEditor,
     PluginService,
 )
+from apps.plugins.services.skill_documents import SkillFileRef, SkillPackage
 from apps.plugins.services.skills import PluginSkillService
 from tests.apps.plugins.personal_fixtures import create_plugin, make_caller, make_org
 
@@ -146,9 +149,10 @@ def test_plugin_skill_service_selects_usable_skills():
     bodies = service.resolve_bodies(
         [team_id, mine_id], user_id=member.user.id, organization_id=org.id
     )
+    # Skills without supporting files are folders with only their SKILL.md.
     assert bodies == [
-        '---\nname: team\ndescription: "Team body."\n---\n\nTeam body.\n',
-        '---\nname: mine\ndescription: "Personal."\n---\n\nMine body.\n',
+        SkillPackage('---\nname: team\ndescription: "Team body."\n---\n\nTeam body.\n'),
+        SkillPackage('---\nname: mine\ndescription: "Personal."\n---\n\nMine body.\n'),
     ]
     with pytest.raises(ValueError, match="not found or not accessible"):
         service.resolve_bodies(
@@ -222,3 +226,57 @@ def test_skills_endpoint_lists_usable_plugin_skills(client: Client):
     assert denied.status_code == 403
     assert denied.json()["code"] == "permission_denied"
     assert "skills:write" not in {permission.value for permission in APIKeyPermission}
+
+
+@pytest.mark.django_db
+def test_selected_skills_come_with_the_files_of_their_folder():
+    org = make_org()
+    member = make_caller(org)
+    data = b"#!/bin/sh\necho hi\n"
+    sha = hashlib.sha256(data).hexdigest()
+    SkillBlobRepository.store(sha256=sha, data=data)
+    plugin = create_plugin(
+        member.user,
+        org,
+        name="Scripts",
+        skills=[
+            {
+                "name": "Run",
+                "body": "Run scripts/run.sh.",
+                "files": [
+                    {"path": "scripts/run.sh", "sha256": sha, "executable": True}
+                ],
+            }
+        ],
+    )
+    service = PluginSkillService()
+
+    (package,) = service.resolve_bodies(
+        [str(plugin["skills"][0]["id"])],
+        user_id=member.user.id,
+        organization_id=org.id,
+    )
+
+    assert package.files == (
+        SkillFileRef(
+            path="scripts/run.sh", sha256=sha, size=len(data), executable=True
+        ),
+    )
+    assert service.read_blobs([sha, "0" * 64]) == {sha: data}
+    assert (
+        service.resolve_bodies([], user_id=member.user.id, organization_id=org.id) == []
+    )
+
+
+def test_merging_skills_keeps_plugin_skills_first_and_drops_repeats():
+    ref = SkillFileRef(path="a.md", sha256="a" * 64, size=1)
+    folder = SkillPackage("---\nname: a\n---\nA\n", (ref,))
+    same_folder = SkillPackage("---\nname: a\n---\nA\n", (ref,))
+
+    merged = PluginSkillService.merge_bodies(
+        ["Chosen", " ", folder, "Plugin"],
+        [same_folder, "Plugin", SkillPackage("  ")],
+    )
+
+    assert merged == [same_folder, "Plugin", "Chosen"]
+    assert PluginSkillService.merge_bodies(None, None) == []

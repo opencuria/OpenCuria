@@ -21,6 +21,7 @@ from apps.harness.engines.claude.runtime_state import (
     ClaudeRuntimeState,
     validate_claude_skills,
 )
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.claude_fixtures import LocalProcessStream
 from tests.apps.harness.support.fakes import FakeAccessor
 
@@ -231,7 +232,7 @@ async def test_managed_root_ancestor_symlink_is_rejected(tmp_path: Path) -> None
     assert list((outside / "managed").iterdir()) == []
 
 
-async def test_skill_plugin_rejects_symlink_before_removing_plugin(
+async def test_skill_plugin_never_follows_a_planted_symlink(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "managed" / "session"
@@ -243,11 +244,19 @@ async def test_skill_plugin_rejects_symlink_before_removing_plugin(
     await state.write_skills_plugin(str(root), ["Existing skill"])
     plugin = root / "opencuria-skills"
     (plugin / "outside").symlink_to(outside, target_is_directory=True)
+    (plugin / "skills" / "opencuria-skill-002").symlink_to(
+        outside, target_is_directory=True
+    )
 
-    with pytest.raises(RuntimeError, match="managed workspace operation failed"):
-        await state.write_skills_plugin(str(root), ["Replacement skill"])
+    names = await state.write_skills_plugin(
+        str(root), ["Replacement skill", "Second skill"]
+    )
 
-    assert (plugin / "skills" / "opencuria-skill-001" / "SKILL.md").exists()
+    assert sorted(names.values()) == ["opencuria-skill-001", "opencuria-skill-002"]
+    second = plugin / "skills" / "opencuria-skill-002"
+    assert not second.is_symlink()
+    assert (second / "SKILL.md").read_text(encoding="utf-8").endswith("Second skill")
+    assert sorted(path.name for path in outside.iterdir()) == ["keep.txt"]
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "leave"
 
 
@@ -303,7 +312,10 @@ async def test_invalid_skill_batch_does_not_remove_existing_plugin(
 
 
 def test_skill_validation_is_shared_and_rejects_entire_batch_before_writes() -> None:
-    assert validate_claude_skills(["ok", " "]) == ["ok", " "]
+    assert validate_claude_skills(["ok", " "]) == [
+        SkillPackage(markdown="ok"),
+        SkillPackage(markdown=" "),
+    ]
     with pytest.raises(ValueError, match="count"):
         validate_claude_skills(["x"] * (MAX_SKILL_COUNT + 1))
     with pytest.raises(ValueError, match="size"):

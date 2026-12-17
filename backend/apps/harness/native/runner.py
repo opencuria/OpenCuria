@@ -54,6 +54,8 @@ from apps.harness.tools.invocation import (
     PermissionAsk,
     ToolCallOutcome,
 )
+from apps.harness.tools.skill import selected_skill_documents
+from apps.plugins.services.skill_documents import as_skill_package
 
 log = structlog.get_logger(__name__)
 
@@ -318,6 +320,12 @@ class HarnessRunner(NativeProviderSteps):
     async def _open_turn(self, turn: NativeTurn, prompt: str) -> None:
         """Compose the opening messages and the turn's tool scope."""
         catalog = turn.opts.skill_catalog
+        selected = list(turn.opts.skills or [])
+        skills = (
+            await selected_skill_documents(self.accessor, selected)
+            if selected and self.accessor is not None
+            else [as_skill_package(item).markdown for item in selected]
+        )
         composed = await compose_system_prompt(
             PromptInputs(
                 agent=turn.agent,
@@ -326,7 +334,7 @@ class HarnessRunner(NativeProviderSteps):
                 subagents=subagent_descriptions(),
                 accessor=self.accessor,
                 cwd=turn.cwd,
-                skills=list(turn.opts.skills or []),
+                skills=skills,
                 skill_catalog=[
                     (entry.identifier, entry.description) for entry in catalog.entries()
                 ]

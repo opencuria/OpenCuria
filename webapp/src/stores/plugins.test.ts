@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { pluginExtras } from '@opencuria/chat-core/plugins.fixtures'
 import * as pluginsApi from '@/services/plugins.api'
 import { usePluginStore } from '@/stores/plugins'
 import { createPinia, setActivePinia } from 'pinia'
@@ -52,6 +53,7 @@ function makePlugin(overrides: Partial<Plugin> = {}): Plugin {
     skills: [],
     mcp_servers: [],
     credential_requirements: [],
+    ...pluginExtras(),
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
     ...overrides,

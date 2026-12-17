@@ -36,7 +36,7 @@
     "apps/harness/scheduled_messages": 90,
     "apps/harness/sessions": 94,
     "apps/harness/todos": 98,
-    "apps/harness/tools": 92,
+    "apps/harness/tools": 93,
     "apps/harness/voice": 89,
     "apps/licensing": 97,
     "apps/mcp_app": 96,
@@ -59,6 +59,6 @@
     "apps/workspace_files": 96,
     "common": 98,
     "config": 97,
-    "total": 93
+    "total": 94
   }
 }

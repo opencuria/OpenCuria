@@ -167,5 +167,1291 @@
       },
       "version": "0.0.86"
     }
+  },
+  "skills": {
+    "anthropics/skills@c82f95bc9d46711013adb11f692bcd915f559ce0": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "folders": {
+        "skills/docx": {
+          "dir": "anthropics-skills/skills/docx",
+          "files": {
+            "LICENSE.txt": {
+              "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+            },
+            "SKILL.md": {
+              "sha256": "895d5aa6c4cd98e4aed4c995d846f056f3549086e79bcd6617afea6014f82288"
+            },
+            "scripts/__init__.py": {
+              "executable": true,
+              "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+            },
+            "scripts/accept_changes.py": {
+              "executable": true,
+              "sha256": "0c991d2bc7304a1248e9f3bf9b1498f0b6e76641fc457e7cbd73c99b4eef3a74"
+            },
+            "scripts/comment.py": {
+              "executable": true,
+              "sha256": "37d116e5f56bb142b208c6c6a4bbcf960495abf470ddb7c6675ccfac864ba3d7"
+            },
+            "scripts/merge_runs.py": {
+              "executable": true,
+              "sha256": "3ab367fd7fba4647943d0aa5e65203b15458551410f5ffc821d902616a4b9f40"
+            },
+            "scripts/office/helpers/__init__.py": {
+              "sha256": "5c456ffc522900399b5f9402f92d66aaf2d9f87655d236c69f60bf07f4fd7c9b"
+            },
+            "scripts/office/helpers/pptx_chart.py": {
+              "sha256": "aed734e9a6c743ae712fc228c868bf0f6abcfb6a53549eefb19081b15d240fda"
+            },
+            "scripts/office/helpers/pptx_slide.py": {
+              "sha256": "06fe06953bf038826b85ecc142f4dc9299a37fa0c4e4dd9b00b10486df33524d"
+            },
+            "scripts/office/helpers/pptx_theme.py": {
+              "sha256": "ebb54c56e9c13807f5f98f0cae22d47cdd0162da8525eaa664e3f2c8c8d6bb03"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chart.xsd": {
+              "sha256": "41b93bd8857cc68b1e43be2806a872d736a9bdd6566900062d8fdb57d7bbb354"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chartDrawing.xsd": {
+              "sha256": "3fd0586f2637b98bb9886f0e0b67d89e1cc987c2d158cc7deb5f5b9890ced412"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-diagram.xsd": {
+              "sha256": "29b254ee0d10414a8504b5a08149c7baec35a60d5ff607d6b3f492aa36815f40"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-lockedCanvas.xsd": {
+              "sha256": "5cb76dabd8b97d1e9308a1700b90c20139be4d50792d21a7f09789f5cccd6026"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-main.xsd": {
+              "sha256": "5375417f0f5394b8dd1a7035b9679151f19a6b65df309dec10cfb4a420cb00e9"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-picture.xsd": {
+              "sha256": "5d389d42befbebd91945d620242347caecd3367f9a3a7cf8d97949507ae1f53c"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-spreadsheetDrawing.xsd": {
+              "sha256": "b4532b6d258832953fbb3ee4c711f4fe25d3faf46a10644b2505f17010d01e88"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-wordprocessingDrawing.xsd": {
+              "sha256": "bdad416b096b61d37b71603b2c949484f9070c830bdaeba93bf35e15c8900614"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/pml.xsd": {
+              "sha256": "d173c3e5d61e42e2e3a97226c632fd2ab7cc481fc4e492365b87024ab546daff"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-additionalCharacteristics.xsd": {
+              "sha256": "3c6709101c6aaa82888df5d8795c33f9e857196790eb320d9194e64be2b6bdd8"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-bibliography.xsd": {
+              "sha256": "0b364451dc36a48dd6dae0f3b6ada05fd9b71e5208211f8ee5537d7e51a587e2"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-commonSimpleTypes.xsd": {
+              "sha256": "e2abacbb9a55ce1365f8961bc1b1395bbc811e512b111000d8c333f98458dece"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlDataProperties.xsd": {
+              "sha256": "0ef4bb354ff44b923564c4ddbdda5987919d220225129ec94614a618ceafc281"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlSchemaProperties.xsd": {
+              "sha256": "0d103b99a4a8652f8871552a69d42d2a3760ac6a5e3ef02d979c4273257ff6a4"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesCustom.xsd": {
+              "sha256": "9c085407751b9061c1f996f6c39ce58451be22a8d334f09175f0e89e42736285"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesExtended.xsd": {
+              "sha256": "bc92e36ccd233722d4c5869bec71ddc7b12e2df56059942cce5a39065cc9c368"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesVariantTypes.xsd": {
+              "sha256": "7b5b7413e2c895b1e148e82e292a117d53c7ec65b0696c992edca57b61b4a74b"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-math.xsd": {
+              "sha256": "3213ef1631606250f5010b42cad7ef716f7c59426367798e33c374c0ec391d3a"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-relationshipReference.xsd": {
+              "sha256": "12264f3c03d738311cd9237d212f1c07479e70f0cbe1ae725d29b36539aef637"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/sml.xsd": {
+              "sha256": "beffeed56945c22a77440122c8bdc426f3fcbe7f3b12ea0976c770d1f8d54578"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-main.xsd": {
+              "sha256": "f5ee623b08b6a66935e5aced2f5d8ad0fc71bf9e8e833cd490150c0fa94b8763"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-officeDrawing.xsd": {
+              "sha256": "585bedc1313b40888dcc544cb74cd939a105ee674f3b1d3aa1cc6d34f70ff155"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-presentationDrawing.xsd": {
+              "sha256": "133c9f64a5c5d573b78d0a474122b22506d8eadb5e063f67cdbbb8fa2f161d0e"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-spreadsheetDrawing.xsd": {
+              "sha256": "6bdeb169c3717eb01108853bd9fc5a3750fb1fa5b82abbdd854d49855a40f519"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-wordprocessingDrawing.xsd": {
+              "sha256": "475dcae1e7d1ea46232db6f8481040c15e53a52a3c256831d3df204212b0e831"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/wml.xsd": {
+              "sha256": "c2dd9f61f892deae6acd8d20771ea79b12018af25f3bf8d06639c8542d218cfd"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/xml.xsd": {
+              "sha256": "a539aa2fb154fa50e0f5cc97e6ad7cbc66f8ec3e3746f61ec6a8b0d5d15ecdf2"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-contentTypes.xsd": {
+              "sha256": "9e0b7209fc69ab11987900404540969976000c5ebe4d4f58c43dc3842886bf3a"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-coreProperties.xsd": {
+              "sha256": "451958454e8588dfc7cd945981ada142ca06ff3307937f5700df059c2b307fa8"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-digSig.xsd": {
+              "sha256": "6de111e11403f7cd49027400755bae0ea1cabef2815f09bd40a24f0017613b24"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-relationships.xsd": {
+              "sha256": "f565adfef5a502044abc3a9153e157edc25af78304d335994afb958874b15e26"
+            },
+            "scripts/office/schemas/mce/mc.xsd": {
+              "sha256": "3a37e461ecf5a8670fdec34029703401f8728ab9c96ec1739a6ae58d55212413"
+            },
+            "scripts/office/schemas/microsoft/wml-2010.xsd": {
+              "sha256": "568b26ee156cb9549aa439ca2158965f77b7c1602b7e0316f40ac6cf586e35f2"
+            },
+            "scripts/office/schemas/microsoft/wml-2012.xsd": {
+              "sha256": "0fa75578a000439a7988ba0c59fdc69f774bbd416cbacc14d07125b3f686cb74"
+            },
+            "scripts/office/schemas/microsoft/wml-2018.xsd": {
+              "sha256": "be0ff793a22dd31384650c3a4da14c2fa8062751c2e97b0e5ee852bda13c60ad"
+            },
+            "scripts/office/schemas/microsoft/wml-cex-2018.xsd": {
+              "sha256": "fddc2b880cabb9005aebbc7e783e53c19fec1c03df7d0e2f2076a33a0fdfd081"
+            },
+            "scripts/office/schemas/microsoft/wml-cid-2016.xsd": {
+              "sha256": "127ca209fa73d7cb708449cb355c871867948a96e4a74f7bf5811ef62d17991d"
+            },
+            "scripts/office/schemas/microsoft/wml-sdtdatahash-2020.xsd": {
+              "sha256": "842e7163409c8d74f4d7088a8bc99500d80bc75332681a0980055b08f374a604"
+            },
+            "scripts/office/schemas/microsoft/wml-symex-2015.xsd": {
+              "sha256": "16f6f8072249f431370723c2cd8974672e0d9c897e00e97dd918079df934871b"
+            },
+            "scripts/office/soffice.py": {
+              "sha256": "bcfa227707681ffbecc0f0af5c4e7155407b3baaf5cec5cdd41387c97cdd40c7"
+            },
+            "scripts/office/validate.py": {
+              "executable": true,
+              "sha256": "8c10ec61d8e880877515019e1fe8fab9a1f590c9e50ed0631418e960aca1e313"
+            },
+            "scripts/office/validators/__init__.py": {
+              "sha256": "83e0f035c5abea238d3f2c3968afbd511ed022b527b7c9cb60a9434cc34ff987"
+            },
+            "scripts/office/validators/base.py": {
+              "sha256": "6129ec6a4fc0a4aa78af1434f9baa73994cc24d3261afda4e680e00f215cbf3b"
+            },
+            "scripts/office/validators/docx.py": {
+              "sha256": "7b0f1a23c9cd9ff07187d9d7d359f62317f94a5e389d63fd19766e1688a195a2"
+            },
+            "scripts/office/validators/pptx.py": {
+              "sha256": "3a100ec5f00ae183bca67f4aaa8e3e902caee60254e141b8120f32c53d85cee7"
+            },
+            "scripts/office/validators/redlining.py": {
+              "sha256": "f9c4455adc32b3890d5203d6c25d868d98d7e970bbad76b686f502950737599a"
+            },
+            "scripts/templates/comments.xml": {
+              "sha256": "a08ba83ee8790ac9e3dc61921f4988f19edd7e06ac09d6f1897a877c1581818d"
+            },
+            "scripts/templates/commentsExtended.xml": {
+              "sha256": "544eeecfeceed4b468fff163cd9c366d33641c8b8ab691ce002576197846afe8"
+            },
+            "scripts/templates/commentsExtensible.xml": {
+              "sha256": "bad10b3283e6ad6e7ef6d1ca5169683721ed690ee331282c65df04017e080631"
+            },
+            "scripts/templates/commentsIds.xml": {
+              "sha256": "db20f9616e004ec42ef736e80c2384e45db0f8d1194d31dc8b37c7d6ecdd6420"
+            },
+            "scripts/templates/people.xml": {
+              "sha256": "056f63aa1197fd8c9dda980c9f1b9ff016fd5fa4a462df8aec5f384f39d23e37"
+            }
+          }
+        },
+        "skills/pdf": {
+          "dir": "anthropics-skills/skills/pdf",
+          "files": {
+            "FORMS.md": {
+              "sha256": "d5df5757e23634cd8a1a37e092af6c3b3b63afb3fd3ce86337fce9017cc3ee9f"
+            },
+            "LICENSE.txt": {
+              "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+            },
+            "REFERENCE.md": {
+              "sha256": "07af9a8f59e77e88fe9b238a403348244f38a4771c54911c412716d8f88f0ea9"
+            },
+            "SKILL.md": {
+              "sha256": "d1c7caf5f35eb7d37877dd7fc33a095037be2b34fb5d2f7f4d43bde3165bb4ee"
+            },
+            "scripts/check_bounding_boxes.py": {
+              "sha256": "0ced522402dd7b3c82a0be9518cf4e485fa9cc0467d7beab6ddb04cb36fcc3e1"
+            },
+            "scripts/check_fillable_fields.py": {
+              "sha256": "1fe10b9980a5493c9bbec8c20630c603eaa475b45403751c08f26738736647b8"
+            },
+            "scripts/convert_pdf_to_images.py": {
+              "sha256": "7f58e292a67e18a8ff000d30bad2469389546731f7e8a698cc1d0aed001ea15d"
+            },
+            "scripts/create_validation_image.py": {
+              "sha256": "8fa9fd7962c9f940045b81cf6b991e7c1057c1838e3f9cc6d305007a222ffebf"
+            },
+            "scripts/extract_form_field_info.py": {
+              "sha256": "bb235b36f497bbb1c7c6821cecf527bbba7213520de11219da99f7b13a38c109"
+            },
+            "scripts/extract_form_structure.py": {
+              "executable": true,
+              "sha256": "6814e3fe8f78c2b16d766c132b5a727ff7a31b71d76a7d46bd6e40fe50bc97c5"
+            },
+            "scripts/fill_fillable_fields.py": {
+              "sha256": "d140872c2e92e41b1e05370ae8d270c5b7f5ebdf55d9905f03bc974a9c708ff5"
+            },
+            "scripts/fill_pdf_form_with_annotations.py": {
+              "sha256": "8a56e063a49ed53c0b0e1d312ecf8023af76816ed139486ec3b539873de202fd"
+            }
+          }
+        },
+        "skills/pptx": {
+          "dir": "anthropics-skills/skills/pptx",
+          "files": {
+            "LICENSE.txt": {
+              "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+            },
+            "SKILL.md": {
+              "sha256": "598c981d93f2173b251f86a4bc94e9fb4e4f5ddaa314ba2dd4eca24b7a07808e"
+            },
+            "scripts/__init__.py": {
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "scripts/add_slide.py": {
+              "executable": true,
+              "sha256": "23a4c66a9f43e651189cbc9f82ba0a8271d19dc8d44cf0c426dda66f7eb6a93a"
+            },
+            "scripts/apply_theme.js": {
+              "sha256": "e440b33c43f2e707076cb64b57ca926ce886564b115c19ee23ac487bdb1a6259"
+            },
+            "scripts/clean.py": {
+              "executable": true,
+              "sha256": "5c808cd4dff7e02661ef3c68b5917f4e25097cc6610c92a3a7df4a6366a5c3c1"
+            },
+            "scripts/office/helpers/__init__.py": {
+              "sha256": "5c456ffc522900399b5f9402f92d66aaf2d9f87655d236c69f60bf07f4fd7c9b"
+            },
+            "scripts/office/helpers/pptx_chart.py": {
+              "sha256": "aed734e9a6c743ae712fc228c868bf0f6abcfb6a53549eefb19081b15d240fda"
+            },
+            "scripts/office/helpers/pptx_slide.py": {
+              "sha256": "06fe06953bf038826b85ecc142f4dc9299a37fa0c4e4dd9b00b10486df33524d"
+            },
+            "scripts/office/helpers/pptx_theme.py": {
+              "sha256": "ebb54c56e9c13807f5f98f0cae22d47cdd0162da8525eaa664e3f2c8c8d6bb03"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chart.xsd": {
+              "sha256": "41b93bd8857cc68b1e43be2806a872d736a9bdd6566900062d8fdb57d7bbb354"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chartDrawing.xsd": {
+              "sha256": "3fd0586f2637b98bb9886f0e0b67d89e1cc987c2d158cc7deb5f5b9890ced412"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-diagram.xsd": {
+              "sha256": "29b254ee0d10414a8504b5a08149c7baec35a60d5ff607d6b3f492aa36815f40"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-lockedCanvas.xsd": {
+              "sha256": "5cb76dabd8b97d1e9308a1700b90c20139be4d50792d21a7f09789f5cccd6026"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-main.xsd": {
+              "sha256": "5375417f0f5394b8dd1a7035b9679151f19a6b65df309dec10cfb4a420cb00e9"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-picture.xsd": {
+              "sha256": "5d389d42befbebd91945d620242347caecd3367f9a3a7cf8d97949507ae1f53c"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-spreadsheetDrawing.xsd": {
+              "sha256": "b4532b6d258832953fbb3ee4c711f4fe25d3faf46a10644b2505f17010d01e88"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-wordprocessingDrawing.xsd": {
+              "sha256": "bdad416b096b61d37b71603b2c949484f9070c830bdaeba93bf35e15c8900614"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/pml.xsd": {
+              "sha256": "d173c3e5d61e42e2e3a97226c632fd2ab7cc481fc4e492365b87024ab546daff"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-additionalCharacteristics.xsd": {
+              "sha256": "3c6709101c6aaa82888df5d8795c33f9e857196790eb320d9194e64be2b6bdd8"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-bibliography.xsd": {
+              "sha256": "0b364451dc36a48dd6dae0f3b6ada05fd9b71e5208211f8ee5537d7e51a587e2"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-commonSimpleTypes.xsd": {
+              "sha256": "e2abacbb9a55ce1365f8961bc1b1395bbc811e512b111000d8c333f98458dece"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlDataProperties.xsd": {
+              "sha256": "0ef4bb354ff44b923564c4ddbdda5987919d220225129ec94614a618ceafc281"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlSchemaProperties.xsd": {
+              "sha256": "0d103b99a4a8652f8871552a69d42d2a3760ac6a5e3ef02d979c4273257ff6a4"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesCustom.xsd": {
+              "sha256": "9c085407751b9061c1f996f6c39ce58451be22a8d334f09175f0e89e42736285"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesExtended.xsd": {
+              "sha256": "bc92e36ccd233722d4c5869bec71ddc7b12e2df56059942cce5a39065cc9c368"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesVariantTypes.xsd": {
+              "sha256": "7b5b7413e2c895b1e148e82e292a117d53c7ec65b0696c992edca57b61b4a74b"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-math.xsd": {
+              "sha256": "3213ef1631606250f5010b42cad7ef716f7c59426367798e33c374c0ec391d3a"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-relationshipReference.xsd": {
+              "sha256": "12264f3c03d738311cd9237d212f1c07479e70f0cbe1ae725d29b36539aef637"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/sml.xsd": {
+              "sha256": "beffeed56945c22a77440122c8bdc426f3fcbe7f3b12ea0976c770d1f8d54578"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-main.xsd": {
+              "sha256": "f5ee623b08b6a66935e5aced2f5d8ad0fc71bf9e8e833cd490150c0fa94b8763"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-officeDrawing.xsd": {
+              "sha256": "585bedc1313b40888dcc544cb74cd939a105ee674f3b1d3aa1cc6d34f70ff155"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-presentationDrawing.xsd": {
+              "sha256": "133c9f64a5c5d573b78d0a474122b22506d8eadb5e063f67cdbbb8fa2f161d0e"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-spreadsheetDrawing.xsd": {
+              "sha256": "6bdeb169c3717eb01108853bd9fc5a3750fb1fa5b82abbdd854d49855a40f519"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-wordprocessingDrawing.xsd": {
+              "sha256": "475dcae1e7d1ea46232db6f8481040c15e53a52a3c256831d3df204212b0e831"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/wml.xsd": {
+              "sha256": "c2dd9f61f892deae6acd8d20771ea79b12018af25f3bf8d06639c8542d218cfd"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/xml.xsd": {
+              "sha256": "a539aa2fb154fa50e0f5cc97e6ad7cbc66f8ec3e3746f61ec6a8b0d5d15ecdf2"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-contentTypes.xsd": {
+              "sha256": "9e0b7209fc69ab11987900404540969976000c5ebe4d4f58c43dc3842886bf3a"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-coreProperties.xsd": {
+              "sha256": "451958454e8588dfc7cd945981ada142ca06ff3307937f5700df059c2b307fa8"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-digSig.xsd": {
+              "sha256": "6de111e11403f7cd49027400755bae0ea1cabef2815f09bd40a24f0017613b24"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-relationships.xsd": {
+              "sha256": "f565adfef5a502044abc3a9153e157edc25af78304d335994afb958874b15e26"
+            },
+            "scripts/office/schemas/mce/mc.xsd": {
+              "sha256": "3a37e461ecf5a8670fdec34029703401f8728ab9c96ec1739a6ae58d55212413"
+            },
+            "scripts/office/schemas/microsoft/wml-2010.xsd": {
+              "sha256": "568b26ee156cb9549aa439ca2158965f77b7c1602b7e0316f40ac6cf586e35f2"
+            },
+            "scripts/office/schemas/microsoft/wml-2012.xsd": {
+              "sha256": "0fa75578a000439a7988ba0c59fdc69f774bbd416cbacc14d07125b3f686cb74"
+            },
+            "scripts/office/schemas/microsoft/wml-2018.xsd": {
+              "sha256": "be0ff793a22dd31384650c3a4da14c2fa8062751c2e97b0e5ee852bda13c60ad"
+            },
+            "scripts/office/schemas/microsoft/wml-cex-2018.xsd": {
+              "sha256": "fddc2b880cabb9005aebbc7e783e53c19fec1c03df7d0e2f2076a33a0fdfd081"
+            },
+            "scripts/office/schemas/microsoft/wml-cid-2016.xsd": {
+              "sha256": "127ca209fa73d7cb708449cb355c871867948a96e4a74f7bf5811ef62d17991d"
+            },
+            "scripts/office/schemas/microsoft/wml-sdtdatahash-2020.xsd": {
+              "sha256": "842e7163409c8d74f4d7088a8bc99500d80bc75332681a0980055b08f374a604"
+            },
+            "scripts/office/schemas/microsoft/wml-symex-2015.xsd": {
+              "sha256": "16f6f8072249f431370723c2cd8974672e0d9c897e00e97dd918079df934871b"
+            },
+            "scripts/office/soffice.py": {
+              "sha256": "bcfa227707681ffbecc0f0af5c4e7155407b3baaf5cec5cdd41387c97cdd40c7"
+            },
+            "scripts/office/validate.py": {
+              "executable": true,
+              "sha256": "8c10ec61d8e880877515019e1fe8fab9a1f590c9e50ed0631418e960aca1e313"
+            },
+            "scripts/office/validators/__init__.py": {
+              "sha256": "83e0f035c5abea238d3f2c3968afbd511ed022b527b7c9cb60a9434cc34ff987"
+            },
+            "scripts/office/validators/base.py": {
+              "sha256": "6129ec6a4fc0a4aa78af1434f9baa73994cc24d3261afda4e680e00f215cbf3b"
+            },
+            "scripts/office/validators/docx.py": {
+              "sha256": "7b0f1a23c9cd9ff07187d9d7d359f62317f94a5e389d63fd19766e1688a195a2"
+            },
+            "scripts/office/validators/pptx.py": {
+              "sha256": "3a100ec5f00ae183bca67f4aaa8e3e902caee60254e141b8120f32c53d85cee7"
+            },
+            "scripts/office/validators/redlining.py": {
+              "sha256": "f9c4455adc32b3890d5203d6c25d868d98d7e970bbad76b686f502950737599a"
+            },
+            "scripts/slide_text.py": {
+              "executable": true,
+              "sha256": "0deab09d4ae494411ee893f9c69fffc19fe264a6053990a2f066334c0d88d422"
+            },
+            "scripts/thumbnail.py": {
+              "executable": true,
+              "sha256": "94ef83a84346aa2d63913de0d42bb2fe902ccdc17bfac6130096ca758381793c"
+            }
+          }
+        },
+        "skills/xlsx": {
+          "dir": "anthropics-skills/skills/xlsx",
+          "files": {
+            "LICENSE.txt": {
+              "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+            },
+            "SKILL.md": {
+              "sha256": "f32b1c2b5d5d31e02964df110d6489613d9345f86830c118cfe24159d8448ce6"
+            },
+            "scripts/office/helpers/__init__.py": {
+              "sha256": "5c456ffc522900399b5f9402f92d66aaf2d9f87655d236c69f60bf07f4fd7c9b"
+            },
+            "scripts/office/helpers/pptx_chart.py": {
+              "sha256": "aed734e9a6c743ae712fc228c868bf0f6abcfb6a53549eefb19081b15d240fda"
+            },
+            "scripts/office/helpers/pptx_slide.py": {
+              "sha256": "06fe06953bf038826b85ecc142f4dc9299a37fa0c4e4dd9b00b10486df33524d"
+            },
+            "scripts/office/helpers/pptx_theme.py": {
+              "sha256": "ebb54c56e9c13807f5f98f0cae22d47cdd0162da8525eaa664e3f2c8c8d6bb03"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chart.xsd": {
+              "sha256": "41b93bd8857cc68b1e43be2806a872d736a9bdd6566900062d8fdb57d7bbb354"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-chartDrawing.xsd": {
+              "sha256": "3fd0586f2637b98bb9886f0e0b67d89e1cc987c2d158cc7deb5f5b9890ced412"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-diagram.xsd": {
+              "sha256": "29b254ee0d10414a8504b5a08149c7baec35a60d5ff607d6b3f492aa36815f40"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-lockedCanvas.xsd": {
+              "sha256": "5cb76dabd8b97d1e9308a1700b90c20139be4d50792d21a7f09789f5cccd6026"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-main.xsd": {
+              "sha256": "5375417f0f5394b8dd1a7035b9679151f19a6b65df309dec10cfb4a420cb00e9"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-picture.xsd": {
+              "sha256": "5d389d42befbebd91945d620242347caecd3367f9a3a7cf8d97949507ae1f53c"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-spreadsheetDrawing.xsd": {
+              "sha256": "b4532b6d258832953fbb3ee4c711f4fe25d3faf46a10644b2505f17010d01e88"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/dml-wordprocessingDrawing.xsd": {
+              "sha256": "bdad416b096b61d37b71603b2c949484f9070c830bdaeba93bf35e15c8900614"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/pml.xsd": {
+              "sha256": "d173c3e5d61e42e2e3a97226c632fd2ab7cc481fc4e492365b87024ab546daff"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-additionalCharacteristics.xsd": {
+              "sha256": "3c6709101c6aaa82888df5d8795c33f9e857196790eb320d9194e64be2b6bdd8"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-bibliography.xsd": {
+              "sha256": "0b364451dc36a48dd6dae0f3b6ada05fd9b71e5208211f8ee5537d7e51a587e2"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-commonSimpleTypes.xsd": {
+              "sha256": "e2abacbb9a55ce1365f8961bc1b1395bbc811e512b111000d8c333f98458dece"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlDataProperties.xsd": {
+              "sha256": "0ef4bb354ff44b923564c4ddbdda5987919d220225129ec94614a618ceafc281"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-customXmlSchemaProperties.xsd": {
+              "sha256": "0d103b99a4a8652f8871552a69d42d2a3760ac6a5e3ef02d979c4273257ff6a4"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesCustom.xsd": {
+              "sha256": "9c085407751b9061c1f996f6c39ce58451be22a8d334f09175f0e89e42736285"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesExtended.xsd": {
+              "sha256": "bc92e36ccd233722d4c5869bec71ddc7b12e2df56059942cce5a39065cc9c368"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-documentPropertiesVariantTypes.xsd": {
+              "sha256": "7b5b7413e2c895b1e148e82e292a117d53c7ec65b0696c992edca57b61b4a74b"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-math.xsd": {
+              "sha256": "3213ef1631606250f5010b42cad7ef716f7c59426367798e33c374c0ec391d3a"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/shared-relationshipReference.xsd": {
+              "sha256": "12264f3c03d738311cd9237d212f1c07479e70f0cbe1ae725d29b36539aef637"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/sml.xsd": {
+              "sha256": "beffeed56945c22a77440122c8bdc426f3fcbe7f3b12ea0976c770d1f8d54578"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-main.xsd": {
+              "sha256": "f5ee623b08b6a66935e5aced2f5d8ad0fc71bf9e8e833cd490150c0fa94b8763"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-officeDrawing.xsd": {
+              "sha256": "585bedc1313b40888dcc544cb74cd939a105ee674f3b1d3aa1cc6d34f70ff155"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-presentationDrawing.xsd": {
+              "sha256": "133c9f64a5c5d573b78d0a474122b22506d8eadb5e063f67cdbbb8fa2f161d0e"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-spreadsheetDrawing.xsd": {
+              "sha256": "6bdeb169c3717eb01108853bd9fc5a3750fb1fa5b82abbdd854d49855a40f519"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/vml-wordprocessingDrawing.xsd": {
+              "sha256": "475dcae1e7d1ea46232db6f8481040c15e53a52a3c256831d3df204212b0e831"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/wml.xsd": {
+              "sha256": "c2dd9f61f892deae6acd8d20771ea79b12018af25f3bf8d06639c8542d218cfd"
+            },
+            "scripts/office/schemas/ISO-IEC29500-4_2016/xml.xsd": {
+              "sha256": "a539aa2fb154fa50e0f5cc97e6ad7cbc66f8ec3e3746f61ec6a8b0d5d15ecdf2"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-contentTypes.xsd": {
+              "sha256": "9e0b7209fc69ab11987900404540969976000c5ebe4d4f58c43dc3842886bf3a"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-coreProperties.xsd": {
+              "sha256": "451958454e8588dfc7cd945981ada142ca06ff3307937f5700df059c2b307fa8"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-digSig.xsd": {
+              "sha256": "6de111e11403f7cd49027400755bae0ea1cabef2815f09bd40a24f0017613b24"
+            },
+            "scripts/office/schemas/ecma/fouth-edition/opc-relationships.xsd": {
+              "sha256": "f565adfef5a502044abc3a9153e157edc25af78304d335994afb958874b15e26"
+            },
+            "scripts/office/schemas/mce/mc.xsd": {
+              "sha256": "3a37e461ecf5a8670fdec34029703401f8728ab9c96ec1739a6ae58d55212413"
+            },
+            "scripts/office/schemas/microsoft/wml-2010.xsd": {
+              "sha256": "568b26ee156cb9549aa439ca2158965f77b7c1602b7e0316f40ac6cf586e35f2"
+            },
+            "scripts/office/schemas/microsoft/wml-2012.xsd": {
+              "sha256": "0fa75578a000439a7988ba0c59fdc69f774bbd416cbacc14d07125b3f686cb74"
+            },
+            "scripts/office/schemas/microsoft/wml-2018.xsd": {
+              "sha256": "be0ff793a22dd31384650c3a4da14c2fa8062751c2e97b0e5ee852bda13c60ad"
+            },
+            "scripts/office/schemas/microsoft/wml-cex-2018.xsd": {
+              "sha256": "fddc2b880cabb9005aebbc7e783e53c19fec1c03df7d0e2f2076a33a0fdfd081"
+            },
+            "scripts/office/schemas/microsoft/wml-cid-2016.xsd": {
+              "sha256": "127ca209fa73d7cb708449cb355c871867948a96e4a74f7bf5811ef62d17991d"
+            },
+            "scripts/office/schemas/microsoft/wml-sdtdatahash-2020.xsd": {
+              "sha256": "842e7163409c8d74f4d7088a8bc99500d80bc75332681a0980055b08f374a604"
+            },
+            "scripts/office/schemas/microsoft/wml-symex-2015.xsd": {
+              "sha256": "16f6f8072249f431370723c2cd8974672e0d9c897e00e97dd918079df934871b"
+            },
+            "scripts/office/soffice.py": {
+              "sha256": "bcfa227707681ffbecc0f0af5c4e7155407b3baaf5cec5cdd41387c97cdd40c7"
+            },
+            "scripts/office/validate.py": {
+              "executable": true,
+              "sha256": "8c10ec61d8e880877515019e1fe8fab9a1f590c9e50ed0631418e960aca1e313"
+            },
+            "scripts/office/validators/__init__.py": {
+              "sha256": "83e0f035c5abea238d3f2c3968afbd511ed022b527b7c9cb60a9434cc34ff987"
+            },
+            "scripts/office/validators/base.py": {
+              "sha256": "6129ec6a4fc0a4aa78af1434f9baa73994cc24d3261afda4e680e00f215cbf3b"
+            },
+            "scripts/office/validators/docx.py": {
+              "sha256": "7b0f1a23c9cd9ff07187d9d7d359f62317f94a5e389d63fd19766e1688a195a2"
+            },
+            "scripts/office/validators/pptx.py": {
+              "sha256": "3a100ec5f00ae183bca67f4aaa8e3e902caee60254e141b8120f32c53d85cee7"
+            },
+            "scripts/office/validators/redlining.py": {
+              "sha256": "f9c4455adc32b3890d5203d6c25d868d98d7e970bbad76b686f502950737599a"
+            },
+            "scripts/recalc.py": {
+              "executable": true,
+              "sha256": "7265aa4a41f5273596ee5694ce8a4d881c18adafb6203fece769107d08403263"
+            }
+          }
+        }
+      },
+      "license": "Apache-2.0",
+      "repository": "anthropics/skills"
+    },
+    "getsentry/plugin-claude@d2388177a1d6b2726d55befcb829908bda149ed8": {
+      "commit": "d2388177a1d6b2726d55befcb829908bda149ed8",
+      "folders": {
+        "skills/sentry-create-alert": {
+          "dir": "getsentry-plugin-claude/skills/sentry-create-alert",
+          "files": {
+            "SKILL.md": {
+              "sha256": "e00b85ebc74ef64b41f5744feb94db1ff59b213361fdff7b2c45424a53f7dfae"
+            }
+          }
+        },
+        "skills/sentry-debug-issue": {
+          "dir": "getsentry-plugin-claude/skills/sentry-debug-issue",
+          "files": {
+            "SKILL.md": {
+              "sha256": "7fd7a690060fa09178ae92daabe96a61b6957d66ab40e21e93ddf8c906f3ec78"
+            },
+            "references/concepts/ai-monitoring.md": {
+              "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12"
+            },
+            "references/concepts/choosing-a-signal.md": {
+              "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12"
+            },
+            "references/concepts/crons.md": {
+              "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75"
+            },
+            "references/concepts/data-scrubbing.md": {
+              "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349"
+            },
+            "references/concepts/errors.md": {
+              "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1"
+            },
+            "references/concepts/logging.md": {
+              "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f"
+            },
+            "references/concepts/metrics.md": {
+              "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763"
+            },
+            "references/concepts/monitors.md": {
+              "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04"
+            },
+            "references/concepts/profiling.md": {
+              "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e"
+            },
+            "references/concepts/reduce-volume.md": {
+              "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf"
+            },
+            "references/concepts/releases.md": {
+              "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b"
+            },
+            "references/concepts/session-replay.md": {
+              "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430"
+            },
+            "references/concepts/tracing.md": {
+              "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888"
+            },
+            "references/concepts/uptime.md": {
+              "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a"
+            },
+            "references/concepts/user-feedback.md": {
+              "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13"
+            },
+            "references/search-query-language.md": {
+              "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614"
+            }
+          }
+        },
+        "skills/sentry-fix-stack-traces": {
+          "dir": "getsentry-plugin-claude/skills/sentry-fix-stack-traces",
+          "files": {
+            "SKILL.md": {
+              "sha256": "5b9fa2d3bf1d8d94f39a42831a1aec91fab9cad1370029ccfb40357ac02a8c30"
+            },
+            "references/auth-token.md": {
+              "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8"
+            },
+            "references/concepts/ai-monitoring.md": {
+              "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12"
+            },
+            "references/concepts/choosing-a-signal.md": {
+              "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12"
+            },
+            "references/concepts/crons.md": {
+              "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75"
+            },
+            "references/concepts/data-scrubbing.md": {
+              "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349"
+            },
+            "references/concepts/errors.md": {
+              "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1"
+            },
+            "references/concepts/logging.md": {
+              "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f"
+            },
+            "references/concepts/metrics.md": {
+              "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763"
+            },
+            "references/concepts/monitors.md": {
+              "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04"
+            },
+            "references/concepts/profiling.md": {
+              "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e"
+            },
+            "references/concepts/reduce-volume.md": {
+              "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf"
+            },
+            "references/concepts/releases.md": {
+              "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b"
+            },
+            "references/concepts/session-replay.md": {
+              "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430"
+            },
+            "references/concepts/tracing.md": {
+              "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888"
+            },
+            "references/concepts/uptime.md": {
+              "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a"
+            },
+            "references/concepts/user-feedback.md": {
+              "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13"
+            },
+            "references/debug-artifacts/android.md": {
+              "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370"
+            },
+            "references/debug-artifacts/apple.md": {
+              "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb"
+            },
+            "references/debug-artifacts/dotnet.md": {
+              "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d"
+            },
+            "references/debug-artifacts/flutter.md": {
+              "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72"
+            },
+            "references/debug-artifacts/index.md": {
+              "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892"
+            },
+            "references/debug-artifacts/javascript.md": {
+              "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440"
+            },
+            "references/debug-artifacts/matching.md": {
+              "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa"
+            },
+            "references/debug-artifacts/react-native.md": {
+              "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7"
+            },
+            "references/sdk-docs.md": {
+              "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476"
+            },
+            "references/search-query-language.md": {
+              "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614"
+            },
+            "references/setup-verification.md": {
+              "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4"
+            }
+          }
+        },
+        "skills/sentry-get-started": {
+          "dir": "getsentry-plugin-claude/skills/sentry-get-started",
+          "files": {
+            "SKILL.md": {
+              "sha256": "5ab4fd2411bc33fc6a31a3e85a552e1d5f78df8066079a1238be0cfd2ce03757"
+            },
+            "references/auth-token.md": {
+              "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8"
+            },
+            "references/concepts/ai-monitoring.md": {
+              "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12"
+            },
+            "references/concepts/choosing-a-signal.md": {
+              "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12"
+            },
+            "references/concepts/crons.md": {
+              "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75"
+            },
+            "references/concepts/data-scrubbing.md": {
+              "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349"
+            },
+            "references/concepts/errors.md": {
+              "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1"
+            },
+            "references/concepts/logging.md": {
+              "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f"
+            },
+            "references/concepts/metrics.md": {
+              "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763"
+            },
+            "references/concepts/monitors.md": {
+              "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04"
+            },
+            "references/concepts/profiling.md": {
+              "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e"
+            },
+            "references/concepts/reduce-volume.md": {
+              "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf"
+            },
+            "references/concepts/releases.md": {
+              "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b"
+            },
+            "references/concepts/session-replay.md": {
+              "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430"
+            },
+            "references/concepts/tracing.md": {
+              "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888"
+            },
+            "references/concepts/uptime.md": {
+              "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a"
+            },
+            "references/concepts/user-feedback.md": {
+              "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13"
+            },
+            "references/debug-artifacts/android.md": {
+              "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370"
+            },
+            "references/debug-artifacts/apple.md": {
+              "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb"
+            },
+            "references/debug-artifacts/dotnet.md": {
+              "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d"
+            },
+            "references/debug-artifacts/flutter.md": {
+              "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72"
+            },
+            "references/debug-artifacts/index.md": {
+              "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892"
+            },
+            "references/debug-artifacts/javascript.md": {
+              "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440"
+            },
+            "references/debug-artifacts/matching.md": {
+              "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa"
+            },
+            "references/debug-artifacts/react-native.md": {
+              "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7"
+            },
+            "references/first-error-setup.md": {
+              "sha256": "c3605e7919c3a2663933ef2728ec2b4dea45bd7f650e57d8342e6ce4ce731a99"
+            },
+            "references/new-project.md": {
+              "sha256": "21d3fd411243edd7a66b45e83d118bfabb4ae43cb9a54de14c3741d43e400ca8"
+            },
+            "references/releases/ci-pipeline.md": {
+              "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1"
+            },
+            "references/releases/index.md": {
+              "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855"
+            },
+            "references/releases/suspect-commits.md": {
+              "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f"
+            },
+            "references/releases/tagging.md": {
+              "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095"
+            },
+            "references/releases/troubleshooting.md": {
+              "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f"
+            },
+            "references/sdk-docs.md": {
+              "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476"
+            },
+            "references/search-query-language.md": {
+              "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614"
+            },
+            "references/setup-verification.md": {
+              "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4"
+            }
+          }
+        },
+        "skills/sentry-instrument": {
+          "dir": "getsentry-plugin-claude/skills/sentry-instrument",
+          "files": {
+            "SKILL.md": {
+              "sha256": "1be6bb6d88137e8caa0f396af6dddfc66e1b1f473d3dba8516e4d461ce13a0ec"
+            },
+            "references/auth-token.md": {
+              "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8"
+            },
+            "references/concepts/ai-monitoring.md": {
+              "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12"
+            },
+            "references/concepts/choosing-a-signal.md": {
+              "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12"
+            },
+            "references/concepts/crons.md": {
+              "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75"
+            },
+            "references/concepts/data-scrubbing.md": {
+              "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349"
+            },
+            "references/concepts/errors.md": {
+              "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1"
+            },
+            "references/concepts/logging.md": {
+              "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f"
+            },
+            "references/concepts/metrics.md": {
+              "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763"
+            },
+            "references/concepts/monitors.md": {
+              "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04"
+            },
+            "references/concepts/profiling.md": {
+              "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e"
+            },
+            "references/concepts/reduce-volume.md": {
+              "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf"
+            },
+            "references/concepts/releases.md": {
+              "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b"
+            },
+            "references/concepts/session-replay.md": {
+              "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430"
+            },
+            "references/concepts/tracing.md": {
+              "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888"
+            },
+            "references/concepts/uptime.md": {
+              "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a"
+            },
+            "references/concepts/user-feedback.md": {
+              "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13"
+            },
+            "references/debug-artifacts/android.md": {
+              "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370"
+            },
+            "references/debug-artifacts/apple.md": {
+              "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb"
+            },
+            "references/debug-artifacts/dotnet.md": {
+              "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d"
+            },
+            "references/debug-artifacts/flutter.md": {
+              "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72"
+            },
+            "references/debug-artifacts/index.md": {
+              "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892"
+            },
+            "references/debug-artifacts/javascript.md": {
+              "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440"
+            },
+            "references/debug-artifacts/matching.md": {
+              "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa"
+            },
+            "references/debug-artifacts/react-native.md": {
+              "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7"
+            },
+            "references/first-error-setup.md": {
+              "sha256": "c3605e7919c3a2663933ef2728ec2b4dea45bd7f650e57d8342e6ce4ce731a99"
+            },
+            "references/new-project.md": {
+              "sha256": "21d3fd411243edd7a66b45e83d118bfabb4ae43cb9a54de14c3741d43e400ca8"
+            },
+            "references/releases/ci-pipeline.md": {
+              "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1"
+            },
+            "references/releases/index.md": {
+              "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855"
+            },
+            "references/releases/suspect-commits.md": {
+              "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f"
+            },
+            "references/releases/tagging.md": {
+              "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095"
+            },
+            "references/releases/troubleshooting.md": {
+              "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f"
+            },
+            "references/sdk-docs.md": {
+              "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476"
+            },
+            "references/search-query-language.md": {
+              "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614"
+            },
+            "references/semantics/angular.md": {
+              "sha256": "385a13cf06f7abb2190ba49ea6eb8fa9bc42b711651f6db6fb1705bf289b7117"
+            },
+            "references/semantics/app.md": {
+              "sha256": "ddb4821fcefb1227e8f9273845c3ad192b5435dc791c7f957a751244700165dd"
+            },
+            "references/semantics/art.md": {
+              "sha256": "4db8b65bfe00003300504fe6f1cff7c7d77927e40f4921dc4fc943f6b54c0c79"
+            },
+            "references/semantics/aws.md": {
+              "sha256": "d6f26cf7524ab8350d5f6e7dc29831fd4861a90f09a7fbb5ddf3daa341adb118"
+            },
+            "references/semantics/browser.md": {
+              "sha256": "8c19010254c0fcf8df313c04134ba5a19819b0b4389469a4738d98d629d7deeb"
+            },
+            "references/semantics/cache.md": {
+              "sha256": "ec8bbb78de9151f84784beec18171a9808ffa7ee948aadf95b0356b1c497204d"
+            },
+            "references/semantics/client.md": {
+              "sha256": "cdfca9602228f504fb544d6989add1df9d1f5ebbd11bc3b0ffa3879e7e82c95d"
+            },
+            "references/semantics/cloud.md": {
+              "sha256": "f1cc1bd79b4518b3c56c6fbc1b5dab187e2eeb35119c6c28c3379bea6f17c62b"
+            },
+            "references/semantics/cloudflare.md": {
+              "sha256": "a6264273e88649b0e39073d4c19e56d0ca7077b634c1506cd93c8f7cd9c27cc1"
+            },
+            "references/semantics/code.md": {
+              "sha256": "f644ff8e16637c7a3293e7f2554397f62f0ff9dc883df754b9a72505a83a7f15"
+            },
+            "references/semantics/culture.md": {
+              "sha256": "6931e844fc96e64c294bd08a04908adc96f118888b831ab1e7cf9211277dca71"
+            },
+            "references/semantics/db.md": {
+              "sha256": "1e7db9835f2487058240667256e38f299e8b86391b1fcfcddb5654346e1803e7"
+            },
+            "references/semantics/device.md": {
+              "sha256": "fdda4d88878fa547fa72a798847c4a683404a892884cc40bcf783efa17d244e5"
+            },
+            "references/semantics/error.md": {
+              "sha256": "7c86133a7585ecde5399898d3ede6d391586bf67d0f28980f4cd300df710b020"
+            },
+            "references/semantics/event.md": {
+              "sha256": "76245e98055a9330b2143d24409397404b740f7c0798b13334154ca84bb2ea99"
+            },
+            "references/semantics/exception.md": {
+              "sha256": "fe690e957c7c3bf60653de5041e183e70a7d255b3a7c5ce518c05b57634ba542"
+            },
+            "references/semantics/faas.md": {
+              "sha256": "2a2cf05cbc55b2cdc70243d26d18b96a63420af097452400e705b88e4531d2e1"
+            },
+            "references/semantics/file.md": {
+              "sha256": "34471103c3df83001b03cd4955084949c02b9b2c0ffae705802fdc97afed5d49"
+            },
+            "references/semantics/flag.md": {
+              "sha256": "4741eb6a2839556ebf9945dbdf1029711e863a76f8afdb55567f489ff09fb992"
+            },
+            "references/semantics/gcp.md": {
+              "sha256": "7c3cb9d32106ec9887f2104dc7e2c9432b8a4ac04f2b9e3ca18404e016689c43"
+            },
+            "references/semantics/gen_ai.md": {
+              "sha256": "d58bacc8c35d4ebfc52c6412a9d2ff9b1a84ec82047fb235fe5759cbc9565b35"
+            },
+            "references/semantics/general.md": {
+              "sha256": "3b801c1db8dbb75b9796a08b2e7a89f0a35516bb7d51662a95d4c607e0b66da3"
+            },
+            "references/semantics/graphql.md": {
+              "sha256": "b896aada38147dd515b99d164196b33a6699fb9daaf84d4c4f746f41b72ec3f1"
+            },
+            "references/semantics/grpc.md": {
+              "sha256": "1943ba7e10e36fb5f5acef89d7f43d2372605a92ed9fe699747ef0ffeb668049"
+            },
+            "references/semantics/http.md": {
+              "sha256": "601d5e0fad8c6bd57e74f134d301c08e38ce02dffc707eab306cc5966846dd94"
+            },
+            "references/semantics/jsonrpc.md": {
+              "sha256": "acf87cf2cce15688dbdee4171413130b0416eb95cd7f5eb1be782898df0df88e"
+            },
+            "references/semantics/jvm.md": {
+              "sha256": "75fa1284d29c4e48c34606450928418eb1b554425e25c8b4ba895c4e44f22d52"
+            },
+            "references/semantics/koa.md": {
+              "sha256": "5eeae07fadb0b4bdef313524eb94157562412d11f6db7b5ba2998f667ca3f106"
+            },
+            "references/semantics/logger.md": {
+              "sha256": "a640af6138989caf79f833cb604bd2934dd6239f7c4f042453d66f519a9add8c"
+            },
+            "references/semantics/mcp.md": {
+              "sha256": "db35deeab993cd77cb4ed11be5e9da68e968bdfc088e40b965f6198779e3da2c"
+            },
+            "references/semantics/mdc.md": {
+              "sha256": "26e3685241251e84ead7a86047b4870607bcf925101d57f228ea4135c77e783e"
+            },
+            "references/semantics/messaging.md": {
+              "sha256": "ecac600bfb930bc3f5b6803057425931553ad8ee6b090dea72c41bd7b1eec71e"
+            },
+            "references/semantics/middleware.md": {
+              "sha256": "d837e8ba42c93e4ff6332f2bb27dc15120fa555a625f2b0d6c70023a7dc7fad2"
+            },
+            "references/semantics/navigation.md": {
+              "sha256": "b2da442267f1b75fbf840768f082d3ba6907b14bf95374eea4e89ffe738c14d0"
+            },
+            "references/semantics/nel.md": {
+              "sha256": "6c44c0b58852886975469aa7e637829b23811192eef0e72ab5caa19c4d94e5ce"
+            },
+            "references/semantics/network.md": {
+              "sha256": "5b5cfa7052dbd2f90c47f1a0c5f575b2b85ed503203f08a9d26e3740419c1210"
+            },
+            "references/semantics/os.md": {
+              "sha256": "a1563db7d0346625daf2d9933b4a2e31aa1a7d55adc658d1a22adbd2d0350eae"
+            },
+            "references/semantics/otel.md": {
+              "sha256": "4e34159586c04a4784444c269dcb59efeffc7c87ffc23be1375620edd408b8d4"
+            },
+            "references/semantics/params.md": {
+              "sha256": "2616a047700edd2da754dbd3ab7e261d5c543172eee63bd3115825cfcf111ef4"
+            },
+            "references/semantics/process.md": {
+              "sha256": "635dd10c74e82e1b951588f4a078fdd512a60840f849a1e3135537c23d07462d"
+            },
+            "references/semantics/react.md": {
+              "sha256": "972425476cf884f5ac2cb05e03326c55402c8e7edfdbdf553d05d784f1157013"
+            },
+            "references/semantics/remix.md": {
+              "sha256": "635761576b2b7851c42dca3a11e6c56669881211571e24df2a1f78c0f4bc229b"
+            },
+            "references/semantics/resource.md": {
+              "sha256": "e6cf4503a6c1abc75dfdfd5fdf87293089a3de0edd4108df4d48622414e56c1d"
+            },
+            "references/semantics/rpc.md": {
+              "sha256": "97fbed53257f8d5aa1bf06889848ee77c1ab5eca1131799c78242bb92a03e2db"
+            },
+            "references/semantics/score.md": {
+              "sha256": "dc712441b65a8413ca6d829678ab80aaa759ec8c5cc6886eea95f79f06e9a311"
+            },
+            "references/semantics/sentry.md": {
+              "sha256": "1cc2abe0e3b6f7d5f2c502b0ea5dbbe077fa1e9ac05f9e5a9e550036a596c351"
+            },
+            "references/semantics/server.md": {
+              "sha256": "54feb71a2a906ed9c3885946cc29a9dc08a02431015986d44f671c28242a28c6"
+            },
+            "references/semantics/service.md": {
+              "sha256": "f0b74b08b071489b75e8f3fcc0d3afbcb964f6d5842ef30f12506c3f9fe480a6"
+            },
+            "references/semantics/session.md": {
+              "sha256": "43c5c49a5481251d0b7111b8d09ba44cd0b4abf795ac7268c1cb4b3c03d19982"
+            },
+            "references/semantics/state.md": {
+              "sha256": "7c96c5de693d21ef5a98d8cf8b07d241eb44ab3336bbfde391b3485f08bd96ad"
+            },
+            "references/semantics/thread.md": {
+              "sha256": "11911f341c48cd42351ae175fdbfc8635b8a5c1f72ccc83ad36a1611e6f54523"
+            },
+            "references/semantics/timber.md": {
+              "sha256": "ec2982b98160b35891484e1af4e28c304e708d2628837081c05c8ef0251f71af"
+            },
+            "references/semantics/trpc.md": {
+              "sha256": "5c881ffa45def2503b6f238b73808a5f276a449fdeb7b1ab06b20296914147a2"
+            },
+            "references/semantics/ui.md": {
+              "sha256": "3c78b0d1a55cf2e9af8620023d38aaa31a27f65961f3d43cab202934cc9e5a65"
+            },
+            "references/semantics/url.md": {
+              "sha256": "3f717aa0e793f4c235ce653064cac2b307308b891196f9cd89681d626667b712"
+            },
+            "references/semantics/user.md": {
+              "sha256": "d787fdc98ceba254ff23ee1926b2dac8d49a83e9f56eec28da8cb47dc91a6317"
+            },
+            "references/semantics/user_agent.md": {
+              "sha256": "d21d4e147f069cb2e577bfb546bcbc88bcd225793323b6978fa07b5924dcb9a7"
+            },
+            "references/semantics/vercel.md": {
+              "sha256": "77ea1d2d41b645524c22a8fc14ac687e899f8f073748157c33c970a4abca0a96"
+            },
+            "references/setup-verification.md": {
+              "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4"
+            }
+          }
+        },
+        "skills/sentry-otel-exporter-setup": {
+          "dir": "getsentry-plugin-claude/skills/sentry-otel-exporter-setup",
+          "files": {
+            "SKILL.md": {
+              "sha256": "8671e32a5d05dc708846889f1081e28c782c24ee1575a33de89a2d2a9d81c8fc"
+            }
+          }
+        },
+        "skills/sentry-setup-releases": {
+          "dir": "getsentry-plugin-claude/skills/sentry-setup-releases",
+          "files": {
+            "SKILL.md": {
+              "sha256": "d7e482855e8cbfd4dd460c23f00ed9d183c4005791b90f87f4738cda91912975"
+            },
+            "references/auth-token.md": {
+              "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8"
+            },
+            "references/concepts/ai-monitoring.md": {
+              "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12"
+            },
+            "references/concepts/choosing-a-signal.md": {
+              "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12"
+            },
+            "references/concepts/crons.md": {
+              "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75"
+            },
+            "references/concepts/data-scrubbing.md": {
+              "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349"
+            },
+            "references/concepts/errors.md": {
+              "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1"
+            },
+            "references/concepts/logging.md": {
+              "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f"
+            },
+            "references/concepts/metrics.md": {
+              "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763"
+            },
+            "references/concepts/monitors.md": {
+              "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04"
+            },
+            "references/concepts/profiling.md": {
+              "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e"
+            },
+            "references/concepts/reduce-volume.md": {
+              "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf"
+            },
+            "references/concepts/releases.md": {
+              "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b"
+            },
+            "references/concepts/session-replay.md": {
+              "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430"
+            },
+            "references/concepts/tracing.md": {
+              "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888"
+            },
+            "references/concepts/uptime.md": {
+              "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a"
+            },
+            "references/concepts/user-feedback.md": {
+              "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13"
+            },
+            "references/debug-artifacts/android.md": {
+              "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370"
+            },
+            "references/debug-artifacts/apple.md": {
+              "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb"
+            },
+            "references/debug-artifacts/dotnet.md": {
+              "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d"
+            },
+            "references/debug-artifacts/flutter.md": {
+              "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72"
+            },
+            "references/debug-artifacts/index.md": {
+              "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892"
+            },
+            "references/debug-artifacts/javascript.md": {
+              "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440"
+            },
+            "references/debug-artifacts/matching.md": {
+              "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa"
+            },
+            "references/debug-artifacts/react-native.md": {
+              "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7"
+            },
+            "references/releases/ci-pipeline.md": {
+              "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1"
+            },
+            "references/releases/index.md": {
+              "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855"
+            },
+            "references/releases/suspect-commits.md": {
+              "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f"
+            },
+            "references/releases/tagging.md": {
+              "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095"
+            },
+            "references/releases/troubleshooting.md": {
+              "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f"
+            },
+            "references/sdk-docs.md": {
+              "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476"
+            },
+            "references/search-query-language.md": {
+              "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614"
+            },
+            "references/setup-verification.md": {
+              "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4"
+            }
+          }
+        },
+        "skills/sentry-snapshots-cocoa": {
+          "dir": "getsentry-plugin-claude/skills/sentry-snapshots-cocoa",
+          "files": {
+            "SKILL.md": {
+              "sha256": "5409028f9c4199c3a565fdb7c713222021096ff7b65d98f089751c3b12046392"
+            },
+            "references/github-actions-fanout.md": {
+              "sha256": "b898782d1934186003a92a09194f33f43012f1e1f0622821410b6028609eb296"
+            },
+            "references/github-actions-simple.md": {
+              "sha256": "3d9b7a6d3e3b6bd5dfbf3fd08c7b4ac8afa1f39c59fb4c4a231fc28cf5619f37"
+            },
+            "references/github-actions-swift-snapshot-testing.md": {
+              "sha256": "ea5962fdb2ebed19b8de03ecc3cdd6f1c7cad66d6259a0c76456e0edb6673a03"
+            },
+            "references/snapshot-previews.md": {
+              "sha256": "e433a7d29b335e36d9fba6dabf6aeaa63fd8317685396d7deb7c4f416a48da71"
+            },
+            "references/snapshots.md": {
+              "sha256": "cb80ec078a73971245583a810897a3a8a3b18442ac3970a9903df7105a8a7934"
+            },
+            "references/wizard-setup.md": {
+              "sha256": "de480acdd6d87552fa144284f04c31eac566bb29b3c4c8b9896a1603943405a7"
+            }
+          }
+        }
+      },
+      "license": "MIT",
+      "repository": "getsentry/plugin-claude"
+    }
   }
 }

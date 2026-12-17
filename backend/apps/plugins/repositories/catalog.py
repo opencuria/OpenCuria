@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import asdict, dataclass, field
 
 from django.db import transaction
 
+from apps.plugins.enums import PluginSetupStatus
 from apps.plugins.models import (
     ConfigMap,
     JsonObject,
@@ -16,18 +18,39 @@ from apps.plugins.models import (
     PluginMcpServer,
     PluginOrigin,
     PluginSkill,
+    WorkspacePluginSetup,
+)
+from apps.plugins.repositories.skill_files import (
+    FileRow,
+    PluginSkillFileRepository,
+    SkillBlobRepository,
 )
 
 
 @dataclass(frozen=True)
+class FileSeed:
+    """A supporting file of a seeded skill folder."""
+
+    path: str
+    data: bytes
+    executable: bool = False
+
+
+@dataclass(frozen=True)
 class SkillSeed:
-    """A skill of a seeded plugin."""
+    """A skill of a seeded plugin, with the supporting files of its folder."""
 
     slug: str
     name: str
     description: str
     body: str
     position: int = 0
+    license: str = ""
+    compatibility: str = ""
+    metadata: dict[str, str] = field(default_factory=dict[str, str])
+    allowed_tools: str = ""
+    source_url: str = ""
+    files: tuple[FileSeed, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +111,10 @@ class PluginSeed:
     website_url: str = ""
     repository_url: str = ""
     icon: IconSeed | None = None
+    category: str = ""
+    setup_script_linux: str = ""
+    setup_script_windows: str = ""
+    setup_timeout_seconds: int = 900
 
 
 class PluginCatalogRepository:
@@ -117,6 +144,16 @@ class PluginCatalogRepository:
                 fields["published"] = existing.published
             plugin, _ = plugins.update_or_create(id=seed.id, defaults=fields)
             _write_children(plugin, seed, using)
+            _write_skill_files(plugin, seed, using)
+            scripts = (seed.setup_script_linux, seed.setup_script_windows)
+            if existing is not None and scripts != (
+                existing.setup_script_linux,
+                existing.setup_script_windows,
+            ):
+                # A new setup version runs again wherever it ran.
+                WorkspacePluginSetup.objects.using(using).filter(
+                    plugin_id=plugin.id
+                ).update(status=PluginSetupStatus.PENDING.value, attempts=0)
 
 
 def _icon(seed: IconSeed | None, using: str) -> PluginIcon | None:
@@ -142,6 +179,10 @@ def _plugin_fields(seed: PluginSeed, using: str) -> dict[str, object]:
         "website_url": seed.website_url,
         "repository_url": seed.repository_url,
         "icon": _icon(seed.icon, using),
+        "category": seed.category,
+        "setup_script_linux": seed.setup_script_linux,
+        "setup_script_windows": seed.setup_script_windows,
+        "setup_timeout_seconds": seed.setup_timeout_seconds,
         "enabled": True,
         "published": True,
     }
@@ -158,9 +199,28 @@ def _write_children(plugin: Plugin, seed: PluginSeed, using: str) -> None:
         objects = model.objects.using(using)
         for row in rows:
             fields = asdict(row)
+            fields.pop("files", None)
             objects.update_or_create(
                 plugin=plugin, **{key: fields.pop(key)}, defaults=fields
             )
         objects.filter(plugin=plugin).exclude(
             **{f"{key}__in": [getattr(row, key) for row in rows]}
         ).delete()
+
+
+def _write_skill_files(plugin: Plugin, seed: PluginSeed, using: str) -> None:
+    """Make every seeded skill's folder exactly its seed's files."""
+    skills = {
+        skill.slug: skill
+        for skill in PluginSkill.objects.using(using).filter(plugin=plugin)
+    }
+    for skill_seed in seed.skills:
+        skill = skills.get(skill_seed.slug)
+        if skill is None:
+            continue
+        rows: list[FileRow] = []
+        for item in skill_seed.files:
+            sha = hashlib.sha256(item.data).hexdigest()
+            SkillBlobRepository.store(sha256=sha, data=item.data, using=using)
+            rows.append(FileRow(path=item.path, sha256=sha, executable=item.executable))
+        PluginSkillFileRepository.replace_for_skill(skill, rows, using=using)

@@ -102,7 +102,8 @@ class ServiceAccessor(LocalAccessor):
     async def open_process(self, launch: ProcessStreamLaunch) -> ByteStream:
         stream = await super().open_process(launch)
         owner = launch.owner
-        assert owner is not None
+        if owner is None:  # A managed helper program (skill folders).
+            return stream
         self.owners.setdefault(owner["lease_id"], []).append(stream)
         return stream
 

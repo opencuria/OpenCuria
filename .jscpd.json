@@ -26,6 +26,7 @@
     "mobile/modules/*/Vendor/**",
     "packages/computer-use/third_party/**",
     "webapp/src/assets/file-icons/**",
+    "backend/apps/plugins/bundled/skills/**",
     "**/tests/**",
     "**/test/**",
     "**/test-mocks/**",

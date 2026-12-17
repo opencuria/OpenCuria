@@ -16,6 +16,8 @@ from apps.mcp_app.tools.plugin_payloads import (
     plugin_summary,
     secret_key,
 )
+from apps.plugins.services.skill_imports import SkillImportError
+from apps.plugins.services.skill_store import SkillStoreService
 from tests.apps.mcp_app.conftest import World, _build_world
 
 
@@ -439,3 +441,99 @@ def test_explicit_requirements_are_never_retired(world):
     )
     assert [item["key"] for item in values["credential_requirements"]] == ["gh"]
     assert values["credential_requirements"][0]["service_id"] == service.id
+
+
+def test_skill_sources_add_imported_folders_to_the_kept_skills(
+    world, monkeypatch: pytest.MonkeyPatch
+):
+    draft = {"name": "pdf", "description": "PDFs.", "body": "Use it.", "files": []}
+    monkeypatch.setattr(
+        SkillStoreService, "import_git", lambda _self, source: ([draft], [source])
+    )
+    current = stored(
+        skills=[{"id": "skill-1", "name": "Guide", "description": "d", "body": "b"}]
+    )
+
+    values = plugin_components(
+        world.ctx(),
+        {"skill_sources": ["anthropics/skills/pdf"], "settings": [{"key": "region"}]},
+        current,
+    )
+
+    assert values == {
+        "skills": [
+            {
+                "name": "Guide",
+                "description": "d",
+                "body": "b",
+                "position": 0,
+                "id": "skill-1",
+            },
+            {**draft, "position": 1},
+        ],
+        "settings": [{"key": "region"}],
+    }
+
+
+def test_a_skill_source_that_fails_to_import_names_itself(
+    world, monkeypatch: pytest.MonkeyPatch
+):
+    def fail(_self: SkillStoreService, source: str) -> tuple[list[Any], list[str]]:
+        raise SkillImportError("No SKILL.md found at this source")
+
+    monkeypatch.setattr(SkillStoreService, "import_git", fail)
+
+    with pytest.raises(ValueError, match=r"'acme/none'.*No SKILL"):
+        plugin_components(world.ctx(), {"skill_sources": ["acme/none"]}, None)
+
+
+def test_details_show_settings_files_and_setup_to_who_may_change_them():
+    details = plugin(
+        scope="personal",
+        category="documents",
+        has_setup=True,
+        setup_script_linux="echo ready\n",
+        setup_script_windows="",
+        settings=[
+            {
+                "key": "region",
+                "label": "Region",
+                "type": "select",
+                "required": True,
+                "default": "eu",
+                "options": ["eu", "us"],
+            }
+        ],
+        skills=[
+            {
+                "id": "s",
+                "name": "pdf",
+                "description": "PDFs",
+                "body": "b",
+                "license": "Apache-2.0",
+                "source_url": "https://github.com/a/b/tree/c/pdf",
+                "files": [{"path": "scripts/run.py"}],
+            }
+        ],
+    )
+
+    data = plugin_details(details, admin=False)
+
+    assert data["category"] == "documents"
+    assert data["has_setup"] is True
+    assert data["setup_script_linux"] == "echo ready\n"
+    assert data["setup_script_windows"] is None
+    assert data["settings"] == [
+        {
+            "key": "region",
+            "label": "Region",
+            "type": "select",
+            "required": True,
+            "default": "eu",
+            "options": ["eu", "us"],
+        }
+    ]
+    assert data["skills"][0]["files"] == ["scripts/run.py"]
+    assert data["skills"][0]["license"] == "Apache-2.0"
+    shared = plugin_details({**details, "scope": "organization"}, admin=False)
+    assert "setup_script_linux" not in shared

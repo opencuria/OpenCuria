@@ -11,14 +11,14 @@ A ``Plugin`` has one of four origins (:class:`PluginOrigin`):
 - personal (``owner`` set, visible to and managed by that user in all of
   their organizations).
 
-``PluginIcon`` holds sanitized logos, addressed by their content hash and
-served from OpenCuria's own domain, never hot-linked from third parties.
+``PluginIcon`` holds sanitized logos by content hash, served by OpenCuria.
 
 Plugins carry relational components:
-
-- ``PluginSkill`` -- Markdown instructions with a description that tells
-  agents when to load them, ordered by ``position``. Skills only exist
-  inside plugins.
+- ``PluginSkill`` -- an Agent Skill: SKILL.md instructions with a description
+  that tells agents when to load them, ordered by ``position``, plus the
+  supporting files of its folder (``PluginSkillFile``: scripts, references,
+  assets) whose bytes live content-addressed in ``SkillBlob``. Skills only
+  exist inside plugins.
 - ``PluginMcpServer`` -- MCP server definitions (stdio, HTTP/SSE or built-in).
   ``command`` is a single executable; ``args`` are never joined into a
   shell string. ``env``/``headers`` values may contain credential
@@ -27,13 +27,19 @@ Plugins carry relational components:
   credentials: the plugin needs a credential of a ``CredentialService``
   (n:m), and may name the concrete ``Credential`` to use everywhere. Without
   one, each workspace attaches its own credential of that service.
+- ``PluginSetting`` -- a typed, non-secret value given per workspace and
+  rendered into MCP servers as ``{{setting.KEY}}``.
+
+Setup scripts (per guest OS) install what a plugin needs into a workspace;
+``WorkspacePluginSetup`` records which version ran there and how it went.
 
 Activations:
 
 - ``OrgPluginActivation`` -- row existence means a catalog or organization
   plugin is released org-wide. Personal plugins need no release.
-- ``WorkspacePluginActivation`` -- per-workspace opt-in. Rows survive org
-  deactivation (temporarily ineffective until re-enabled).
+- ``WorkspacePluginActivation`` -- per-workspace opt-in with the values of
+  the plugin's settings. Rows survive org deactivation (temporarily
+  ineffective until re-enabled).
 - ``OrgPluginOptOut`` -- row existence switches a core plugin off for an
   organization; core plugins need no release or workspace opt-in.
 """
@@ -49,7 +55,19 @@ from pydantic import JsonValue
 from typing_extensions import override
 
 from apps.organizations.models import optional_organization
-from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+from apps.plugins.enums import (
+    DEFAULT_SETUP_TIMEOUT_SECONDS,
+    PLUGIN_CATEGORIES,
+    PluginSettingType,
+    PluginSetupStatus,
+)
+from common.guest_os import WINDOWS
+from common.models import (
+    creation_timestamp,
+    optional_timestamp,
+    update_timestamp,
+    uuid_primary_key,
+)
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -183,6 +201,27 @@ class Plugin(models.Model):
         related_name="plugins",
     )
     icon_id: uuid.UUID | None
+    category: models.CharField[str, str] = models.CharField(
+        max_length=32,
+        choices=PLUGIN_CATEGORIES,
+        blank=True,
+        default="",
+        help_text="Section of the plugin lists; empty means uncategorized.",
+    )
+    setup_script_linux: models.TextField[str, str] = models.TextField(
+        blank=True,
+        default="",
+        help_text="Idempotent bash script installing what the plugin needs "
+        "(Linux workspaces); exit 0 means ready.",
+    )
+    setup_script_windows: models.TextField[str, str] = models.TextField(
+        blank=True,
+        default="",
+        help_text="The same for Windows workspaces (PowerShell).",
+    )
+    setup_timeout_seconds: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=DEFAULT_SETUP_TIMEOUT_SECONDS)
+    )
     created_at = creation_timestamp()
     updated_at = update_timestamp()
 
@@ -229,6 +268,7 @@ class Plugin(models.Model):
     skills: RelatedManager[PluginSkill]
     mcp_servers: RelatedManager[PluginMcpServer]
     credential_requirements: RelatedManager[PluginCredentialRequirement]
+    plugin_settings: RelatedManager[PluginSetting]
 
     def __str__(self) -> str:
         return self.name
@@ -258,9 +298,34 @@ class Plugin(models.Model):
         """Whether every workspace has it unless the organization opts out."""
         return self.origin == PluginOrigin.CORE.value
 
+    def setup_script(self, guest_os: str) -> str:
+        """Return the setup script for *guest_os* (empty: nothing to set up)."""
+        script = (
+            self.setup_script_windows
+            if guest_os == WINDOWS
+            else self.setup_script_linux
+        )
+        return script if script.strip() else ""
+
+
+class SkillBlob(models.Model):
+    """The bytes of a skill file, stored once per content hash."""
+
+    id = uuid_primary_key()
+    sha256: models.CharField[str, str] = models.CharField(max_length=64, unique=True)
+    size: models.PositiveIntegerField[int, int] = models.PositiveIntegerField()
+    data: models.BinaryField[bytes, bytes] = models.BinaryField()
+    created_at = creation_timestamp()
+
+    class Meta:
+        db_table = "plugins_skill_blob"
+
+    def __str__(self) -> str:
+        return f"{self.sha256[:12]} ({self.size} bytes)"
+
 
 class PluginSkill(models.Model):
-    """Markdown instructions belonging to a plugin (an Agent Skill)."""
+    """An Agent Skill of a plugin: SKILL.md instructions plus its folder."""
 
     id = uuid_primary_key()
     plugin: models.ForeignKey[Plugin] = models.ForeignKey(
@@ -283,8 +348,36 @@ class PluginSkill(models.Model):
     position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=0
     )
+    license: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    compatibility: models.CharField[str, str] = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="What the skill needs, e.g. 'Requires Python 3.14+ and uv'.",
+    )
+    metadata: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
+        default=dict, blank=True
+    )
+    allowed_tools: models.CharField[str, str] = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="The skill's allowed-tools, shown only: OpenCuria's permission "
+        "gates decide what runs.",
+    )
+    source_url: models.URLField[str, str] = models.URLField(
+        max_length=2048,
+        blank=True,
+        default="",
+        help_text="Where the skill folder was imported from (Git tree or skills.sh).",
+    )
     created_at = creation_timestamp()
     updated_at = update_timestamp()
+
+    # Reverse relation of the folder (declared for the type checker).
+    files: RelatedManager[PluginSkillFile]
 
     class Meta:
         db_table = "plugins_skill"
@@ -298,6 +391,79 @@ class PluginSkill(models.Model):
 
     def __str__(self) -> str:
         return f"{self.plugin_id}:{self.slug}"
+
+
+class PluginSkillFile(models.Model):
+    """A supporting file of a skill folder (anything but its SKILL.md)."""
+
+    id = uuid_primary_key()
+    skill: models.ForeignKey[PluginSkill] = models.ForeignKey(
+        PluginSkill, on_delete=models.CASCADE, related_name="files"
+    )
+    skill_id: uuid.UUID
+    path: models.CharField[str, str] = models.CharField(
+        max_length=255, help_text="Relative POSIX path inside the skill folder."
+    )
+    blob: models.ForeignKey[SkillBlob] = models.ForeignKey(
+        SkillBlob, on_delete=models.PROTECT, related_name="files"
+    )
+    blob_id: uuid.UUID
+    executable: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "plugins_skill_file"
+        ordering = ["path"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["skill", "path"], name="unique_plugin_skill_file_path"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.skill_id}:{self.path}"
+
+
+class PluginSetting(models.Model):
+    """A typed, non-secret value of a plugin, given per workspace."""
+
+    id = uuid_primary_key()
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
+        Plugin, on_delete=models.CASCADE, related_name="plugin_settings"
+    )
+    plugin_id: uuid.UUID
+    key: models.CharField[str, str] = models.CharField(
+        max_length=64,
+        help_text="Stable identifier, referenced as {{setting.KEY}}.",
+    )
+    label: models.CharField[str, str] = models.CharField(max_length=255)
+    description: models.TextField[str, str] = models.TextField(blank=True, default="")
+    type: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=PluginSettingType.choices,
+        default=PluginSettingType.TEXT,
+    )
+    required: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+    default: models.CharField[str, str] = models.CharField(
+        max_length=1024, blank=True, default=""
+    )
+    options: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, blank=True, help_text="Choices of a select setting."
+    )
+    position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=0
+    )
+
+    class Meta:
+        db_table = "plugins_setting"
+        ordering = ["position", "key"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["plugin", "key"], name="unique_plugin_setting_key"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.plugin_id}:{self.key}"
 
 
 class PluginMcpServer(models.Model):
@@ -510,6 +676,11 @@ class WorkspacePluginActivation(models.Model):
         related_name="workspace_plugin_activations",
     )
     enabled_by_id: int | None
+    setting_values: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Values of the plugin's settings in this workspace, by key.",
+    )
     created_at = creation_timestamp()
     updated_at = update_timestamp()
 
@@ -568,3 +739,60 @@ class OrgPluginOptOut(models.Model):
 
     def __str__(self) -> str:
         return f"OrgPluginOptOut(org={self.organization_id}, plugin={self.plugin_id})"
+
+
+class WorkspacePluginSetup(models.Model):
+    """The last setup of a plugin in a workspace and the stamp it ran for.
+
+    The stamp hashes the script, the setting values it gets and the image;
+    only a matching ``ready`` stamp means nothing is to be done.
+    """
+
+    id = uuid_primary_key()
+    # The runners app owns the workspace model, which plugins may not import.
+    workspace: models.ForeignKey[models.Model] = models.ForeignKey(
+        "runners.Workspace",
+        on_delete=models.CASCADE,
+        related_name="plugin_setups",
+    )
+    workspace_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
+        Plugin, on_delete=models.CASCADE, related_name="workspace_setups"
+    )
+    plugin_id: uuid.UUID
+    stamp: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    status: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=PluginSetupStatus.choices,
+        default=PluginSetupStatus.PENDING,
+    )
+    log: models.TextField[str, str] = models.TextField(
+        blank=True, default="", help_text="Tail of the script output."
+    )
+    exit_code: models.IntegerField[int | None, int | None] = models.IntegerField(
+        null=True, blank=True
+    )
+    attempts: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=0
+    )
+    claimed_until = optional_timestamp()
+    started_at = optional_timestamp()
+    finished_at = optional_timestamp()
+    updated_at = update_timestamp()
+
+    class Meta:
+        db_table = "plugins_workspace_setup"
+        ordering = ["plugin_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "plugin"], name="unique_workspace_plugin_setup"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"WorkspacePluginSetup(ws={self.workspace_id}, plugin={self.plugin_id}, "
+            f"{self.status})"
+        )

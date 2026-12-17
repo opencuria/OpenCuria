@@ -16,11 +16,15 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 - `common/`: app-neutral helpers (errors, egress pinning, realtime transport).
 
 Plugins are core capabilities (on unless an organization opts out), catalog
-integrations or the users' own. Catalog integrations come from the MCP Registry:
-`CATALOG` in `apps/plugins/services/catalog.py` pins each server's version and adds
-only what the registry does not know. `manage.py sync_mcp_catalog` writes
-`apps/plugins/bundled/catalog.lock.json` and the icons (review the diff like code);
-`--check` verifies them offline, as the tests do. Every `migrate` seeds them.
+integrations or the users' own. Catalog integrations come from the MCP Registry and
+from Git repositories: `CATALOG` in `apps/plugins/services/catalog.py` pins each
+server's version and adds only what the registry does not know, and
+`apps/plugins/services/catalog_skills.py` pins skill folders by repository, commit
+and path (permissive licenses only). `manage.py sync_mcp_catalog` writes
+`apps/plugins/bundled/catalog.lock.json`, the icons and the vendored skill folders in
+`apps/plugins/bundled/skills/` (review the diff like code); `--check` verifies them
+offline, as the tests do. Every `migrate` seeds them. Plugin setup scripts run in
+workspaces from the execution worker (`apps/harness/plugin_setup.py`).
 
 Each app keeps `api` (routing, validation) → services → repositories (ORM only);
 the import-linter contracts (`pyproject.toml`) and `tests/project/test_boundaries.py`

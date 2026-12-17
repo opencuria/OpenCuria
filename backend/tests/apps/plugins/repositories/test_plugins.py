@@ -360,6 +360,8 @@ def test_selection_fingerprints_change_with_edits_and_releases(world):
         org_id=org.id, plugin=plugins["org"], enabled_by=None, active=True
     )
     released = repository.selection_fingerprint(workspace.id)
-    assert released.endswith(f"|{org.id}:{plugins['org'].id}")
+    assert f"{org.id}:{plugins['org'].id}" in released.split("|")
+    # Setting values change what a selected plugin offers.
+    assert released.split("|")[-1].startswith(f"values:{plugins['org'].id}@")
     PluginRepository.update(Plugin.objects.get(id=plugins["org"].id), name="Edited")
     assert repository.selection_fingerprint(workspace.id) not in {selected, released}

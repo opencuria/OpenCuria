@@ -11,13 +11,23 @@ scheduled task; those are always applied in full.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 
 from apps.plugins.models import PluginSkill
 from apps.plugins.repositories.plugins import (
     OrgPluginActivationRepository,
     PluginSkillRepository,
 )
-from apps.plugins.services.skill_documents import render_skill_markdown
+from apps.plugins.repositories.skill_files import (
+    PluginSkillFileRepository,
+    SkillBlobRepository,
+)
+from apps.plugins.services.skill_documents import (
+    SkillDocumentLike,
+    SkillFileRef,
+    SkillPackage,
+    render_skill_markdown,
+)
 
 
 class PluginSkillService:
@@ -70,8 +80,8 @@ class PluginSkillService:
         *,
         user_id: int,
         organization_id: uuid.UUID,
-    ) -> list[str]:
-        """Render the selected skills as SKILL.md documents, in order.
+    ) -> list[SkillPackage]:
+        """Return the selected skills as folders (SKILL.md and files), in order.
 
         Raises:
             ValueError: When an ID is invalid or the skill is not usable.
@@ -85,19 +95,30 @@ class PluginSkillService:
             except ValueError:
                 raise ValueError(f"Invalid skill_id: {raw}") from None
         usable = self._usable_by_id(user_id=user_id, organization_id=organization_id)
-        bodies: list[str] = []
-        for skill_id in parsed:
-            skill = usable.get(skill_id)
-            if skill is None:
-                raise ValueError(f"Skill not found or not accessible: {skill_id}")
-            bodies.append(
-                render_skill_markdown(
-                    identifier=skill.slug,
-                    description=skill.description,
-                    body=skill.body,
+        missing = [skill_id for skill_id in parsed if skill_id not in usable]
+        if missing:
+            raise ValueError(f"Skill not found or not accessible: {missing[0]}")
+        files: dict[uuid.UUID, list[SkillFileRef]] = {}
+        for stored in PluginSkillFileRepository.list_for_skills(parsed):
+            files.setdefault(stored.skill_id, []).append(
+                SkillFileRef(
+                    path=stored.path,
+                    sha256=stored.sha256,
+                    size=stored.size,
+                    executable=stored.executable,
                 )
             )
-        return bodies
+        return [
+            SkillPackage(
+                markdown=render_skill_markdown(
+                    identifier=usable[skill_id].slug,
+                    description=usable[skill_id].description,
+                    body=usable[skill_id].body,
+                ),
+                files=tuple(files.get(skill_id, [])),
+            )
+            for skill_id in parsed
+        ]
 
     def filter_available_ids(
         self,
@@ -133,15 +154,24 @@ class PluginSkillService:
 
     @staticmethod
     def merge_bodies(
-        explicit: list[str] | None, plugin_bodies: list[str] | None
-    ) -> list[str]:
-        """Merge plugin skill documents before explicit selections (deduped)."""
-        merged: list[str] = []
+        explicit: Iterable[SkillDocumentLike] | None,
+        plugin_bodies: Iterable[SkillDocumentLike] | None,
+    ) -> list[SkillDocumentLike]:
+        """Merge plugin skills before explicit selections (deduped by content)."""
+        merged: list[SkillDocumentLike] = []
         seen: set[str] = set()
-        for body in list(plugin_bodies or []) + list(explicit or []):
-            text = str(body or "")
-            if not text.strip() or text in seen:
+        for document in [*(plugin_bodies or []), *(explicit or [])]:
+            if isinstance(document, SkillPackage):
+                key, empty = document.digest, not document.markdown.strip()
+            else:
+                key, empty = str(document or ""), not str(document or "").strip()
+            if empty or key in seen:
                 continue
-            seen.add(text)
-            merged.append(text)
+            seen.add(key)
+            merged.append(document)
         return merged
+
+    @staticmethod
+    def read_blobs(hashes: Iterable[str]) -> dict[str, bytes]:
+        """Return the bytes of stored skill files by content hash."""
+        return SkillBlobRepository.read(hashes)

@@ -16,12 +16,13 @@ from apps.plugins.services.skill_documents import (
 
 
 def test_frontmatter_name_and_description_are_read() -> None:
-    """Quoted scalars are unquoted; other keys are dropped."""
+    """Quoted scalars are unquoted; known fields are kept, other keys dropped."""
     text = (
         "---\n"
         "name: 'release-notes'\n"
         'description: "Write release notes"\n'
         "license: MIT\n"
+        "version: 2\n"
         "---\n\n"
         "# Release notes\nSteps.\n"
     )
@@ -30,6 +31,7 @@ def test_frontmatter_name_and_description_are_read() -> None:
         name="release-notes",
         description="Write release notes",
         body="# Release notes\nSteps.",
+        license="MIT",
     )
 
 

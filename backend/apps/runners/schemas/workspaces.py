@@ -10,6 +10,7 @@ from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from apps.licensing.models import WindowsActivationStatus, WindowsLicenseKind
+from apps.plugins.schemas import PluginSettingOut
 from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
@@ -334,3 +335,42 @@ class DesktopClipboardReadOut(Schema):
     """Response schema for reading plain text from the VM clipboard."""
 
     text: str
+
+
+class WorkspacePluginSetupOut(Schema):
+    """A plugin's setup in a workspace.
+
+    ``current``: the state belongs to the plugin's current script, settings
+    and image (otherwise it runs again). ``log`` is the tail of the output.
+    """
+
+    plugin_id: uuid.UUID
+    plugin_name: str
+    icon_url: str | None = None
+    status: Literal["pending", "running", "ready", "failed"]
+    current: bool = True
+    log: str = ""
+    exit_code: int | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class WorkspacePluginSettingsOut(Schema):
+    """An enabled plugin's settings and their values in a workspace.
+
+    ``values`` holds every setting (defaults where none was given);
+    ``missing`` names required settings without a value -- the plugin
+    waits for them.
+    """
+
+    plugin_id: uuid.UUID
+    plugin_name: str
+    settings: list[PluginSettingOut]
+    values: dict[str, str]
+    missing: list[str] = []
+
+
+class WorkspacePluginSettingsIn(Schema):
+    """The values of an enabled plugin's settings, by key (never secrets)."""
+
+    values: dict[str, str]

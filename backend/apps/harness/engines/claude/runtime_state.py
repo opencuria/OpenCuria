@@ -6,8 +6,9 @@ import contextlib
 import json
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from claude_agent_sdk.types import SystemPromptPreset
 
@@ -17,7 +18,18 @@ from apps.harness.access.base import (
     validate_harness_env,
 )
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.access.skill_trees import (
+    BlobLoader,
+    SkillFolder,
+    SkillRoot,
+    SkillTreeError,
+    sync_skill_folders,
+)
+from apps.harness.tools.skill import load_skill_blobs
 from apps.plugins.services.skill_documents import (
+    SkillDocumentLike,
+    SkillPackage,
+    as_skill_package,
     parse_skill_markdown,
     render_skill_markdown,
     skill_identifier,
@@ -27,6 +39,8 @@ MANAGED_STATE_PREFIX = f"{HARNESS_WORKSPACE_ROOT}/.opencuria/harness/claude/"
 AUTH_ENV_KEYS = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"})
 MAX_SKILL_COUNT = 128
 MAX_SKILL_BODY_BYTES = 64 * 1024
+#: Bytes of all selected skill folders (SKILL.md and files) of one turn.
+MAX_SKILL_TREE_BYTES = 64 * 1024 * 1024
 MAX_MANAGED_FILE_BYTES = 64 * 1024 * 1024
 MAX_MANAGED_PROMPT_BYTES = 256 * 1024
 # ``engine_state`` key holding the CLI's cumulative cost after the last turn.
@@ -197,28 +211,35 @@ os.close(fd)
 """
 
 
-def validate_claude_skills(skills: object) -> list[str]:
-    """Validate all selected Claude skill bodies before managed writes begin.
+def validate_claude_skills(skills: object) -> list[SkillPackage]:
+    """Validate all selected Claude skills before managed writes begin.
 
     Skills are run options from stored session settings, so their shape is
-    checked here, not assumed.
+    checked here, not assumed: SKILL.md texts or folders, bounded in count,
+    instruction size and folder size.
     """
-    if not isinstance(skills, list):
+    if not isinstance(skills, list | tuple):
         raise TypeError("Claude skills must be a list")
-    bodies: list[str] = []
-    if len(skills) > MAX_SKILL_COUNT:
+    packages: list[SkillPackage] = []
+    items = list(cast("Sequence[object]", skills))
+    if len(items) > MAX_SKILL_COUNT:
         raise ValueError("Claude skill count exceeds the managed limit")
-    for body in skills:
-        if not isinstance(body, str):
-            raise TypeError("Claude skill bodies must be text")
-        bodies.append(body)
+    total = 0
+    for item in items:
+        if not isinstance(item, str | SkillPackage):
+            raise TypeError("Claude skills must be SKILL.md texts or folders")
+        package = as_skill_package(item)
         try:
-            body_bytes = body.encode("utf-8")
+            body_bytes = package.markdown.encode("utf-8")
         except UnicodeEncodeError:
             raise ValueError("Claude skill body is not valid UTF-8 text") from None
         if len(body_bytes) > MAX_SKILL_BODY_BYTES:
             raise ValueError("Claude skill body exceeds the managed size limit")
-    return bodies
+        total += package.size
+        if total > MAX_SKILL_TREE_BYTES:
+            raise ValueError("Claude skill folders exceed the managed size limit")
+        packages.append(package)
+    return packages
 
 
 @dataclass(frozen=True)
@@ -237,6 +258,41 @@ class CliLaunch:
     has_session_store: bool
     plugin_dir: str | None = None
     settings_path: str | None = None
+
+
+def _skill_folders(packages: list[SkillPackage]) -> list[SkillFolder]:
+    """Name each non-empty skill's folder after its frontmatter name (unique).
+
+    The folder carries the skill's frontmatter name, so the name Claude Code
+    invokes matches the selected names exactly.
+    """
+    folders: list[SkillFolder] = []
+    used: set[str] = set()
+    for index, package in enumerate(packages):
+        if not package.markdown.strip():
+            continue
+        document = parse_skill_markdown(package.markdown)
+        name = (
+            skill_identifier(document.name)
+            if document.name
+            else f"opencuria-skill-{index + 1:03d}"
+        )
+        base, suffix = name, 2
+        while name in used:
+            name = f"{base[:60]}-{suffix}"
+            suffix += 1
+        used.add(name)
+        markdown = package.markdown.strip()
+        if document.name != name:
+            markdown = render_skill_markdown(
+                identifier=name,
+                description=document.description or "OpenCuria selected skill",
+                body=document.body,
+            ).strip()
+        folders.append(
+            SkillFolder(name, SkillPackage(markdown=markdown, files=package.files))
+        )
+    return folders
 
 
 class ClaudeRuntimeState:
@@ -319,22 +375,31 @@ class ClaudeRuntimeState:
         path = self._validate_managed_path(path)
         await self._run_managed_script(_SAFE_REMOVE_TREE_SCRIPT, [self.root, path])
 
-    async def write_skills_plugin(self, path: str, skills: list[str]) -> dict[str, str]:
-        """Write selected skill bodies as a private, session-scoped Claude plugin.
+    async def write_skills_plugin(
+        self,
+        path: str,
+        skills: Sequence[SkillDocumentLike],
+        *,
+        load: BlobLoader = load_skill_blobs,
+    ) -> dict[str, str]:
+        """Write selected skill folders as a private, session-scoped Claude plugin.
 
-        The bodies supplied by the harness are trusted, pre-authorized skill
+        The skills supplied by the harness are trusted, pre-authorized skill
         snapshots. They are never interpreted as paths, names, permissions, or
         shell commands. A generated manifest declares only the plugin metadata;
-        each body remains the exact authored skill content.
+        each SKILL.md remains the exact authored skill content, and folders
+        whose content did not change since the last turn are not written
+        again.
         """
-        skills = validate_claude_skills(skills)
+        packages = validate_claude_skills(skills)
         plugin_dir = self._validate_managed_path(f"{path}/opencuria-skills")
         root = f"{plugin_dir}/.claude-plugin"
         skills_root = f"{plugin_dir}/skills"
-        # This is an exclusively generated directory below this harness
-        # session's managed root; clear it even when the new skill set is empty.
-        await self._remove_managed_tree(plugin_dir)
-        if not any(body.strip() for body in skills):
+        folders = _skill_folders(packages)
+        if not folders:
+            # This is an exclusively generated directory below this harness
+            # session's managed root; clear it when no skill is selected.
+            await self._remove_managed_tree(plugin_dir)
             return {}
         await self.ensure_managed_dir(root)
         await self.ensure_managed_dir(skills_root)
@@ -346,36 +411,18 @@ class ClaudeRuntimeState:
         await self.write_managed_file(
             f"{root}/plugin.json", json.dumps(manifest, separators=(",", ":")).encode()
         )
-        names: dict[str, str] = {}
-        used: set[str] = set()
-        for index, body in enumerate(skills):
-            if not body.strip():
-                continue
-            # The directory carries the skill's frontmatter name, so the name
-            # Claude Code invokes matches the selected names exactly.
-            document = parse_skill_markdown(body)
-            name = (
-                skill_identifier(document.name)
-                if document.name
-                else f"opencuria-skill-{index + 1:03d}"
+        try:
+            await sync_skill_folders(
+                self.accessor,
+                SkillRoot(skills_root, prune="all", base=self.root),
+                folders,
+                load=load,
             )
-            base, suffix = name, 2
-            while name in used:
-                name = f"{base[:60]}-{suffix}"
-                suffix += 1
-            used.add(name)
-            skill_dir = f"{skills_root}/{name}"
-            await self.ensure_managed_dir(skill_dir)
-            payload = body.strip()
-            if document.name != name:
-                payload = render_skill_markdown(
-                    identifier=name,
-                    description=document.description or "OpenCuria selected skill",
-                    body=document.body,
-                ).strip()
-            await self.write_managed_file(f"{skill_dir}/SKILL.md", payload.encode())
-            names[f"opencuria-managed-skills:{name}"] = name
-        return names
+        except SkillTreeError:
+            raise RuntimeError("Claude managed workspace operation failed") from None
+        return {
+            f"opencuria-managed-skills:{folder.name}": folder.name for folder in folders
+        }
 
     def cli_environment(self, config_dir: str) -> dict[str, str]:
         """Build the allowlisted CLI environment for the isolated SDK session."""

@@ -18,6 +18,7 @@ from apps.plugins.repositories.plugins import (
     PluginRepository,
     WorkspacePluginActivationRepository,
 )
+from apps.plugins.repositories.setups import WorkspacePluginSetupRepository
 from apps.plugins.schemas import CredentialRemovalGap, PluginGap, WorkspacePluginView
 from apps.plugins.services.credential_links import usable_credential
 from apps.plugins.services.icons import icon_url
@@ -65,8 +66,17 @@ class WorkspacePluginService:
         selection and holds its transaction and runner/workspace locks through
         this call, so both contexts' writes commit or roll back together.
         """
+        before = self.workspace_activations.enabled_plugin_ids(workspace_id)
+        selected = list(dict.fromkeys(plugin_ids))
         self.workspace_activations.replace_for_workspace(
-            workspace_id, list(dict.fromkeys(plugin_ids)), enabled_by=enabled_by
+            workspace_id, selected, enabled_by=enabled_by
+        )
+        # Newly enabled plugins set themselves up in the background right away.
+        WorkspacePluginSetupRepository.request_enabled(
+            workspace_id, [pid for pid in selected if pid not in before]
+        )
+        WorkspacePluginSetupRepository.delete_for(
+            workspace_id, [pid for pid in before if pid not in set(selected)]
         )
 
     def _workspace_required_gaps(

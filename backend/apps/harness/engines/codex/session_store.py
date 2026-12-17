@@ -7,15 +7,31 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.skill_trees import (
+    BlobLoader,
+    SkillFolder,
+    SkillRoot,
+    SkillTreeError,
+    sync_skill_folders,
+)
 from apps.harness.repositories.engine_transcripts import (
     HarnessEngineRepository,
     OwnedCheckpoint,
+)
+from apps.harness.tools.skill import load_skill_blobs
+from apps.plugins.services.skill_documents import (
+    SkillPackage,
+    as_skill_package,
+    parse_skill_markdown,
+    render_skill_markdown,
+    skill_identifier,
 )
 
 from .errors import CodexRecoveryError
@@ -30,6 +46,8 @@ from .state_io import (
 )
 
 SUBPATH = "codex/checkpoint-v1"
+MAX_SKILLS = 128
+MAX_SKILL_BYTES = 64 * 1024
 
 
 def home_for(session_id: str) -> str:
@@ -235,31 +253,67 @@ async def capture(accessor: WorkspaceAccessor, home: str) -> dict[str, Any]:
     return record
 
 
+def codex_skill_folders(skills: object) -> list[SkillFolder]:
+    """Validate selected skills and name their folders (frontmatter names).
+
+    Codex discovers skills by their SKILL.md; the folder name only has to be
+    unique.
+    """
+    if not isinstance(skills, list | tuple):
+        raise TypeError("Codex skills must be a list of at most 128 skills")
+    items = list(cast("Sequence[object]", skills))
+    if len(items) > MAX_SKILLS:
+        raise ValueError("Codex skills must be a list of at most 128 skills")
+    folders: list[SkillFolder] = []
+    used: set[str] = set()
+    for index, item in enumerate(items):
+        if not isinstance(item, str | SkillPackage):
+            raise TypeError("Codex skills must be SKILL.md texts or folders")
+        package = as_skill_package(item)
+        if len(package.markdown.encode()) > MAX_SKILL_BYTES:
+            raise ValueError("Codex skill body exceeds the managed size limit")
+        if not package.markdown.strip():
+            continue
+        document = parse_skill_markdown(package.markdown)
+        name = skill_identifier(document.name or f"opencuria-skill-{index + 1:03d}")
+        base, suffix = name, 2
+        while name in used:
+            name = f"{base[:60]}-{suffix}"
+            suffix += 1
+        used.add(name)
+        markdown = package.markdown.strip()
+        if not markdown.startswith("---\n"):
+            markdown = render_skill_markdown(
+                identifier=name, description="OpenCuria selected skill", body=markdown
+            ).strip()
+        folders.append(
+            SkillFolder(name, SkillPackage(markdown=markdown, files=package.files))
+        )
+    return folders
+
+
 async def materialize_skills(
-    accessor: WorkspaceAccessor, home: str, skills: object
+    accessor: WorkspaceAccessor,
+    home: str,
+    skills: object,
+    *,
+    load: BlobLoader = load_skill_blobs,
 ) -> None:
-    """Publish selected skill bodies through native Codex discovery, not prompts."""
-    if not isinstance(skills, list) or len(skills) > 128:
-        raise ValueError("Codex skills must be a list of at most 128 bodies")
-    if any(not isinstance(x, str) or len(x.encode()) > 64 * 1024 for x in skills):
-        raise ValueError("Codex skill body exceeds the managed size limit")
-    payload = json.dumps(skills, ensure_ascii=False).encode()
-    await state_action(accessor, "prepare", home)
-    parent = home.rsplit("/", 1)[0]
-    chunks = [
-        payload[i : i + SNAPSHOT_CHUNK_SIZE]
-        for i in range(0, len(payload), SNAPSHOT_CHUNK_SIZE)
-    ]
-    for i, chunk in enumerate(chunks):
-        await accessor.write_file(f"{parent}/restore-{i}.part", chunk, mode=0o600)
-    await state_action(
-        accessor,
-        "assemble",
-        home,
-        str(len(chunks)),
-        hashlib.sha256(payload).hexdigest(),
-    )
-    await state_action(accessor, "skills", home)
+    """Publish selected skill folders through native Codex discovery, not prompts.
+
+    Only folders OpenCuria wrote are replaced or removed; Codex's own skills
+    stay.
+    """
+    folders = codex_skill_folders(skills)
+    if not folders:
+        # The home is fresh or restored without skills: nothing to remove.
+        return
+    try:
+        await sync_skill_folders(
+            accessor, SkillRoot(f"{home}/skills", prune="managed"), folders, load=load
+        )
+    except SkillTreeError:
+        raise ValueError("Codex skill folders could not be written") from None
 
 
 @dataclass(frozen=True)

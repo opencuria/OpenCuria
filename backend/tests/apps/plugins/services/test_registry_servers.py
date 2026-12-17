@@ -210,16 +210,17 @@ def test_inputs_split_into_known_values_and_what_the_user_gives():
         "X-Team",
     ]
     assert choice.literal_inputs() == {"X-Mode": "fast"}
+    # Values the user gives without a secret become plugin settings.
     assert mcp_config(choice, "acme") == {
         "mcpServers": {
             "acme": {
                 "type": "http",
-                "url": "https://eu.acme.test/{tenant}/mcp",
+                "url": "https://{{setting.region}}.acme.test/{{setting.tenant}}/mcp",
                 "headers": {
                     "Authorization": "${Authorization}",
                     "X-Key": "${X-Key}",
                     "X-Mode": "fast",
-                    "X-Team": "${X-Team}",
+                    "X-Team": "{{setting.x_team}}",
                 },
             }
         }

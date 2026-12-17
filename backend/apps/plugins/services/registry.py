@@ -24,10 +24,12 @@ from apps.plugins.services.catalog import CATALOG
 from apps.plugins.services.catalog_lock import REGISTRY_URL, Auth
 from apps.plugins.services.icons import IconData, resolve_icon, store_icon
 from apps.plugins.services.registry_servers import (
+    ImportSetting,
     RegistryEntryError,
     RegistryServer,
     TransportChoice,
     choose_transport,
+    import_settings,
     mcp_config,
     parse_server,
 )
@@ -187,6 +189,11 @@ class ImportDraft:
     def config(self) -> JsonObject:
         """The ``mcpServers`` JSON the editors import."""
         return mcp_config(self.choice, self.key)
+
+    @property
+    def settings(self) -> list[ImportSetting]:
+        """The non-secret values the user gives, as plugin settings."""
+        return import_settings(self.choice)[2]
 
 
 def import_draft(name: str, version: str = "latest") -> ImportDraft:

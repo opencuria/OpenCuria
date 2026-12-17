@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input'
 import { elementRef } from '@/components/elementRef'
 import WorkspaceAccessRow from './WorkspaceAccessRow.vue'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspacePluginSettingsForm from './WorkspacePluginSettingsForm.vue'
 import WorkspaceResourcesSection from './WorkspaceResourcesSection.vue'
 import WorkspaceSharingField from './WorkspaceSharingField.vue'
 import { useCredentialStore } from '@/stores/credentials'
@@ -413,6 +414,12 @@ defineExpose({ show: handleOpen })
             @summary-change="selectionSummary = $event"
             @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
             @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
+          />
+          <WorkspacePluginSettingsForm
+            v-if="isOwner"
+            :workspace-id="workspace.id"
+            :active="open && page === 'access'"
+            :disabled="submitting || props.disabled"
           />
           <p v-if="draftError" class="mt-4 text-xs text-destructive" role="alert">
             {{ draftError }}

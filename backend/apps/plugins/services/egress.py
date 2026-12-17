@@ -111,14 +111,18 @@ def request(
     *,
     max_bytes: int = DEFAULT_MAX_BYTES,
     follow_redirects: bool = True,
+    seconds: float = REQUEST_SECONDS,
 ) -> EgressResponse:
     """Send one bounded request to a public HTTPS URL.
+
+    *seconds* is the wall-clock budget including redirects (downloads of
+    archives need more than the default).
 
     Raises:
         PublicFetchError: For non-public or invalid targets, too many
             redirects, oversized bodies and every transport error (logged).
     """
-    deadline = time.monotonic() + REQUEST_SECONDS
+    deadline = time.monotonic() + seconds
     for _ in range(MAX_REDIRECTS + 1):
         try:
             response = _send(outgoing, max_bytes=max_bytes, deadline=deadline)
@@ -142,6 +146,8 @@ def request(
     raise PublicFetchError("Too many redirects")
 
 
-def get(url: str, *, max_bytes: int = DEFAULT_MAX_BYTES) -> EgressResponse:
+def get(
+    url: str, *, max_bytes: int = DEFAULT_MAX_BYTES, seconds: float = REQUEST_SECONDS
+) -> EgressResponse:
     """GET a public HTTPS URL, following checked redirects."""
-    return request(Outgoing("GET", url), max_bytes=max_bytes)
+    return request(Outgoing("GET", url), max_bytes=max_bytes, seconds=seconds)

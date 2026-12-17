@@ -149,6 +149,11 @@ class TransportChoice:
     args: tuple[str, ...] = ()
     #: Environment variables (stdio) or headers (remote).
     inputs: tuple[RegistryInput, ...] = ()
+    #: The remote's URL template and its ``{name}`` variables.
+    url_template: str = ""
+    url_variables: dict[str, RegistryVariable] = field(
+        default_factory=dict[str, RegistryVariable]
+    )
 
     def secrets(self) -> tuple[RegistryInput, ...]:
         """Return the inputs the user has to give (secrets or required values)."""
@@ -345,6 +350,16 @@ def _package_command(package: RegistryPackage) -> tuple[str, tuple[str, ...]] | 
     return None
 
 
+def _remote_choice(remote: RegistryRemote) -> TransportChoice:
+    return TransportChoice(
+        remote.transport,
+        remote.resolved_url,
+        inputs=remote.headers,
+        url_template=remote.url,
+        url_variables=dict(remote.variables),
+    )
+
+
 def choose_transport(
     server: RegistryServer, *, remote_url: str = ""
 ) -> TransportChoice:
@@ -358,15 +373,11 @@ def choose_transport(
         remote = next((r for r in server.remotes if r.url == remote_url), None)
         if remote is None:
             raise RegistryEntryError(f"{server.name} has no remote {remote_url}")
-        return TransportChoice(
-            remote.transport, remote.resolved_url, inputs=remote.headers
-        )
+        return _remote_choice(remote)
     for kind in ("streamable_http", "sse"):
         remote = next((r for r in server.remotes if r.transport == kind), None)
         if remote is not None:
-            return TransportChoice(
-                remote.transport, remote.resolved_url, inputs=remote.headers
-            )
+            return _remote_choice(remote)
     for package in server.packages:
         command = _package_command(package)
         if command is not None:
@@ -382,10 +393,81 @@ def choose_transport(
     )
 
 
+@dataclass(frozen=True)
+class ImportSetting:
+    """A non-secret value the user gives, as a plugin setting."""
+
+    key: str
+    label: str
+    description: str = ""
+    required: bool = False
+    default: str = ""
+
+
+def _setting_key(name: str) -> str:
+    key = re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_")
+    if not key or not key[0].isalpha():
+        key = f"value_{key}".strip("_")
+    return key[:64]
+
+
+def import_settings(
+    choice: TransportChoice,
+) -> tuple[str, dict[str, str], list[ImportSetting]]:
+    """Turn what the user gives without a secret into settings.
+
+    Returns the URL with ``{{setting.KEY}}`` for its non-secret variables,
+    the inputs that become settings (name to placeholder) and the settings.
+    """
+    settings: list[ImportSetting] = []
+    url = choice.url
+    if choice.url_template:
+
+        def replace(match: re.Match[str]) -> str:
+            name = match.group(1)
+            variable = choice.url_variables.get(name)
+            if variable is None or variable.secret:
+                return match.group(0)
+            key = _setting_key(name)
+            if all(item.key != key for item in settings):
+                settings.append(
+                    ImportSetting(
+                        key=key,
+                        label=name,
+                        required=not variable.default,
+                        default=variable.default,
+                    )
+                )
+            return "{{setting." + key + "}}"
+
+        url = _TEMPLATE_VARIABLE.sub(replace, choice.url_template)
+    placeholders: dict[str, str] = {}
+    for item in choice.inputs:
+        if item.needs_secret() or item.literal() is not None:
+            continue
+        key = _setting_key(item.name)
+        placeholders[item.name] = "{{setting." + key + "}}"
+        settings.append(
+            ImportSetting(
+                key=key,
+                label=item.name,
+                description=item.description,
+                required=item.required,
+                default=item.default,
+            )
+        )
+    return url, placeholders, settings
+
+
 def mcp_config(choice: TransportChoice, key: str) -> JsonObject:
-    """Write *choice* as an ``mcpServers`` JSON; user values are ``${NAME}``."""
+    """Write *choice* as an ``mcpServers`` JSON.
+
+    Secrets the user gives are ``${NAME}``; other values the user gives are
+    settings (``{{setting.KEY}}``, see :func:`import_settings`).
+    """
+    url, placeholders, _ = import_settings(choice)
     values: dict[str, JsonValue] = {
-        item.name: item.literal() or f"${{{item.name}}}"
+        item.name: item.literal() or placeholders.get(item.name) or f"${{{item.name}}}"
         for item in choice.inputs
         if item.literal() != ""
     }
@@ -394,10 +476,7 @@ def mcp_config(choice: TransportChoice, key: str) -> JsonObject:
         if values:
             config["env"] = values
     else:
-        config = {
-            "type": "sse" if choice.transport == "sse" else "http",
-            "url": choice.url,
-        }
+        config = {"type": "sse" if choice.transport == "sse" else "http", "url": url}
         if values:
             config["headers"] = values
     return {"mcpServers": {key: config}}

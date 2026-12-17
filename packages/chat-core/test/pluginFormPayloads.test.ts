@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildPluginMcpServer } from "../src/plugins.fixtures";
+import {
+  buildPluginMcpServer,
+  buildPluginSkill,
+} from "../src/plugins.fixtures";
 import {
   emptyMcpForm,
   emptyRequirementForm,
+  emptySettingForm,
   emptySkillForm,
   emptyVariableRow,
   isSavedSecret,
@@ -11,6 +15,7 @@ import {
   formToCreateIn,
   formToUpdateIn,
   pluginToForm,
+  settingToForm,
 } from "../src/pluginFormPayloads";
 import { itemAt } from "../src/lists";
 import { pluginForm, savedPlugin } from "./pluginForms.fixtures";
@@ -67,7 +72,7 @@ describe("plugin <-> form", () => {
       },
     ]);
     expect(payload).not.toHaveProperty("scope");
-    expect(JSON.stringify(payload)).not.toMatch(/timeout/);
+    expect(JSON.stringify(payload.mcp_servers)).not.toMatch(/timeout/);
   });
 
   it("sends new secret values and the chosen scope on create", () => {
@@ -343,5 +348,170 @@ describe("registry sources", () => {
     const untouched = formToUpdateIn(pluginToForm(savedPlugin()));
     expect(untouched).not.toHaveProperty("icon");
     expect(untouched).not.toHaveProperty("registry_name");
+  });
+});
+
+describe("skill folders, settings, setup and category", () => {
+  const script = {
+    path: "scripts/run.sh",
+    sha256: "f".repeat(64),
+    size: 120,
+    executable: true,
+  };
+  const region = {
+    key: "region",
+    label: "Region",
+    description: "Where the data lives",
+    type: "select" as const,
+    required: true,
+    default: "eu",
+    options: ["eu", "us"],
+  };
+
+  it("loads and sends back the files, frontmatter, settings, setup and category", () => {
+    const model = pluginToForm(
+      savedPlugin({
+        skills: [
+          buildPluginSkill({
+            id: "s1",
+            name: "Docs",
+            license: "MIT",
+            compatibility: "Needs pandoc",
+            metadata: { author: "acme" },
+            allowed_tools: "Bash",
+            source_url: "https://github.com/acme/skills",
+            files: [script],
+          }),
+        ],
+        category: "documents",
+        settings: [region],
+        setup_script_linux: "apt-get install -y pandoc",
+        setup_script_windows: "choco install pandoc",
+        setup_timeout_seconds: 600,
+      }),
+    );
+    const skill = itemAt(model.skills, 0);
+    expect(skill.files).toEqual([script]);
+    expect(skill.meta).toEqual({
+      license: "MIT",
+      compatibility: "Needs pandoc",
+      metadata: { author: "acme" },
+      allowedTools: "Bash",
+      sourceUrl: "https://github.com/acme/skills",
+    });
+    expect(model.category).toBe("documents");
+    expect(model.settings).toEqual([
+      expect.objectContaining({
+        key: "region",
+        label: "Region",
+        type: "select",
+        required: true,
+        defaultValue: "eu",
+        options: ["eu", "us"],
+      }),
+    ]);
+    expect(model.setup).toEqual({
+      linux: "apt-get install -y pandoc",
+      windows: "choco install pandoc",
+      timeoutSeconds: 600,
+    });
+
+    const payload = formToUpdateIn(model);
+    expect(payload.skills?.[0]).toMatchObject({
+      id: "s1",
+      license: "MIT",
+      compatibility: "Needs pandoc",
+      metadata: { author: "acme" },
+      allowed_tools: "Bash",
+      source_url: "https://github.com/acme/skills",
+      // Stored files are sent by hash; their size is the server's.
+      files: [
+        { path: "scripts/run.sh", sha256: "f".repeat(64), executable: true },
+      ],
+    });
+    expect(payload).toMatchObject({
+      category: "documents",
+      settings: [region],
+      setup_script_linux: "apt-get install -y pandoc",
+      setup_script_windows: "choco install pandoc",
+      setup_timeout_seconds: 600,
+    });
+  });
+
+  it("normalizes settings and keeps choices of select settings only", () => {
+    const payload = formToCreateIn(
+      pluginForm({
+        settings: [
+          {
+            ...emptySettingForm(),
+            key: " site ",
+            label: " Site ",
+            description: " The wiki ",
+            type: "url",
+            defaultValue: " https://wiki.example ",
+            options: ["stale"],
+          },
+          {
+            ...emptySettingForm(),
+            key: "mode",
+            type: "select",
+            options: [" fast ", "", "slow"],
+          },
+        ],
+      }),
+    );
+    expect(payload.settings).toEqual([
+      {
+        key: "site",
+        label: "Site",
+        description: "The wiki",
+        type: "url",
+        required: false,
+        default: "https://wiki.example",
+        options: [],
+      },
+      {
+        key: "mode",
+        label: "",
+        description: "",
+        type: "select",
+        required: false,
+        default: "",
+        options: ["fast", "slow"],
+      },
+    ]);
+  });
+
+  it("leaves out what a form does not carry so the stored values stay", () => {
+    const payload = formToUpdateIn(
+      pluginForm({
+        skills: [{ ...emptySkillForm(), name: "Plain", body: "b" }],
+        category: undefined,
+        settings: undefined,
+        setup: undefined,
+      }),
+    );
+    expect(payload.skills?.[0]).not.toHaveProperty("files");
+    expect(payload.skills?.[0]).not.toHaveProperty("license");
+    for (const key of [
+      "category",
+      "settings",
+      "setup_script_linux",
+      "setup_timeout_seconds",
+    ])
+      expect(payload).not.toHaveProperty(key);
+    // An emptied file list is sent: it removes the stored files.
+    expect(
+      formToUpdateIn(
+        pluginForm({ skills: [{ ...emptySkillForm(), files: [] }] }),
+      ).skills?.[0]?.files,
+    ).toEqual([]);
+  });
+
+  it("copies a setting into a new editable row", () => {
+    const row = settingToForm(region);
+    expect(row.uid).toMatch(/^setting-/);
+    row.options.push("ap");
+    expect(region.options).toEqual(["eu", "us"]);
   });
 });

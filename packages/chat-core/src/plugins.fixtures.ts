@@ -2,7 +2,7 @@
  * Complete plugin MCP servers for tests;
  * each test overrides what it checks.
  */
-import type { PluginMcpServer } from "./plugins";
+import type { Plugin, PluginMcpServer } from "./plugins";
 
 type McpToolPolicy = PluginMcpServer["tool_policy"];
 
@@ -45,5 +45,53 @@ export function buildPluginMcpServer(
     runtime_artifact: null,
     tool_policy: buildMcpToolPolicy(),
     ...overrides,
+  };
+}
+
+type PluginSkill = Plugin["skills"][number];
+
+/** @internal Test fixture. */
+export function buildPluginSkill(
+  overrides: Partial<PluginSkill> = {},
+): PluginSkill {
+  return {
+    id: "skill-1",
+    name: "Skill",
+    slug: "skill",
+    description: "",
+    body: "Do it.",
+    position: 0,
+    license: "",
+    compatibility: "",
+    metadata: {},
+    allowed_tools: "",
+    source_url: "",
+    files: [],
+    ...overrides,
+  };
+}
+
+/**
+ * The plugin fields beyond the core catalog ones (category, settings and
+ * setup), empty.
+ *
+ * @internal Test fixture.
+ */
+export function pluginExtras(): Pick<
+  Plugin,
+  | "category"
+  | "settings"
+  | "has_setup"
+  | "setup_script_linux"
+  | "setup_script_windows"
+  | "setup_timeout_seconds"
+> {
+  return {
+    category: "",
+    settings: [],
+    has_setup: false,
+    setup_script_linux: "",
+    setup_script_windows: "",
+    setup_timeout_seconds: 900,
   };
 }

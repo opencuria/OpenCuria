@@ -23,6 +23,7 @@ from apps.harness.providers.model_ref import parse_model_ref
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.settings import SessionSettingsService
+from apps.plugins.services.skill_documents import SkillPackage
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError
@@ -73,7 +74,7 @@ class PreparedRun:
     key: str
     engine_id: str
     inherited_context: dict[str, Any]
-    skill_bodies: list[str]
+    skill_bodies: list[SkillPackage]
     edit_model: str
     edit_effort: str
     resolved_model: str
@@ -364,7 +365,7 @@ class RunPreparation:
 
     async def _skill_bodies(
         self, session: HarnessSession, user_id: int | None, org_id: uuid.UUID
-    ) -> list[str]:
+    ) -> list[SkillPackage]:
         if not session.skill_ids:
             return []
         if user_id is None:

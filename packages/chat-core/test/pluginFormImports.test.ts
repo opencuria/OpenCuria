@@ -1,14 +1,23 @@
+import { itemAt } from "../src/lists";
 import { describe, expect, it } from "vitest";
 import {
   emptyMcpForm,
   emptyPluginForm,
+  emptySettingForm,
   emptySkillForm,
 } from "../src/pluginForms";
-import type { RegistryImport } from "../src/plugins";
+import type {
+  PluginImport,
+  PluginSetting,
+  RegistryImport,
+  SkillDraft,
+} from "../src/plugins";
 import { credentialService } from "./pluginForms.fixtures";
 import {
+  applyPluginImport,
   applyRegistryImport,
   applySkillMarkdown,
+  mergeSkillDrafts,
   parseMcpConfig,
   parseSkillMarkdown,
 } from "../src/pluginFormImports";
@@ -207,6 +216,7 @@ describe("MCP Registry imports", () => {
         linear: { type: "http", url: "https://mcp.linear.app/mcp" },
       },
     },
+    settings: [],
     auth: "none",
     oauth_service_id: null,
   };
@@ -293,6 +303,30 @@ describe("MCP Registry imports", () => {
     expect(form.mcps[0]?.authType).toBe("none");
   });
 
+  it("adds the settings of the entry the form does not have yet", () => {
+    const typed = {
+      ...emptyPluginForm(),
+      settings: [{ ...emptySettingForm(), key: "team", label: "Mine" }],
+    };
+    const { form } = applyRegistryImport(
+      typed,
+      { ...entry, settings: [setting("team"), setting("region")] },
+      [],
+    );
+
+    expect(form.settings?.map((row) => [row.key, row.label])).toEqual([
+      ["team", "Mine"],
+      ["region", "REGION"],
+    ]);
+    // A form that keeps the stored settings starts a list.
+    const fresh = applyRegistryImport(
+      { ...emptyPluginForm(), settings: undefined },
+      { ...entry, settings: [setting("region")] },
+      [],
+    ).form;
+    expect(fresh.settings?.map((row) => row.key)).toEqual(["region"]);
+  });
+
   it("adds nothing for a config without servers", () => {
     const { form, oauthUnavailable } = applyRegistryImport(
       emptyPluginForm(),
@@ -301,5 +335,168 @@ describe("MCP Registry imports", () => {
     );
 
     expect([form.mcps, oauthUnavailable]).toEqual([[], false]);
+  });
+});
+
+function setting(key: string): PluginSetting {
+  return {
+    key,
+    label: key.toUpperCase(),
+    description: "",
+    type: "text",
+    required: false,
+    default: "",
+    options: [],
+  };
+}
+
+function draft(overrides: Partial<SkillDraft> = {}): SkillDraft {
+  return {
+    name: "pdf",
+    description: "Read and write PDFs",
+    body: "# PDF",
+    license: "Apache-2.0",
+    compatibility: "",
+    metadata: { version: "1" },
+    allowed_tools: "",
+    source_url: "https://github.com/acme/skills/tree/abc/pdf",
+    files: [
+      { path: "forms.py", sha256: "a".repeat(64), size: 10, executable: true },
+    ],
+    ...overrides,
+  };
+}
+
+describe("skill imports", () => {
+  it("turns an imported skill into a new row with its files and frontmatter", () => {
+    const source = draft();
+    const row = itemAt(mergeSkillDrafts([], [source]), 0);
+
+    expect(row).toMatchObject({
+      name: "pdf",
+      description: "Read and write PDFs",
+      body: "# PDF",
+      files: source.files,
+      meta: {
+        license: "Apache-2.0",
+        compatibility: "",
+        metadata: { version: "1" },
+        allowedTools: "",
+        sourceUrl: "https://github.com/acme/skills/tree/abc/pdf",
+      },
+    });
+    expect(row).not.toHaveProperty("id");
+    // The row owns its copies.
+    expect(row.files).not.toBe(source.files);
+    expect(row.meta?.metadata).not.toBe(source.metadata);
+  });
+
+  it("adds new skills and replaces one of the same name, keeping its id", () => {
+    const current = [
+      { ...emptySkillForm(), id: "s1", name: " PDF ", body: "old" },
+      { ...emptySkillForm(), name: "Unsaved", body: "x" },
+    ];
+
+    const merged = mergeSkillDrafts(current, [
+      draft({ body: "new" }),
+      draft({ name: "docx", body: "docx" }),
+      draft({ name: "unsaved", body: "replaced" }),
+    ]);
+
+    expect(merged.map((skill) => [skill.id, skill.name, skill.body])).toEqual([
+      ["s1", "pdf", "new"],
+      [undefined, "unsaved", "replaced"],
+      [undefined, "docx", "docx"],
+    ]);
+    expect(current[0]?.body).toBe("old");
+    expect(mergeSkillDrafts(current, [])).toEqual(current);
+  });
+});
+
+describe("Claude Code plugin imports", () => {
+  const imported: PluginImport = {
+    name: "Docs",
+    description: "Office documents",
+    category: "documents",
+    skills: [draft()],
+    mcp_config: {
+      mcpServers: { files: { command: "npx", args: ["-y", "@acme/files"] } },
+    },
+    settings: [setting("region")],
+    setup_script_linux: "#!/bin/bash\napt-get install -y pandoc",
+    website_url: "https://acme.dev",
+    repository_url: "https://github.com/acme/docs",
+    notices: ["Hooks are not supported."],
+  };
+
+  it("fills an empty editor with everything the plugin brings", () => {
+    const form = applyPluginImport(emptyPluginForm(), imported);
+
+    expect([form.name, form.description, form.category]).toEqual([
+      "Docs",
+      "Office documents",
+      "documents",
+    ]);
+    expect(form.skills.map((skill) => skill.name)).toEqual(["pdf"]);
+    expect(form.mcps).toEqual([
+      expect.objectContaining({
+        kind: "command",
+        commandLine: "npx -y @acme/files",
+      }),
+    ]);
+    expect(form.settings?.map((row) => row.key)).toEqual(["region"]);
+    expect(form.setup?.linux).toBe(imported.setup_script_linux);
+    expect(form.source).toEqual({
+      icon: null,
+      registryName: "",
+      registryVersion: "",
+      websiteUrl: "https://acme.dev",
+      repositoryUrl: "https://github.com/acme/docs",
+    });
+  });
+
+  it("keeps what the user typed, their setup script and their source", () => {
+    const typed = {
+      ...emptyPluginForm(),
+      name: "Mine",
+      description: "Own words",
+      category: "data" as const,
+      mcps: [emptyMcpForm()],
+      setup: { linux: "echo mine", windows: "", timeoutSeconds: 60 },
+      source: {
+        icon: "c".repeat(64),
+        registryName: "app.acme/docs",
+        registryVersion: "2",
+        websiteUrl: "",
+        repositoryUrl: "",
+      },
+    };
+
+    const form = applyPluginImport(typed, {
+      ...imported,
+      mcp_config: {},
+    });
+
+    expect([form.name, form.description, form.category]).toEqual([
+      "Mine",
+      "Own words",
+      "data",
+    ]);
+    expect(form.mcps).toHaveLength(1);
+    expect(form.setup).toEqual(typed.setup);
+    expect(form.source).toMatchObject({
+      icon: "c".repeat(64),
+      registryName: "app.acme/docs",
+      registryVersion: "2",
+      websiteUrl: "https://acme.dev",
+    });
+    // A form keeping the stored setup gets the imported script.
+    expect(
+      applyPluginImport({ ...typed, setup: undefined }, imported).setup,
+    ).toEqual({
+      linux: imported.setup_script_linux,
+      windows: "",
+      timeoutSeconds: 900,
+    });
   });
 });

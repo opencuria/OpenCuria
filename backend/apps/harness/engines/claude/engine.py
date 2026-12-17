@@ -49,6 +49,7 @@ from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import redact_text, redact_value
 from apps.harness.tools.base import ToolRegistry
+from apps.plugins.services.skill_documents import SkillPackage
 
 from .engine_base import ArtifactEnsurer
 from .events import StepState
@@ -103,7 +104,7 @@ class _RunScope:
     mode: str
     depth: int
     max_depth: int
-    skills: list[str]
+    skills: list[SkillPackage]
 
 
 @dataclass(frozen=True)

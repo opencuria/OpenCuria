@@ -1,7 +1,8 @@
-"""Integrations shipped with OpenCuria: identities, catalog lock and icons.
+"""Integrations shipped with OpenCuria: identities, catalog lock, icons, skills.
 
-``catalog.lock.json`` and ``icons/`` are written by ``manage.py
-sync_mcp_catalog`` from the MCP Registry; review their diff like code.
+``catalog.lock.json``, ``icons/`` and ``skills/`` are written by ``manage.py
+sync_mcp_catalog`` from the MCP Registry and the allowlisted Git repositories
+(skill folders at pinned commits); review their diff like code.
 """
 
 from pathlib import Path
@@ -10,3 +11,4 @@ from pathlib import Path
 DATA_DIR = Path(__file__).resolve().parent
 LOCK_FILE = DATA_DIR / "catalog.lock.json"
 ICONS_DIR = DATA_DIR / "icons"
+SKILLS_DIR = DATA_DIR / "skills"

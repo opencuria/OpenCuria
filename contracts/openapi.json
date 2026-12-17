@@ -5756,6 +5756,24 @@
       "PluginCreateIn": {
         "description": "Payload for creating a personal or organization plugin.\n\n``icon`` names an icon the registry import stored; ``registry_*`` and the\nlinks record which MCP Registry entry the plugin was made from.",
         "properties": {
+          "category": {
+            "default": "",
+            "enum": [
+              "",
+              "development",
+              "productivity",
+              "documents",
+              "design",
+              "data",
+              "monitoring",
+              "security",
+              "testing",
+              "communication",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
           "credential_requirements": {
             "default": [],
             "items": {
@@ -5829,6 +5847,31 @@
             ],
             "title": "Scope",
             "type": "string"
+          },
+          "settings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSettingIn"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "setup_script_linux": {
+            "default": "",
+            "title": "Setup Script Linux",
+            "type": "string"
+          },
+          "setup_script_windows": {
+            "default": "",
+            "title": "Setup Script Windows",
+            "type": "string"
+          },
+          "setup_timeout_seconds": {
+            "default": 900,
+            "maximum": 3600,
+            "minimum": 30,
+            "title": "Setup Timeout Seconds",
+            "type": "integer"
           },
           "skills": {
             "default": [],
@@ -6003,6 +6046,115 @@
           "credential_scope"
         ],
         "title": "PluginCredentialRequirementOut",
+        "type": "object"
+      },
+      "PluginImportIn": {
+        "description": "A Claude Code plugin on GitHub: its folder link or ``owner/repo/name``.",
+        "properties": {
+          "source": {
+            "maxLength": 2048,
+            "minLength": 3,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "PluginImportIn",
+        "type": "object"
+      },
+      "PluginImportOut": {
+        "description": "Editor values from a Claude Code plugin; nothing is saved yet.\n\n``mcp_config`` is an ``mcpServers`` JSON (secrets the user gives are\n``${NAME}``, settings ``{{setting.KEY}}``). ``notices`` name what was\nconverted or left out.",
+        "properties": {
+          "category": {
+            "default": "",
+            "enum": [
+              "",
+              "development",
+              "productivity",
+              "documents",
+              "design",
+              "data",
+              "monitoring",
+              "security",
+              "testing",
+              "communication",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "mcp_config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "default": {},
+            "title": "Mcp Config",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "repository_url": {
+            "default": "",
+            "title": "Repository Url",
+            "type": "string"
+          },
+          "settings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSettingOut"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "setup_script_linux": {
+            "default": "",
+            "title": "Setup Script Linux",
+            "type": "string"
+          },
+          "skills": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkillDraftOut"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "website_url": {
+            "default": "",
+            "title": "Website Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "category",
+          "website_url",
+          "repository_url",
+          "skills",
+          "mcp_config",
+          "settings",
+          "setup_script_linux",
+          "notices"
+        ],
+        "title": "PluginImportOut",
         "type": "object"
       },
       "PluginMcpServerIn": {
@@ -6222,12 +6374,30 @@
         "type": "object"
       },
       "PluginOut": {
-        "description": "A plugin with nested components and availability.\n\n``origin``: ``catalog`` (integrations OpenCuria curates),\n``organization`` or ``personal``; core plugins are not listed.\n``scope`` says who manages it (``builtin``: OpenCuria).\n``available``: can be enabled in the caller's workspaces (personal\nplugins always; others once released for the organization).\n``editable``: the caller may change or delete it. ``icon_url`` is\nrelative to the API base URL and public.",
+        "description": "A plugin with nested components and availability.\n\n``origin``: ``catalog`` (integrations OpenCuria curates),\n``organization`` or ``personal``; core plugins are not listed.\n``scope`` says who manages it (``builtin``: OpenCuria).\n``available``: can be enabled in the caller's workspaces (personal\nplugins always; others once released for the organization).\n``editable``: the caller may change or delete it. ``icon_url`` is\nrelative to the API base URL and public. ``has_setup``: the plugin\ninstalls software into workspaces (members do not get the scripts).",
         "properties": {
           "available": {
             "default": false,
             "title": "Available",
             "type": "boolean"
+          },
+          "category": {
+            "default": "",
+            "enum": [
+              "",
+              "development",
+              "productivity",
+              "documents",
+              "design",
+              "data",
+              "monitoring",
+              "security",
+              "testing",
+              "communication",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
           },
           "created_at": {
             "format": "date-time",
@@ -6253,6 +6423,11 @@
           },
           "enabled": {
             "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_setup": {
+            "default": false,
+            "title": "Has Setup",
             "type": "boolean"
           },
           "icon_url": {
@@ -6345,6 +6520,29 @@
             "title": "Scope",
             "type": "string"
           },
+          "settings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSettingOut"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "setup_script_linux": {
+            "default": "",
+            "title": "Setup Script Linux",
+            "type": "string"
+          },
+          "setup_script_windows": {
+            "default": "",
+            "title": "Setup Script Windows",
+            "type": "string"
+          },
+          "setup_timeout_seconds": {
+            "default": 900,
+            "title": "Setup Timeout Seconds",
+            "type": "integer"
+          },
           "skills": {
             "default": [],
             "items": {
@@ -6383,6 +6581,7 @@
           "repository_url",
           "registry_name",
           "registry_version",
+          "category",
           "is_global",
           "org_enabled",
           "available",
@@ -6390,6 +6589,11 @@
           "skills",
           "mcp_servers",
           "credential_requirements",
+          "settings",
+          "has_setup",
+          "setup_script_linux",
+          "setup_script_windows",
+          "setup_timeout_seconds",
           "created_at",
           "updated_at"
         ],
@@ -6428,17 +6632,230 @@
       "PluginResourcesOut": {
         "$ref": "#/components/schemas/PluginResourcesDict"
       },
-      "PluginSkillIn": {
-        "description": "Nested skill definition for plugin create/replace.\n\n``id`` keeps an existing skill (and chat selections of it) across\nrenames. A body starting with SKILL.md frontmatter may fill an empty\nname or description.",
+      "PluginSettingIn": {
+        "description": "A typed, non-secret setting of a plugin (never a secret).\n\nMCP servers reference it as ``{{setting.KEY}}``; setup scripts get\n``OPENCURIA_SETTING_<KEY>``. ``options`` lists the choices of a select.",
         "properties": {
-          "body": {
-            "title": "Body",
+          "default": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Default",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "default": "text",
+            "enum": [
+              "text",
+              "url",
+              "number",
+              "boolean",
+              "select"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "PluginSettingIn",
+        "type": "object"
+      },
+      "PluginSettingOut": {
+        "description": "A setting of a plugin.",
+        "properties": {
+          "default": {
+            "default": "",
+            "title": "Default",
             "type": "string"
           },
           "description": {
             "default": "",
             "title": "Description",
             "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "default": "text",
+            "enum": [
+              "text",
+              "url",
+              "number",
+              "boolean",
+              "select"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description",
+          "type",
+          "required",
+          "default",
+          "options"
+        ],
+        "title": "PluginSettingOut",
+        "type": "object"
+      },
+      "PluginSkillFileIn": {
+        "description": "A supporting file of a skill folder: its path and stored content hash.\n\nUpload the bytes first (``POST /plugins/skills/files/``) or keep the\nhash of a stored file; ``executable`` marks scripts.",
+        "properties": {
+          "executable": {
+            "default": false,
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "title": "PluginSkillFileIn",
+        "type": "object"
+      },
+      "PluginSkillFileOut": {
+        "description": "A supporting file of a skill folder (without its bytes).",
+        "properties": {
+          "executable": {
+            "default": false,
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "size",
+          "executable"
+        ],
+        "title": "PluginSkillFileOut",
+        "type": "object"
+      },
+      "PluginSkillIn": {
+        "description": "Nested skill definition for plugin create/replace.\n\n``id`` keeps an existing skill (and chat selections of it) across\nrenames. A body starting with SKILL.md frontmatter may fill an empty\nname, description and the other frontmatter fields. Omitted (null)\n``files`` and frontmatter fields keep what an existing skill has;\n``files: []`` removes its files.",
+        "properties": {
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginSkillFileIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
           },
           "id": {
             "anyOf": [
@@ -6451,6 +6868,32 @@
               }
             ],
             "title": "Id"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           },
           "name": {
             "default": "",
@@ -6466,6 +6909,18 @@
             "default": "",
             "title": "Slug",
             "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
           }
         },
         "required": [
@@ -6475,10 +6930,20 @@
         "type": "object"
       },
       "PluginSkillOut": {
-        "description": "A skill of a plugin.",
+        "description": "A skill of a plugin: SKILL.md fields and its supporting files.\n\n``allowed_tools`` is informational: OpenCuria's permission gates decide\nwhat the agent may run. ``source_url`` names where it was imported from.",
         "properties": {
+          "allowed_tools": {
+            "default": "",
+            "title": "Allowed Tools",
+            "type": "string"
+          },
           "body": {
             "title": "Body",
+            "type": "string"
+          },
+          "compatibility": {
+            "default": "",
+            "title": "Compatibility",
             "type": "string"
           },
           "description": {
@@ -6486,10 +6951,31 @@
             "title": "Description",
             "type": "string"
           },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSkillFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "license": {
+            "default": "",
+            "title": "License",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Metadata",
+            "type": "object"
           },
           "name": {
             "title": "Name",
@@ -6502,6 +6988,11 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "source_url": {
+            "default": "",
+            "title": "Source Url",
+            "type": "string"
           }
         },
         "required": [
@@ -6510,7 +7001,13 @@
           "slug",
           "description",
           "body",
-          "position"
+          "position",
+          "license",
+          "compatibility",
+          "metadata",
+          "allowed_tools",
+          "source_url",
+          "files"
         ],
         "title": "PluginSkillOut",
         "type": "object"
@@ -6529,6 +7026,30 @@
       "PluginUpdateIn": {
         "description": "Payload for replacing plugin metadata + full component lists.\n\nOmitted fields stay; an empty ``icon`` removes the icon.",
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "",
+                  "development",
+                  "productivity",
+                  "documents",
+                  "design",
+                  "data",
+                  "monitoring",
+                  "security",
+                  "testing",
+                  "communication",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "credential_requirements": {
             "anyOf": [
               {
@@ -6648,6 +7169,55 @@
               }
             ],
             "title": "Repository Url"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PluginSettingIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings"
+          },
+          "setup_script_linux": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Script Linux"
+          },
+          "setup_script_windows": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Script Windows"
+          },
+          "setup_timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600,
+                "minimum": 30,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Timeout Seconds"
           },
           "skills": {
             "anyOf": [
@@ -7394,7 +7964,7 @@
         "type": "object"
       },
       "RegistryImportOut": {
-        "description": "Editor values from a registry entry; nothing is saved yet.\n\n``mcp_config`` is an ``mcpServers`` JSON (values the user must give are\n``${NAME}``); ``auth`` says whether the remote signs in with OAuth and\n``oauth_service_id`` names a matching MCP OAuth service, if one exists.",
+        "description": "Editor values from a registry entry; nothing is saved yet.\n\n``mcp_config`` is an ``mcpServers`` JSON (secrets the user must give are\n``${NAME}``, other values ``{{setting.KEY}}`` of ``settings``); ``auth`` says whether the remote signs in with OAuth and\n``oauth_service_id`` names a matching MCP OAuth service, if one exists.",
         "properties": {
           "auth": {
             "default": "none",
@@ -7467,6 +8037,14 @@
             "title": "Repository Url",
             "type": "string"
           },
+          "settings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSettingOut"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
           "website_url": {
             "default": "",
             "title": "Website Url",
@@ -7483,6 +8061,7 @@
           "icon",
           "icon_url",
           "mcp_config",
+          "settings",
           "auth",
           "oauth_service_id"
         ],
@@ -8696,6 +9275,149 @@
         "title": "ScheduledTaskRunOut",
         "type": "object"
       },
+      "SkillBlobIn": {
+        "description": "One skill file to store, base64 encoded (at most 8 MiB).",
+        "properties": {
+          "content_base64": {
+            "maxLength": 11200000,
+            "minLength": 0,
+            "title": "Content Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_base64"
+        ],
+        "title": "SkillBlobIn",
+        "type": "object"
+      },
+      "SkillBlobOut": {
+        "description": "A stored skill file: the hash to save it with and its size.",
+        "properties": {
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "size"
+        ],
+        "title": "SkillBlobOut",
+        "type": "object"
+      },
+      "SkillDraftOut": {
+        "description": "An imported skill to fill the plugin editor with (not saved yet).\n\nIts files are stored already; save them with the plugin by hash.",
+        "properties": {
+          "allowed_tools": {
+            "default": "",
+            "title": "Allowed Tools",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "compatibility": {
+            "default": "",
+            "title": "Compatibility",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSkillFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "license": {
+            "default": "",
+            "title": "License",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Metadata",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_url": {
+            "default": "",
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "body",
+          "license",
+          "compatibility",
+          "metadata",
+          "allowed_tools",
+          "source_url",
+          "files"
+        ],
+        "title": "SkillDraftOut",
+        "type": "object"
+      },
+      "SkillImportIn": {
+        "description": "Where to import skills from.\n\nA GitHub URL (repository, folder or SKILL.md), ``owner/repo`` or\n``owner/repo/skill`` (the skills.sh form).",
+        "properties": {
+          "source": {
+            "maxLength": 2048,
+            "minLength": 3,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "SkillImportIn",
+        "type": "object"
+      },
+      "SkillImportOut": {
+        "description": "Skills found at an import source, not reviewed by OpenCuria.",
+        "properties": {
+          "notices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDraftOut"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills",
+          "notices"
+        ],
+        "title": "SkillImportOut",
+        "type": "object"
+      },
       "SkillOut": {
         "description": "A skill the user can select for a chat or scheduled task.",
         "properties": {
@@ -8740,6 +9462,22 @@
           "scope"
         ],
         "title": "SkillOut",
+        "type": "object"
+      },
+      "SkillZipImportIn": {
+        "description": "A ZIP archive of skill folders, base64 encoded (at most 8 MiB).",
+        "properties": {
+          "content_base64": {
+            "maxLength": 11200000,
+            "minLength": 4,
+            "title": "Content Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_base64"
+        ],
+        "title": "SkillZipImportIn",
         "type": "object"
       },
       "SsoCallbackIn": {
@@ -11747,6 +12485,161 @@
           "windows_license"
         ],
         "title": "WorkspaceOut",
+        "type": "object"
+      },
+      "WorkspacePluginSettingsIn": {
+        "description": "The values of an enabled plugin's settings, by key (never secrets).",
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "WorkspacePluginSettingsIn",
+        "type": "object"
+      },
+      "WorkspacePluginSettingsOut": {
+        "description": "An enabled plugin's settings and their values in a workspace.\n\n``values`` holds every setting (defaults where none was given);\n``missing`` names required settings without a value -- the plugin\nwaits for them.",
+        "properties": {
+          "missing": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "plugin_id": {
+            "format": "uuid",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSettingOut"
+            },
+            "title": "Settings",
+            "type": "array"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_name",
+          "settings",
+          "values",
+          "missing"
+        ],
+        "title": "WorkspacePluginSettingsOut",
+        "type": "object"
+      },
+      "WorkspacePluginSetupOut": {
+        "description": "A plugin's setup in a workspace.\n\n``current``: the state belongs to the plugin's current script, settings\nand image (otherwise it runs again). ``log`` is the tail of the output.",
+        "properties": {
+          "current": {
+            "default": true,
+            "title": "Current",
+            "type": "boolean"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "log": {
+            "default": "",
+            "title": "Log",
+            "type": "string"
+          },
+          "plugin_id": {
+            "format": "uuid",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_name",
+          "icon_url",
+          "status",
+          "current",
+          "log",
+          "exit_code",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "WorkspacePluginSetupOut",
         "type": "object"
       },
       "WorkspaceRecreateIn": {
@@ -19286,6 +20179,70 @@
         ]
       }
     },
+    "/api/v1/plugins/import/": {
+      "post": {
+        "description": "Convert a Claude Code plugin on GitHub into editor values.\n\nSkills, commands (as skills), MCP servers, user config (as settings) and\n``bin/`` (as setup) are taken over; ``notices`` name what was left out.",
+        "operationId": "apps_plugins_api_import_plugin",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginImportOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Fill the plugin editor from a Claude Code plugin",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/registry/": {
       "get": {
         "description": "Search the official MCP Registry (third-party entries, not reviewed).",
@@ -19424,6 +20381,198 @@
           }
         ],
         "summary": "Fill the plugin editor from an MCP Registry entry",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/skills/files/": {
+      "post": {
+        "description": "Store the bytes of a skill file; save it with a plugin by its hash.",
+        "operationId": "apps_plugins_api_upload_skill_file",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillBlobIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillBlobOut"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Store a skill file",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/skills/import/": {
+      "post": {
+        "description": "Read skill folders from a public GitHub repository (pinned commit).\n\nNothing is saved but the files: the editor shows the skills, marked as\nnot reviewed by OpenCuria, and saves them with the plugin.",
+        "operationId": "apps_plugins_api_import_skills",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillImportOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Import skills from GitHub or skills.sh",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/skills/import/zip/": {
+      "post": {
+        "description": "Read the skill folders of an uploaded ZIP archive.",
+        "operationId": "apps_plugins_api_import_skills_zip",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillZipImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillImportOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Import skills from a ZIP archive",
         "tags": [
           "plugins"
         ]
@@ -19670,6 +20819,80 @@
           }
         ],
         "summary": "Release a plugin for the organization",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/skills/{skill_id}/file/": {
+      "get": {
+        "description": "Return one supporting file of a skill as an attachment.",
+        "operationId": "apps_plugins_api_skill_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Download a file of a skill",
         "tags": [
           "plugins"
         ]
@@ -25687,6 +26910,318 @@
         "summary": "Capture an image instance from a workspace",
         "tags": [
           "image-instances"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/": {
+      "get": {
+        "description": "Return the settings of every enabled plugin that has some, with values.",
+        "operationId": "apps_runners_api_workspace_plugins_list_plugin_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspacePluginSettingsOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the plugin settings of a workspace",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/{plugin_id}/": {
+      "put": {
+        "description": "Store the setting values of a plugin enabled in the workspace.",
+        "operationId": "apps_runners_api_workspace_plugins_update_plugin_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspacePluginSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacePluginSettingsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Set the plugin settings of a workspace",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/": {
+      "get": {
+        "description": "Return the setup state of every enabled plugin that installs software.",
+        "operationId": "apps_runners_api_workspace_plugins_list_plugin_setups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspacePluginSetupOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List plugin setups of a workspace",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/{plugin_id}/run/": {
+      "post": {
+        "description": "Run a plugin's setup script again (it runs in the background).",
+        "operationId": "apps_runners_api_workspace_plugins_rerun_plugin_setup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspacePluginSetupOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Set up a plugin in a workspace again",
+        "tags": [
+          "workspaces"
         ]
       }
     },

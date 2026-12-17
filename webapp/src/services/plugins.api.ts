@@ -12,4 +12,12 @@ export const {
   setCore: setCorePlugin,
   searchRegistry,
   importFromRegistry,
+  uploadSkillFile,
+  importSkills,
+  importSkillsZip,
+  importPlugin,
+  workspaceSetups,
+  rerunWorkspaceSetup,
+  workspaceSettings,
+  setWorkspaceSettings,
 } = createPluginsApi(getApiClient)

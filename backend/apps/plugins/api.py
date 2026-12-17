@@ -29,16 +29,25 @@ from apps.plugins.schemas import (
     PluginActivationIn,
     PluginCreateIn,
     PluginCredentialRequirementIn,
+    PluginImportIn,
+    PluginImportOut,
     PluginOut,
     PluginPayload,
+    PluginSettingOut,
     PluginUpdateIn,
     RegistryImportIn,
     RegistryImportOut,
     RegistryServerOut,
+    SkillBlobIn,
+    SkillBlobOut,
+    SkillImportIn,
+    SkillImportOut,
     SkillOut,
+    SkillZipImportIn,
 )
 from apps.plugins.services import registry
 from apps.plugins.services.icons import icon_url, stored_icon
+from apps.plugins.services.plugin_parts import PluginSetup
 from apps.plugins.services.plugins import (
     PluginChanges,
     PluginComponents,
@@ -49,6 +58,8 @@ from apps.plugins.services.plugins import (
     PluginSource,
 )
 from apps.plugins.services.registry_servers import RegistryEntryError
+from apps.plugins.services.skill_imports import SkillImportError
+from apps.plugins.services.skill_store import SkillStoreService
 from apps.plugins.services.skills import PluginSkillService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
@@ -123,6 +134,26 @@ def _guarded(
         return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
 
 
+def _source(payload: PluginCreateIn | PluginUpdateIn, icon: str | None) -> PluginSource:
+    """Return where a plugin came from (None fields keep what is stored)."""
+    return PluginSource(
+        icon=icon,
+        registry_name=payload.registry_name,
+        registry_version=payload.registry_version,
+        website_url=payload.website_url,
+        repository_url=payload.repository_url,
+    )
+
+
+def _setup(payload: PluginCreateIn | PluginUpdateIn) -> PluginSetup:
+    """Return the setup scripts sent (None fields keep what is stored)."""
+    return PluginSetup(
+        linux=payload.setup_script_linux,
+        windows=payload.setup_script_windows,
+        timeout_seconds=payload.setup_timeout_seconds,
+    )
+
+
 def _plugin_to_out(payload: PluginPayload) -> PluginOut:
     """Map a serialized plugin to its output schema (validated like input)."""
     return PluginOut.model_validate(payload)
@@ -190,13 +221,9 @@ def create_plugin(request: HttpRequest, payload: PluginCreateIn) -> Answer[Plugi
                         description=payload.description,
                         enabled=payload.enabled,
                         published=payload.published,
-                        source=PluginSource(
-                            icon=payload.icon or "",
-                            registry_name=payload.registry_name,
-                            registry_version=payload.registry_version,
-                            website_url=payload.website_url,
-                            repository_url=payload.repository_url,
-                        ),
+                        category=payload.category,
+                        source=_source(payload, payload.icon or ""),
+                        setup=_setup(payload),
                     ),
                     PluginComponents(
                         skills=[s.model_dump() for s in payload.skills],
@@ -204,6 +231,7 @@ def create_plugin(request: HttpRequest, payload: PluginCreateIn) -> Answer[Plugi
                         credential_requirements=[
                             r.model_dump() for r in payload.credential_requirements
                         ],
+                        settings=[item.model_dump() for item in payload.settings],
                     ),
                 )
             ),
@@ -346,6 +374,16 @@ def import_registry_server(
             icon=icon.sha256 if icon else None,
             icon_url=icon_url(icon.sha256) if icon else None,
             mcp_config=draft.config,
+            settings=[
+                PluginSettingOut(
+                    key=setting.key,
+                    label=setting.label,
+                    description=setting.description,
+                    required=setting.required,
+                    default=setting.default,
+                )
+                for setting in draft.settings
+            ],
             auth=draft.auth,
             oauth_service_id=(
                 registry.matching_oauth_service(
@@ -356,6 +394,122 @@ def import_registry_server(
             ),
         ),
     )
+
+
+@plugin_router.post(
+    "/skills/files/",
+    response={201: SkillBlobOut, 400: ErrorOut, 403: ErrorOut},
+    summary="Store a skill file",
+)
+def upload_skill_file(
+    request: HttpRequest, payload: SkillBlobIn
+) -> Answer[SkillBlobOut]:
+    """Store the bytes of a skill file; save it with a plugin by its hash."""
+    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
+    _editor(request)
+    try:
+        stored = SkillStoreService().upload(payload.content_base64)
+    except SkillImportError as exc:
+        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
+    return Status(201, SkillBlobOut(sha256=stored["sha256"], size=stored["size"]))
+
+
+def _skill_import(
+    request: HttpRequest,
+    run: Callable[[SkillStoreService], tuple[Sequence[object], list[str]]],
+) -> Answer[SkillImportOut]:
+    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
+    _editor(request)
+    try:
+        drafts, notices = run(SkillStoreService())
+    except SkillImportError as exc:
+        return Status(400, ErrorOut(detail=str(exc), code="import_failed"))
+    return Status(
+        200,
+        SkillImportOut.model_validate({"skills": list(drafts), "notices": notices}),
+    )
+
+
+@plugin_router.post(
+    "/skills/import/",
+    response={200: SkillImportOut, 400: ErrorOut, 403: ErrorOut},
+    summary="Import skills from GitHub or skills.sh",
+)
+def import_skills(
+    request: HttpRequest, payload: SkillImportIn
+) -> Answer[SkillImportOut]:
+    """Read skill folders from a public GitHub repository (pinned commit).
+
+    Nothing is saved but the files: the editor shows the skills, marked as
+    not reviewed by OpenCuria, and saves them with the plugin.
+    """
+    return _skill_import(
+        request,
+        lambda store: store.import_git(payload.source),
+    )
+
+
+@plugin_router.post(
+    "/skills/import/zip/",
+    response={200: SkillImportOut, 400: ErrorOut, 403: ErrorOut},
+    summary="Import skills from a ZIP archive",
+)
+def import_skills_zip(
+    request: HttpRequest, payload: SkillZipImportIn
+) -> Answer[SkillImportOut]:
+    """Read the skill folders of an uploaded ZIP archive."""
+    return _skill_import(
+        request,
+        lambda store: store.import_zip(payload.content_base64),
+    )
+
+
+@plugin_router.post(
+    "/import/",
+    response={200: PluginImportOut, 400: ErrorOut, 403: ErrorOut},
+    summary="Fill the plugin editor from a Claude Code plugin",
+)
+def import_plugin(
+    request: HttpRequest, payload: PluginImportIn
+) -> Answer[PluginImportOut]:
+    """Convert a Claude Code plugin on GitHub into editor values.
+
+    Skills, commands (as skills), MCP servers, user config (as settings) and
+    ``bin/`` (as setup) are taken over; ``notices`` name what was left out.
+    """
+    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
+    _editor(request)
+    try:
+        draft = SkillStoreService().import_plugin(payload.source)
+    except SkillImportError as exc:
+        return Status(400, ErrorOut(detail=str(exc), code="import_failed"))
+    return Status(200, PluginImportOut.model_validate(draft))
+
+
+@plugin_router.get(
+    "/{plugin_id}/skills/{skill_id}/file/",
+    response={403: ErrorOut, 404: ErrorOut},
+    summary="Download a file of a skill",
+)
+def skill_file(
+    request: HttpRequest, plugin_id: uuid.UUID, skill_id: uuid.UUID, path: str
+) -> HttpResponse | Status[ErrorOut] | Status[dict[str, str]]:
+    """Return one supporting file of a skill as an attachment."""
+    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_READ):
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_READ.value)
+    editor = _editor(request)
+    try:
+        data = SkillStoreService.read_file(editor, plugin_id, skill_id, path)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+    response = HttpResponse(data, content_type="application/octet-stream")
+    response["Content-Disposition"] = "attachment"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
 
 
 def _components(payload: PluginUpdateIn) -> PluginComponents:
@@ -374,6 +528,11 @@ def _components(payload: PluginUpdateIn) -> PluginComponents:
         credential_requirements=(
             [r.model_dump() for r in payload.credential_requirements]
             if payload.credential_requirements is not None
+            else None
+        ),
+        settings=(
+            [item.model_dump() for item in payload.settings]
+            if payload.settings is not None
             else None
         ),
     )
@@ -408,13 +567,9 @@ def update_plugin(
         description=payload.description,
         enabled=payload.enabled,
         published=payload.published,
-        source=PluginSource(
-            icon=payload.icon,
-            registry_name=payload.registry_name,
-            registry_version=payload.registry_version,
-            website_url=payload.website_url,
-            repository_url=payload.repository_url,
-        ),
+        category=payload.category,
+        source=_source(payload, payload.icon),
+        setup=_setup(payload),
     )
     return _guarded(
         lambda: Status(

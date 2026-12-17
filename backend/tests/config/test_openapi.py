@@ -26,6 +26,9 @@ NON_JSON_OPERATIONS: dict[str, str] = {
     "GET /api/v1/plugins/icons/{sha256}/": (
         "serves one content-addressed plugin icon as SVG or PNG"
     ),
+    "GET /api/v1/plugins/{plugin_id}/skills/{skill_id}/file/": (
+        "downloads one supporting file of a skill folder as bytes"
+    ),
 }
 
 _RUNNER_RESULT = (

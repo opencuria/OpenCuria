@@ -179,6 +179,20 @@ records each file's source):
 All brand names and logos belong to their owners. OpenCuria shows them only to
 identify an integration; they imply no partnership or endorsement.
 
+## Agent skills (plugin catalog)
+
+`backend/apps/plugins/bundled/skills/` holds skill folders of catalog plugins,
+copied unchanged at pinned commits by `manage.py sync_mcp_catalog` (each file
+name gains the suffix `.vendored`; `catalog.lock.json` records repository,
+commit and license of each):
+
+- `anthropics-skills/`: the docx, xlsx, pptx and pdf skills of
+  [anthropics/skills](https://github.com/anthropics/skills), © Anthropic, PBC,
+  under the **Apache License 2.0**; each folder keeps its `LICENSE.txt`.
+- `getsentry-plugin-claude/`: the skills of
+  [getsentry/plugin-claude](https://github.com/getsentry/plugin-claude), © Sentry,
+  under the **MIT License**; its `LICENSE` lies next to them.
+
 ## Mobile application (Expo / React Native)
 
 The native client is under `mobile/`; the root `package-lock.json` pins the npm workspace dependency tree. It uses the following direct UI/runtime components (versions are pinned in `mobile/package.json` and `package-lock.json`):

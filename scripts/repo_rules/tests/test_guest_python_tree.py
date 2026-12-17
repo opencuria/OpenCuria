@@ -30,6 +30,7 @@ DESKTOP_TEST_PACKAGES = frozenset({"PyQt5"})
 _RESOLVED = frozenset(
     {
         "apps/harness/access/safe_files.py::_read_stream",
+        "apps/harness/access/skill_trees.py::_run",
         "apps/harness/engines/claude/runtime_state.py::ClaudeRuntimeState._run_managed_script",
         "apps/harness/engines/codex/mcp_bridge.py::ManagedMcpBridge.start",
         "apps/harness/engines/codex/session_store.py::state_action",

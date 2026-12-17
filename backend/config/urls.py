@@ -42,6 +42,7 @@ from apps.runners.api.images import (
 from apps.runners.api.interactive_sessions import interactive_session_router
 from apps.runners.api.processes import process_router
 from apps.runners.api.runners import runner_router
+from apps.runners.api.workspace_plugins import workspace_plugin_router
 from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
@@ -93,6 +94,7 @@ api.add_router("/organizations/", org_router)
 api.add_router("/licensing/", licensing_router)
 api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)
+api.add_router("/workspaces/", workspace_plugin_router)
 api.add_router("/workspaces/", interactive_session_router)
 api.add_router("/workspaces/", process_router)
 api.add_router("/workspaces/", workspace_image_instance_router)

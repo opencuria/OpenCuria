@@ -31,9 +31,10 @@ from apps.plugins.services.catalog import (
     seed_plugins,
 )
 from apps.plugins.services.catalog_lock import (
+    CatalogLock,
     CatalogLockError,
     LockedServer,
-    read_lock,
+    read_catalog_lock,
 )
 from apps.runners.models.images import ImageDefinition, ImageRevision
 from apps.runners.services.catalog import UBUNTU_24_04_ID, WINDOWS_11_ID
@@ -85,6 +86,7 @@ def test_fresh_database_has_core_plugins_and_the_locked_catalog():
         "playwright": "catalog",
         "linear": "catalog",
         "sentry": "catalog",
+        "documents": "catalog",
     }
     notion = Plugin.objects.get(id=NOTION_PLUGIN_ID)
     assert (notion.registry_name, notion.registry_version) == (
@@ -223,13 +225,15 @@ def test_oauth_services_get_a_free_slug_and_reach_every_organization():
 
 def test_broken_lock_entries_are_skipped_while_core_plugins_seed(monkeypatch):
     Plugin.objects.filter(origin="catalog").exclude(id=control.PLUGIN_ID).delete()
-    lock = read_lock()
+    lock = read_catalog_lock()
     stale = {
         name: entry if name != PLAYWRIGHT.registry_name else _stale(entry)
-        for name, entry in lock.items()
+        for name, entry in lock.servers.items()
         if name != "app.linear/linear"
     }
-    monkeypatch.setattr(catalog, "read_lock", lambda: stale)
+    monkeypatch.setattr(
+        catalog, "read_catalog_lock", lambda: CatalogLock(stale, lock.skills)
+    )
     Plugin.objects.filter(id=bundled_apps.PLUGIN_ID).delete()
 
     seed_plugins(DEFAULT_DB_ALIAS)
@@ -249,7 +253,7 @@ def test_an_unreadable_lock_seeds_no_registry_integration(monkeypatch):
     def unreadable() -> None:
         raise CatalogLockError("broken")
 
-    monkeypatch.setattr(catalog, "read_lock", unreadable)
+    monkeypatch.setattr(catalog, "read_catalog_lock", unreadable)
     seed_plugins(DEFAULT_DB_ALIAS)
     assert set(
         Plugin.objects.filter(origin="catalog").values_list("slug", flat=True)

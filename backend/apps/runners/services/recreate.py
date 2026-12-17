@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.plugins.services.setups import PluginSetupService
 from apps.runners.domain.provisioning import (
     ProvisioningRequest,
     disk_size_for,
@@ -244,6 +245,8 @@ class RecreateService:
                 pending_base_image_instance=None,
             )
         RecreateRepository.update_workspace(workspace.id, updates)
+        # The system was replaced: plugins set themselves up again.
+        PluginSetupService().reset(workspace.id)
 
     @staticmethod
     def tick() -> list[ChildFenceNotice]:

@@ -6,6 +6,7 @@ imports scheduled-task or notification implementations built on harness events.
 
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.execution.worker import ExecutionWorker, SupervisedJobs
+from apps.harness.plugin_setup import PluginSetupWorker
 from apps.harness.services import HarnessService
 from apps.notifications.services.worker import NotificationWorker
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
@@ -22,5 +23,6 @@ def create_execution_worker(service: HarnessService) -> ExecutionWorker:
             ),
             notifications=NotificationWorker(),
             recovery=HarnessRecoveryWorker(service),
+            plugin_setups=PluginSetupWorker(),
         ),
     )

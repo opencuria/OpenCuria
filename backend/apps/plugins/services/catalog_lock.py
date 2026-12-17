@@ -16,10 +16,13 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from apps.plugins.bundled import ICONS_DIR, LOCK_FILE
+from apps.plugins.bundled import ICONS_DIR, LOCK_FILE, SKILLS_DIR
 from apps.plugins.models import JsonObject
 
 REGISTRY_URL = "https://registry.modelcontextprotocol.io"
+#: Appended to every vendored skill file, so no tool of this repository takes
+#: third-party scripts for its own source; seeding drops it again.
+VENDORED_SUFFIX = ".vendored"
 
 Auth = Literal["none", "oauth"]
 
@@ -62,6 +65,86 @@ class LockedServer:
     icon: LockedIcon | None = None
 
 
+@dataclass(frozen=True)
+class LockedFile:
+    """A vendored file of a skill folder: its hash and executable bit."""
+
+    sha256: str
+    executable: bool = False
+
+
+@dataclass(frozen=True)
+class LockedFolder:
+    """A vendored skill folder: where it lies below ``bundled/skills``."""
+
+    dir: str
+    files: dict[str, LockedFile]
+
+    def read(self, path: str, skills_dir: Path = SKILLS_DIR) -> bytes:
+        """Return one vendored file after checking it against its hash."""
+        locked = self.files.get(path)
+        target = (skills_dir / self.dir / f"{path}{VENDORED_SUFFIX}").resolve()
+        if locked is None or not target.is_relative_to(skills_dir.resolve()):
+            raise CatalogLockError(f"{self.dir}/{path} is not a vendored file")
+        try:
+            data = target.read_bytes()
+        except OSError:
+            raise CatalogLockError(
+                f"Vendored file {self.dir}/{path} is missing"
+            ) from None
+        if hashlib.sha256(data).hexdigest() != locked.sha256:
+            raise CatalogLockError(f"Vendored file {self.dir}/{path} was changed")
+        return data
+
+
+@dataclass(frozen=True)
+class LockedSkillSource:
+    """Skill folders vendored from one repository at one commit."""
+
+    repository: str
+    commit: str
+    license: str
+    folders: dict[str, LockedFolder]
+
+
+def _locked_folder(name: str, raw: JsonValue) -> LockedFolder:
+    if not isinstance(raw, dict) or not isinstance(raw.get("dir"), str):
+        raise CatalogLockError(f"Skill folder {name!r} is malformed")
+    files_raw = raw.get("files")
+    if not isinstance(files_raw, dict):
+        raise CatalogLockError(f"Skill folder {name!r} has no files")
+    files: dict[str, LockedFile] = {}
+    for path, entry in files_raw.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str):
+            raise CatalogLockError(f"Skill file {name}/{path} is malformed")
+        files[path] = LockedFile(
+            sha256=str(entry["sha256"]), executable=entry.get("executable") is True
+        )
+    return LockedFolder(dir=str(raw["dir"]), files=files)
+
+
+def _locked_source(key: str, raw: JsonValue) -> LockedSkillSource:
+    if not isinstance(raw, dict):
+        raise CatalogLockError(f"Skill source {key!r} is malformed")
+    values = {name: raw.get(name) for name in ("repository", "commit", "license")}
+    folders = raw.get("folders")
+    if not all(isinstance(v, str) and v for v in values.values()) or not isinstance(
+        folders, dict
+    ):
+        raise CatalogLockError(f"Skill source {key!r} is malformed")
+    return LockedSkillSource(
+        repository=str(values["repository"]),
+        commit=str(values["commit"]),
+        license=str(values["license"]),
+        folders={path: _locked_folder(path, item) for path, item in folders.items()},
+    )
+
+
+def source_key(repository: str, commit: str) -> str:
+    """Return the lock key of a skill source."""
+    return f"{repository}@{commit}"
+
+
 def _locked(name: str, raw: JsonValue) -> LockedServer:
     if not isinstance(raw, dict):
         raise CatalogLockError(f"Lock entry {name!r} is malformed")
@@ -91,21 +174,62 @@ def _locked(name: str, raw: JsonValue) -> LockedServer:
     )
 
 
-def read_lock(path: Path = LOCK_FILE) -> dict[str, LockedServer]:
-    """Return the locked entries by registry name (none without a lock file)."""
+@dataclass(frozen=True)
+class CatalogLock:
+    """The lock file: registry servers by name, skill sources by key."""
+
+    servers: dict[str, LockedServer]
+    skills: dict[str, LockedSkillSource]
+
+
+def read_catalog_lock(path: Path = LOCK_FILE) -> CatalogLock:
+    """Return the whole lock (empty without a lock file)."""
     try:
         document: JsonValue = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
+        return CatalogLock(servers={}, skills={})
     except (OSError, ValueError):
         raise CatalogLockError("The catalog lock file is not valid JSON") from None
-    servers = document.get("servers") if isinstance(document, dict) else None
+    if not isinstance(document, dict):
+        raise CatalogLockError("The catalog lock file has no servers")
+    servers = document.get("servers")
     if not isinstance(servers, dict):
         raise CatalogLockError("The catalog lock file has no servers")
-    return {name: _locked(name, raw) for name, raw in servers.items()}
+    skills = document.get("skills") or {}
+    if not isinstance(skills, dict):
+        raise CatalogLockError("The catalog lock file has malformed skills")
+    return CatalogLock(
+        servers={name: _locked(name, raw) for name, raw in servers.items()},
+        skills={key: _locked_source(key, raw) for key, raw in skills.items()},
+    )
 
 
-def render_lock(entries: dict[str, LockedServer]) -> str:
+def _render_source(source: LockedSkillSource) -> JsonValue:
+    return {
+        "commit": source.commit,
+        "folders": {
+            path: {
+                "dir": folder.dir,
+                "files": {
+                    name: (
+                        {"executable": True, "sha256": item.sha256}
+                        if item.executable
+                        else {"sha256": item.sha256}
+                    )
+                    for name, item in sorted(folder.files.items())
+                },
+            }
+            for path, folder in sorted(source.folders.items())
+        },
+        "license": source.license,
+        "repository": source.repository,
+    }
+
+
+def render_lock(
+    entries: dict[str, LockedServer],
+    skills: dict[str, LockedSkillSource] | None = None,
+) -> str:
     """Serialize entries deterministically (sorted, two-space indent)."""
     servers: dict[str, JsonValue] = {}
     for name in sorted(entries):
@@ -114,5 +238,9 @@ def render_lock(entries: dict[str, LockedServer]) -> str:
         if entry["icon"] is None:
             del entry["icon"]
         servers[name] = entry
-    document = {"registry": REGISTRY_URL, "servers": servers}
+    document: dict[str, JsonValue] = {"registry": REGISTRY_URL, "servers": servers}
+    if skills:
+        document["skills"] = {
+            key: _render_source(skills[key]) for key in sorted(skills)
+        }
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"

@@ -20,7 +20,11 @@ import type {
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
-import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import {
+  buildPluginMcpServer,
+  pluginExtras,
+  buildPluginSkill,
+} from '@opencuria/chat-core/plugins.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
 /*
@@ -137,17 +141,18 @@ export function makePlugin(overrides: Partial<Plugin> = {}): Plugin {
     available: true,
     editable: true,
     skills: [
-      {
+      buildPluginSkill({
         id: 's-1',
         name: 'Basics',
         slug: 'basics',
         description: 'Browser basics.',
         body: 'Use it.',
         position: 0,
-      },
+      }),
     ],
     mcp_servers: [],
     credential_requirements: [requirement()],
+    ...pluginExtras(),
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
     ...overrides,

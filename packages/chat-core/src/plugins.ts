@@ -1,13 +1,15 @@
 /**
  * Plugin catalog types shared by the web and native clients. A plugin
- * bundles skills (Markdown instructions agents load on demand) and MCP
- * servers (tools), plus the credentials they need. Plugins are personal,
- * shared with the organization, or integrations OpenCuria curates from the
- * MCP Registry. Core capabilities (Computer Use, Apps) are no plugins to
+ * bundles skills (folders with instructions, scripts and references agents
+ * load on demand) and MCP servers (tools), plus the credentials, settings
+ * and setup they need. Plugins are personal, shared with the organization,
+ * or integrations OpenCuria curates from the MCP Registry and Git
+ * repositories. Core capabilities (Computer Use, Apps) are no plugins to
  * choose: admins switch them off per organization.
  */
 
 import type { components } from "./generated/openapi";
+import { formatAttachmentSize } from "./harnessAttachments";
 
 type Schemas = components["schemas"];
 
@@ -19,6 +21,34 @@ export type PluginScope = Schemas["PluginOut"]["scope"];
 export type PluginOrigin = Schemas["PluginOut"]["origin"];
 
 export type PluginSkillIn = Schemas["PluginSkillIn"];
+
+/** A supporting file of a skill folder (scripts, references, assets). */
+export type PluginSkillFile = Schemas["PluginSkillFileOut"];
+
+/** A typed, non-secret value each workspace gives (site URL, region). */
+export type PluginSetting = Schemas["PluginSettingOut"];
+
+export type PluginSettingIn = Schemas["PluginSettingIn"];
+
+export type PluginSettingType = PluginSetting["type"];
+
+/** Section of the plugin lists ("" when uncategorized). */
+export type PluginCategory = Schemas["PluginOut"]["category"];
+
+/** An imported skill, its files already stored (not reviewed by OpenCuria). */
+export type SkillDraft = Schemas["SkillDraftOut"];
+
+/** Skills found at an import source, with notes on what was left out. */
+export type SkillImport = Schemas["SkillImportOut"];
+
+/** Editor values from a Claude Code plugin; nothing is saved yet. */
+export type PluginImport = Schemas["PluginImportOut"];
+
+/** A plugin's setup (software it installs) in one workspace. */
+export type WorkspacePluginSetup = Schemas["WorkspacePluginSetupOut"];
+
+/** An enabled plugin's settings and their values in one workspace. */
+export type WorkspacePluginSettings = Schemas["WorkspacePluginSettingsOut"];
 
 export type PluginMcpToolPolicy = Schemas["McpToolPolicy"];
 
@@ -129,6 +159,55 @@ export function registrySourceLabel(
   if (!plugin.registry_name) return "";
   const version = plugin.registry_version ? ` ${plugin.registry_version}` : "";
   return `From the MCP Registry: ${plugin.registry_name}${version}`;
+}
+
+const CATEGORY_LABELS: Record<Exclude<PluginCategory, "">, string> = {
+  development: "Development",
+  productivity: "Productivity",
+  documents: "Documents",
+  design: "Design",
+  data: "Data",
+  monitoring: "Monitoring",
+  security: "Security",
+  testing: "Testing",
+  communication: "Communication",
+  other: "Other",
+};
+
+/** Every category in list order. */
+export const PLUGIN_CATEGORIES = Object.keys(CATEGORY_LABELS) as Exclude<
+  PluginCategory,
+  ""
+>[];
+
+/** "Development", or "Other" without a category. */
+export function pluginCategoryLabel(category: PluginCategory): string {
+  return category ? CATEGORY_LABELS[category] : CATEGORY_LABELS.other;
+}
+
+/**
+ * Plugins grouped by category in list order (uncategorized ones last, under
+ * "Other"); each group sorted by name.
+ */
+export function pluginsByCategory<P extends Pick<Plugin, "category" | "name">>(
+  plugins: P[],
+): { category: Exclude<PluginCategory, "">; plugins: P[] }[] {
+  return PLUGIN_CATEGORIES.map((category) => ({
+    category,
+    plugins: plugins
+      .filter((plugin) => (plugin.category || "other") === category)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  })).filter((group) => group.plugins.length > 0);
+}
+
+/** "3 files · 120.0 KB" for a skill folder; empty without files. */
+export function skillFilesLabel(
+  files: readonly Pick<PluginSkillFile, "size">[],
+): string {
+  if (!files.length) return "";
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  const count = `${String(files.length)} ${files.length === 1 ? "file" : "files"}`;
+  return `${count} · ${formatAttachmentSize(total)}`;
 }
 
 /** "1 skill · 2 MCP servers"; empty parts are left out. */

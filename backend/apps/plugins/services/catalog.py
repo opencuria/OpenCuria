@@ -3,10 +3,13 @@
 - Core plugins (Computer Use, Apps) are capabilities every workspace has
   unless its organization opts out. They are defined here.
 - Catalog integrations are curated by OpenCuria and released by organization
-  admins. OpenCuria Control is defined here; all others come from the MCP
-  Registry: :data:`CATALOG` names each entry and its pinned version plus what
-  the registry does not know, and ``bundled/catalog.lock.json`` (written by
-  ``manage.py sync_mcp_catalog``) holds the entries and icons.
+  admins. OpenCuria Control is defined here; the others come from the MCP
+  Registry and from Git repositories: :data:`CATALOG` names each registry
+  entry and its pinned version plus what the registry does not know (the
+  vendor's skills at a pinned commit, a setup script, the category);
+  :data:`~apps.plugins.services.catalog_skills.SKILL_PLUGINS` are made of
+  skills only. ``bundled/catalog.lock.json`` (written by ``manage.py
+  sync_mcp_catalog``) holds the entries, icons and vendored skill files.
 
 Seeding rewrites every shipped definition from the code and lock file. It
 keeps only the staff switches of catalog plugins (``enabled``,
@@ -45,7 +48,16 @@ from apps.plugins.repositories.catalog import (
 from apps.plugins.services.catalog_lock import (
     CatalogLockError,
     LockedServer,
-    read_lock,
+    LockedSkillSource,
+    read_catalog_lock,
+)
+from apps.plugins.services.catalog_skills import (
+    SENTRY_SKILLS,
+    SKILL_PLUGINS,
+    CatalogSetup,
+    GitSkills,
+    SkillsPlugin,
+    vendored_skills,
 )
 from apps.plugins.services.icons import SVG, icon_from_bytes
 from apps.plugins.services.registry_servers import (
@@ -94,6 +106,11 @@ class CatalogEntry:
     resources: JsonObject = field(default_factory=JsonObject)
     tool_policy: JsonObject = field(default_factory=JsonObject)
     skills: tuple[SkillSeed, ...] = ()
+    #: The vendor's skills, vendored from Git at a pinned commit.
+    skills_from: tuple[GitSkills, ...] = ()
+    setup: CatalogSetup | None = None
+    #: Section of the plugin lists.
+    category: str = ""
     startup_timeout_seconds: int = 60
     request_timeout_seconds: int = 600
 
@@ -115,6 +132,7 @@ CATALOG = (
         title="Notion",
         plugin_id=NOTION_PLUGIN_ID,
         remote_url="https://mcp.notion.com/mcp",
+        category="productivity",
         startup_timeout_seconds=30,
         request_timeout_seconds=60,
     ),
@@ -143,6 +161,7 @@ CATALOG = (
         resources=DESKTOP_ON_FIRST_TOOL,
         # Shares the workspace input coordinator with Computer Use.
         tool_policy={"exclusive_input": True},
+        category="testing",
         skills=(
             SkillSeed(
                 slug="playwright-basics",
@@ -174,6 +193,7 @@ CATALOG = (
         "app.linear/linear",
         "1.0.2",
         remote_url="https://mcp.linear.app/mcp",
+        category="productivity",
         startup_timeout_seconds=30,
         request_timeout_seconds=60,
     ),
@@ -181,6 +201,8 @@ CATALOG = (
         "io.github.getsentry/sentry-mcp",
         "4.8.0",
         remote_url="https://mcp.sentry.dev/mcp",
+        skills_from=(SENTRY_SKILLS,),
+        category="monitoring",
         startup_timeout_seconds=30,
         request_timeout_seconds=60,
     ),
@@ -250,6 +272,7 @@ def _control_seed() -> PluginSeed:
             "scheduled tasks. The agent acts as the member who started the run."
         ),
         icon=_bundled_icon(_CONTROL_ICON),
+        category="development",
         servers=(
             McpServerSeed(
                 slug=control.SERVER_SLUG,
@@ -323,7 +346,12 @@ def resolve_entry(entry: CatalogEntry, locked: LockedServer) -> ResolvedEntry:
     return ResolvedEntry(entry, locked, title, catalog_slug(entry, title), choice)
 
 
-def _catalog_seed(resolved: ResolvedEntry, *, using: str) -> PluginSeed:
+def _catalog_seed(
+    resolved: ResolvedEntry,
+    *,
+    using: str,
+    skills: dict[str, LockedSkillSource] | None = None,
+) -> PluginSeed:
     entry, choice, title, slug = (
         resolved.entry,
         resolved.choice,
@@ -346,6 +374,7 @@ def _catalog_seed(resolved: ResolvedEntry, *, using: str) -> PluginSeed:
         )
     literal = choice.literal_inputs()
     icon = resolved.locked.icon
+    setup = entry.setup or CatalogSetup()
     return PluginSeed(
         id=entry.id,
         slug=slug,
@@ -362,8 +391,17 @@ def _catalog_seed(resolved: ResolvedEntry, *, using: str) -> PluginSeed:
             if icon is not None
             else None
         ),
-        skills=entry.skills,
+        skills=(
+            *entry.skills,
+            *vendored_skills(
+                entry.skills_from, skills or {}, first_position=len(entry.skills)
+            ),
+        ),
         requirements=requirements,
+        category=entry.category,
+        setup_script_linux=setup.linux,
+        setup_script_windows=setup.windows,
+        setup_timeout_seconds=setup.timeout_seconds,
         servers=(
             McpServerSeed(
                 slug=slug,
@@ -388,7 +426,7 @@ def _catalog_seed(resolved: ResolvedEntry, *, using: str) -> PluginSeed:
 def _resolved_catalog() -> list[ResolvedEntry]:
     """Return the allowlist with its lock entries; broken ones are logged, skipped."""
     try:
-        lock = read_lock()
+        lock = read_catalog_lock().servers
     except CatalogLockError:
         log.exception("plugin_catalog_lock_unreadable", secret_safe=True)
         return []
@@ -430,13 +468,51 @@ def seed_plugins(using: str) -> None:
     for plugin in CORE_PLUGINS:
         PluginCatalogRepository.write(plugin, using=using)
     PluginCatalogRepository.write(_control_seed(), using=using)
+    try:
+        skills = read_catalog_lock().skills
+    except CatalogLockError:
+        log.exception("plugin_catalog_lock_unreadable", secret_safe=True)
+        skills = {}
     for resolved in _resolved_catalog():
         try:
-            seed = _catalog_seed(resolved, using=using)
+            seed = _catalog_seed(resolved, using=using, skills=skills)
         except CatalogLockError:
             log.exception("plugin_catalog_entry_skipped", secret_safe=True)
             continue
         PluginCatalogRepository.write(seed, using=using)
+    for plugin in SKILL_PLUGINS:
+        try:
+            seed = skills_plugin_seed(plugin, skills)
+        except CatalogLockError:
+            log.exception("plugin_catalog_entry_skipped", secret_safe=True)
+            continue
+        PluginCatalogRepository.write(seed, using=using)
+
+
+def skills_plugin_seed(
+    plugin: SkillsPlugin, skills: dict[str, LockedSkillSource]
+) -> PluginSeed:
+    """Return the seed of a skills-only catalog plugin.
+
+    Raises:
+        CatalogLockError: When its skills are not vendored as locked.
+    """
+    setup = plugin.setup or CatalogSetup()
+    return PluginSeed(
+        id=plugin.id,
+        slug=plugin.slug,
+        name=plugin.title,
+        description=plugin.description,
+        servers=(),
+        skills=vendored_skills(plugin.skills, skills),
+        icon=_bundled_icon(plugin.icon) if plugin.icon else None,
+        website_url=plugin.website_url,
+        repository_url=plugin.repository_url,
+        category=plugin.category,
+        setup_script_linux=setup.linux,
+        setup_script_windows=setup.windows,
+        setup_timeout_seconds=setup.timeout_seconds,
+    )
 
 
 def seed(

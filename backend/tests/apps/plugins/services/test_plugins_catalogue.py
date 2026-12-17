@@ -125,12 +125,16 @@ def test_catalogue_preserves_visibility_components_and_activation(catalogue) -> 
 def test_catalogue_query_count_is_bounded(
     catalogue, count: int, django_assert_num_queries
 ) -> None:
-    """Relation and activation reads stay constant as the catalogue grows."""
+    """Relation and activation reads stay constant as the catalogue grows.
+
+    Plugins, skills, skill files, MCP servers, requirements, settings and
+    the organization's releases.
+    """
     org, _, _, services = catalogue
     for index in range(count):
         _plugin(org if index % 2 else None, index, services)
 
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(7):
         rows = PluginService().list_visible(org_id=org.id)
 
     assert len(rows) == count

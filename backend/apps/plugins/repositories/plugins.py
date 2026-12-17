@@ -24,6 +24,7 @@ from apps.plugins.models import (
     PluginOrigin,
     PluginSkill,
     WorkspacePluginActivation,
+    WorkspacePluginSetup,
 )
 
 
@@ -44,6 +45,10 @@ class NewPlugin:
     website_url: str = ""
     repository_url: str = ""
     icon_id: uuid.UUID | None = None
+    category: str = ""
+    setup_script_linux: str = ""
+    setup_script_windows: str = ""
+    setup_timeout_seconds: int = 900
 
 
 class PluginFields(TypedDict, total=False):
@@ -69,6 +74,14 @@ class PluginFields(TypedDict, total=False):
     repository_url: str
     #: Stored icon; absent: unchanged, None: no icon.
     icon_id: uuid.UUID | None
+    #: Section of the plugin lists; absent: unchanged.
+    category: str
+    #: Setup script for Linux workspaces; absent: unchanged.
+    setup_script_linux: str
+    #: Setup script for Windows workspaces; absent: unchanged.
+    setup_script_windows: str
+    #: Time limit of a setup run; absent: unchanged.
+    setup_timeout_seconds: int
 
 
 class RequirementRow(TypedDict):
@@ -198,6 +211,11 @@ class PluginRepository:
         return Plugin.objects.filter(slug=slug, owner_id=owner_id).first()
 
     @staticmethod
+    def list_by_ids(plugin_ids: list[uuid.UUID]) -> QuerySet[Plugin]:
+        """Return the plugins with *plugin_ids* (no visibility check)."""
+        return Plugin.objects.filter(id__in=plugin_ids).only("id", "name")
+
+    @staticmethod
     def get_by_id(plugin_id: uuid.UUID) -> Plugin | None:
         """Fetch a plugin by ID."""
         return _with_icon(Plugin.objects.filter(id=plugin_id)).first()
@@ -224,6 +242,10 @@ class PluginRepository:
             website_url=new.website_url,
             repository_url=new.repository_url,
             icon_id=new.icon_id,
+            category=new.category,
+            setup_script_linux=new.setup_script_linux,
+            setup_script_windows=new.setup_script_windows,
+            setup_timeout_seconds=new.setup_timeout_seconds,
         )
 
     @staticmethod
@@ -297,7 +319,18 @@ class PluginSkillRepository:
             PluginSkill,
             plugin,
             skills,
-            fields=("name", "slug", "description", "body", "position"),
+            fields=(
+                "name",
+                "slug",
+                "description",
+                "body",
+                "position",
+                "license",
+                "compatibility",
+                "metadata",
+                "allowed_tools",
+                "source_url",
+            ),
         )
 
 
@@ -522,6 +555,17 @@ class WorkspacePluginActivationRepository:
             .order_by("plugin_id")
             .values_list("plugin_id", "plugin__updated_at")
         )
+        # Setting values and finished setups change what a plugin offers.
+        values = (
+            WorkspacePluginActivation.objects.filter(workspace_id=workspace_id)
+            .order_by("plugin_id")
+            .values_list("plugin_id", "updated_at")
+        )
+        setups = (
+            WorkspacePluginSetup.objects.filter(workspace_id=workspace_id)
+            .order_by("plugin_id")
+            .values_list("plugin_id", "status", "stamp")
+        )
         core = (
             Plugin.objects.filter(origin=PluginOrigin.CORE.value)
             .order_by("id")
@@ -540,15 +584,23 @@ class WorkspacePluginActivationRepository:
             ]
             + sorted(f"{org}:{pid}" for org, pid in released)
             + sorted(f"off:{pid}" for pid in opted_out)
+            + [f"values:{pid}@{changed.isoformat()}" for pid, changed in values]
+            + [f"setup:{pid}:{status}:{stamp}" for pid, status, stamp in setups]
         )
 
     @staticmethod
     def replace_for_workspace(
         workspace_id: uuid.UUID, plugin_ids: list[uuid.UUID], *, enabled_by: User | None
     ) -> None:
-        """Replace activations in the caller's validated transaction scope."""
-        WorkspacePluginActivation.objects.filter(workspace_id=workspace_id).delete()
-        if plugin_ids:
+        """Replace activations in the caller's validated transaction scope.
+
+        Plugins that stay enabled keep their row and setting values.
+        """
+        rows = WorkspacePluginActivation.objects.filter(workspace_id=workspace_id)
+        rows.exclude(plugin_id__in=plugin_ids).delete()
+        kept = set(rows.values_list("plugin_id", flat=True))
+        added = [plugin_id for plugin_id in plugin_ids if plugin_id not in kept]
+        if added:
             WorkspacePluginActivation.objects.bulk_create(
                 [
                     WorkspacePluginActivation(
@@ -556,7 +608,7 @@ class WorkspacePluginActivationRepository:
                         plugin_id=plugin_id,
                         enabled_by=enabled_by,
                     )
-                    for plugin_id in plugin_ids
+                    for plugin_id in dict.fromkeys(added)
                 ],
                 ignore_conflicts=True,
             )

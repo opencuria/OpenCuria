@@ -26,6 +26,7 @@ from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.native.provider_steps import ModelBinding, ModelResolver
 from apps.harness.native.runner import HarnessRunner
+from apps.harness.plugin_setup import settle_setups
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ChatOptions, ProviderError
@@ -175,6 +176,13 @@ class _NativeRun:
 
     async def run(self) -> None:
         """Prepare models, tools and plugins, run the loop and store the answer."""
+        if self.agent_key not in _HIDDEN_AGENTS:
+            # Plugins whose setup is not ready join once it is.
+            await settle_setups(
+                self.ports.plugin_runtime,
+                self.session.workspace_id,
+                self.organization_id,
+            )
         # Fail closed on missing plugin credentials before constructing provider
         # configuration or registering/calling any harness tools.
         mcp_snapshot = (

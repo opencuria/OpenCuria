@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TypeGuard
@@ -31,17 +30,19 @@ from apps.plugins.models import (
     PluginCredentialRequirement,
     PluginMcpServer,
 )
+from apps.plugins.repositories.plugin_settings import (
+    WorkspaceSettingValueRepository,
+)
 from apps.plugins.repositories.plugins import (
-    OrgPluginActivationRepository,
-    OrgPluginOptOutRepository,
-    PluginCredentialRequirementRepository,
-    PluginMcpServerRepository,
-    PluginRepository,
-    PluginSkillRepository,
     WorkspacePluginActivationRepository,
 )
 from apps.plugins.services.catalog import guest_overrides
 from apps.plugins.services.credential_links import usable_credential
+from apps.plugins.services.effective import (
+    PluginCredentialConfigError,
+    effective_plugins,
+    verify_workspace_org,
+)
 from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
     EffectivePluginSnapshot,
@@ -53,40 +54,24 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
-from apps.plugins.services.serialization import LoadedComponents
+from apps.plugins.services.serialization import (
+    LoadedComponents,
+    load_components,
+    setting_specs,
+)
+from apps.plugins.services.setting_values import (
+    SettingValueError,
+    missing_values,
+    render_settings,
+    resolve_values,
+)
+from apps.plugins.services.setups import PluginSetupService
+from apps.plugins.services.skill_documents import SkillFileRef
 from apps.plugins.services.validation import PLACEHOLDER_RE, placeholder_keys
 from common.exceptions import ConflictError
 from common.utils import decrypt_value
 
 logger = structlog.get_logger(__name__)
-
-
-class PluginCredentialConfigError(ValueError):
-    """Raised when effective plugin credentials are misconfigured.
-
-    Subclasses :class:`ValueError` so the harness run fails with a clear
-    ``error`` finish reason through the existing failure path.
-    """
-
-
-def _verify_workspace_org(workspace: object, org_id: uuid.UUID) -> WorkspaceScope:
-    """Return the workspace scope, failing closed on an organization mismatch.
-
-    The workspace org is ``workspace.organization_id`` (the backend
-    source of truth, loaded by the caller via the repository). A missing
-    relation or a mismatch means the caller mixed tenants: refuse instead of
-    leaking cross-org plugins or credentials.
-    """
-    scope = WorkspaceScope.of(workspace)
-    if (
-        scope is None
-        or scope.organization_id is None
-        or str(scope.organization_id) != str(org_id)
-    ):
-        raise PluginCredentialConfigError(
-            "Workspace organization mismatch; refusing plugin resolution."
-        )
-    return scope
 
 
 def _guest_overrides(
@@ -96,56 +81,6 @@ def _guest_overrides(
     if plugin.scope != "builtin":
         return {}
     return dict(guest_overrides().get((plugin.slug, server.slug), {}))
-
-
-def _effective_plugins(scope: WorkspaceScope, org_id: uuid.UUID) -> list[Plugin]:
-    """Return the plugins effective in the workspace for its owner.
-
-    Core plugins need no release or workspace opt-in; the organization may
-    switch them off. All others must be enabled in the workspace and be the
-    owner's personal plugins or released for the organization.
-    """
-    owner_id = scope.owner_id
-    visible = [
-        plugin
-        for plugin in PluginRepository.list_visible(
-            scope.organization_id or org_id, owner_id, core=True
-        )
-        if plugin.owner_id is not None or (plugin.enabled and plugin.published)
-    ]
-    if not visible:
-        return []
-    org_enabled = OrgPluginActivationRepository.enabled_plugin_ids(org_id)
-    opted_out = OrgPluginOptOutRepository.plugin_ids(org_id)
-    ws_enabled = WorkspacePluginActivationRepository.enabled_plugin_ids(scope.id)
-    return [
-        p
-        for p in visible
-        if (p.is_core and p.id not in opted_out)
-        or (
-            not p.is_core
-            and p.id in ws_enabled
-            and (p.id in org_enabled or (owner_id and p.owner_id == owner_id))
-        )
-    ]
-
-
-def _load_components(
-    plugin_ids: list[uuid.UUID],
-) -> defaultdict[uuid.UUID, LoadedComponents]:
-    """Load skills, servers and requirements once per kind, by plugin."""
-    loaded: defaultdict[uuid.UUID, LoadedComponents] = defaultdict(LoadedComponents)
-    if not plugin_ids:
-        return loaded
-    for skill in PluginSkillRepository.list_for_plugins(plugin_ids):
-        loaded[skill.plugin_id].skills.append(skill)
-    for server in PluginMcpServerRepository.list_for_plugins(plugin_ids):
-        loaded[server.plugin_id].mcps.append(server)
-    for requirement in PluginCredentialRequirementRepository.list_for_plugins(
-        plugin_ids
-    ):
-        loaded[requirement.plugin_id].reqs.append(requirement)
-    return loaded
 
 
 @dataclass(frozen=True)
@@ -203,21 +138,44 @@ def _resources(server: PluginMcpServer) -> PluginResourcesSnapshot:
     )
 
 
+def _with_settings(
+    plugin: Plugin, server: PluginMcpServer, values: dict[str, str]
+) -> tuple[str, tuple[str, ...], dict[str, str], dict[str, str]]:
+    """Render ``{{setting.KEY}}`` into a server's URL, args, env and headers.
+
+    Raises:
+        PluginCredentialConfigError: For unknown settings or unusable values.
+    """
+    try:
+        return (
+            render_settings(server.url or "", values, url=True),
+            tuple(render_settings(arg, values) for arg in server.args or []),
+            {k: render_settings(v, values) for k, v in (server.env or {}).items()},
+            {k: render_settings(v, values) for k, v in (server.headers or {}).items()},
+        )
+    except SettingValueError as exc:
+        raise PluginCredentialConfigError(f"Plugin '{plugin.name}': {exc}") from None
+
+
 def _server_snapshot(
-    plugin: Plugin, server: PluginMcpServer, credentials: _Credentials
+    plugin: Plugin,
+    server: PluginMcpServer,
+    credentials: _Credentials,
+    values: dict[str, str],
 ) -> PluginMcpServerSnapshot:
+    url, args, env, headers = _with_settings(plugin, server, values)
     return PluginMcpServerSnapshot(
         id=server.id,
         name=server.name,
         slug=server.slug,
         transport=server.transport,
         command=server.command or "",
-        args=tuple(server.args or []),
+        args=args,
         cwd=server.cwd or "/workspace",
         resources=_resources(server),
-        env=dict(server.env or {}),
-        url=server.url or "",
-        headers=dict(server.headers or {}),
+        env=env,
+        url=url,
+        headers=headers,
         auth_type=server.auth_type,
         oauth_requirement_key=server.oauth_requirement_key,
         oauth_service_id=credentials.service_by_key.get(server.oauth_requirement_key),
@@ -228,7 +186,7 @@ def _server_snapshot(
         guest_overrides=_guest_overrides(plugin, server),
         updated_at=(
             f"{server.updated_at.isoformat() if server.updated_at else ''}"
-            f"|{credentials.marker}"
+            f"|{credentials.marker}|{sorted(values.items())}"
         ),
     )
 
@@ -249,8 +207,25 @@ def _requirement_snapshot(
     )
 
 
+def _skill_files(
+    components: LoadedComponents, skill_id: uuid.UUID
+) -> tuple[SkillFileRef, ...]:
+    return tuple(
+        SkillFileRef(
+            path=stored.path,
+            sha256=stored.sha256,
+            size=stored.size,
+            executable=stored.executable,
+        )
+        for stored in components.files.get(skill_id, [])
+    )
+
+
 def _plugin_snapshot(
-    plugin: Plugin, components: LoadedComponents, credentials: _Credentials
+    plugin: Plugin,
+    components: LoadedComponents,
+    credentials: _Credentials,
+    values: dict[str, str],
 ) -> EffectivePluginSnapshot:
     return EffectivePluginSnapshot(
         id=plugin.id,
@@ -267,11 +242,13 @@ def _plugin_snapshot(
                 body=skill.body,
                 position=skill.position,
                 description=skill.description,
+                files=_skill_files(components, skill.id),
             )
             for skill in components.skills
         ),
         mcp_servers=tuple(
-            _server_snapshot(plugin, server, credentials) for server in components.mcps
+            _server_snapshot(plugin, server, credentials, values)
+            for server in components.mcps
         ),
         requirements=tuple(
             _requirement_snapshot(req, credentials) for req in components.reqs
@@ -293,9 +270,17 @@ def build_workspace_plugin_snapshot(
     requirements are ordered deterministically (by name / position / key).
     Components are loaded once per kind, not per plugin.
     """
-    scope = _verify_workspace_org(workspace, org_id)
-    effective = _effective_plugins(scope, org_id)
-    loaded = _load_components([plugin.id for plugin in effective])
+    scope = verify_workspace_org(workspace, org_id)
+    effective = effective_plugins(scope, org_id)
+    # A plugin joins once its setup is ready in this workspace.
+    blocked = PluginSetupService().blocked_plugin_ids(workspace, effective)
+    effective = [plugin for plugin in effective if plugin.id not in blocked]
+    loaded = load_components([plugin.id for plugin in effective])
+    stored = (
+        WorkspaceSettingValueRepository.values_for_workspace(scope.id)
+        if any(loaded[plugin.id].settings for plugin in effective)
+        else {}
+    )
     snapshots = [
         _plugin_snapshot(
             plugin,
@@ -305,8 +290,11 @@ def build_workspace_plugin_snapshot(
                 owner_id=scope.owner_id,
                 org_id=org_id,
             ),
+            resolve_values(setting_specs(loaded[plugin.id]), stored.get(plugin.id)),
         )
         for plugin in effective
+        # A plugin whose required settings have no value waits for them.
+        if not missing_values(setting_specs(loaded[plugin.id]), stored.get(plugin.id))
     ]
     return WorkspacePluginSnapshot(
         workspace_id=scope.id, organization_id=org_id, plugins=tuple(snapshots)
@@ -353,7 +341,7 @@ def credential_resolver(
     of the service attached to the workspace. Both are re-checked here
     with the same ownership rule (fail closed).
     """
-    scope = _verify_workspace_org(workspace, snapshot.organization_id)
+    scope = verify_workspace_org(workspace, snapshot.organization_id)
     org_id = snapshot.organization_id
     owner_id = scope.owner_id
     attached = _workspace_credentials_by_service(scope, org_id=org_id)

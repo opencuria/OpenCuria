@@ -29,6 +29,8 @@ import {
   pluginAvailability,
   pluginContents,
   pluginOriginLabel,
+  pluginCategoryLabel,
+  pluginsByCategory,
   pluginsOfOrigin,
   registrySourceLabel,
   type Plugin,
@@ -289,16 +291,28 @@ function availabilityNote(plugin: Plugin): string {
           <h4 class="text-xs font-medium text-muted-foreground">{{ section.title }}</h4>
           <div
             v-if="section.origin === 'catalog'"
-            class="grid gap-2 sm:grid-cols-2"
+            class="space-y-3"
             data-testid="plugin-integrations"
           >
-            <PluginIntegrationTile
-              v-for="plugin in section.plugins"
-              :key="plugin.id"
-              :plugin="plugin"
-              :note="availabilityNote(plugin)"
-              @open="openPlugin"
-            />
+            <div
+              v-for="group in pluginsByCategory(section.plugins)"
+              :key="group.category"
+              class="space-y-1.5"
+              :data-testid="`plugin-category-${group.category}`"
+            >
+              <p class="text-[11px] uppercase tracking-wide text-muted-foreground/80">
+                {{ pluginCategoryLabel(group.category) }}
+              </p>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <PluginIntegrationTile
+                  v-for="plugin in group.plugins"
+                  :key="plugin.id"
+                  :plugin="plugin"
+                  :note="availabilityNote(plugin)"
+                  @open="openPlugin"
+                />
+              </div>
+            </div>
           </div>
           <div
             v-else-if="section.plugins.length"

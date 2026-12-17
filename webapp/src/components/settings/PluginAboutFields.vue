@@ -1,10 +1,25 @@
 <script setup lang="ts">
-/** Name, description and (for admins creating a plugin) who may use the plugin. */
+/**
+ * Name, description, category and (for admins creating a plugin) who may
+ * use the plugin.
+ */
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import type { PluginFormModel } from '@opencuria/chat-core/pluginForms'
+import {
+  PLUGIN_CATEGORIES,
+  pluginCategoryLabel,
+  type PluginCategory,
+} from '@opencuria/chat-core/plugins'
 
 defineProps<{
   scope: PluginFormModel['scope']
@@ -15,6 +30,11 @@ defineProps<{
 
 const name = defineModel<string>('name', { required: true })
 const description = defineModel<string>('description', { required: true })
+const category = defineModel<PluginCategory>('category', { default: '' })
+
+function setCategory(value: unknown): void {
+  category.value = PLUGIN_CATEGORIES.find((entry) => entry === value) ?? ''
+}
 const emit = defineEmits<{ scope: [value: unknown] }>()
 </script>
 
@@ -33,6 +53,23 @@ const emit = defineEmits<{ scope: [value: unknown] }>()
         data-testid="plugin-description"
         :disabled="disabled"
       />
+    </div>
+    <div class="space-y-2">
+      <Label>Category</Label>
+      <Select
+        :model-value="category || 'other'"
+        :disabled="disabled"
+        @update:model-value="setCategory"
+      >
+        <SelectTrigger class="w-full sm:w-80" data-testid="plugin-category"
+          ><SelectValue
+        /></SelectTrigger>
+        <SelectContent>
+          <SelectItem v-for="entry in PLUGIN_CATEGORIES" :key="entry" :value="entry">{{
+            pluginCategoryLabel(entry)
+          }}</SelectItem>
+        </SelectContent>
+      </Select>
     </div>
     <div v-if="canShare" class="space-y-2">
       <Label>Who can use it</Label>

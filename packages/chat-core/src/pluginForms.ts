@@ -13,9 +13,12 @@
 
 import type {
   CredentialService,
+  PluginCategory,
   PluginCredentialServiceType,
   PluginMcpAuthType,
   PluginMcpToolPolicy,
+  PluginSettingType,
+  PluginSkillFile,
 } from "./plugins";
 import { quoteArgument } from "./plugins";
 
@@ -57,13 +60,52 @@ export interface VariableRow {
   description: string;
 }
 
+/** Frontmatter fields of a skill beyond name and description, kept as loaded. */
+interface PluginSkillMeta {
+  license: string;
+  compatibility: string;
+  metadata: Record<string, string>;
+  allowedTools: string;
+  sourceUrl: string;
+}
+
 export interface PluginSkillForm {
   uid: string;
   id?: string;
   name: string;
   description: string;
   body: string;
+  /**
+   * The supporting files of the skill folder (stored by hash). Undefined
+   * keeps what the stored skill has; a list replaces it.
+   */
+  files?: PluginSkillFile[];
+  /** Undefined keeps what the stored skill has. */
+  meta?: PluginSkillMeta;
 }
+
+/** A typed, non-secret setting asked for when the plugin is enabled. */
+export interface PluginSettingForm {
+  uid: string;
+  key: string;
+  label: string;
+  description: string;
+  type: PluginSettingType;
+  required: boolean;
+  defaultValue: string;
+  /** Choices of a select setting. */
+  options: string[];
+}
+
+/** The software a plugin installs into workspaces, once per version. */
+export interface PluginSetupForm {
+  linux: string;
+  windows: string;
+  timeoutSeconds: number;
+}
+
+/** The default time limit of a setup run. */
+const DEFAULT_SETUP_TIMEOUT_SECONDS = 900;
 
 export interface PluginMcpForm {
   uid: string;
@@ -119,6 +161,12 @@ export interface PluginFormModel {
   availableServices?: CredentialService[] | undefined;
   /** Set by a registry import; kept as stored otherwise. */
   source?: PluginFormSource | undefined;
+  /** Section of the plugin lists; undefined keeps the stored one. */
+  category?: PluginCategory | undefined;
+  /** Undefined keeps the stored settings. */
+  settings?: PluginSettingForm[] | undefined;
+  /** Undefined keeps the stored setup. */
+  setup?: PluginSetupForm | undefined;
 }
 
 let uidCounter = 0;
@@ -185,6 +233,27 @@ export function emptySkillForm(): PluginSkillForm {
   return { uid: newUid("skill"), name: "", description: "", body: "" };
 }
 
+export function emptySettingForm(): PluginSettingForm {
+  return {
+    uid: newUid("setting"),
+    key: "",
+    label: "",
+    description: "",
+    type: "text",
+    required: false,
+    defaultValue: "",
+    options: [],
+  };
+}
+
+export function emptySetupForm(): PluginSetupForm {
+  return {
+    linux: "",
+    windows: "",
+    timeoutSeconds: DEFAULT_SETUP_TIMEOUT_SECONDS,
+  };
+}
+
 export function emptyMcpForm(kind: McpKind = "command"): PluginMcpForm {
   return {
     uid: newUid("mcp"),
@@ -224,6 +293,9 @@ export function emptyPluginForm(
     mcps: [],
     requirements: [],
     source: undefined,
+    category: "",
+    settings: [],
+    setup: emptySetupForm(),
   };
 }
 
@@ -357,6 +429,7 @@ interface PluginFormEntries {
   skills: PluginSkillForm;
   mcps: PluginMcpForm;
   requirements: PluginRequirementForm;
+  settings: PluginSettingForm;
 }
 
 /** Replaces one skill, MCP server or requirement, found by its uid. */
@@ -366,7 +439,7 @@ export function updateEntry<K extends keyof PluginFormEntries>(
   uid: string,
   update: (entry: PluginFormEntries[K]) => PluginFormEntries[K],
 ): PluginFormModel {
-  const entries = form[list] as PluginFormEntries[K][];
+  const entries = (form[list] ?? []) as PluginFormEntries[K][];
   return {
     ...form,
     [list]: entries.map((entry) => (entry.uid === uid ? update(entry) : entry)),
@@ -379,7 +452,7 @@ export function removeEntry(
   list: keyof PluginFormEntries,
   uid: string,
 ): PluginFormModel {
-  const entries = form[list] as { uid: string }[];
+  const entries = (form[list] ?? []) as { uid: string }[];
   return { ...form, [list]: entries.filter((entry) => entry.uid !== uid) };
 }
 

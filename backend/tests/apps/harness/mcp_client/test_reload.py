@@ -279,7 +279,7 @@ def test_snapshot_skill_entries_disambiguate_duplicate_slugs() -> None:
         "frontend-review",
         "backend-review",
     ]
-    document = snapshot.plugin_skills[0]
+    document = snapshot.plugin_skills[0].markdown
     assert document.startswith("---\nname: frontend-review\ndescription: ")
     assert document.rstrip().endswith("UI")
 

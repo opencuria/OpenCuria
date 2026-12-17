@@ -10,7 +10,11 @@ import type {
   PluginMcpServer,
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
-import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import {
+  buildPluginMcpServer,
+  buildPluginSkill,
+  pluginExtras,
+} from '@opencuria/chat-core/plugins.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
 const routerPush = vi.fn()
@@ -94,17 +98,17 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
     available: true,
     editable: false,
     skills: [
-      {
+      buildPluginSkill({
         id: 's-1',
         name: 'Search',
         slug: 'search',
         description: 'Find pages in Notion.',
         body: '# Search\nSafe text',
-        position: 0,
-      },
+      }),
     ],
     mcp_servers: [server()],
     credential_requirements: [requirement()],
+    ...pluginExtras(),
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
     ...overrides,
@@ -212,6 +216,28 @@ describe('PluginsPanel catalog', () => {
     expect(catalogSections(wrapper).map((section) => section.attributes('data-testid'))).toEqual([
       'plugin-section-catalog',
       'plugin-section-personal',
+    ])
+  })
+
+  it('groups integrations by category in list order', async () => {
+    pluginStore.plugins = [
+      plugin({ id: 'docs', name: 'Documents', category: 'documents' }),
+      plugin({ id: 'loose', name: 'Loose' }),
+      plugin({ id: 'sentry', name: 'Sentry', category: 'monitoring' }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const groups = wrapper.findAll('[data-testid^="plugin-category-"]')
+    expect(groups.map((group) => group.attributes('data-testid'))).toEqual([
+      'plugin-category-documents',
+      'plugin-category-monitoring',
+      'plugin-category-other',
+    ])
+    expect(groups.map((group) => group.find('p').text())).toEqual([
+      'Documents',
+      'Monitoring',
+      'Other',
     ])
   })
 

@@ -19,6 +19,8 @@ from typing import Literal
 
 from apps.plugins.models import ConfigMap
 from apps.plugins.services.skill_documents import (
+    SkillFileRef,
+    SkillPackage,
     render_skill_markdown,
     skill_identifier,
 )
@@ -48,23 +50,33 @@ class PluginSkillSnapshot:
     body: str
     position: int
     description: str = ""
+    files: tuple[SkillFileRef, ...] = ()
 
 
 @dataclass(frozen=True)
 class SkillEntry:
-    """A plugin skill as agents address it: unique identifier + content."""
+    """A plugin skill as agents address it: unique identifier + content.
+
+    ``files`` are the supporting files of the skill's folder; the folder is
+    written into the workspace when the skill is used.
+    """
 
     identifier: str
     name: str
     plugin_name: str
     description: str
     body: str
+    files: tuple[SkillFileRef, ...] = ()
 
     def markdown(self) -> str:
         """Return the skill as a SKILL.md document."""
         return render_skill_markdown(
             identifier=self.identifier, description=self.description, body=self.body
         )
+
+    def package(self) -> SkillPackage:
+        """Return the skill's folder: SKILL.md and its supporting files."""
+        return SkillPackage(markdown=self.markdown(), files=self.files)
 
 
 class McpServerUnavailableError(RuntimeError):
@@ -211,14 +223,15 @@ class WorkspacePluginSnapshot:
                         plugin_name=plugin.name,
                         description=skill.description,
                         body=skill.body,
+                        files=skill.files,
                     )
                 )
         return entries
 
     @property
-    def plugin_skills(self) -> list[str]:
-        """SKILL.md documents of all effective plugin skills, in order."""
-        return [entry.markdown() for entry in self.skill_entries]
+    def plugin_skills(self) -> list[SkillPackage]:
+        """Folders of all effective plugin skills, in order."""
+        return [entry.package() for entry in self.skill_entries]
 
 
 @dataclass(frozen=True)

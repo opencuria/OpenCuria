@@ -113,6 +113,12 @@ OUT_OF_SCOPE: tuple[ScopeEntry, ...] = (
         "vendored",
         "material-icon-theme SVG icons (MIT), copied as published.",
     ),
+    ScopeEntry(
+        "backend/apps/plugins/bundled/skills/**",
+        "vendored",
+        "Agent Skills folders of the plugin catalog, copied with their licenses at "
+        "pinned commits by `manage.py sync_mcp_catalog` (files end in .vendored).",
+    ),
 )
 
 

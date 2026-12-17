@@ -149,7 +149,7 @@ layers = [
   "schemas",
   "repositories",
   "models",
-  "bundled",
+  "bundled | enums",
 ]
 
 [[tool.importlinter.contracts]]
@@ -329,7 +329,7 @@ layers = [
   "commit_messages | engines | voice",
   "native",
   "agent_settings | provider_turns",
-  "interactions | mcp_client | provider_accounts",
+  "interactions | mcp_client | plugin_setup | provider_accounts",
   "compaction | tools",
   "repositories",
   "computer_use | contracts | media | models | part_display | prompts",
@@ -508,7 +508,7 @@ layers = [
   "runner_streams",
   "environment | runner_files | runner_processes | stream_state",
   "base",
-  "safe_files",
+  "safe_files | skill_trees",
   "process_launch",
   "file_types | guest | shielding",
 ]
@@ -638,7 +638,7 @@ type = "layers"
 containers = ["apps.runners.api"]
 exhaustive = true
 layers = [
-  "git | image_definitions | images | interactive_sessions | processes | runners | workspaces",
+  "git | image_definitions | images | interactive_sessions | processes | runners | workspace_plugins | workspaces",
   "common | image_presenters",
 ]
 

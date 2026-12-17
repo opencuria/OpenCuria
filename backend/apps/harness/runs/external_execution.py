@@ -32,6 +32,7 @@ from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.sessions import HarnessSessionStatus
 from apps.harness.permissions.service import PermissionService
+from apps.harness.plugin_setup import settle_setups
 from apps.harness.providers.base import Usage
 from apps.harness.repositories.engine_transcripts import (
     ExternalBinding,
@@ -223,6 +224,13 @@ class _ExternalRun:
         if self.ports.accessor_factory is None:
             raise RuntimeError(f"{self.label} engine requires a workspace accessor")
         accessor = await self.ports.accessor_factory(str(self.session.workspace_id))
+        if (self.session.agent_name or "").lower() not in _HIDDEN_AGENTS:
+            # Plugins whose setup is not ready join once it is.
+            await settle_setups(
+                self.ports.plugin_runtime,
+                self.session.workspace_id,
+                self.organization_id,
+            )
         # The same credential snapshot is fail-closed for native and SDK tools.
         mcp_snapshot = await sync_to_async(self.ports.plugin_runtime.prepare)(
             self.session.workspace_id, self.organization_id

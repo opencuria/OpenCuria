@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { pluginExtras } from '@opencuria/chat-core/plugins.fixtures'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
@@ -126,6 +127,7 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
         credential_type: 'ssh_key',
       }),
     ],
+    ...pluginExtras(),
     created_at: '',
     updated_at: '',
     ...overrides,

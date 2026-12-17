@@ -10,6 +10,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.operations import AddField, AlterField, RunPython
 
 from apps.runners.models.workspaces import Workspace
+from tests.apps.runners.migrations.migration_fixtures import latest, migrate
 from tests.apps.runners.factories import create_org, create_runner, create_workspace
 
 MIGRATION = importlib.import_module("apps.runners.migrations.0004_instance_runners")
@@ -17,15 +18,6 @@ BEFORE = [("runners", "0003_workspace_sharing")]
 AFTER = [("runners", "0004_instance_runners")]
 
 
-def _migrate(targets: list[tuple[str, str]]) -> None:
-    executor = MigrationExecutor(connection)
-    executor.loader.build_graph()
-    executor.migrate(targets)
-
-
-def _latest() -> list[tuple[str, str]]:
-    """The newest migration of the app, which every other test expects."""
-    return MigrationExecutor(connection).loader.graph.leaf_nodes("runners")
 
 
 def test_workspaces_get_their_organization_before_it_becomes_required():
@@ -58,11 +50,11 @@ def test_existing_workspaces_belong_to_their_runners_organization(user):
         create_workspace(runner=runner, created_by=user) for runner in (first, second)
     ]
     try:
-        _migrate(BEFORE)
-        _migrate(AFTER)
+        migrate(BEFORE)
+        migrate(AFTER)
     finally:
         # Leave the schema as every other test expects it.
-        _migrate(_latest())
+        migrate(latest())
 
     assert [
         Workspace.objects.get(id=workspace.id).organization_id

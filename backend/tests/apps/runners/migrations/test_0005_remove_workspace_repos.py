@@ -13,6 +13,7 @@ from django.db.migrations.operations import RemoveField, RunPython
 from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
+from tests.apps.runners.migrations.migration_fixtures import latest, migrate
 
 MIGRATION = importlib.import_module(
     "apps.runners.migrations.0005_remove_workspace_repos"
@@ -21,15 +22,6 @@ BEFORE = [("runners", "0004_instance_runners")]
 AFTER = [("runners", "0005_remove_workspace_repos")]
 
 
-def _migrate(targets: list[tuple[str, str]]) -> None:
-    executor = MigrationExecutor(connection)
-    executor.loader.build_graph()
-    executor.migrate(targets)
-
-
-def _latest() -> list[tuple[str, str]]:
-    """The newest migration of the app, which every other test expects."""
-    return MigrationExecutor(connection).loader.graph.leaf_nodes("runners")
 
 
 def test_the_column_goes_before_the_commands_are_cleaned():
@@ -71,11 +63,11 @@ def test_stored_create_commands_lose_their_repository_urls(runner, workspace):
     before = dict(stored.payload)
     assert before["repos"] == ["https://github.com/acme/api.git"]
     try:
-        _migrate(BEFORE)
-        _migrate(AFTER)
+        migrate(BEFORE)
+        migrate(AFTER)
     finally:
         # Leave the schema as every other test expects it.
-        _migrate(_latest())
+        migrate(latest())
 
     stored.refresh_from_db()
     assert stored.payload == {k: v for k, v in before.items() if k != "repos"}

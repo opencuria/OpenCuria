@@ -29,6 +29,7 @@ from apps.mcp_app.schema import (
     string,
 )
 from apps.plugins.schemas import PluginPayload
+from apps.plugins.services.plugin_parts import PluginSetup
 from apps.plugins.services.plugins import (
     PluginChanges,
     PluginComponents,
@@ -167,9 +168,59 @@ PLUGIN_REQUIREMENT = obj(
     ("key", "service"),
 )
 
+PLUGIN_SETTING = obj(
+    {
+        "key": string(
+            "Stable key referenced as {{setting.KEY}} in MCP server URLs, args, "
+            "env and headers; setup scripts get OPENCURIA_SETTING_<KEY>.",
+            minLength=1,
+        ),
+        "label": string("Label shown when the plugin is enabled."),
+        "description": string("What to enter."),
+        "type": enum(
+            ["text", "url", "number", "boolean", "select"],
+            "Value type (never a secret).",
+            default="text",
+        ),
+        "required": boolean("Whether a value must be given."),
+        "default": string("Value used when none is given."),
+        "options": array(string("A choice."), "Choices of a select setting."),
+    },
+    ("key",),
+)
+
 COMPONENTS = {
     "description": string("What the plugin does and when to enable it."),
+    "category": enum(
+        [
+            "development",
+            "productivity",
+            "documents",
+            "design",
+            "data",
+            "monitoring",
+            "security",
+            "testing",
+            "communication",
+            "other",
+        ],
+        "Section of the plugin lists.",
+    ),
     "skills": array(PLUGIN_SKILL, "Skills (Markdown instructions) of the plugin."),
+    "skill_sources": array(
+        string("GitHub link, owner/repo or owner/repo/skill (skills.sh)."),
+        "Import skill folders (SKILL.md with scripts, references, assets) and add "
+        "them to the skills; third-party content, not reviewed by OpenCuria.",
+    ),
+    "settings": array(
+        PLUGIN_SETTING,
+        "Typed, non-secret values each workspace gives (site URL, region).",
+    ),
+    "setup_script_linux": string(
+        "Idempotent bash script installing what the plugin needs into Linux "
+        "workspaces; runs once per workspace and version, exit 0 means ready."
+    ),
+    "setup_script_windows": string("The same for Windows workspaces (PowerShell)."),
     "mcp_servers": array(
         PLUGIN_MCP_SERVER, "MCP servers whose tools agents get in the workspace."
     ),
@@ -442,6 +493,24 @@ _UPDATE_DETAILS = (
 )
 
 
+def _plugin_components(components: dict[str, Any]) -> PluginComponents:
+    """Return the component lists to write (absent ones keep what is stored)."""
+    return PluginComponents(
+        skills=components.get("skills"),
+        mcp_servers=components.get("mcp_servers"),
+        credential_requirements=components.get("credential_requirements"),
+        settings=components.get("settings"),
+    )
+
+
+def _setup(args: dict[str, Any]) -> PluginSetup:
+    """Return the setup scripts given (absent ones keep what is stored)."""
+    return PluginSetup(
+        linux=args.get("setup_script_linux"),
+        windows=args.get("setup_script_windows"),
+    )
+
+
 def _create_schema(*, admin: bool) -> JsonSchema:
     fields: dict[str, JsonSchema] = {
         "name": string("Plugin name, e.g. 'GitHub tools'.", minLength=1),
@@ -486,12 +555,10 @@ async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
                 name=args["name"],
                 scope=scope,
                 description=args.get("description", ""),
+                category=args.get("category", ""),
+                setup=_setup(args),
             ),
-            PluginComponents(
-                skills=components.get("skills"),
-                mcp_servers=components.get("mcp_servers"),
-                credential_requirements=components.get("credential_requirements"),
-            ),
+            _plugin_components(components),
         )
         if scope == "organization":
             plugin = service.set_org_activation(
@@ -539,12 +606,13 @@ async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
         updated = PluginService().update_plugin(
             plugin["id"],
             PluginEditor(ctx.organization_id, ctx.user, admin=ctx.is_admin),
-            PluginChanges(name=args.get("name"), description=args.get("description")),
-            PluginComponents(
-                skills=components.get("skills"),
-                mcp_servers=components.get("mcp_servers"),
-                credential_requirements=components.get("credential_requirements"),
+            PluginChanges(
+                name=args.get("name"),
+                description=args.get("description"),
+                category=args.get("category"),
+                setup=_setup(args),
             ),
+            _plugin_components(components),
         )
         return plugin_details(updated, admin=ctx.is_admin)
 

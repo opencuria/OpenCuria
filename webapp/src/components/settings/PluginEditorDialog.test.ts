@@ -42,6 +42,7 @@ const registryEntry: RegistryImport = {
   mcp_config: {
     mcpServers: { linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } },
   },
+  settings: [],
   auth: 'oauth',
   oauth_service_id: null,
 }

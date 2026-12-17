@@ -150,6 +150,54 @@ describe("settings API", () => {
     ]);
   });
 
+  it("imports skills and Claude Code plugins and stores skill files", async () => {
+    const fetch = recordingFetch(() => jsonResponse({}));
+    const { plugins } = settingsApis(fetch);
+    await plugins.uploadSkillFile("aGk=");
+    await plugins.importSkills("anthropics/skills/pdf");
+    await plugins.importSkillsZip("UEsD");
+    await plugins.importPlugin("https://github.com/acme/docs");
+    expect(calls(fetch)).toEqual([
+      ["/plugins/skills/files/", "POST", { content_base64: "aGk=" }],
+      ["/plugins/skills/import/", "POST", { source: "anthropics/skills/pdf" }],
+      ["/plugins/skills/import/zip/", "POST", { content_base64: "UEsD" }],
+      ["/plugins/import/", "POST", { source: "https://github.com/acme/docs" }],
+    ]);
+  });
+
+  it("reads and changes plugin setups and settings of one workspace", async () => {
+    const fetch = recordingFetch(() => jsonResponse([]));
+    const { plugins } = settingsApis(fetch);
+    await plugins.workspaceSetups("ws/1");
+    await plugins.rerunWorkspaceSetup("ws/1", "p 1");
+    await plugins.workspaceSettings("ws/1");
+    await plugins.setWorkspaceSettings("ws/1", "p 1", { region: "eu" });
+    expect(calls(fetch)).toEqual([
+      ["/workspaces/ws%2F1/plugin-setups/", "GET", undefined],
+      ["/workspaces/ws%2F1/plugin-setups/p%201/run/", "POST", undefined],
+      ["/workspaces/ws%2F1/plugin-settings/", "GET", undefined],
+      [
+        "/workspaces/ws%2F1/plugin-settings/p%201/",
+        "PUT",
+        { values: { region: "eu" } },
+      ],
+    ]);
+  });
+
+  it("reports why an import failed", async () => {
+    const fetch = recordingFetch(() =>
+      jsonResponse({ detail: "No SKILL.md found", code: "invalid" }, 400),
+    );
+    const { plugins } = settingsApis(fetch);
+    await expect(plugins.importSkills("acme/empty")).rejects.toMatchObject({
+      status: 400,
+      message: "No SKILL.md found",
+    });
+    await expect(
+      plugins.setWorkspaceSettings("ws-1", "p1", { region: "" }),
+    ).rejects.toBeInstanceOf(ApiRequestError);
+  });
+
   it("covers credentials, services, plugins, API keys and organization policy", async () => {
     const fetch = recordingFetch(() => jsonResponse({}));
     const client = settingsApis(fetch);

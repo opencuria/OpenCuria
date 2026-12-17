@@ -1,6 +1,10 @@
 /** Plugins, credential services and plugin forms for the plugin form tests. */
 import type { CredentialService, Plugin } from "../src/plugins";
-import { buildPluginMcpServer } from "../src/plugins.fixtures";
+import {
+  buildPluginMcpServer,
+  pluginExtras,
+  buildPluginSkill,
+} from "../src/plugins.fixtures";
 import { emptyPluginForm, type PluginFormModel } from "../src/pluginForms";
 
 /** An active env credential service of `org-1`; `overrides` set what a test checks. */
@@ -48,22 +52,22 @@ export function savedPlugin(overrides: Partial<Plugin> = {}): Plugin {
     available: true,
     editable: true,
     skills: [
-      {
+      buildPluginSkill({
         id: "s2",
         name: "Second",
         slug: "second",
         description: "",
         body: "B",
         position: 1,
-      },
-      {
+      }),
+      buildPluginSkill({
         id: "s1",
         name: "Review",
         slug: "review",
         description: "Review PRs",
         body: "Look closely.",
         position: 0,
-      },
+      }),
     ],
     mcp_servers: [
       buildPluginMcpServer({
@@ -97,6 +101,7 @@ export function savedPlugin(overrides: Partial<Plugin> = {}): Plugin {
         credential_scope: "personal",
       },
     ],
+    ...pluginExtras(),
     created_at: "",
     updated_at: "",
     ...overrides,

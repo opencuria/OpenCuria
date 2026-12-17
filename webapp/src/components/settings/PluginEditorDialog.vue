@@ -1,15 +1,18 @@
 <!--
   PluginEditorDialog — create or edit a personal or organization plugin:
-  name and description, skills, MCP servers and (advanced) further
-  credentials. Every credential belongs to the plugin the same way: a
-  credential service, optionally with the credential the plugin always
-  uses. MCP servers can be pasted as JSON (Claude, Cursor, VS Code), a URL
-  or a command line, or come from the MCP Registry (not reviewed: the user
-  checks them before saving).
+  name, description and category, skills (folders with their files), MCP
+  servers, settings, setup and (advanced) further credentials. Every
+  credential belongs to the plugin the same way: a credential service,
+  optionally with the credential the plugin always uses. MCP servers can be
+  pasted as JSON (Claude, Cursor, VS Code), a URL or a command line, or come
+  from the MCP Registry; skills from GitHub, skills.sh or a ZIP; a whole
+  Claude Code plugin from GitHub (not reviewed: the user checks them before
+  saving).
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronRight, ClipboardPaste, KeyRound, Library, Plus } from '@lucide/vue'
+import { withEntryOpen } from '@/lib/expandedEntries'
+import { ChevronRight, ClipboardPaste, KeyRound, Library, PackageOpen, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -29,23 +32,30 @@ import PluginSectionHeader from './PluginSectionHeader.vue'
 import PluginMcpServerEditor from './PluginMcpServerEditor.vue'
 import PluginRequirementEditor from './PluginRequirementEditor.vue'
 import type { CredentialOption } from './PluginVariableRow.vue'
-import PluginSkillEditor from './PluginSkillEditor.vue'
+import PluginSettingsSection from './PluginSettingsSection.vue'
+import PluginSetupEditor from './PluginSetupEditor.vue'
+import PluginSkillsSection from './PluginSkillsSection.vue'
+import PluginSourceImport from './PluginSourceImport.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCredentialStore } from '@/stores/credentials'
 import { usePluginStore } from '@/stores/plugins'
-import type { Plugin, RegistryImport } from '@opencuria/chat-core/plugins'
+import type { Plugin, PluginImport, RegistryImport } from '@opencuria/chat-core/plugins'
 import {
   PLACEHOLDER_EXAMPLE,
   emptyMcpForm,
   emptyPluginForm,
   emptyRequirementForm,
-  emptySkillForm,
+  emptySetupForm,
   setRequirementService,
   updateEntry,
   keepUsableCredentials,
   type PluginFormModel,
 } from '@opencuria/chat-core/pluginForms'
-import { applyRegistryImport, parseMcpConfig } from '@opencuria/chat-core/pluginFormImports'
+import {
+  applyPluginImport,
+  applyRegistryImport,
+  parseMcpConfig,
+} from '@opencuria/chat-core/pluginFormImports'
 import {
   formToCreateIn,
   formToUpdateIn,
@@ -56,6 +66,7 @@ import {
   generalErrors,
   mcpLabel,
   requirementLabel,
+  settingLabel,
   skillLabel,
   validatePluginForm,
 } from '@opencuria/chat-core/pluginFormValidation'
@@ -79,6 +90,9 @@ const importError = ref<string | null>(null)
 const registryOpen = ref(false)
 const oauthUnavailable = ref(false)
 const advancedOpen = ref(false)
+const setupOpen = ref(false)
+const pluginImportOpen = ref(false)
+const importNotices = ref<string[]>([])
 
 const isEdit = computed(() => props.plugin !== null)
 const canShare = computed(() => !isEdit.value && authStore.isAdmin)
@@ -128,6 +142,11 @@ function reset(): void {
   registryOpen.value = false
   oauthUnavailable.value = false
   advancedOpen.value = next.requirements.length > 0
+  const scripts = next.setup
+  setupOpen.value =
+    scripts !== undefined && (scripts.linux.trim() !== '' || scripts.windows.trim() !== '')
+  pluginImportOpen.value = false
+  importNotices.value = []
   // New plugins start with nothing expanded; existing ones show their content collapsed.
   expanded.value = []
 }
@@ -157,16 +176,9 @@ function isExpanded(uid: string): boolean {
   return expanded.value.includes(uid)
 }
 function setExpanded(uid: string, value: boolean): void {
-  expanded.value = value
-    ? [...expanded.value, uid]
-    : expanded.value.filter((entry) => entry !== uid)
+  expanded.value = withEntryOpen(expanded.value, uid, value)
 }
 
-function addSkill(): void {
-  const skill = emptySkillForm()
-  form.skills.push(skill)
-  setExpanded(skill.uid, true)
-}
 function addServer(): void {
   const server = emptyMcpForm()
   form.mcps.push(server)
@@ -196,6 +208,18 @@ function importRegistryEntry(entry: RegistryImport): void {
   if (result.form.requirements.length) advancedOpen.value = true
   registryOpen.value = false
 }
+function importClaudePlugin(result: PluginImport): void {
+  Object.assign(form, applyPluginImport(form, result))
+  importNotices.value = result.notices
+  if (form.setup?.linux.trim()) setupOpen.value = true
+  pluginImportOpen.value = false
+}
+const pluginSettings = computed({
+  get: () => form.settings ?? [],
+  set: (value) => {
+    form.settings = value
+  },
+})
 function addRequirement(): void {
   form.requirements.push(emptyRequirementForm())
   advancedOpen.value = true
@@ -226,6 +250,8 @@ function revealErrors(): void {
     if (entryErrors(errors.value, skillLabel(index)).length) setExpanded(skill.uid, true)
   for (const [index, server] of form.mcps.entries())
     if (entryErrors(errors.value, mcpLabel(server, index)).length) setExpanded(server.uid, true)
+  for (const [index, setting] of (form.settings ?? []).entries())
+    if (entryErrors(errors.value, settingLabel(index)).length) setExpanded(setting.uid, true)
   if (
     form.requirements.some((req, i) => entryErrors(errors.value, requirementLabel(req, i)).length)
   )
@@ -279,43 +305,51 @@ async function save(): Promise<void> {
             {{ serverError }}
           </div>
 
+          <div class="-mt-3 flex flex-col gap-2">
+            <Button
+              v-if="!pluginImportOpen"
+              size="sm"
+              variant="ghost"
+              type="button"
+              class="self-start"
+              data-testid="plugin-import-claude"
+              :disabled="submitting"
+              @click="pluginImportOpen = true"
+              ><PackageOpen /> Import a Claude Code plugin</Button
+            >
+            <PluginSourceImport
+              v-else
+              kind="plugin"
+              @plugin="importClaudePlugin"
+              @cancel="pluginImportOpen = false"
+            />
+            <ul
+              v-if="importNotices.length"
+              class="list-disc space-y-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 py-2 pl-7 pr-3 text-xs text-amber-700 dark:text-amber-400"
+              data-testid="plugin-import-notices"
+            >
+              <li v-for="notice in importNotices" :key="notice">{{ notice }}</li>
+            </ul>
+          </div>
+
           <PluginAboutFields
             v-model:name="form.name"
             v-model:description="form.description"
+            :category="form.category ?? ''"
             :scope="form.scope"
             :can-share="canShare"
             :disabled="submitting"
             @scope="setScope"
+            @update:category="form.category = $event"
           />
 
-          <section class="space-y-3" aria-label="Skills">
-            <PluginSectionHeader
-              title="Skills"
-              description="Instructions agents load when a task matches."
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                type="button"
-                data-testid="plugin-add-skill"
-                :disabled="submitting"
-                @click="addSkill"
-                ><Plus /> Skill</Button
-              >
-            </PluginSectionHeader>
-            <PluginSkillEditor
-              v-for="(skill, index) in form.skills"
-              :key="skill.uid"
-              :model-value="skill"
-              :open="isExpanded(skill.uid)"
-              :index="index"
-              :errors="entryErrors(shownErrors, skillLabel(index))"
-              :disabled="submitting"
-              @update:model-value="(value) => (form.skills[index] = value)"
-              @update:open="setExpanded(skill.uid, $event)"
-              @remove="form.skills.splice(index, 1)"
-            />
-          </section>
+          <PluginSkillsSection
+            v-model="form.skills"
+            v-model:expanded="expanded"
+            :errors="shownErrors"
+            :disabled="submitting"
+            @notices="importNotices = $event"
+          />
 
           <section class="space-y-3" aria-label="MCP servers">
             <PluginSectionHeader title="MCP servers" description="Tools agents can call.">
@@ -388,6 +422,20 @@ async function save(): Promise<void> {
               @remove="form.mcps.splice(index, 1)"
             />
           </section>
+
+          <PluginSettingsSection
+            v-model="pluginSettings"
+            v-model:expanded="expanded"
+            :errors="shownErrors"
+            :disabled="submitting"
+          />
+
+          <PluginSetupEditor
+            v-model:open="setupOpen"
+            :model-value="form.setup ?? emptySetupForm()"
+            :disabled="submitting"
+            @update:model-value="(value) => (form.setup = value)"
+          />
 
           <Collapsible v-model:open="advancedOpen">
             <CollapsibleTrigger

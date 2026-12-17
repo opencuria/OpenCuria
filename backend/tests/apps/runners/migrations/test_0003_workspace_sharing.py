@@ -11,6 +11,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from apps.runners.models.workspaces import Workspace
 from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.migrations.migration_fixtures import latest, migrate
 from tests.apps.runners.factories import create_workspace
 
 MIGRATION = importlib.import_module("apps.runners.migrations.0003_workspace_sharing")
@@ -18,15 +19,6 @@ BEFORE = [("runners", "0002_process_previews")]
 AFTER = [("runners", "0003_workspace_sharing")]
 
 
-def _migrate(targets: list[tuple[str, str]]) -> None:
-    executor = MigrationExecutor(connection)
-    executor.loader.build_graph()
-    executor.migrate(targets)
-
-
-def _latest() -> list[tuple[str, str]]:
-    """The newest migration of the app, which every other test expects."""
-    return MigrationExecutor(connection).loader.graph.leaf_nodes("runners")
 
 
 def test_the_field_defaults_to_private_in_python_and_in_the_database():
@@ -44,11 +36,11 @@ def test_workspaces_existing_before_the_migration_become_private(runner, user):
         runner=runner, created_by=user, sharing=WorkspaceSharing.MANAGE
     )
     try:
-        _migrate(BEFORE)
-        _migrate(AFTER)
+        migrate(BEFORE)
+        migrate(AFTER)
     finally:
         # Leave the schema as every other test expects it.
-        _migrate(_latest())
+        migrate(latest())
 
     assert Workspace.objects.get(id=workspace.id).sharing == WorkspaceSharing.PRIVATE
 
@@ -60,7 +52,7 @@ def test_rows_inserted_without_a_sharing_are_private(runner, user):
         runner=runner, created_by=user, sharing=WorkspaceSharing.USE
     )
     # The model without the column inserts rows without it.
-    before = MigrationExecutor(connection).loader.project_state(_latest())
+    before = MigrationExecutor(connection).loader.project_state(latest())
     before.remove_field("runners", "workspace", "sharing")
     previous_model = before.apps.get_model("runners", "Workspace")
     row = previous_model.objects.values().get(id=workspace.id)

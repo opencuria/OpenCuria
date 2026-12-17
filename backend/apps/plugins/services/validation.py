@@ -14,18 +14,28 @@ from typing_extensions import ReadOnly
 from apps.credentials.models import CredentialService
 from apps.credentials.oauth.metadata import validate_oauth_server_url
 from apps.plugins.models import PluginTransport
+from apps.plugins.repositories.skill_files import FileRow
 from apps.plugins.schemas import (
     McpServerFields,
     McpToolPolicy,
     PluginResources,
     RuntimeArtifact,
+    SkillExtras,
     SkillFields,
 )
 from apps.plugins.services.skill_documents import (
+    MAX_ALLOWED_TOOLS_LEN,
+    MAX_COMPATIBILITY_LEN,
     MAX_DESCRIPTION_LEN,
+    MAX_LICENSE_LEN,
+    MAX_METADATA_ENTRIES,
+    MAX_METADATA_KEY_LEN,
+    MAX_METADATA_VALUE_LEN,
+    SkillDocument,
     default_description,
     parse_skill_markdown,
 )
+from apps.plugins.services.skill_folders import normalize_path
 from common.exceptions import ConflictError
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -75,10 +85,15 @@ def is_payload(value: object) -> TypeGuard[Payload]:
     return _is_mapping(value) and all(isinstance(key, str) for key in value)
 
 
-class SkillValues(SkillFields):
-    """A validated skill, ready to store."""
+class SkillValues(SkillFields, SkillExtras):
+    """A validated skill, ready to store.
+
+    ``files`` (paths normalized, blobs not yet checked) replace the stored
+    files; absent, the stored files stay.
+    """
 
     id: ComponentId
+    files: NotRequired[list[FileRow]]
 
 
 class McpServerValues(McpServerFields):
@@ -211,11 +226,100 @@ def _skill_position(item: Payload, index: int) -> int:
     return position
 
 
+def _optional_text(item: Payload, key: str, limit: int, fallback: str) -> str | None:
+    """Return a frontmatter text field; None keeps the stored value."""
+    value = item.get(key)
+    if value is None:
+        return fallback or None
+    if not isinstance(value, str):
+        raise PayloadTypeError(f"Skill {key.replace('_', ' ')} must be text")
+    text = " ".join(value.split())
+    if len(text) > limit:
+        raise ValueError(f"Skill {key.replace('_', ' ')} is too long")
+    return text
+
+
+def _metadata(item: Payload, fallback: dict[str, str]) -> dict[str, str] | None:
+    value = item.get("metadata")
+    if value is None:
+        return dict(fallback) if fallback else None
+    if not _is_mapping(value) or len(value) > MAX_METADATA_ENTRIES:
+        raise ValueError(
+            f"Skill metadata must map at most {MAX_METADATA_ENTRIES} names to text"
+        )
+    metadata: dict[str, str] = {}
+    for key, raw in value.items():
+        name, text = str(key).strip(), str(raw).strip()
+        if not name or len(name) > MAX_METADATA_KEY_LEN:
+            raise ValueError("Skill metadata names must be short and not empty")
+        if len(text) > MAX_METADATA_VALUE_LEN:
+            raise ValueError("Skill metadata values must be at most 1024 characters")
+        metadata[name] = text
+    return metadata
+
+
+def _source_url(item: Payload) -> str | None:
+    value = _optional_text(item, "source_url", _MAX_URL_LEN, "")
+    if value and not value.startswith("https://"):
+        raise ValueError("Skill source URL must be an HTTPS URL")
+    return value
+
+
+def _skill_files(item: Payload) -> list[FileRow] | None:
+    raw = item.get("files")
+    if raw is None:
+        return None
+    if not _is_list(raw):
+        raise PayloadTypeError("Skill files must be a list")
+    files: list[FileRow] = []
+    for entry in raw:
+        if not is_payload(entry):
+            raise PayloadTypeError("Skill files must be objects")
+        sha = _text(entry, "sha256").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ValueError("Skill file sha256 must be a content hash")
+        files.append(
+            FileRow(
+                path=normalize_path(_text(entry, "path")),
+                sha256=sha,
+                executable=bool(entry.get("executable")),
+            )
+        )
+    return files
+
+
+def _skill_extras(item: Payload, document: SkillDocument) -> SkillExtras:
+    """Return the frontmatter fields given or read from a pasted SKILL.md."""
+    extras = SkillExtras()
+    license_text = _optional_text(item, "license", MAX_LICENSE_LEN, document.license)
+    if license_text is not None:
+        extras["license"] = license_text
+    compatibility = _optional_text(
+        item, "compatibility", MAX_COMPATIBILITY_LEN, document.compatibility
+    )
+    if compatibility is not None:
+        extras["compatibility"] = compatibility
+    allowed = _optional_text(
+        item, "allowed_tools", MAX_ALLOWED_TOOLS_LEN, document.allowed_tools
+    )
+    if allowed is not None:
+        extras["allowed_tools"] = allowed
+    metadata = _metadata(item, document.metadata)
+    if metadata is not None:
+        extras["metadata"] = metadata
+    source = _source_url(item)
+    if source is not None:
+        extras["source_url"] = source
+    return extras
+
+
 def normalize_skill_payload(item: Payload, index: int) -> SkillValues:
     """Validate a nested skill payload.
 
-    A body that starts with SKILL.md frontmatter fills an empty name or
-    description from it; the frontmatter itself is not stored.
+    A body that starts with SKILL.md frontmatter fills an empty name,
+    description and other frontmatter fields from it; the frontmatter itself
+    is not stored. File paths are normalized here; the folder rules (count,
+    sizes, stored blobs) are checked when the skill is saved.
     """
     raw_body = item.get("body") or ""
     if not isinstance(raw_body, str):
@@ -230,14 +334,19 @@ def normalize_skill_payload(item: Payload, index: int) -> SkillValues:
         raise ValueError("Skill body must not be empty")
     if len(body) > _MAX_BODY_LEN:
         raise ValueError(f"Skill body must be at most {_MAX_BODY_LEN} characters")
-    return SkillValues(
+    values = SkillValues(
         id=_component_id(item),
         name=name,
         slug=slug,
         description=_skill_description(item, document.description, body),
         body=body,
         position=_skill_position(item, index),
+        **_skill_extras(item, document),
     )
+    files = _skill_files(item)
+    if files is not None:
+        values["files"] = files
+    return values
 
 
 def split_command_line(command: str, args: list[str]) -> tuple[str, list[str]]:

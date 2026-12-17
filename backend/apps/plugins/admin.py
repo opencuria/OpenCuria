@@ -24,10 +24,12 @@ from apps.plugins.models import (
     WorkspacePluginActivation,
 )
 from apps.plugins.services.catalog import CATALOG, CORE_PLUGINS
+from apps.plugins.services.catalog_skills import SKILL_PLUGINS
 
 SHIPPED_PLUGIN_IDS = frozenset(
     {seed.id for seed in CORE_PLUGINS}
     | {entry.id for entry in CATALOG}
+    | {plugin.id for plugin in SKILL_PLUGINS}
     | {control.PLUGIN_ID}
 )
 

@@ -293,7 +293,7 @@ async def test_claude_skills_are_validated_before_the_run() -> None:
     ports.skills.resolve_bodies.side_effect = lambda ids, **_: [None for _ in ids]
     session = _session(harness_id="claude", skill_ids=["s1"])
 
-    with pytest.raises(TypeError, match="Claude skill bodies must be text"):
+    with pytest.raises(TypeError, match=r"Claude skills must be SKILL\.md texts"):
         await ports.prepare(
             session, "hi", user_id=OWNER, account_ids={"claude-agent": "c"}
         )

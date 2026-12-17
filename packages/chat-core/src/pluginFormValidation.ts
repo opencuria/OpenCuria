@@ -55,10 +55,13 @@ export function entryErrors(errors: string[], label: string): string[] {
     });
 }
 
-/** Errors that belong to no skill, MCP server or requirement. */
+/** Errors that belong to no skill, MCP server, requirement or setting. */
 export function generalErrors(errors: string[]): string[] {
   return errors.filter(
-    (error) => !/^(Skill #\d+|MCP server [#"]|Requirement [#"])/.test(error),
+    (error) =>
+      !/^(Skill #\d+|MCP server [#"]|Requirement [#"]|Setting #\d+)/.test(
+        error,
+      ),
   );
 }
 
@@ -187,7 +190,9 @@ function valueErrors(
       (ref) =>
         `${label}: "${key}" uses unknown credential "${ref}"; add it under Advanced.`,
     );
-  const stripped = row.value.replace(SUPPORTED_PLACEHOLDER, "");
+  const stripped = row.value
+    .replace(SUPPORTED_PLACEHOLDER, "")
+    .replace(SETTING_PLACEHOLDER, "");
   if (/\{\{|\}\}/.test(stripped))
     errors.push(
       `${label}: "${key}" contains an unsupported placeholder (only ${PLACEHOLDER_EXAMPLE}).`,
@@ -208,7 +213,54 @@ export function validatePluginForm(form: PluginFormModel): string[] {
     ...form.skills.flatMap(skillErrors),
     ...mcpErrors(form),
     ...requirementErrors(form),
+    ...settingErrors(form),
   ];
+}
+
+const SETTING_KEY = /^[a-z][a-z0-9_]{0,63}$/;
+const SETTING_PLACEHOLDER = /\{\{\s*setting\.([a-z0-9_]{1,64})\s*\}\}/g;
+
+/** How `validatePluginForm` names a setting. */
+export function settingLabel(index: number): string {
+  return `Setting #${String(index + 1)}`;
+}
+
+/** Keys of `{{setting.KEY}}` placeholders in the servers' values. */
+function referencedSettingKeys(form: PluginFormModel): string[] {
+  const values = form.mcps.flatMap((mcp) => [
+    mcp.url,
+    mcp.commandLine,
+    ...mcp.variables.map((row) => row.value),
+  ]);
+  return values.flatMap((value) =>
+    [...value.matchAll(SETTING_PLACEHOLDER)].map((match) => match[1] ?? ""),
+  );
+}
+
+function settingErrors(form: PluginFormModel): string[] {
+  const settings = form.settings ?? [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  settings.forEach((setting, index) => {
+    const label = settingLabel(index);
+    const key = setting.key.trim();
+    if (!SETTING_KEY.test(key))
+      errors.push(
+        `${label}: the key must start with a letter and use lowercase letters, digits and underscores.`,
+      );
+    else if (seen.has(key)) errors.push(`${label}: "${key}" is used twice.`);
+    seen.add(key);
+    if (
+      setting.type === "select" &&
+      !setting.options.some((option) => option.trim())
+    )
+      errors.push(`${label}: add the choices.`);
+  });
+  for (const key of new Set(referencedSettingKeys(form))) {
+    if (!seen.has(key))
+      errors.push(`{{setting.${key}}} is used but no setting has that key.`);
+  }
+  return errors;
 }
 
 function pluginNameErrors(form: PluginFormModel): string[] {

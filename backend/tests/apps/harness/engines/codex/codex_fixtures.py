@@ -272,6 +272,17 @@ class LocalAccessor(FakeAccessor):
     @override
     async def open_process(self, launch: ProcessStreamLaunch) -> ByteStream:
         command, workdir, owner = launch.command, launch.workdir, launch.owner
+        if owner is None:
+            # Managed helper programs (skill folders) run without a lease.
+            assert command[:3] == ["python3", "-I", "-c"]
+            process = await asyncio.create_subprocess_exec(
+                *[x.replace("/workspace", str(self.root)) for x in command],
+                cwd=self.root,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            return self.new_stream(process)
         env = launch.env or {}
         assert set(env) <= {
             "CODEX_HOME",

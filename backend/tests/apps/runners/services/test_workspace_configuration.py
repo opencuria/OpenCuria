@@ -292,7 +292,11 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
     selection: Selection,
     selection_change: str,
 ) -> None:
-    """Omitted selections are untouched; explicit lists replace and touch state."""
+    """Omitted selections are untouched; explicit lists replace and touch state.
+
+    A plugin that stays selected keeps its row (and with it its setting
+    values and who enabled it).
+    """
     _, _, plugin = selection
     original = WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin=plugin, enabled_by=user
@@ -318,7 +322,7 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
             assert rows == []
         else:
             assert len(rows) == 1
-            assert rows[0].pk != original.pk
+            assert rows[0].pk == original.pk
             assert rows[0].plugin_id == plugin.id
             assert rows[0].enabled_by_id == user.id
 

@@ -158,6 +158,8 @@ def test_import_fills_the_editor_with_config_icon_and_oauth(
         },
         "auth": "oauth",
         "oauth_service_id": str(service.id),
+        # A remote without values to give brings no settings.
+        "settings": [],
     }
 
 
