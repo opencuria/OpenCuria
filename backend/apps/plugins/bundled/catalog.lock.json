@@ -1,6 +1,29 @@
 {
   "registry": "https://registry.modelcontextprotocol.io",
   "servers": {
+    "ai.higgsfield/mcp": {
+      "auth": "oauth",
+      "icon": {
+        "content_type": "image/png",
+        "file": "higgsfield.png",
+        "sha256": "fabe0102be79c97731e13eec508c91847b275cdc38a88c52125eee3e62bbcae0",
+        "source": "website"
+      },
+      "server": {
+        "description": "Generate and edit images and videos with 30+ AI models, paid with your Higgsfield credits.",
+        "name": "ai.higgsfield/mcp",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.higgsfield.ai/mcp"
+          }
+        ],
+        "title": "Higgsfield",
+        "version": "1.0.0",
+        "websiteUrl": "https://higgsfield.ai/mcp"
+      },
+      "version": "1.0.0"
+    },
     "app.linear/linear": {
       "auth": "oauth",
       "icon": {

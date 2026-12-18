@@ -1,8 +1,9 @@
 """Integrations shipped with OpenCuria: identities, catalog lock, icons, skills.
 
 ``catalog.lock.json``, ``icons/`` and ``skills/`` are written by ``manage.py
-sync_mcp_catalog`` from the MCP Registry and the allowlisted Git repositories
-(skill folders at pinned commits); review their diff like code.
+sync_mcp_catalog`` from the MCP Registry (or the allowlist, for hosted servers
+it does not list) and the allowlisted Git repositories (skill folders at
+pinned commits); review their diff like code.
 """
 
 from pathlib import Path

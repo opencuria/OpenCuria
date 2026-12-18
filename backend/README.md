@@ -18,7 +18,8 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 Plugins are core capabilities (on unless an organization opts out), catalog
 integrations or the users' own. Catalog integrations come from the MCP Registry and
 from Git repositories: `CATALOG` in `apps/plugins/services/catalog.py` pins each
-server's version and adds only what the registry does not know, and
+server's version and adds only what the registry does not know (a vendor's hosted
+server the registry does not list is described there with `in_registry=False`), and
 `apps/plugins/services/catalog_skills.py` pins skill folders by repository, commit
 and path (permissive licenses only). `manage.py sync_mcp_catalog` writes
 `apps/plugins/bundled/catalog.lock.json`, the icons and the vendored skill folders in

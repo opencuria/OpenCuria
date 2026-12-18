@@ -18,7 +18,8 @@ class Command(BaseCommand):
     """Write ``bundled/catalog.lock.json`` and icons, or check them offline."""
 
     help = (
-        "Fetch the allowlisted MCP Registry entries (pinned versions), probe "
+        "Fetch the allowlisted MCP Registry entries (pinned versions; servers "
+        "the registry does not list are described by the allowlist), probe "
         "their sign-in, resolve their icons, vendor the allowlisted skill "
         "folders (pinned commits, license checked) and rewrite the catalog lock "
         "file. --check verifies the lock against the allowlist without network."

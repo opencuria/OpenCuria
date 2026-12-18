@@ -163,6 +163,52 @@ def test_checking_names_every_problem(tmp_path: Path, monkeypatch: pytest.Monkey
     ]
 
 
+def test_servers_outside_the_registry_are_locked_without_asking_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    unlisted = next(entry for entry in CATALOG if not entry.in_registry)
+    monkeypatch.setattr(catalog_sync, "CATALOG", (unlisted,))
+    monkeypatch.setattr(catalog_sync, "SKILL_PLUGINS", ())
+    probed: list[str] = []
+
+    def no_registry(name: str, version: str) -> JsonObject:
+        raise AssertionError(f"asked the registry for {name} {version}")
+
+    def probe(url: str) -> Auth:
+        probed.append(url)
+        return "oauth"
+
+    sources = replace(offline_sources(), fetch_document=no_registry, probe=probe)
+    icons = tmp_path / "icons"
+
+    result = sync_catalog(
+        sources=sources,
+        lock_file=tmp_path / "lock.json",
+        icons_dir=icons,
+        skills_dir=tmp_path / "skills",
+    )
+
+    locked = result.entries[unlisted.registry_name]
+    assert locked == LOCK[unlisted.registry_name]
+    assert locked.server == unlisted.server_document()
+    assert probed == [unlisted.remote_url]
+    assert {path.name for path in icons.iterdir()} == {"higgsfield.png"}
+
+
+def test_checking_finds_an_edited_server_outside_the_registry(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    edited = tuple(
+        entry if entry.in_registry else replace(entry, description="Changed.")
+        for entry in CATALOG
+    )
+    monkeypatch.setattr(catalog_sync, "CATALOG", edited)
+
+    assert check_catalog() == [
+        "ai.higgsfield/mcp changed since it was locked; run sync_mcp_catalog"
+    ]
+
+
 def test_an_unreadable_lock_is_one_problem(tmp_path: Path):
     lock_file = tmp_path / "lock.json"
     lock_file.write_text("[]")

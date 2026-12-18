@@ -1,9 +1,10 @@
 """The catalog lock file: registry entries and icons of the allowlisted servers.
 
 ``manage.py sync_mcp_catalog`` writes it; seeding reads it. Each entry keeps
-the registry's ``server.json`` verbatim (immutable per version), how the
-chosen remote authenticates and the bundled icon, so installs need no
-registry access and every change shows up as a reviewable diff.
+the registry's ``server.json`` verbatim (immutable per version; for a server
+the registry does not list, the allowlist's), how the chosen remote
+authenticates and the bundled icon, so installs need no registry access and
+every change shows up as a reviewable diff.
 """
 
 from __future__ import annotations

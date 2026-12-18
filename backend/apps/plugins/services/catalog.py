@@ -7,6 +7,8 @@
   Registry and from Git repositories: :data:`CATALOG` names each registry
   entry and its pinned version plus what the registry does not know (the
   vendor's skills at a pinned commit, a setup script, the category);
+  a vendor's hosted server that is not in the registry is described here
+  in the registry's ``server.json`` form instead (``in_registry=False``);
   :data:`~apps.plugins.services.catalog_skills.SKILL_PLUGINS` are made of
   skills only. ``bundled/catalog.lock.json`` (written by ``manage.py
   sync_mcp_catalog``) holds the entries, icons and vendored skill files.
@@ -82,7 +84,11 @@ class CatalogEntry:
     """An allowlisted MCP Registry server and what the registry does not know.
 
     Everything else (description, links, transport, icon) comes from the
-    registry entry of the pinned version.
+    registry entry of the pinned version. A vendor's hosted server that is
+    not in the registry (``in_registry=False``) is named in the registry's
+    reverse-DNS form of the vendor's domain; its ``server.json`` comes from
+    :meth:`server_document` (title, description, ``remote_url`` and
+    ``website_url``) and ``version`` is the revision of that document.
     """
 
     registry_name: str
@@ -97,8 +103,13 @@ class CatalogEntry:
     icon: str = ""
     #: Simple Icons slug when it differs from the title.
     simple_icon: str = ""
-    #: The remote to use when the entry offers several.
+    #: The remote to use when the entry offers several (the only one when
+    #: the server is not in the registry).
     remote_url: str = ""
+    #: False for a vendor's hosted server the MCP Registry does not list.
+    in_registry: bool = True
+    #: The vendor's page about the server (only when not in the registry).
+    website_url: str = ""
     #: Arguments appended to the package command (Linux guests).
     args: tuple[str, ...] = ()
     #: Arguments appended on Windows guests instead of ``args``.
@@ -118,6 +129,23 @@ class CatalogEntry:
     def id(self) -> uuid.UUID:
         """The plugin id: fixed, or derived from the registry name."""
         return self.plugin_id or uuid.uuid5(CATALOG_NAMESPACE, self.registry_name)
+
+    def server_document(self) -> JsonObject:
+        """Return the ``server.json`` of a server that is not in the registry.
+
+        Raises:
+            CatalogLockError: For a registry entry (its document is fetched).
+        """
+        if self.in_registry:
+            raise CatalogLockError(f"{self.registry_name} comes from the registry")
+        return {
+            "name": self.registry_name,
+            "title": self.title,
+            "description": self.description,
+            "version": self.version,
+            "websiteUrl": self.website_url,
+            "remotes": [{"type": "streamable-http", "url": self.remote_url}],
+        }
 
 
 PLAYWRIGHT_PLUGIN_ID = uuid.UUID("b1a7c2e4-9f3d-4a5b-8c6d-7e8f9a0b1c2d")
@@ -205,6 +233,23 @@ CATALOG = (
         category="monitoring",
         startup_timeout_seconds=30,
         request_timeout_seconds=60,
+    ),
+    # Higgsfield hosts its server only (https://higgsfield.ai/mcp). Its
+    # skills (higgsfield-ai/skills) drive the higgsfield CLI with a second,
+    # loopback browser login instead of these tools, so none ship here.
+    CatalogEntry(
+        "ai.higgsfield/mcp",
+        "1.0.0",
+        title="Higgsfield",
+        description=(
+            "Generate and edit images and videos with 30+ AI models, "
+            "paid with your Higgsfield credits."
+        ),
+        remote_url="https://mcp.higgsfield.ai/mcp",
+        in_registry=False,
+        website_url="https://higgsfield.ai/mcp",
+        category="design",
+        startup_timeout_seconds=30,
     ),
 )
 
@@ -324,13 +369,17 @@ def resolve_entry(entry: CatalogEntry, locked: LockedServer) -> ResolvedEntry:
     """Match a lock entry to its allowlist entry and choose how it runs.
 
     Raises:
-        CatalogLockError: When the lock holds another version or the entry
-            needs values the user would have to give.
+        CatalogLockError: When the lock holds another version or document,
+            or the entry needs values the user would have to give.
     """
     if locked.version != entry.version:
         raise CatalogLockError(
             f"{entry.registry_name} is locked at {locked.version}, "
             f"not {entry.version}; run sync_mcp_catalog"
+        )
+    if not entry.in_registry and locked.server != entry.server_document():
+        raise CatalogLockError(
+            f"{entry.registry_name} changed since it was locked; run sync_mcp_catalog"
         )
     try:
         server = parse_server(locked.server)
@@ -380,8 +429,9 @@ def _catalog_seed(
         slug=slug,
         name=title,
         description=resolved.description,
-        registry_name=entry.registry_name,
-        registry_version=entry.version,
+        # Plugins name only registry entries as their source.
+        registry_name=entry.registry_name if entry.in_registry else "",
+        registry_version=entry.version if entry.in_registry else "",
         website_url=server.website_url,
         repository_url=server.repository_url,
         icon=(

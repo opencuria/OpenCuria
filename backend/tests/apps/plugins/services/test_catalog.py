@@ -28,6 +28,7 @@ from apps.plugins.services.catalog import (
     NOTION_PLUGIN_ID,
     PLAYWRIGHT_PLUGIN_ID,
     guest_overrides,
+    resolve_entry,
     seed_plugins,
 )
 from apps.plugins.services.catalog_lock import (
@@ -44,6 +45,7 @@ pytestmark = pytest.mark.django_db
 
 GITHUB_ID = uuid.UUID("6375b64d-de0e-4876-af7b-b5433e3f6228")
 PLAYWRIGHT = next(entry for entry in CATALOG if entry.id == PLAYWRIGHT_PLUGIN_ID)
+HIGGSFIELD = next(entry for entry in CATALOG if not entry.in_registry)
 
 
 def migrate() -> None:
@@ -86,6 +88,7 @@ def test_fresh_database_has_core_plugins_and_the_locked_catalog():
         "playwright": "catalog",
         "linear": "catalog",
         "sentry": "catalog",
+        "higgsfield": "catalog",
         "documents": "catalog",
     }
     notion = Plugin.objects.get(id=NOTION_PLUGIN_ID)
@@ -117,6 +120,52 @@ def test_fresh_database_has_core_plugins_and_the_locked_catalog():
     migrate()
     migrate()
     assert snapshot() == before
+
+
+def test_a_hosted_server_outside_the_registry_seeds_as_an_oauth_remote():
+    plugin = Plugin.objects.get(id=HIGGSFIELD.id)
+    assert (plugin.slug, plugin.name, plugin.category) == (
+        "higgsfield",
+        "Higgsfield",
+        "design",
+    )
+    assert plugin.description == HIGGSFIELD.description
+    assert plugin.website_url == "https://higgsfield.ai/mcp"
+    # Only registry entries are named as a plugin's source.
+    assert (plugin.registry_name, plugin.registry_version) == ("", "")
+    assert plugin.icon is not None
+    assert plugin.icon.content_type == "image/png"
+    assert not PluginSkill.objects.filter(plugin=plugin).exists()
+    remote = server(plugin.id, "higgsfield")
+    assert (remote.transport, remote.url) == (
+        "streamable_http",
+        "https://mcp.higgsfield.ai/mcp",
+    )
+    assert (remote.auth_type, remote.oauth_requirement_key) == (
+        "oauth",
+        "higgsfield_oauth",
+    )
+    assert (remote.command, remote.args, remote.headers) == ("", [], {})
+    assert remote.request_timeout_seconds == 600
+    requirement = PluginCredentialRequirement.objects.get(plugin=plugin)
+    assert requirement.key == "higgsfield_oauth"
+    assert requirement.credential_service.credential_type == "mcp_oauth"
+    assert requirement.credential_service.oauth_server_url == (
+        "https://mcp.higgsfield.ai/mcp"
+    )
+
+
+def test_the_lock_must_hold_the_document_of_a_server_outside_the_registry():
+    locked = read_catalog_lock().servers[HIGGSFIELD.registry_name]
+    assert locked.server == HIGGSFIELD.server_document()
+    resolved = resolve_entry(HIGGSFIELD, locked)
+    assert (resolved.title, resolved.slug) == ("Higgsfield", "higgsfield")
+
+    edited = replace(HIGGSFIELD, remote_url="https://mcp.higgsfield.ai/v2")
+    with pytest.raises(CatalogLockError, match="changed since it was locked"):
+        resolve_entry(edited, locked)
+    with pytest.raises(CatalogLockError, match="comes from the registry"):
+        PLAYWRIGHT.server_document()
 
 
 def test_apps_and_control_split_opencurias_tools():

@@ -1,7 +1,8 @@
 """Write and check the catalog lock file (``manage.py sync_mcp_catalog``).
 
-Registry servers are fetched at their pinned versions; skill folders are
-copied from their repositories at the pinned commits into
+Registry servers are fetched at their pinned versions (servers the registry
+does not list bring their ``server.json`` from the allowlist); skill folders
+are copied from their repositories at the pinned commits into
 ``bundled/skills/<owner>-<repo>/`` (each file with the suffix ``.vendored``)
 after their license was checked.
 """
@@ -202,7 +203,11 @@ def _icon(
 def _sync_entry(
     entry: CatalogEntry, sources: SyncSources, icons_dir: Path
 ) -> tuple[LockedServer, str | None]:
-    document = sources.fetch_document(entry.registry_name, entry.version)
+    document = (
+        sources.fetch_document(entry.registry_name, entry.version)
+        if entry.in_registry
+        else entry.server_document()
+    )
     server = parse_server(document)
     choice = choose_transport(server, remote_url=entry.remote_url)
     auth: Auth = sources.probe(choice.url) if choice.transport != "stdio" else "none"

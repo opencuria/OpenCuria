@@ -175,6 +175,8 @@ records each file's source):
   guidelines of each brand.
 - Logos from a server's **MCP Registry** entry are published by that server's
   vendor.
+- Logos from a vendor's **website** (its site icon) are published by that
+  vendor.
 
 All brand names and logos belong to their owners. OpenCuria shows them only to
 identify an integration; they imply no partnership or endorsement.
