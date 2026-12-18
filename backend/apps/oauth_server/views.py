@@ -57,7 +57,7 @@ def _json(body: dict[str, Any], status: int = 200) -> JsonResponse:
 
 def _error(error: OAuthError) -> JsonResponse:
     response = _json(
-        {"error": error.error, "error_description": error.description},
+        {"error": error.code, "error_description": error.description},
         status=error.status,
     )
     if error.status == 401:
@@ -161,7 +161,7 @@ def token(request: HttpRequest) -> HttpResponse:
                 "grant_type must be authorization_code or refresh_token",
             )
     except OAuthError as error:
-        log.info("oauth_token_refused", error=error.error)
+        log.info("oauth_token_refused", code=error.code)
         return _error(error)
     return _json(issued.response())
 

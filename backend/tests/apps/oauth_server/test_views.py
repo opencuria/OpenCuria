@@ -20,6 +20,7 @@ from tests.apps.oauth_server.factories import (
     document_client,
     pkce,
 )
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db
 
@@ -151,6 +152,18 @@ def test_the_token_endpoint_answers_errors_as_rfc_6749_asks(
     if status == 401:
         assert response["WWW-Authenticate"] == 'Basic realm="OpenCuria"'
     assert Client().get("/api/v1/oauth/token").status_code == 405
+
+
+def test_a_refused_token_request_logs_its_error_code_only() -> None:
+    with rendered_logs() as logs:
+        response = _token(
+            Client(),
+            {"grant_type": "authorization_code", "client_id": "nobody", "code": SECRET},
+        )
+
+    assert response.status_code == 401
+    assert logs.event("oauth_token_refused")["code"] == "invalid_client"
+    assert SECRET not in logs.text
 
 
 def test_registration_takes_json_and_answers_201() -> None:

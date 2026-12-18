@@ -6,15 +6,16 @@ from __future__ import annotations
 class OAuthError(Exception):
     """A request the authorization server refuses, with its OAuth error code.
 
+    ``code`` is the RFC error code the response sends as ``error``;
     ``description`` is shown to the client (never secrets); ``status`` is the
     HTTP status of the JSON error response.
     """
 
-    def __init__(self, error: str, description: str, *, status: int = 400) -> None:
-        self.error = error
+    def __init__(self, code: str, description: str, *, status: int = 400) -> None:
+        self.code = code
         self.description = description
         self.status = status
-        super().__init__(f"{error}: {description}")
+        super().__init__(f"{code}: {description}")
 
 
 class ClientError(Exception):

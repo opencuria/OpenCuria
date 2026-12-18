@@ -59,7 +59,7 @@ def _refresh(client, refresh_token: str) -> IssuedTokens:
 def _refused(error: str, call) -> OAuthError:
     with pytest.raises(OAuthError) as refused:
         call()
-    assert refused.value.error == error
+    assert refused.value.code == error
     return refused.value
 
 

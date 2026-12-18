@@ -186,5 +186,5 @@ def test_registration_names_unnamed_clients_after_their_redirect_host() -> None:
 def test_registration_refuses_unusable_metadata(metadata, error) -> None:
     with pytest.raises(OAuthError) as refused:
         ClientService().register(metadata)
-    assert refused.value.error == error
+    assert refused.value.code == error
     assert not OAuthClient.objects.exists()
