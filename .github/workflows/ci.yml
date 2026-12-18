@@ -436,6 +436,9 @@ jobs:
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' ||
       startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    # Builds take minutes; a hung build fails here instead of holding the branch's
+    # CI slot for GitHub's six-hour limit.
+    timeout-minutes: 30
     needs:
       [
         security-audit,

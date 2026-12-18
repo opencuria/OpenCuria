@@ -1,7 +1,10 @@
 # Web app image (build context: repository root). nginx serves the built SPA;
 # entrypoint.sh writes /config.json from the environment at container start.
 
-FROM node:22-alpine AS build
+# The SPA is the same static files for every target platform, so it is built once
+# on the builder's own platform: Node never runs emulated, where QEMU can kill it
+# with SIGILL and leave the build hanging. Only the nginx stage is per platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 
 WORKDIR /app
 
