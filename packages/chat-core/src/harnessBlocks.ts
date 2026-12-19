@@ -17,6 +17,7 @@
  * into separate slices.
  */
 
+import { desktopControlRequest } from "./desktopControl";
 import type { HarnessPart, HarnessPartType } from "./harness";
 import { isTaskToolPart } from "./harnessSubtaskActivity";
 import { resolveToolName } from "./toolDisplay";
@@ -53,7 +54,7 @@ function isPendingQuestionPart(part: HarnessPart): boolean {
 
 /** A simple tool call that can join a consecutive "Worked" run. */
 export function isWorkItem(part: HarnessPart): boolean {
-  if (isQuestionToolPart(part)) return false;
+  if (isQuestionToolPart(part) || desktopControlRequest(part)) return false;
   return GROUPABLE_TYPES.has(part.type) && part.state !== "error";
 }
 
@@ -192,7 +193,7 @@ function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
 function blockKindOf(
   part: HarnessPart,
 ): Exclude<RenderBlock["kind"], "group"> | "work" {
-  if (isQuestionToolPart(part)) return "card";
+  if (isQuestionToolPart(part) || desktopControlRequest(part)) return "card";
   if (
     part.type === "text" ||
     part.type === "compaction" ||

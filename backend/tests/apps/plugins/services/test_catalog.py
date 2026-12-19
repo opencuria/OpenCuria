@@ -12,6 +12,7 @@ from django.db import DEFAULT_DB_ALIAS
 from django.forms.models import model_to_dict
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
+from apps.credentials.services.catalog import WEBSITE_LOGIN_SERVICE_ID
 from apps.organizations.models import Organization
 from apps.plugins.bundled import apps as bundled_apps
 from apps.plugins.bundled import computer_use, control
@@ -108,6 +109,15 @@ def test_fresh_database_has_core_plugins_and_the_locked_catalog():
     playwright = server(PLAYWRIGHT_PLUGIN_ID, "playwright")
     assert playwright.args[:2] == ["-y", f"@playwright/mcp@{PLAYWRIGHT.version}"]
     assert "@latest" not in " ".join(playwright.args)
+    # Linux attaches to the workspace's shared browser instead of its own.
+    assert playwright.args[2:4] == ["--cdp-endpoint", "http://127.0.0.1:39222"]
+    assert "--isolated" not in playwright.args
+    assert playwright.tool_policy["shared_browser"] is True
+    website_login = CredentialService.objects.get(id=WEBSITE_LOGIN_SERVICE_ID)
+    assert (website_login.slug, website_login.credential_type) == (
+        "website-login",
+        "website_login",
+    )
     assert set(ImageDefinition.objects.values_list("id", flat=True)) == {
         UBUNTU_24_04_ID,
         WINDOWS_11_ID,

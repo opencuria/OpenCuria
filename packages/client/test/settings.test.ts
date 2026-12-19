@@ -225,6 +225,7 @@ describe("settings API", () => {
     });
     await client.credentials.update("c1", { name: "Renamed" });
     await client.credentials.publicKey("c1");
+    await client.credentials.usage("c1");
     await client.credentials.disconnectOAuth("c1");
     await client.credentialServices.setActive("svc", false);
     await client.plugins.setActive("p1", true);
@@ -249,6 +250,7 @@ describe("settings API", () => {
       ],
       ["/credentials/c1/", "PATCH", { name: "Renamed" }],
       ["/credentials/c1/public-key/", "GET", undefined],
+      ["/credentials/c1/usage/", "GET", undefined],
       ["/credentials/c1/oauth/disconnect/", "DELETE", undefined],
       ["/org-credential-services/svc/activation/", "POST", { active: false }],
       ["/plugins/p1/activation/", "POST", { active: true }],

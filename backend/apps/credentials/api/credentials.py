@@ -20,9 +20,9 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission, User
-from apps.credentials.domain import ServiceDefinition
-from apps.credentials.enums import CredentialType
-from apps.credentials.models import Credential, CredentialService
+from apps.credentials.domain import ServiceDefinition, WebsiteLoginInput
+from apps.credentials.enums import CredentialType, CredentialUsageResult
+from apps.credentials.models import Credential, CredentialService, CredentialUsage
 from apps.credentials.oauth.tokens import OAuthCredentialStatus, oauth_credential_status
 from apps.credentials.schemas import (
     CredentialCreateIn,
@@ -31,13 +31,16 @@ from apps.credentials.schemas import (
     CredentialServiceCreateIn,
     CredentialServiceWithActivationOut,
     CredentialUpdateIn,
+    CredentialUsageOut,
     PublicKeyOut,
+    WebsiteLoginIn,
 )
 from apps.credentials.services.credentials import CredentialChange, CredentialSvc
 from apps.credentials.services.service_definitions import (
     CredentialServiceSvc,
     OrgCredentialServiceActivationSvc,
 )
+from apps.credentials.services.website_logins import WebsiteLoginSvc
 from apps.organizations.services.organizations import OrganizationService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
@@ -153,6 +156,44 @@ def _credential_to_out(cred: Credential) -> CredentialOut:
         oauth_status=oauth_status.status,
         oauth_reconnect_required=oauth_status.reconnect_required,
         oauth_expires_at=oauth_status.expires_at,
+        username=cred.username,
+        allowed_origins=list(cred.allowed_origins),
+    )
+
+
+def _website_login(payload: WebsiteLoginIn | None) -> WebsiteLoginInput | None:
+    if payload is None:
+        return None
+    return WebsiteLoginInput(
+        username=payload.username,
+        password=payload.password,
+        totp_seed=payload.totp_seed,
+        allowed_origins=(
+            None if payload.allowed_origins is None else tuple(payload.allowed_origins)
+        ),
+    )
+
+
+def _value(payload: CredentialCreateIn) -> str | WebsiteLoginInput | None:
+    """Return the plaintext of a new credential, or its website login."""
+    login = _website_login(payload.website_login)
+    if login is not None and payload.value is not None:
+        raise ValueError("Send either value or website_login")
+    return payload.value if login is None else login
+
+
+def _usage_out(usage: CredentialUsage) -> CredentialUsageOut:
+    user = usage.user
+    label = ""
+    if user is not None:
+        label = user.get_full_name().strip() or user.email
+    return CredentialUsageOut(
+        id=usage.id,
+        created_at=usage.created_at,
+        user_label=label,
+        workspace_name=usage.workspace_name,
+        origin=usage.origin,
+        result=CredentialUsageResult(usage.result),
     )
 
 
@@ -242,14 +283,14 @@ def _create(member: _Member, payload: CredentialCreateIn) -> Status[CredentialOu
             organization_id=member.org_id,
             service_id=payload.service_id,
             name=payload.name or None,
-            value=payload.value,
+            value=_value(payload),
             user=member.user,
         )
     else:
         cred = svc.create_personal_credential(
             service_id=payload.service_id,
             name=payload.name or None,
-            value=payload.value,
+            value=_value(payload),
             user=member.user,
             org_id=member.org_id,
         )
@@ -314,6 +355,37 @@ def get_public_key(
     )
 
 
+@credential_router.get(
+    "/{credential_id}/usage/",
+    response={200: list[CredentialUsageOut], 403: ErrorOut, 404: ErrorOut},
+    summary="List the uses of a website login",
+)
+def list_credential_usage(
+    request: HttpRequest, credential_id: uuid.UUID
+) -> Answer[list[CredentialUsageOut]]:
+    """Return the newest uses of a credential, never its values.
+
+    Owners of personal credentials and admins of organization credentials see
+    every use; other members see their own.
+    """
+    if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_READ.value)
+    member = _member(request)
+
+    def usage() -> Status[list[CredentialUsageOut]]:
+        cred = CredentialSvc().get_visible_credential(
+            credential_id, user=member.user, org_id=member.org_id
+        )
+        uses = WebsiteLoginSvc().usage(
+            cred,
+            user=member.user,
+            can_see_all=cred.user_id is not None or member.is_admin,
+        )
+        return Status(200, [_usage_out(use) for use in uses])
+
+    return _guarded(usage)
+
+
 @credential_router.patch(
     "/{credential_id}/",
     response={200: CredentialOut, 400: ErrorOut, 403: ErrorOut, 404: ErrorOut},
@@ -339,7 +411,11 @@ def update_credential(
             _credential_to_out(
                 CredentialSvc().update_credential(
                     credential_id,
-                    CredentialChange(name=payload.name, value=payload.value),
+                    CredentialChange(
+                        name=payload.name,
+                        value=payload.value,
+                        website_login=_website_login(payload.website_login),
+                    ),
                     org_id=member.org_id,
                     user=member.user,
                     is_admin=is_admin,

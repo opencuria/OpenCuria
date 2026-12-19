@@ -264,7 +264,9 @@ class _NativeRun:
         accessor = None
         if self.ports.accessor_factory is not None:
             accessor = await self.ports.accessor_factory(str(self.session.workspace_id))
-        tools, computer_options = await base_tools(accessor, self.organization_id)
+        tools, computer_options = await base_tools(
+            accessor, self.organization_id, self.session.workspace_id
+        )
         if accessor is None or mcp_snapshot is None:
             # Hidden agents (no plugin snapshot) and runs without workspace
             # access get no MCP tools.

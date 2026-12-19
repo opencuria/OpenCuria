@@ -373,7 +373,7 @@ function selectionSections(context: SelectionContext): NativeFormSection[] {
         ],
     footer: selection.duplicateServiceIds.length
       ? "Choose only one credential per service."
-      : "One credential per service. Secrets stay on the server.",
+      : "One credential per service; several website logins. Secrets stay on the server.",
     footerTone: selection.duplicateServiceIds.length ? "danger" : "muted",
   });
   return sections;

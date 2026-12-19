@@ -17,6 +17,7 @@ from apps.plugins.services.runtime import (
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.plugins.services.setups import PluginSetupService, SetupJob, SetupStatus
 from apps.runners.repositories.workspaces import WorkspaceRepository
+from apps.runners.services.workspace_logins import WorkspaceLoginService
 from common.exceptions import NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -38,6 +39,12 @@ class WorkspacePluginRuntimeService:
         """
         workspace = self.workspaces.get_by_id(workspace_id)
         return prepare_workspace_runtime(workspace=workspace, org_id=organization_id)
+
+    def browser_logins(self, workspace_id: uuid.UUID) -> bool:
+        """Whether website logins are attached, so the run offers ``browser_login``."""
+        return WorkspaceLoginService(workspaces=self.workspaces).has_logins(
+            workspace_id
+        )
 
     def fingerprint(self, workspace_id: uuid.UUID) -> str:
         """Return a cheap marker that changes when the workspace's plugins do.

@@ -13,6 +13,8 @@ function facts(change: Partial<ConnectionFacts> = {}): ConnectionFacts {
     recoveryError: false,
     connected: false,
     computerUseActive: false,
+    userControl: false,
+    ownControl: false,
     viewerStatus: "connecting",
     proxyUrl: null,
     ...change,
@@ -42,6 +44,24 @@ describe("desktop status", () => {
     ).toBe("Computer Use is in control");
     expect(desktopStatus(facts({ recoveryError: true })).tone).toBe("danger");
     expect(desktopStatus(facts({ stopped: true })).label).toBe("Stopped");
+  });
+
+  it("names who controls the connected desktop", () => {
+    const control = (change: Partial<ConnectionFacts>) =>
+      desktopStatus(
+        facts({ connected: true, computerUseActive: true, ...change }),
+      );
+    expect(control({ userControl: true, ownControl: true })).toEqual({
+      label: "You have control; agents wait",
+      tone: "success",
+      busy: false,
+    });
+    expect(control({ userControl: true })).toMatchObject({
+      label: "Someone else has control",
+      tone: "warning",
+    });
+    // Control matters only once connected.
+    expect(desktopStatus(facts({ ownControl: true })).label).toBe("Starting…");
   });
 
   it("covers the screen until it is connected", () => {

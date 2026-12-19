@@ -129,21 +129,3 @@ def test_busy_workspace_batch_is_scoped_and_includes_children(
         assert gateway.busy_workspace_ids([idle.id]) == set()
     with django_assert_num_queries(0):
         assert gateway.busy_workspace_ids([]) == set()
-
-
-def test_abort_busy_computeruse_returns_aborted_session_ids(monkeypatch):
-    aborted = [SimpleNamespace(id=uuid.uuid4()), SimpleNamespace(id=uuid.uuid4())]
-    calls = []
-
-    async def _abort(workspace_id):
-        calls.append(workspace_id)
-        return aborted
-
-    monkeypatch.setattr(
-        "apps.harness.runner_gateway.get_harness_service",
-        lambda: SimpleNamespace(abort_busy_computeruse_for_workspace=_abort),
-    )
-    workspace_id = uuid.uuid4()
-    result = asyncio.run(RunnerHarnessGateway().abort_busy_computeruse(workspace_id))
-    assert result == [session.id for session in aborted]
-    assert calls == [workspace_id]

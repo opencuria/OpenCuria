@@ -131,19 +131,37 @@ describe('WorkspaceDesktop modal', () => {
     expect(store.isConnected).toBe(false)
   })
 
-  it('offers Take control in the header while computer use drives the desktop', async () => {
+  it('takes control without stopping the agent and gives it back', async () => {
     const store = useDesktopStore()
     store.open()
     store.setConnected(workspaceId, `/ws/desktop/${workspaceId}/`)
     store.setComputerUseActive(true)
-    vi.mocked(workspacesApi.takeDesktopControl).mockResolvedValue({ aborted_session_ids: [] })
+    vi.mocked(workspacesApi.takeDesktopControl).mockResolvedValue({
+      user_control: true,
+      own_control: true,
+    })
+    vi.mocked(workspacesApi.releaseDesktopControl).mockResolvedValue({
+      user_control: false,
+      own_control: false,
+    })
     const wrapper = mountDesktop()
 
     expect(wrapper.get('[data-testid="desktop-modal-host"]').text()).toBe('')
     await wrapper.get('[data-testid="desktop-take-control"]').trigger('click')
     await flushPromises()
 
-    expect(workspacesApi.takeDesktopControl).toHaveBeenCalledWith(workspaceId)
+    expect(workspacesApi.takeDesktopControl).toHaveBeenCalledWith(workspaceId, store.viewerClientId)
+    expect(store.computerUseActive).toBe(true)
+    expect(store.agentDriving).toBe(false)
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="desktop-release-control"]').trigger('click')
+    await flushPromises()
+
+    expect(workspacesApi.releaseDesktopControl).toHaveBeenCalledWith(
+      workspaceId,
+      store.viewerClientId,
+    )
+    expect(store.agentDriving).toBe(true)
+    expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(true)
   })
 })

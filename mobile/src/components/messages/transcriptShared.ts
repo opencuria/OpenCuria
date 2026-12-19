@@ -19,6 +19,14 @@ export const PublishedAppContext = React.createContext<
   RenderPublishedApp | undefined | null
 >(null);
 
+/**
+ * Opens the workspace desktop an agent asked the user to take over; null
+ * where the host has no desktop (the request then shows without a button).
+ */
+export const DesktopControlContext = React.createContext<(() => void) | null>(
+  null,
+);
+
 /** Message actions keep native touch targets; their glyphs align with the text. */
 export const ACTION_SIZE = Platform.OS === "ios" ? 44 : 36;
 export const ACTION_ICON = 17;
@@ -246,6 +254,8 @@ export const styles = StyleSheet.create({
     gap: 9,
   },
   questionHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  cardTitle: { flex: 1 },
+  cardAction: { alignSelf: "flex-start" },
   todoCard: {
     width: "100%",
     borderWidth: StyleSheet.hairlineWidth,

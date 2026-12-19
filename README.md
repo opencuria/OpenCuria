@@ -100,6 +100,16 @@ upgrades and unbuffered responses, and issue preview certificates on demand:
 (Caddy's `on_demand_tls ask`). The backend chooses previews by host before any
 path, so preview hosts never reach OpenCuria's API.
 
+## Website logins
+
+Linux workspaces run one shared Chrome that users, Playwright and Computer Use
+drive together, so its logins persist across chats. Website-login credentials
+(user name, password, optional TOTP seed, allowed https origins) are filled into
+it by the backend over DevTools, only on those exact origins; agents never see
+the values and tool results are scrubbed of them. Code running in the workspace
+can still read what was typed into its browser, and members a workspace is shared
+with for use share its signed-in sessions.
+
 ## Use OpenCuria from Claude (MCP)
 
 Claude, Claude Code, Cursor and other MCP clients use OpenCuria's tools at

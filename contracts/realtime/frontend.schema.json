@@ -58,6 +58,9 @@
         "desktop:viewer_released": {
           "$ref": "#/$defs/DesktopViewerReleased"
         },
+        "desktop:control": {
+          "$ref": "#/$defs/DesktopControl"
+        },
         "files:list_result": {
           "$ref": "#/$defs/FilesListResult"
         },
@@ -99,6 +102,7 @@
         }
       },
       "required": [
+        "desktop:control",
         "desktop:started",
         "desktop:stopped",
         "desktop:viewer_released",
@@ -177,6 +181,22 @@
   "additionalProperties": false,
   "x-constants": {},
   "$defs": {
+    "DesktopControl": {
+      "type": "object",
+      "description": "A user took the desktop input or gave it back; agents wait while a user controls it.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "user_control": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "user_control"
+      ]
+    },
     "JsonValue": {
       "description": "Any JSON value."
     },

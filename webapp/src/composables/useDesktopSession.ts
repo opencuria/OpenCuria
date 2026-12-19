@@ -10,6 +10,7 @@ import { computerUseRunId } from '@opencuria/chat-core/desktopSurface'
 import {
   acquireDesktopViewer,
   closeDesktopViewer,
+  desktopViewerClientId,
   desktopViewerSession,
   reconnectDesktopViewer,
   refreshDesktopViewer,
@@ -61,6 +62,7 @@ function applyStatus(
   status: NonNullable<ViewerSession['status']>,
 ): void {
   store.setComputerUseActive(status.computer_use_active)
+  store.setControl(status.user_control, status.own_control)
   if (!status.active || !status.proxy_url) {
     // A stale route/status must not preserve an old connected store flag.
     if (store.workspaceId === id) store.setDisconnected()
@@ -160,8 +162,7 @@ function viewerGuard(workspaceId: Ref<string>, state: SessionState) {
     state.workspaceGeneration === generation &&
     workspaceId.value === id &&
     desktopStore.workspaceId === id
-  const usable = () =>
-    sameWorkspace() && desktopStore.isConnected && !desktopStore.computerUseActive
+  const usable = () => sameWorkspace() && desktopStore.isConnected && !desktopStore.agentDriving
   return { id, sameWorkspace, usable }
 }
 
@@ -408,6 +409,7 @@ function createSocketListeners(workspaceId: Ref<string>, state: SessionState) {
       'desktop:started',
       'desktop:stopped',
       'desktop:viewer_released',
+      'desktop:control',
     ] as const) {
       state.cleanupFns.push(
         onEvent(event, (data) => {
@@ -444,16 +446,22 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
   const lifecycle = createViewerLifecycle(workspaceId, options, state)
   if (getCurrentScope()) onScopeDispose(lifecycle.cleanupSocketListeners)
 
-  async function takeControl(): Promise<void> {
-    if (takeControlBusy.value) return
+  /** Take the desktop input (agents wait) or give it back; false on failure. */
+  async function setControl(take: boolean): Promise<boolean> {
+    if (takeControlBusy.value) return false
     takeControlBusy.value = true
-    desktopStore.setComputerUseActive(false)
     try {
-      await workspacesApi.takeDesktopControl(workspaceId.value)
-    } catch {
-      desktopStore.setComputerUseActive(true)
+      const change = take ? workspacesApi.takeDesktopControl : workspacesApi.releaseDesktopControl
+      const control = await change(workspaceId.value, desktopViewerClientId)
+      desktopStore.setControl(control.user_control, control.own_control)
+      return true
+    } catch (e: unknown) {
       // Not `error`: toolbars show it in place of the still-running viewer.
-      notifications.error('Could not take control', 'Computer Use is still running. Try again.')
+      notifications.error(
+        take ? 'Could not take control' : 'Could not give control back',
+        e instanceof Error ? e.message : 'Try again.',
+      )
+      return false
     } finally {
       takeControlBusy.value = false
     }
@@ -462,7 +470,8 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
   return {
     ...lifecycle,
     takeControlBusy,
-    takeControl,
+    takeControl: () => setControl(true),
+    releaseControl: () => setControl(false),
     ...createVmClipboard(workspaceId, state, notifications),
     ...createSocketListeners(workspaceId, state),
   }

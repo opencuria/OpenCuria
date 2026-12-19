@@ -13,9 +13,15 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@opencuria/client/types/credentials'
+import type { Credential, CredentialUpdateInput } from '@opencuria/client/types/credentials'
+import {
+  emptyWebsiteLoginForm,
+  parseOrigins,
+  websiteLoginInput,
+} from '@opencuria/chat-core/websiteLogins'
 import { useCredentialDialog } from './credentialDialog'
 import type { CredentialDialogEmits, CredentialDialogProps } from './credentialDialog'
+import WebsiteLoginFields from './WebsiteLoginFields.vue'
 
 const props = defineProps<CredentialDialogProps>()
 const emit = defineEmits<CredentialDialogEmits>()
@@ -24,22 +30,24 @@ const credentialStore = useCredentialStore()
 
 const name = ref('')
 const value = ref('')
+const login = ref(emptyWebsiteLoginForm())
 const submitting = ref(false)
 const error = ref<string | null>(null)
 
-function resetForm(nameValue: string): void {
-  name.value = nameValue
+function resetForm(credential: Credential | null): void {
+  name.value = credential?.name ?? ''
   value.value = ''
+  login.value = emptyWebsiteLoginForm(credential?.username, credential?.allowed_origins)
   error.value = null
 }
 
 const { open, close } = useCredentialDialog(props, emit, {
   immediate: true,
   onOpen: (credential) => {
-    resetForm(credential.name)
+    resetForm(credential)
   },
   onClosed: () => {
-    resetForm('')
+    resetForm(null)
   },
 })
 
@@ -47,15 +55,30 @@ function credentialDescriptor(credential: Credential): string {
   if (credential.credential_type === 'mcp_oauth') return 'OAuth'
   if (credential.credential_type === 'file') return credential.target_path
   if (credential.credential_type === 'ssh_key') return 'SSH key pair'
+  if (credential.credential_type === 'website_login') return credential.username
   return credential.env_var_name
 }
 
-/** The fields the form changed: a new name, a replacement value. */
-function changes(credential: Credential): { name?: string; value?: string } {
-  const data: { name?: string; value?: string } = {}
+/** Whether the login form differs from the stored login. */
+function loginChanged(credential: Credential): boolean {
+  const form = login.value
+  return (
+    form.username.trim() !== credential.username ||
+    parseOrigins(form.origins).join('\n') !== credential.allowed_origins.join('\n') ||
+    !!form.password ||
+    !!form.totpSeed.trim() ||
+    form.removeTotp
+  )
+}
+
+/** The fields the form changed: a new name, a replacement value or login. */
+function changes(credential: Credential): CredentialUpdateInput {
+  const data: CredentialUpdateInput = {}
   const trimmedName = name.value.trim()
   if (trimmedName !== credential.name) data.name = trimmedName
-  if (value.value) data.value = value.value
+  if (credential.credential_type === 'website_login') {
+    if (loginChanged(credential)) data.website_login = websiteLoginInput(login.value, true)
+  } else if (value.value) data.value = value.value
   return data
 }
 
@@ -112,7 +135,13 @@ function handleClose(): void {
             <Input v-model="name" :disabled="submitting" placeholder="Credential name" />
           </div>
 
-          <div v-if="credential?.credential_type !== 'mcp_oauth'">
+          <WebsiteLoginFields
+            v-if="credential?.credential_type === 'website_login'"
+            v-model="login"
+            editing
+            :disabled="submitting"
+          />
+          <div v-else-if="credential?.credential_type !== 'mcp_oauth'">
             <label class="text-sm font-medium text-foreground mb-1.5 block">New Value</label>
             <Textarea
               v-if="credential?.credential_type === 'file'"

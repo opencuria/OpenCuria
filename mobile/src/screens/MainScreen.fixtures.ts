@@ -101,6 +101,7 @@ interface TranscriptProps {
   onEdit?: ((message: unknown) => void) | undefined;
   editingMessageId?: string | null | undefined;
   onPullUpAtEnd?: (() => void) | undefined;
+  onOpenDesktop?: (() => void) | undefined;
   onOpenFile: (path: string) => void;
 }
 /** The props the transcript got last, to call its handlers directly. */
@@ -360,12 +361,15 @@ jest.mock("../tools/WorkspaceToolsSheet", () => {
     WorkspaceToolsSheet: (props: {
       visible: boolean;
       workspaceName: string;
+      onClose: () => void;
+      initialTool?: string;
+      desktopControlRequested?: boolean;
     }) =>
       props.visible
         ? ReactRuntime.createElement(
             Text,
-            { testID: "workspace-tools-sheet" },
-            props.workspaceName,
+            { testID: "workspace-tools-sheet", onPress: props.onClose },
+            `${props.workspaceName}:${props.initialTool ?? "git"}${props.desktopControlRequested ? ":requested" : ""}`,
           )
         : null,
   };

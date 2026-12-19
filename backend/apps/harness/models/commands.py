@@ -18,7 +18,6 @@ CONTROL_COMMAND_KINDS = frozenset(
         "withdraw",
         "permission",
         "question",
-        "abort_computeruse",
     }
 )
 

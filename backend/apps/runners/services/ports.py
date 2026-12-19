@@ -249,7 +249,3 @@ class HarnessGateway(Protocol):
     def busy_workspace_ids(self, workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Return requested workspace IDs with any busy root or child session."""
         ...
-
-    async def abort_busy_computeruse(self, workspace_id: uuid.UUID) -> list[uuid.UUID]:
-        """Abort busy computer-use sessions and return their session ids."""
-        ...

@@ -17,8 +17,11 @@ export interface DesktopStatusBarProps {
   status: DesktopStatus;
   zoomLevel: number;
   onFit: () => void;
-  /** Computer Use drives the connected desktop: Take control is offered. */
-  takeControl: { busy: boolean; onPress: () => void } | null;
+  /**
+   * Taking control (an agent drives or asked for the desktop) or, with
+   * `own`, giving it back; null offers neither.
+   */
+  control: { own: boolean; busy: boolean; onPress: () => void } | null;
   menu: { actions: NativeMenuAction[]; onSelect: (id: string) => void };
 }
 
@@ -33,7 +36,7 @@ function useToneColor(tone: StatusTone): string {
   return colors[tone];
 }
 
-/** Small inline actions of the bar: zoom level, Take control. */
+/** Small inline actions of the bar: zoom level, Take or Give back control. */
 function usePillStyle() {
   const { theme } = useTheme();
   return ({ pressed }: { pressed: boolean }) => [
@@ -64,37 +67,44 @@ function ZoomPill({
   );
 }
 
-/** The screen stays fully visible and read-only while Computer Use drives it. */
-function TakeControlPill({
+/**
+ * The screen stays fully visible and read-only while an agent drives it;
+ * taking control makes agents wait until it is given back.
+ */
+function ControlPill({
+  own,
   busy,
   onPress,
-}: NonNullable<DesktopStatusBarProps["takeControl"]>): React.JSX.Element {
+}: NonNullable<DesktopStatusBarProps["control"]>): React.JSX.Element {
   const { theme } = useTheme();
   const pill = usePillStyle();
+  const title = own ? "Give back control" : "Take control";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Take control"
-      accessibilityHint="Stops Computer Use so you can use the desktop"
+      accessibilityLabel={title}
+      accessibilityHint={
+        own
+          ? "Agents continue on the desktop"
+          : "Agents wait until you give control back"
+      }
       accessibilityState={{ disabled: busy }}
       disabled={busy}
       onPress={onPress}
       style={pill}
-      testID="desktop-take-control"
+      testID={own ? "desktop-release-control" : "desktop-take-control"}
     >
-      <Text style={[styles.pillLabel, { color: theme.primary }]}>
-        Take control
-      </Text>
+      <Text style={[styles.pillLabel, { color: theme.primary }]}>{title}</Text>
     </Pressable>
   );
 }
 
-/** The connection status, zoom, Take control and the desktop options. */
+/** The connection status, zoom, the control pill and the desktop options. */
 export function DesktopStatusBar({
   status,
   zoomLevel,
   onFit,
-  takeControl,
+  control,
   menu,
 }: DesktopStatusBarProps): React.JSX.Element {
   const { theme } = useTheme();
@@ -114,7 +124,7 @@ export function DesktopStatusBar({
       ) : null}
       <View style={styles.spacer} />
       {zoomLevel > 1 ? <ZoomPill zoomLevel={zoomLevel} onFit={onFit} /> : null}
-      {takeControl ? <TakeControlPill {...takeControl} /> : null}
+      {control ? <ControlPill {...control} /> : null}
       <NativeMenu
         label="Desktop options"
         actions={menu.actions}

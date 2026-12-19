@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, QuerySet, Value
@@ -16,7 +16,7 @@ from apps.credentials.domain import (
     ProviderSecretScope,
     ServiceDefinition,
 )
-from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES
+from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES, CredentialType
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -29,13 +29,16 @@ from common.exceptions import ConflictError
 class CredentialMaterial:
     """What a new credential stores: its service, name and encrypted value.
 
-    ``public_key`` is the OpenSSH public key of an ``ssh_key`` credential.
+    ``public_key`` is the OpenSSH public key of an ``ssh_key`` credential;
+    ``username`` and ``allowed_origins`` belong to a website login.
     """
 
     service: CredentialService
     name: str
     encrypted_value: str
     public_key: str = ""
+    username: str = ""
+    allowed_origins: list[str] = field(default_factory=list[str])
 
 
 def _material_columns(material: CredentialMaterial) -> dict[str, object]:
@@ -412,17 +415,35 @@ class CredentialRepository:
         *,
         name: str | None = None,
         encrypted_value: str | None = None,
+        username: str | None = None,
+        allowed_origins: list[str] | None = None,
     ) -> Credential:
-        """Change the name and/or encrypted value; None keeps a field."""
-        fields = ["updated_at"]
-        if name is not None:
-            credential.name = name
-            fields.append("name")
-        if encrypted_value is not None:
-            credential.encrypted_value = encrypted_value
-            fields.append("encrypted_value")
-        credential.save(update_fields=fields)
+        """Change the name, encrypted value or login fields; None keeps a field."""
+        columns = ["updated_at"]
+        changes = {
+            "name": name,
+            "encrypted_value": encrypted_value,
+            "username": username,
+            "allowed_origins": allowed_origins,
+        }
+        for column, value in changes.items():
+            if value is not None:
+                setattr(credential, column, value)
+                columns.append(column)
+        credential.save(update_fields=columns)
         return credential
+
+    @staticmethod
+    def website_logins_for_workspace(workspace_id: uuid.UUID) -> list[Credential]:
+        """Return the website logins attached to a workspace, oldest first."""
+        return list(
+            Credential.objects.filter(
+                workspaces__id=workspace_id,
+                service__credential_type=CredentialType.WEBSITE_LOGIN,
+            )
+            .select_related("service")
+            .order_by("created_at")
+        )
 
     @staticmethod
     def delete(credential_id: uuid.UUID) -> int:

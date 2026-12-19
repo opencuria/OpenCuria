@@ -8,6 +8,8 @@ need not send potentially large tool input/output fields. Published apps
 expose ``display.app`` so clients can offer the install in the transcript;
 ``preview_show`` calls expose ``display.preview_show`` (process, selector,
 text, note, path) so the web app can point at the element in the preview.
+A desktop tool's ``request_user_control`` exposes ``display.desktop_control``
+(reason) so clients offer to take the desktop over.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ APP_PUBLISH_TOOL = mcp_tool_name(
 #: The harness tool that points the user at an element of a web preview
 #: (bridged engines may prefix it).
 PREVIEW_SHOW_TOOL = "preview_show"
+#: The Computer Use desktop tool (its ``request_user_control`` asks for help).
+DESKTOP_TOOL = "cua_repl_desktop"
 
 
 def _short(value: object, limit: int = DISPLAY_TEXT_LIMIT) -> str:
@@ -298,6 +302,12 @@ def _tool_display(fields: _Fields) -> dict[str, Any]:
         shown = _preview_show(fields.args)
         if shown:
             display["preview_show"] = shown
+    elif tool_name.endswith(DESKTOP_TOOL):
+        arguments = _json_object(fields.args.get("arguments"))
+        if arguments.get("action") == "request_user_control":
+            display["desktop_control"] = {
+                "reason": _short(arguments.get("reason"), 500)
+            }
     return display
 
 

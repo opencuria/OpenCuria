@@ -25,6 +25,7 @@ from src.services.sessions.desktop.process import (
     DESKTOP_SESSION_COMMAND,
     DESKTOP_STOP_COMMAND,
     DESKTOP_STOPPED_PROBE,
+    WORKSPACE_BROWSER_COMMAND,
     DesktopProcesses,
 )
 from tests.support.local_runtime import run_guest_command_sync
@@ -162,6 +163,49 @@ def test_image_session_matches_runtime_asset() -> None:
     )[0]
     assert image_session + "\n" == DESKTOP_SESSION_COMMAND
     assert "exec /root/.vnc/opencuria-session" in recipe
+
+
+def test_image_browser_launcher_matches_runtime_asset() -> None:
+    """Images and every desktop start install the same shared browser launcher."""
+    recipe = (
+        Path(__file__).resolve().parents[5]
+        / "backend/apps/runners/scripts/qemu_desktop_session.sh"
+    ).read_text()
+    image_launcher = recipe.split("<<'WORKSPACE_BROWSER'\n", 1)[1].split(
+        "\nWORKSPACE_BROWSER", 1
+    )[0]
+    assert image_launcher + "\n" == WORKSPACE_BROWSER_COMMAND
+    assert "/usr/local/bin/opencuria-browser --install" in recipe
+    command = DesktopProcesses._desktop_start_command(1280, 720)
+    assert WORKSPACE_BROWSER_COMMAND in command
+    assert command.index("opencuria-browser --install") < command.index("Xvnc :1")
+
+
+def test_browser_launcher_shares_one_profile_on_a_loopback_devtools_port(
+    tmp_path: Path,
+) -> None:
+    """The launcher opens the shared profile; explicit profiles stay separate."""
+    launcher = tmp_path / "opencuria-browser"
+    chrome = tmp_path / "chrome"
+    chrome.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    chrome.chmod(0o755)
+    launcher.write_text(
+        WORKSPACE_BROWSER_COMMAND.replace(
+            "/opt/google/chrome/google-chrome", str(chrome)
+        ).replace("profile=/workspace/.opencuria/browser", f"profile={tmp_path}/p")
+    )
+    shared = run_guest_command_sync(["bash", str(launcher), "https://a.test"])
+    assert shared.returncode == 0, shared.stderr
+    args = shared.stdout.splitlines()
+    assert f"--user-data-dir={tmp_path}/p" in args
+    assert "--remote-debugging-port=39222" in args
+    assert not any(arg.startswith("--remote-debugging-address") for arg in args)
+    assert args[-1] == "https://a.test"
+    isolated = run_guest_command_sync(
+        ["bash", str(launcher), "--user-data-dir=/tmp/test-profile"]
+    )
+    assert isolated.stdout.splitlines() == ["--user-data-dir=/tmp/test-profile"]
+    assert 'PasswordManagerEnabled": false' in WORKSPACE_BROWSER_COMMAND
 
 
 def test_generated_startup_is_valid_bash(tmp_path: Path) -> None:

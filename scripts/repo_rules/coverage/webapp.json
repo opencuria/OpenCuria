@@ -30,7 +30,7 @@
     "src/stores:branches": 78,
     "src/stores:functions": 88,
     "src/stores:lines": 87,
-    "src/stores:statements": 85,
+    "src/stores:statements": 86,
     "src/views:branches": 72,
     "src/views:functions": 77,
     "src/views:lines": 86,

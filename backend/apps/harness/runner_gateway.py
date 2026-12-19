@@ -9,7 +9,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 
-from apps.harness.execution.service import get_harness_service
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.sessions.activity import WorkspaceSessionActivity
 from apps.runners.exceptions import HarnessActionError
@@ -86,10 +85,3 @@ class RunnerHarnessGateway:
     def busy_workspace_ids(self, workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Return requested workspaces with busy sessions in one batch."""
         return WorkspaceSessionActivity.busy_workspace_ids(workspace_ids)
-
-    async def abort_busy_computeruse(self, workspace_id: uuid.UUID) -> list[uuid.UUID]:
-        """Abort busy computer-use sessions and return their session ids."""
-        aborted = await get_harness_service().abort_busy_computeruse_for_workspace(
-            workspace_id
-        )
-        return [session.id for session in aborted]

@@ -130,10 +130,8 @@ function bindDesktopIframeListeners(): void {
   if (!iframe?.contentWindow || !iframe.contentDocument) return
   iframeKeydownCleanup = bindDesktopClipboard(iframe, {
     enabled: () =>
-      desktopStore.isConnected &&
-      viewerStatus.value === 'connected' &&
-      !desktopStore.computerUseActive,
-    blocked: () => desktopStore.computerUseActive || clipboardBusy.value,
+      desktopStore.isConnected && viewerStatus.value === 'connected' && !desktopStore.agentDriving,
+    blocked: () => desktopStore.agentDriving || clipboardBusy.value,
     copy: (context) => {
       void copyFromVmClipboard({
         context,
@@ -449,7 +447,7 @@ watch(desktopIframeRef, () => {
     <!-- Computer Use drives the desktop: fully visible, but read-only. Take
       control lives in the toolbar (DesktopTakeControl). -->
     <div
-      v-if="desktopStore.computerUseActive"
+      v-if="desktopStore.agentDriving"
       ref="inputShieldRef"
       class="absolute inset-0 z-30 cursor-not-allowed outline-none"
       tabindex="-1"

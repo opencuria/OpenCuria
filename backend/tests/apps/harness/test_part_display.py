@@ -337,3 +337,19 @@ def test_preview_show_projection_names_the_element_to_point_at(tool):
         part_type="tool", input_data={"tool": tool, "arguments": {"text": "x"}}
     )
     assert "preview_show" not in unnamed
+
+
+def test_a_request_for_the_user_to_take_over_shows_its_reason():
+    from apps.harness.part_display import build_part_display
+
+    tool = "mcp_computer-use_cua_repl_desktop"
+    arguments = {"action": "request_user_control", "reason": "Solve\nthe captcha"}
+    display = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": arguments}
+    )
+    assert display["desktop_control"] == {"reason": "Solve the captcha"}
+    status = build_part_display(
+        part_type="tool",
+        input_data={"tool": tool, "arguments": json.dumps({"action": "status"})},
+    )
+    assert "desktop_control" not in status

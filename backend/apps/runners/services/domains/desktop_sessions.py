@@ -19,7 +19,9 @@ from apps.runners.exceptions import (
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
+from common import realtime
 from common.exceptions import ConflictError
+from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
 from common.tickets import DESKTOP_TICKETS, EntryGrant
@@ -165,25 +167,79 @@ class DesktopSessionsService:
                 "Viewer desktop operation could not be confirmed"
             ) from exc
 
-    async def take_desktop_control(
+    async def _held_viewer_claim(
+        self, workspace_id: uuid.UUID, identity: ViewerIdentity
+    ) -> dict[str, object]:
+        """Return the input claim of the viewer's held lease.
+
+        Raises:
+            ConflictError: The viewer holds no lease (its desktop is closed).
+        """
+        own = await self._viewer_rpc(
+            workspace_id, "lease_status", {"lease_id": identity["lease_id"]}
+        )
+        if own.get("lease_state") != "held":
+            raise ConflictError("Open the desktop before taking control")
+        return {
+            "lease_id": identity["lease_id"],
+            "epoch": own.get("epoch"),
+            "revision": own.get("revision"),
+        }
+
+    async def set_desktop_control(
         self,
         workspace_id: uuid.UUID,
         *,
         user: User,
         organization_id: uuid.UUID,
-    ) -> list[uuid.UUID]:
-        """Abort busy computer-use sessions so a viewer can drive the desktop.
+        viewer_client_id: uuid.UUID,
+        take: bool,
+    ) -> JsonObject:
+        """Take the desktop input for the user's viewer, or give it back.
 
-        Returns the ids of the aborted agent sessions.
+        Taking control never stops an agent: its desktop and browser actions
+        wait until the user gives control back, closes the viewer or its
+        lease lapses. Only one user controls the desktop at a time.
         """
-        workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id,
-            user=user,
-            organization_id=organization_id,
-            access=WorkspaceAccess.USE,
+        await self._viewer_workspace(
+            workspace_id, user=user, organization_id=organization_id
         )
-        await sync_to_async(self.ownership.ensure_workspace_available)(workspace)
-        return await self.harness().abort_busy_computeruse(workspace.id)
+        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
+        claim = await self._held_viewer_claim(workspace_id, identity)
+        result = await self._viewer_rpc(
+            workspace_id, "input_acquire" if take else "input_release", claim
+        )
+        if not result.get("ok"):
+            raise ConflictError("Another user controls the desktop")
+        control = await self._control(workspace_id, identity)
+        await realtime.emit_to_frontend(
+            frontend_events.DESKTOP_CONTROL,
+            {
+                "workspace_id": str(workspace_id),
+                "user_control": bool(control["user_control"]),
+            },
+            str(workspace_id),
+        )
+        logger.info(
+            "desktop_control_changed",
+            workspace_id=workspace_id,
+            user_id=user.id,
+            user_control=control["user_control"],
+        )
+        return control
+
+    async def _control(
+        self, workspace_id: uuid.UUID, identity: ViewerIdentity | None
+    ) -> JsonObject:
+        """Whether a user controls the desktop input, and whether it is *identity*."""
+        status = await self._viewer_rpc(workspace_id, "input_status", {})
+        user_control = bool(status.get("user_control"))
+        return {
+            "user_control": user_control,
+            "own_control": user_control
+            and identity is not None
+            and status.get("input_owner") == identity["lease_id"],
+        }
 
     async def viewer_desktop_status(
         self,
@@ -209,6 +265,7 @@ class DesktopSessionsService:
             "revision": None,
             "epoch": None,
         }
+        identity = None
         if viewer_client_id is not None:
             identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
             own = await self._viewer_rpc(
@@ -219,6 +276,8 @@ class DesktopSessionsService:
                 revision=own.get("revision"),
                 epoch=own.get("epoch"),
             )
+        if info:
+            result.update(await self._control(workspace_id, identity))
         return result
 
     async def issue_desktop_ticket(
@@ -483,14 +542,15 @@ class DesktopSessionsService:
         return _clipboard_text(response, copy_selection=read.copy_selection)
 
     async def _ensure_selection_copyable(self, workspace_id: uuid.UUID) -> None:
-        """Refuse to copy a selection while computer use drives the desktop."""
+        """Refuse to copy a selection while computer use drives the desktop.
+
+        A user who took control drives it themselves.
+        """
         info = self.session_store.get_desktop_info(str(workspace_id)) or {}
-        if info.get("computer_use"):
-            raise ConflictError(_SELECTION_UNAVAILABLE)
-        busy = await sync_to_async(self.harness().has_busy_computeruse_session)(
-            workspace_id
-        )
-        if busy:
+        busy = bool(info.get("computer_use")) or await sync_to_async(
+            self.harness().has_busy_computeruse_session
+        )(workspace_id)
+        if busy and not (await self._control(workspace_id, None))["user_control"]:
             raise ConflictError(_SELECTION_UNAVAILABLE)
 
 

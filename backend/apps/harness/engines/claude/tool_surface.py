@@ -26,6 +26,7 @@ from apps.harness.agents.definitions import AgentDefinition, get_agent, list_age
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.media.context import mcp_content_blocks
+from apps.harness.permissions.vocabulary import EXTENSION_TOOLS
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema
 from apps.harness.redaction import redact_text
@@ -78,7 +79,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
             if name == "task" or (agent.name == "explore" and name.startswith("mcp_")):
                 continue
             if (
-                name in {"question", "todowrite"}
+                name in EXTENSION_TOOLS
                 or name.startswith(("process_", "mcp_"))
                 or permission_key.startswith("mcp_")
             ):

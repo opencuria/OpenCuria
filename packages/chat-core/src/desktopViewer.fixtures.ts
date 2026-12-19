@@ -18,6 +18,8 @@ export function buildDesktopStatus(
     viewer_lease_state: "unknown",
     mcp_active: false,
     computer_use_active: false,
+    user_control: false,
+    own_control: false,
     ...overrides,
   };
 }

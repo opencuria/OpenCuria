@@ -279,6 +279,9 @@ def selection(monkeypatch):
     monkeypatch.setitem(
         service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
     )
+    # Whether a user took the desktop input over (agents then wait).
+    input_status = {"ok": True, "user_control": False, "input_owner": None}
+    service.desktop_sessions.desktop_action = AsyncMock(return_value=input_status)
 
     async def copy():
         return await service.desktop_sessions.read_desktop_clipboard(
@@ -288,7 +291,9 @@ def selection(monkeypatch):
             organization_id=workspace.organization_id,
         )
 
-    return SimpleNamespace(service=service, workspace=workspace, copy=copy)
+    return SimpleNamespace(
+        service=service, workspace=workspace, copy=copy, input_status=input_status
+    )
 
 
 @pytest.mark.parametrize(
@@ -338,6 +343,18 @@ async def test_selection_copy_waits_for_capture_and_computer_use(
         await selection.copy()
 
     selection.service.runner_transport.call_runner.assert_not_awaited()
+
+
+async def test_a_user_in_control_copies_while_computer_use_runs(selection):
+    desktops = selection.service.session_store.state.desktops
+    desktops[str(selection.workspace.id)]["computer_use"] = True
+    selection.input_status.update(user_control=True, input_owner="viewer")
+
+    assert await selection.copy() == "selected"
+
+    selection.service.desktop_sessions.desktop_action.assert_awaited_once_with(
+        str(selection.workspace.id), "input_status", {}
+    )
 
 
 async def test_selection_copy_is_bounded_by_its_timeout(selection):

@@ -470,6 +470,8 @@ def _runtime(
         raise ValueError("Hidden tools cannot be exposed to the model")
     if policy.exclusive_input and resources.desktop is None:
         raise ValueError("Exclusive input requires a managed desktop")
+    if policy.shared_browser and resources.desktop is None:
+        raise ValueError("The shared browser requires a managed desktop")
     if policy.desktop_kind == "computeruse" and resources.desktop is None:
         raise ValueError("Computer-use tools require a managed desktop")
     return resources, policy, artifact

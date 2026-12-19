@@ -5,6 +5,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import { desktopViewerTransport } from "@opencuria/client/desktop";
 import {
   createDesktopViewerCoordinator,
+  type DesktopStatus,
   type DesktopViewerCoordinator,
   type DesktopViewerSnapshot,
 } from "@opencuria/chat-core/desktopViewer";
@@ -33,10 +34,35 @@ function desktopViewerCoordinator(
 export interface DesktopViewerState {
   coordinator: DesktopViewerCoordinator;
   snapshot: DesktopViewerSnapshot;
-  /** Computer Use drives the desktop; people only watch. */
+  /** Computer Use drives the desktop; people watch unless they take control. */
   computerUseActive: boolean;
+  /** A user controls the desktop input; agents' desktop actions wait. */
+  userControl: boolean;
+  /** This viewer controls the desktop input. */
+  ownControl: boolean;
+  /** Takes the input for this viewer; agents wait until it is given back. */
   takeControl: () => Promise<void>;
-  takeControlBusy: boolean;
+  /** Gives the input back to agents. */
+  releaseControl: () => Promise<void>;
+  /** Taking or giving back control is in progress. */
+  controlBusy: boolean;
+}
+
+/** Who controls the desktop input: some user, and this viewer. */
+interface DesktopControl {
+  user: boolean;
+  own: boolean;
+}
+
+function computerUseRuns(status: DesktopStatus | null): ReadonlySet<string> {
+  return new Set(status?.computer_use_active ? ["active"] : []);
+}
+
+function controlOf(status: DesktopStatus | null): DesktopControl {
+  return {
+    user: status?.user_control ?? false,
+    own: status?.own_control ?? false,
+  };
 }
 
 /**
@@ -44,25 +70,41 @@ export interface DesktopViewerState {
  * authoritative, as on the web; realtime events add and remove runs.
  */
 function useComputerUseRuns(snapshot: DesktopViewerSnapshot) {
-  const [runs, setRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const [runs, setRuns] = useState(() => computerUseRuns(snapshot.status));
   const [seenStatus, setSeenStatus] = useState(snapshot.status);
   if (snapshot.status && seenStatus !== snapshot.status) {
     setSeenStatus(snapshot.status);
-    setRuns(
-      snapshot.status.computer_use_active ? new Set(["active"]) : new Set(),
-    );
+    setRuns(computerUseRuns(snapshot.status));
   }
   return [runs, setRuns] as const;
 }
 
-type SetRuns = ReturnType<typeof useComputerUseRuns>[1];
+/**
+ * Who controls the input: each change the status reports applies (none
+ * without a status); take and give-back responses and control events set it
+ * in between. Snapshots copy the status on every change, so an unchanged
+ * report never undoes them.
+ */
+function useDesktopControl(status: DesktopStatus | null) {
+  const reported = controlOf(status);
+  const [control, setControl] = useState(reported);
+  const [seen, setSeen] = useState(reported);
+  if (reported.user !== seen.user || reported.own !== seen.own) {
+    setSeen(reported);
+    setControl(reported);
+  }
+  return [control, setControl] as const;
+}
 
-/** Desktop and Computer Use events of the workspace. */
+type SetRuns = ReturnType<typeof useComputerUseRuns>[1];
+type SetControl = ReturnType<typeof useDesktopControl>[1];
+
+/** Desktop, control and Computer Use events of the workspace. */
 function followDesktopEvents(
   client: OpenCuriaClient,
   coordinator: DesktopViewerCoordinator,
   workspaceId: string,
-  setRuns: SetRuns,
+  { setRuns, setControl }: { setRuns: SetRuns; setControl: SetControl },
 ): () => void {
   const realtime = client.realtime;
   const refresh = (event: { workspace_id: string }) => {
@@ -74,6 +116,15 @@ function followDesktopEvents(
     realtime.on("desktop:started", refresh),
     realtime.on("desktop:stopped", refresh),
     realtime.on("desktop:viewer_released", refresh),
+    // Whether this viewer holds the input comes with the next status.
+    realtime.on("desktop:control", (event) => {
+      if (event.workspace_id !== workspaceId) return;
+      setControl((current) => ({
+        user: event.user_control,
+        own: event.user_control && current.own,
+      }));
+      refresh(event);
+    }),
     realtime.on("harness.subtask_started", (event) => {
       if (event.workspace_id !== workspaceId) return;
       const runId = computerUseRunId(event);
@@ -97,6 +148,38 @@ function followDesktopEvents(
   ];
   return () => {
     for (const cleanup of cleanups) cleanup();
+  };
+}
+
+/**
+ * Taking the desktop input for this viewer and giving it back, one request
+ * at a time. Agents never stop: their desktop actions wait meanwhile.
+ */
+function useControlActions(
+  client: OpenCuriaClient,
+  coordinator: DesktopViewerCoordinator,
+  workspaceId: string,
+  setControl: SetControl,
+) {
+  const [busy, setBusy] = useState(false);
+  const request = async (take: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const viewer = coordinator.viewerClientId;
+      const result = take
+        ? await client.desktop.takeControl(workspaceId, viewer)
+        : await client.desktop.releaseControl(workspaceId, viewer);
+      // Someone else may hold it; the status then names that.
+      setControl({ user: result.user_control, own: result.own_control });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return {
+    takeControl: () => request(true),
+    releaseControl: () => request(false),
+    controlBusy: busy,
   };
 }
 
@@ -132,9 +215,10 @@ function useViewerIntent(
 
 /**
  * Holds this client's viewer intent while the panel is mounted, starts the
- * desktop once the panel is shown and follows desktop and Computer Use
- * events of the workspace. The lease ends (after the shared grace period)
- * when the panel unmounts, i.e. when the tools sheet closes.
+ * desktop once the panel is shown and follows desktop, control and Computer
+ * Use events of the workspace. The lease ends (after the shared grace
+ * period) when the panel unmounts, i.e. when the tools sheet closes; the
+ * server then gives a control this viewer held back to agents.
  */
 export function useDesktopViewer(
   client: OpenCuriaClient,
@@ -147,33 +231,28 @@ export function useDesktopViewer(
     () => coordinator.snapshot(workspaceId),
   );
   const [runs, setRuns] = useComputerUseRuns(snapshot);
-  const [takeControlBusy, setTakeControlBusy] = useState(false);
+  const [control, setControl] = useDesktopControl(snapshot.status);
   useViewerIntent(coordinator, workspaceId, active);
   useEffect(
-    () => followDesktopEvents(client, coordinator, workspaceId, setRuns),
-    [client, coordinator, workspaceId, setRuns],
+    () =>
+      followDesktopEvents(client, coordinator, workspaceId, {
+        setRuns,
+        setControl,
+      }),
+    [client, coordinator, workspaceId, setRuns, setControl],
   );
-
-  const takeControl = async () => {
-    if (takeControlBusy) return;
-    setTakeControlBusy(true);
-    const previous = runs;
-    setRuns(new Set());
-    try {
-      await client.desktop.takeControl(workspaceId);
-    } catch (error) {
-      setRuns(previous);
-      throw error;
-    } finally {
-      setTakeControlBusy(false);
-    }
-  };
-
+  const actions = useControlActions(
+    client,
+    coordinator,
+    workspaceId,
+    setControl,
+  );
   return {
     coordinator,
     snapshot,
     computerUseActive: runs.size > 0,
-    takeControl,
-    takeControlBusy,
+    userControl: control.user,
+    ownControl: control.own,
+    ...actions,
   };
 }

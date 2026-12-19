@@ -326,3 +326,65 @@ def test_desktop_tool_uses_shared_role_and_permission_gates(fake_accessor):
         denied._decide(get_agent("build"), DesktopTool.name, "desktop", "build")
         == "deny"
     )
+
+
+@pytest.mark.parametrize(("logins", "guest_offers"), [(True, True), (False, False)])
+async def test_runtime_offers_browser_login_only_with_attached_logins(
+    desktop_workspace, monkeypatch, logins: bool, guest_offers: bool
+):
+    from apps.harness.mcp_client.runtime import RunScope
+    from apps.harness.mcp_client.scopes import ScopedDesktopTool
+    from apps.harness.tools.browser_login import BrowserLoginTool
+
+    world = desktop_workspace
+
+    async def open_connection(conn, accessor):
+        conn._accessor = accessor
+        conn._session = AsyncMock()
+        return []
+
+    monkeypatch.setattr(McpServerConnection, "open", open_connection)
+    plugin = EffectivePluginSnapshot(
+        id=uuid4(),
+        name="playwright",
+        slug="playwright",
+        description="",
+        organization_id=None,
+        is_global=True,
+        mcp_servers=(
+            PluginMcpServerSnapshot(
+                id=uuid4(),
+                name="playwright",
+                slug="browser",
+                transport="stdio",
+                command="server",
+                resources=PluginResourcesSnapshot(
+                    desktop=DesktopResourceSnapshot(activation="first_tool")
+                ),
+            ),
+        ),
+    )
+    prepared = PreparedPluginRuntime(
+        WorkspacePluginSnapshot(
+            workspace_id=world.workspace, organization_id=uuid4(), plugins=(plugin,)
+        )
+    )
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(
+            prepared=prepared,
+            accessor=world.accessor,
+            scope=RunScope(session_id="chat", user_id="7", browser_logins=logins),
+        )
+        registry = ToolRegistry()
+        names = runtime.register_tools(registry)
+        assert ("browser_login" in names) is guest_offers
+        if guest_offers:
+            tool = registry.get("browser_login")
+            assert isinstance(tool, ScopedDesktopTool)
+            inner = tool._tool
+            assert isinstance(inner, BrowserLoginTool)
+            assert (inner.run.chat_id, inner.run.user_id) == ("chat", "7")
+            assert inner.desktop is runtime.desktop
+    finally:
+        await runtime.aclose()

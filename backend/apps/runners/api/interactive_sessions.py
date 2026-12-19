@@ -21,12 +21,13 @@ from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
     DesktopClipboardWriteIn,
+    DesktopControlOut,
     DesktopRenewOut,
     DesktopStartOut,
     DesktopStatusOut,
     DesktopStopOut,
-    DesktopTakeControlOut,
     DesktopTicketOut,
+    DesktopViewerIn,
     DesktopViewerIntentIn,
     TerminalStartIn,
     TerminalStartOut,
@@ -205,29 +206,50 @@ async def renew_desktop(
         return service_error(e)
 
 
-@interactive_session_router.post(
-    "/{workspace_id}/desktop/take-control/",
-    response={200: DesktopTakeControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
-    summary="Take desktop control from computer-use",
-)
-async def take_desktop_control(
+async def _set_control(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-) -> Answer[DesktopTakeControlOut]:
-    """Abort busy computer-use sessions so the viewer can drive the desktop."""
+    payload: DesktopViewerIn,
+    *,
+    take: bool,
+) -> Answer[DesktopControlOut]:
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
     try:
-        aborted_ids = await service.desktop_sessions.take_desktop_control(
-            workspace_id, user=authenticated_user(request), organization_id=org_id
+        control = await get_runner_service().desktop_sessions.set_desktop_control(
+            workspace_id,
+            user=authenticated_user(request),
+            organization_id=get_organization_id(request),
+            viewer_client_id=payload.viewer_client_id,
+            take=take,
         )
-        return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
+        return Status(200, DesktopControlOut.model_validate(control))
     except (NotFoundError, ConflictError) as e:
         return service_error(e)
+
+
+@interactive_session_router.post(
+    "/{workspace_id}/desktop/take-control/",
+    response={200: DesktopControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Take control of the desktop",
+)
+async def take_desktop_control(
+    request: HttpRequest, workspace_id: uuid.UUID, payload: DesktopViewerIn
+) -> Answer[DesktopControlOut]:
+    """Give the viewer's user the desktop input; running agents wait, never stop."""
+    return await _set_control(request, workspace_id, payload, take=True)
+
+
+@interactive_session_router.post(
+    "/{workspace_id}/desktop/release-control/",
+    response={200: DesktopControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Give desktop control back",
+)
+async def release_desktop_control(
+    request: HttpRequest, workspace_id: uuid.UUID, payload: DesktopViewerIn
+) -> Answer[DesktopControlOut]:
+    """Give the desktop input back to agents (closing the viewer does too)."""
+    return await _set_control(request, workspace_id, payload, take=False)
 
 
 @interactive_session_router.get(

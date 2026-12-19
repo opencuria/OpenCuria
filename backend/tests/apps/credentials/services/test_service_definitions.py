@@ -74,6 +74,7 @@ def test_env_services_get_a_slug_and_an_upper_case_variable(
         ({"name": "!!!", "slug": "???"}, "Slug cannot be empty"),
         ({"credential_type": "magic"}, "Invalid credential type"),
         ({"credential_type": CredentialType.PROVIDER_SECRET}, "Invalid credential"),
+        ({"credential_type": CredentialType.WEBSITE_LOGIN}, "Invalid credential"),
         ({"env_var_name": ""}, "env_var_name is required"),
         ({"env_var_name": "1TOKEN"}, "valid environment variable"),
         ({"env_var_name": "MY-TOKEN"}, "valid environment variable"),

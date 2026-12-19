@@ -70,6 +70,7 @@ from apps.plugins.services.registry_servers import (
 )
 from apps.plugins.services.runtime_snapshot import McpServerGuestOverride
 from common.guest_os import WINDOWS
+from common.workspace_browser import CDP_PORT
 
 log = structlog.get_logger(__name__)
 
@@ -169,26 +170,20 @@ CATALOG = (
         "0.0.86",
         title="Playwright",
         description=(
-            "Drive a headed Chromium browser on the workspace desktop: "
-            "end-to-end tests, web inspection, screenshots and forms."
+            "Drive the workspace browser on the desktop: end-to-end tests, "
+            "web inspection, screenshots and forms."
         ),
         plugin_id=PLAYWRIGHT_PLUGIN_ID,
-        # Headed Chromium on the shared workspace desktop so the browser is
-        # visible in the desktop viewer: ``--headless`` must stay out.
-        # Display bindings come from the runner, never static environment.
-        args=(
-            "--isolated",
-            "--no-sandbox",
-            "--executable-path",
-            "/usr/bin/google-chrome-stable",
-            *_PLAYWRIGHT_OUTPUT,
-        ),
-        # Windows guests drive Microsoft Edge; the Linux Chrome path and the
-        # sandbox flag do not apply there.
+        # Linux guests attach to the workspace's shared Chrome (started on
+        # demand, see ``shared_browser``), so the user, Computer Use and
+        # Playwright share one visible browser and its logins; detaching
+        # leaves it open. Display bindings come from the runner.
+        args=("--cdp-endpoint", f"http://127.0.0.1:{CDP_PORT}", *_PLAYWRIGHT_OUTPUT),
+        # Windows guests drive an isolated Microsoft Edge.
         windows_args=("--isolated", "--browser", "msedge", *_PLAYWRIGHT_OUTPUT),
         resources=DESKTOP_ON_FIRST_TOOL,
         # Shares the workspace input coordinator with Computer Use.
-        tool_policy={"exclusive_input": True},
+        tool_policy={"exclusive_input": True, "shared_browser": True},
         category="testing",
         skills=(
             SkillSeed(
@@ -201,11 +196,17 @@ CATALOG = (
                 body=(
                     "# Playwright Browser Automation\n"
                     "\n"
-                    "Use the Playwright MCP server to drive a headed Chromium "
-                    "browser for\n"
-                    "browser automation and web inspection.\n"
+                    "The Playwright MCP server drives the workspace browser the "
+                    "user sees on\n"
+                    "the desktop; it keeps its logins across chats.\n"
                     "\n"
-                    "- Prefer isolated browser contexts for reproducible runs.\n"
+                    "- Sign in with browser_login when a website login is "
+                    "stored; never type\n"
+                    "  or read back passwords.\n"
+                    "- For isolated, reproducible end-to-end runs use the "
+                    "Playwright test\n"
+                    "  runner (npx playwright test), which starts its own "
+                    "browser.\n"
                     "- Take screenshots or snapshots to verify page state before "
                     "acting.\n"
                     "- Keep selectors stable (roles, labels, test ids) instead of "

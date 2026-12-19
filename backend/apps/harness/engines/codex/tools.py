@@ -21,6 +21,7 @@ from apps.harness.permissions.scopes import is_permission_scope, permission_scop
 from apps.harness.permissions.vocabulary import (
     EXPLORE_DENIED_REGISTRY_PREFIXES,
     EXPLORE_DENIED_REGISTRY_TOOLS,
+    EXTENSION_TOOLS,
 )
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
@@ -55,7 +56,7 @@ def is_extension_tool(tool: Tool) -> bool:
     name = tool.name.strip().lower()
     key = (tool.permission_key or name).strip().lower()
     return (
-        name in {"question", "todowrite"}
+        name in EXTENSION_TOOLS
         or name.startswith(("process_", "mcp_"))
         or key.startswith("mcp_")
     )

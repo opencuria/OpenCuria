@@ -82,13 +82,6 @@ class QuestionCommand(TypedDict):
     reject: NotRequired[bool]
 
 
-@with_config(_PAYLOAD_CONFIG)
-class AbortComputerUseCommand(TypedDict):
-    """Payload of ``abort_computeruse``: the workspace whose agents stop."""
-
-    workspace_id: uuid.UUID
-
-
 class CommandError(TypedDict):
     """Why an execution request failed, rebuilt into an exception by the waiter."""
 

@@ -60,7 +60,12 @@ class DesktopManager(DesktopLeases):
     async def _input_action(
         self, workspace_id: uuid.UUID, payload: JsonObject, *, acquire: bool
     ) -> DesktopState:
-        """Acquire or release the workspace input for a live lease."""
+        """Acquire or release the workspace input for a live lease.
+
+        A viewer lease takes input over from agents (a user taking control);
+        ``owned`` tells a releasing lease whether it still owned the input,
+        and ``user_generation`` counts user takeovers.
+        """
         if payload.get("epoch") != self.epoch:
             raise ValueError("Stale desktop input epoch")
         lock = await self._desktop_lock(workspace_id)
@@ -74,15 +79,31 @@ class DesktopManager(DesktopLeases):
                 revision=payload.get("revision", 1),
                 activation_revision=payload.get("activation_revision"),
             )
+            before = await self.lease_store.input_state(str(workspace_id))
             try:
                 fence = await self.lease_store.input_ownership(claim, acquire=acquire)
-            except DesktopInputBusyError:
-                return {"ok": False, "busy": True}
+            except DesktopInputBusyError as exc:
+                return {"ok": False, "busy": True, "user_control": exc.user_control}
+            after = await self.lease_store.input_state(str(workspace_id))
             return {
                 "ok": True,
                 "input_generation": fence,
+                "user_generation": after.user_generation,
+                "owned": before.owner == claim.lease_id,
                 "generation": self.get_desktop_generation(workspace_id),
             }
+
+    async def _input_status(self, workspace_id: uuid.UUID) -> DesktopState:
+        """Report whether a user controls the input, and their takeover count."""
+        lock = await self._desktop_lock(workspace_id)
+        async with lock:
+            state = await self.lease_store.input_state(str(workspace_id))
+        return {
+            "ok": True,
+            "user_control": state.user_control,
+            "user_generation": state.user_generation,
+            "input_owner": state.owner,
+        }
 
     @live_interaction
     async def desktop_action(
@@ -99,6 +120,8 @@ class DesktopManager(DesktopLeases):
             raise ValueError("Desktop lease activation is only supported through hold")
         if action in _LEASE_ACTIONS:
             return await self._lease_action(workspace_id, action, payload)
+        if action == "input_status":
+            return await self._input_status(workspace_id)
         if action in {"input_acquire", "input_release"}:
             return await self._input_action(
                 workspace_id, payload, acquire=action == "input_acquire"

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
+import { emptyWebsiteLoginForm } from "@opencuria/chat-core/websiteLogins";
 import { buildCredential } from "@opencuria/client/types/credentials.fixtures";
 import {
   acceptsValue,
@@ -21,8 +22,10 @@ const oauth = (overrides: Parameters<typeof buildCredential>[0] = {}) =>
 describe("credential labels", () => {
   it("name each credential type and scope", () => {
     expect(
-      ["env", "file", "ssh_key", "mcp_oauth", "other"].map(credentialTypeLabel),
-    ).toEqual(["ENV", "File", "SSH key", "OAuth", "ENV"]);
+      ["env", "file", "ssh_key", "mcp_oauth", "website_login", "other"].map(
+        credentialTypeLabel,
+      ),
+    ).toEqual(["ENV", "File", "SSH key", "OAuth", "Website login", "ENV"]);
     expect(
       credentialScopeLabel(buildCredential({ scope: "organization" })),
     ).toBe("Organization");
@@ -37,6 +40,22 @@ describe("credential labels", () => {
         buildCredential({ service_name: "GitHub", credential_type: "ssh_key" }),
       ),
     ).toBe("GitHub · Personal · SSH key");
+  });
+
+  it("sum a website login up by its user and sites, never its secrets", () => {
+    const login = buildCredential({
+      credential_type: "website_login",
+      service_name: "Website Login",
+      username: "alice",
+      allowed_origins: ["https://github.com", "https://gitlab.com:8443"],
+      scope: "organization",
+    });
+    expect(credentialSubtitle(login)).toBe(
+      "alice · github.com, gitlab.com:8443 · Organization",
+    );
+    expect(credentialSubtitle({ ...login, username: "" })).toBe(
+      "github.com, gitlab.com:8443 · Organization",
+    );
   });
 
   it("tell the OAuth connection state", () => {
@@ -136,6 +155,63 @@ describe("credentialUpdate", () => {
         "Key",
         "ignored",
       ),
+    ).toBeNull();
+  });
+});
+
+describe("credentialUpdate of a website login", () => {
+  const login = buildCredential({
+    name: "GitHub",
+    credential_type: "website_login",
+    username: "alice",
+    allowed_origins: ["https://github.com"],
+  });
+  const stored = emptyWebsiteLoginForm("alice", ["https://github.com"]);
+
+  it("sends nothing while the stored login is unchanged", () => {
+    expect(credentialUpdate(login, "GitHub", "", stored)).toBeNull();
+    expect(
+      credentialUpdate(login, "Work GitHub", "", {
+        ...stored,
+        origins: " https://github.com \n",
+      }),
+    ).toEqual({ name: "Work GitHub" });
+  });
+
+  it("sends the changed login; blank secrets keep the stored ones", () => {
+    expect(
+      credentialUpdate(login, "GitHub", "", {
+        ...stored,
+        username: " bob ",
+        origins: "https://github.com\nhttps://gist.github.com",
+      }),
+    ).toEqual({
+      website_login: {
+        username: "bob",
+        allowed_origins: ["https://github.com", "https://gist.github.com"],
+      },
+    });
+    expect(
+      credentialUpdate(login, "GitHub", "", { ...stored, password: "s3cret" }),
+    ).toEqual({
+      website_login: {
+        username: "alice",
+        allowed_origins: ["https://github.com"],
+        password: "s3cret",
+      },
+    });
+    expect(
+      credentialUpdate(login, "GitHub", "", { ...stored, removeTotp: true }),
+    ).toMatchObject({ website_login: { totp_seed: "" } });
+  });
+
+  it("refuses a login without origins", () => {
+    expect(
+      credentialUpdate(login, "GitHub", "", {
+        ...stored,
+        password: "s3cret",
+        origins: " ",
+      }),
     ).toBeNull();
   });
 });

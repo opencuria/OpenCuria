@@ -22,6 +22,8 @@ from apps.credentials.repositories.catalog import (
 
 #: Namespace of the ids of MCP OAuth services made for catalog integrations.
 OAUTH_SERVICE_NAMESPACE = uuid.UUID("064ef2a8-a18f-47a7-8a26-c7ff40954ff1")
+#: The one service of all website logins; the origins sit on each credential.
+WEBSITE_LOGIN_SERVICE_ID = uuid.UUID("5b0c7f53-2d0e-4c1a-9f4e-8a3d6b2c1e07")
 
 CREDENTIAL_SERVICES = (
     CredentialServiceSeed(
@@ -64,6 +66,17 @@ CREDENTIAL_SERVICES = (
         description="Auth file for the OpenAI Codex CLI.",
         target_path="~/.codex/auth.json",
         label="auth.json",
+    ),
+    CredentialServiceSeed(
+        id=WEBSITE_LOGIN_SERVICE_ID,
+        name="Website Login",
+        slug="website-login",
+        credential_type=CredentialType.WEBSITE_LOGIN,
+        description=(
+            "User name, password and optional TOTP seed the agent fills into "
+            "the workspace browser without seeing them."
+        ),
+        label="Website Login",
     ),
 )
 

@@ -22,6 +22,7 @@ from apps.harness.agent_settings.service import (
     ComputerUseConfigService,
     ComputerUseSettings,
 )
+from apps.harness.browser.secrets import WorkspaceLoginSecrets
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.reload import PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
@@ -119,11 +120,18 @@ def turn_scope(
 
 
 async def base_tools(
-    accessor: WorkspaceAccessor | None, organization_id: uuid.UUID
+    accessor: WorkspaceAccessor | None,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID,
 ) -> tuple[ToolRegistry, ComputerUseSettings]:
-    """Return the built-in tools for the guest and the computer-use settings."""
+    """Return the built-in tools for the guest and the computer-use settings.
+
+    Their results never show values website logins filled into the
+    workspace browser.
+    """
     # Resolved at call time: tests extend the module's default registry.
     tools = harness_tools.default_tool_registry(guest_of(accessor))
+    tools.secrets = WorkspaceLoginSecrets(workspace_id)
     computer_options = await sync_to_async(ComputerUseConfigService().get_or_default)(
         organization_id
     )
@@ -142,6 +150,9 @@ async def connect_mcp(
     The snapshot was prepared in the sync ORM context exactly once, so setup
     runs no second ORM/decrypt round.
     """
+    browser_logins = await sync_to_async(setup.plugin_runtime.browser_logins)(
+        setup.workspace_id
+    )
     await runtime.setup(
         prepared,
         accessor,
@@ -152,6 +163,7 @@ async def connect_mcp(
             mode=setup.turn["session"].mode,
             owner_id=setup.turn_id,
             user_id="" if setup.user_id is None else str(setup.user_id),
+            browser_logins=browser_logins,
         ),
         core_tool_names=tools.names(),
     )

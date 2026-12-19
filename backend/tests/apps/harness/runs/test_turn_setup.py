@@ -19,6 +19,7 @@ from apps.harness.agent_settings.service import (
     ComputerUseConfigService,
     ComputerUseSettings,
 )
+from apps.harness.browser.secrets import WorkspaceLoginSecrets
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.reload import PluginReloader, PluginSource
@@ -72,6 +73,14 @@ class PluginRuntime(WorkspacePluginRuntimeService):
     def fingerprint(self, workspace_id: uuid.UUID) -> str:
         self.calls.append(("fingerprint", (workspace_id,)))
         return "fp-1"
+
+    #: Whether the workspace has website logins attached.
+    logins = False
+
+    @override
+    def browser_logins(self, workspace_id: uuid.UUID) -> bool:
+        self.calls.append(("browser_logins", (workspace_id,)))
+        return self.logins
 
     @override
     def prepare(
@@ -194,12 +203,18 @@ async def test_base_tools_match_the_guest_and_read_the_organization_settings(
 
     monkeypatch.setattr(harness_tools, "default_tool_registry", registry)
 
-    tools, defaults = await turn_setup.base_tools(None, organization.id)
+    workspace_id = uuid.uuid4()
+    tools, defaults = await turn_setup.base_tools(None, organization.id, workspace_id)
     assert "bash" in tools.names()
     assert defaults == ComputerUseConfigService.DEFAULTS
+    # Tool results never show what website logins filled into the browser.
+    assert isinstance(tools.secrets, WorkspaceLoginSecrets)
+    assert tools.secrets.workspace_id == workspace_id
 
     ComputerUseConfigService().save_config(organization.id, {"max_steps": 7})
-    _tools, saved = await turn_setup.base_tools(WindowsAccessor(), organization.id)
+    _tools, saved = await turn_setup.base_tools(
+        WindowsAccessor(), organization.id, workspace_id
+    )
     assert saved["max_steps"] == 7
     assert guests == [LINUX_GUEST, WINDOWS_GUEST]
 
@@ -289,6 +304,25 @@ async def test_connect_mcp_opens_the_turn_and_returns_its_execution_access() -> 
     assert runtime.registry is tools
     assert run_access is runtime.run_access
     assert logs == []
+
+
+async def test_connect_mcp_offers_browser_login_when_logins_are_attached() -> None:
+    setup = _setup()
+    plugins = setup.plugin_runtime
+    assert isinstance(plugins, PluginRuntime)
+    plugins.logins = True
+    runtime = RecordingRuntime()
+
+    await turn_setup.connect_mcp(
+        runtime,
+        setup,
+        FakeAccessor(),
+        harness_tools.default_tool_registry(),
+        _prepared(setup.workspace_id),
+    )
+
+    assert runtime.scope.browser_logins is True
+    assert ("browser_logins", (setup.workspace_id,)) in plugins.calls
 
 
 @pytest.mark.parametrize(("user_id", "scoped"), [(42, "42"), (None, "")])

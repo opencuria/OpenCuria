@@ -51,6 +51,7 @@ import {
   useVisibleMessages,
 } from "./transcriptState";
 import {
+  DesktopControlContext,
   PromptSelectionContext,
   type PromptSelection,
   PublishedAppContext,
@@ -89,6 +90,8 @@ export interface ChatMessagesProps {
   /** Hint shown while pulling, such as "Git, Desktop, Terminal & Files". */
   pullUpLabel?: string | undefined;
   renderPublishedApp?: RenderPublishedApp | undefined;
+  /** Opens the workspace desktop an agent asked the user to take over. */
+  onOpenDesktop?: (() => void) | undefined;
   /** Shown in place of an empty chat; defaults to an invitation to ask. */
   emptyText?: string | undefined;
   /** Replaces `emptyText`, e.g. the first-run setup guide. */
@@ -212,25 +215,30 @@ function useRowHandlers(props: ChatMessagesProps): RowHandlers {
 /** Context providers every rendered transcript row reads. */
 function TranscriptContexts({
   openGallery,
-  renderPublishedApp,
+  host,
   listReady,
   promptSelection,
   children,
 }: {
   openGallery: OpenMediaGallery;
-  renderPublishedApp: RenderPublishedApp | undefined;
+  /** What the host renders and opens for the transcript's cards. */
+  host: Pick<ChatMessagesProps, "renderPublishedApp" | "onOpenDesktop">;
   listReady: boolean;
   promptSelection: PromptSelection;
   children: React.ReactNode;
 }): React.JSX.Element {
+  // Stable while the host passes inline handlers: cards do not re-render.
+  const openDesktop = useLatestHandler(host.onOpenDesktop, undefined);
   return (
     <MediaGalleryContext.Provider value={openGallery}>
-      <PublishedAppContext.Provider value={renderPublishedApp ?? null}>
-        <TranscriptReadyContext.Provider value={listReady}>
-          <PromptSelectionContext.Provider value={promptSelection}>
-            {children}
-          </PromptSelectionContext.Provider>
-        </TranscriptReadyContext.Provider>
+      <PublishedAppContext.Provider value={host.renderPublishedApp ?? null}>
+        <DesktopControlContext.Provider value={openDesktop ?? null}>
+          <TranscriptReadyContext.Provider value={listReady}>
+            <PromptSelectionContext.Provider value={promptSelection}>
+              {children}
+            </PromptSelectionContext.Provider>
+          </TranscriptReadyContext.Provider>
+        </DesktopControlContext.Provider>
       </PublishedAppContext.Provider>
     </MediaGalleryContext.Provider>
   );
@@ -402,7 +410,7 @@ export function ChatMessages(props: ChatMessagesProps): React.JSX.Element {
   return (
     <TranscriptContexts
       openGallery={openGallery}
-      renderPublishedApp={props.renderPublishedApp}
+      host={props}
       listReady={listReady}
       promptSelection={promptSelection}
     >

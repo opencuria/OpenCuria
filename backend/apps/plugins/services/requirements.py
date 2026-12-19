@@ -120,6 +120,11 @@ class PluginRequirementService:
             raise ValueError(
                 "Organization plugins cannot use personal credential services"
             )
+        if service.credential_type == "website_login":
+            raise ValueError(
+                "Website logins are filled by browser_login and cannot be "
+                "plugin requirements"
+            )
         if service.id in seen_services:
             raise ConflictError("Duplicate credential service in requirements")
         seen_services.add(service.id)

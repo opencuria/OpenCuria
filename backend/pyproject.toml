@@ -357,7 +357,7 @@ layers = [
   "interactions | mcp_client | plugin_setup | provider_accounts",
   "compaction | tools",
   "repositories",
-  "computer_use | contracts | media | models | part_display | prompts",
+  "browser | computer_use | contracts | media | models | part_display | prompts",
   "access | agents | constants | json_types | permissions | providers | redaction | todos | tool_names",
 ]
 
@@ -499,6 +499,7 @@ containers = ["apps.harness.tools"]
 exhaustive = true
 layers = [
   "invocation",
+  "browser_login",
   "desktop | files | preview | process | question | shell | skill | subagents | todos | webfetch",
   "base",
   "file_diffs | file_locks | spill | truncate",
@@ -613,6 +614,7 @@ layers = [
   "disposition | recreate | storage | workspace_configuration | workspace_reads",
   "image_definitions | image_versions | infra | inventory_inspection | operation_results | previews | workspace_capacity",
   "activity | catalog | deletion | image_recipes | image_retention | ports | process_lookup | qemu_resources | runner_access | runner_diagnostics | session_state | windows_activation | workspace_admission | workspace_plugin_runtime",
+  "workspace_logins",
 ]
 
 [[tool.importlinter.contracts]]

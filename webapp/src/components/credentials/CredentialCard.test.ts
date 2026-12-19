@@ -46,6 +46,22 @@ describe('CredentialCard', () => {
     expect(labels(mountCard({ scope: 'personal', created_by_id: 7 }))).toEqual([])
   })
 
+  it('shows a website login by user name and origins, with its usage to everyone', async () => {
+    signIn('member', 7)
+    const card = mountCard({
+      scope: 'organization',
+      credential_type: 'website_login',
+      username: 'bot@example.test',
+      allowed_origins: ['https://a.test', 'https://b.test'],
+    })
+    expect(card.text()).toContain('Website login')
+    expect(card.text()).toContain('bot@example.test')
+    expect(card.text()).toContain('https://a.test, https://b.test')
+    expect(labels(card)).toEqual(['Usage'])
+    await card.get('[data-testid="credential-usage-c1"]').trigger('click')
+    expect(card.emitted('usage')).toHaveLength(1)
+  })
+
   it('lets only admins manage organization credentials', () => {
     signIn('member')
     expect(labels(mountCard({ scope: 'organization', has_public_key: true }))).toEqual([

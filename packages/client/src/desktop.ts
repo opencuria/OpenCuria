@@ -9,6 +9,9 @@ import type { ApiClient } from "./api";
 /** The viewer lease after a renewal. */
 export type DesktopRenewal = components["schemas"]["DesktopRenewOut"];
 
+/** Whether a user, and this viewer, controls the desktop input. */
+export type DesktopControl = components["schemas"]["DesktopControlOut"];
+
 const DESKTOP = "/workspaces/{workspace_id}/desktop/" as const;
 
 function at(workspaceId: string) {
@@ -63,9 +66,31 @@ export function createDesktopApi(api: () => ApiClient) {
     /** Single-use ticket for the viewer URL; access tokens never enter URLs. */
     ticket: (workspaceId: string, signal?: AbortSignal) =>
       api().post(`${DESKTOP}ticket/`, { path: at(workspaceId), signal }),
-    /** Abort the Computer Use agent driving the desktop. */
-    takeControl: (workspaceId: string, signal?: AbortSignal) =>
-      api().post(`${DESKTOP}take-control/`, { path: at(workspaceId), signal }),
+    /**
+     * Take the desktop input for this viewer; agents' desktop and browser
+     * actions wait (never stop) until `releaseControl` or the viewer closes.
+     */
+    takeControl: (
+      workspaceId: string,
+      viewerClientId: string,
+      signal?: AbortSignal,
+    ): Promise<DesktopControl> =>
+      api().post(`${DESKTOP}take-control/`, {
+        path: at(workspaceId),
+        body: { viewer_client_id: viewerClientId },
+        signal,
+      }),
+    /** Give the desktop input back to agents. */
+    releaseControl: (
+      workspaceId: string,
+      viewerClientId: string,
+      signal?: AbortSignal,
+    ): Promise<DesktopControl> =>
+      api().post(`${DESKTOP}release-control/`, {
+        path: at(workspaceId),
+        body: { viewer_client_id: viewerClientId },
+        signal,
+      }),
     readClipboard: (workspaceId: string, signal?: AbortSignal) =>
       api().post(`${DESKTOP}clipboard/read/`, {
         path: at(workspaceId),

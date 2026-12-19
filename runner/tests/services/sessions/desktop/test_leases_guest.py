@@ -221,9 +221,42 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         assert await manager.desktop_action(self.ws, "input_acquire", other) == {
             "ok": False,
             "busy": True,
+            "user_control": False,
         }
         await manager.desktop_action(self.ws, "input_release", newer)
         assert (await manager.desktop_action(self.ws, "input_acquire", other))["ok"]
+
+    async def test_a_user_viewer_takes_control_and_agents_learn_of_it(self):
+        manager = self.manager()
+        agent = {**self.intent(), "kind": "computeruse", "activation_revision": 1}
+        viewer = {**self.intent(), "lease_id": "viewer", "kind": "viewer"}
+        await manager.desktop_action(self.ws, "hold", agent)
+        await manager.desktop_action(self.ws, "hold", {**viewer, "owner_id": "7"})
+        acquired = await manager.desktop_action(self.ws, "input_acquire", agent)
+        assert (acquired["user_generation"], acquired["owned"]) == (0, False)
+        taken = await manager.desktop_action(self.ws, "input_acquire", viewer)
+        assert taken["ok"]
+        assert taken["user_generation"] == 1
+        assert await manager.desktop_action(self.ws, "input_status") == {
+            "ok": True,
+            "user_control": True,
+            "user_generation": 1,
+            "input_owner": "viewer",
+        }
+        # The agent's in-flight operation learns it no longer owned the input.
+        released = await manager.desktop_action(self.ws, "input_release", agent)
+        assert released["owned"] is False
+        newer = {**agent, "activation_revision": 2}
+        await manager.desktop_action(self.ws, "hold", newer)
+        assert await manager.desktop_action(self.ws, "input_acquire", newer) == {
+            "ok": False,
+            "busy": True,
+            "user_control": True,
+        }
+        given_back = await manager.desktop_action(self.ws, "input_release", viewer)
+        assert given_back["owned"] is True
+        status = await manager.desktop_action(self.ws, "input_status")
+        assert (status["user_control"], status["user_generation"]) == (False, 1)
 
     async def test_input_release_fences_delayed_reacquire_and_release_before_acquire(
         self,

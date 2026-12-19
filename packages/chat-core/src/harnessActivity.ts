@@ -5,12 +5,14 @@
  * calls (failed ones included), patches, reasoning and subtasks — becomes one
  * activity block summarized as e.g. "Explored 9 files, 2 searches". Only
  * content meant for the reader splits a run: assistant text, delivered
- * steers, answered questions and the to-do card. Apps sent to the phone
+ * steers, answered questions, an agent's request to take the desktop over
+ * and the to-do card. Apps sent to the phone
  * show below their message (see `messagePublishedApps`); their tool calls
  * stay in the activity. Finished turns use the same chronological
  * "Worked for" folding as the web client.
  */
 
+import { desktopControlRequest } from "./desktopControl";
 import type { HarnessMessage, HarnessPart } from "./harness";
 import {
   isQuestionToolPart,
@@ -25,6 +27,7 @@ type ActivityTimelineBlock =
   | { kind: "text"; part: HarnessPart }
   | { kind: "steer"; part: HarnessPart }
   | { kind: "question"; part: HarnessPart }
+  | { kind: "desktop_control"; part: HarnessPart }
   | { kind: "todos"; part: HarnessPart }
   | { kind: "activity"; parts: HarnessPart[] };
 
@@ -44,6 +47,20 @@ function isTodoToolPart(part: HarnessPart): boolean {
   return part.type === "tool" && toolKey(part) === "todowrite";
 }
 
+/** The block a part renders as on its own; null when it joins a work run. */
+function ownBlock(
+  part: HarnessPart,
+  todoPartId: string | null | undefined,
+): ActivityTimelineBlock | null {
+  if (part.type === "text") return { kind: "text", part };
+  if (part.type === "steer") return { kind: "steer", part };
+  if (isQuestionToolPart(part)) return { kind: "question", part };
+  if (desktopControlRequest(part)) return { kind: "desktop_control", part };
+  if (todoPartId && part.id === todoPartId) return { kind: "todos", part };
+  if (part.type === "compaction") return { kind: "activity", parts: [part] };
+  return null;
+}
+
 /**
  * Group visible parts into reader content and activity runs.
  * `todoPartId` marks the call that renders the to-do card in place.
@@ -59,24 +76,14 @@ function buildActivityBlocks(
     run = [];
   }
   for (const part of visibleTimelineParts(parts)) {
-    if (part.type === "text") {
-      flushRun();
-      blocks.push({ kind: "text", part });
-    } else if (part.type === "steer") {
-      flushRun();
-      if (part.output) blocks.push({ kind: "steer", part });
-    } else if (isQuestionToolPart(part)) {
-      flushRun();
-      blocks.push({ kind: "question", part });
-    } else if (options.todoPartId && part.id === options.todoPartId) {
-      flushRun();
-      blocks.push({ kind: "todos", part });
-    } else if (part.type === "compaction") {
-      flushRun();
-      blocks.push({ kind: "activity", parts: [part] });
-    } else {
+    const block = ownBlock(part, options.todoPartId);
+    if (!block) {
       run.push(part);
+      continue;
     }
+    flushRun();
+    // A steer without text shows nothing, but still breaks the run.
+    if (block.kind !== "steer" || part.output) blocks.push(block);
   }
   flushRun();
   return blocks;
@@ -92,7 +99,9 @@ export function buildActivityMessageBlocks(
   return wrapFinishedWork(blocks, (block) =>
     block.kind === "activity"
       ? block.parts.some((part) => part.type !== "compaction")
-      : block.kind === "question" || block.kind === "todos",
+      : block.kind === "question" ||
+        block.kind === "desktop_control" ||
+        block.kind === "todos",
   );
 }
 

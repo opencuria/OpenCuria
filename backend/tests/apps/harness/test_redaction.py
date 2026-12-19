@@ -105,3 +105,40 @@ def test_numeric_usage_metadata_is_not_redacted_as_a_token_secret() -> None:
     assert redact_value({"tokens": {"access_token": "private-fixture-token"}}) == {
         "tokens": "[redacted]"
     }
+
+
+def test_secret_variants_cover_encodings_a_tool_result_may_show() -> None:
+    import base64
+    import html
+    import json
+    from urllib.parse import quote, quote_plus
+
+    from apps.harness.redaction import secret_variants, strip_secrets
+
+    secret = 'p@ss "word"/+&<x>'
+    variants = secret_variants([secret, ""])
+    shown = [
+        secret,
+        quote(secret, safe=""),
+        quote_plus(secret),
+        json.dumps({"pw": secret}),
+        f'<input value="{html.escape(secret)}">',
+    ]
+    for text in shown:
+        assert "[redacted]" in strip_secrets(text, variants), text
+    for prefix in (b"", b"u", b"us", b"user:"):
+        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+            blob = encode(prefix + secret.encode() + b"!tail").decode()
+            assert "[redacted]" in strip_secrets(blob, variants), (prefix, blob)
+
+
+def test_strip_secrets_changes_nothing_else() -> None:
+    from apps.harness.redaction import strip_secrets, strip_secrets_deep
+
+    text = "API_KEY=keep-me token: also-kept hunter2"
+    assert strip_secrets(text, ["hunter2"]) == (
+        "API_KEY=keep-me token: also-kept [redacted]"
+    )
+    assert strip_secrets_deep(
+        {"a": ["hunter2", 3, ("x hunter2",)], "password": "kept"}, ("hunter2",)
+    ) == {"a": ["[redacted]", 3, ("x [redacted]",)], "password": "kept"}

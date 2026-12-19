@@ -112,11 +112,9 @@ describe('SidePanelDesktop', () => {
     await wrapper.get('[data-testid="desktop-take-control"]').trigger('click')
     await flushPromises()
 
-    expect(notify).toHaveBeenCalledWith(
-      'Could not take control',
-      'Computer Use is still running. Try again.',
-    )
+    expect(notify).toHaveBeenCalledWith('Could not take control', 'busy')
     expect(store.computerUseActive).toBe(true)
+    expect(store.agentDriving).toBe(true)
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
   })

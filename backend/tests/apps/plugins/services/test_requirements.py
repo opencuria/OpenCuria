@@ -184,6 +184,13 @@ def test_keys_and_services_are_unique_per_plugin(org, admin):
         )
 
 
+def test_website_logins_are_no_plugin_requirement(org, admin):
+    from apps.credentials.services.catalog import WEBSITE_LOGIN_SERVICE_ID
+
+    with pytest.raises(ValueError, match="filled by browser_login"):
+        prepare([{"key": "a", "service_id": str(WEBSITE_LOGIN_SERVICE_ID)}], org, admin)
+
+
 def test_services_of_other_organizations_are_not_found(org, admin):
     foreign = org_service(make_org("Other"))
     with pytest.raises(NotFoundError):

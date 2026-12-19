@@ -87,10 +87,10 @@ def test_presence_is_fresh_per_owner_until_it_expires_or_is_removed():
 
 @pytest.mark.django_db(transaction=True)
 def test_only_unclaimed_requests_can_be_withdrawn():
-    claimed = Commands.enqueue("abort_computeruse", {"workspace_id": "a"})
+    claimed = Commands.enqueue("abort", {"session_id": str(uuid.uuid4())})
     owner = uuid.uuid4()
     assert claim(owner).id == claimed.id
-    queued = Commands.enqueue("abort_computeruse", {"workspace_id": "b"})
+    queued = Commands.enqueue("abort", {"session_id": str(uuid.uuid4())})
     assert not Commands.withdraw(claimed.id)
     assert Commands.get(claimed.id).state == HarnessCommand.State.CLAIMED
     assert Commands.withdraw(queued.id)

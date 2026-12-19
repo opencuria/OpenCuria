@@ -302,12 +302,23 @@ class DesktopStatusOut(Schema):
     viewer_lease_state: str = "unknown"
     revision: int | None = None
     epoch: str | None = None
+    #: A user controls the desktop input; agents' desktop actions wait.
+    user_control: bool = False
+    #: This client's viewer is the one in control.
+    own_control: bool = False
 
 
-class DesktopTakeControlOut(Schema):
-    """Response schema after taking control of the desktop from computer-use."""
+class DesktopViewerIn(Schema):
+    """The authenticated user's viewer tab."""
 
-    aborted_session_ids: list[uuid.UUID]
+    viewer_client_id: uuid.UUID
+
+
+class DesktopControlOut(Schema):
+    """Who controls the desktop input after taking it or giving it back."""
+
+    user_control: bool
+    own_control: bool
 
 
 class DesktopClipboardWriteIn(Schema):

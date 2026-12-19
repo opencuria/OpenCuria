@@ -11,6 +11,10 @@ export interface ConnectionFacts {
   recoveryError: boolean;
   connected: boolean;
   computerUseActive: boolean;
+  /** Some user controls the desktop input; agents wait. */
+  userControl: boolean;
+  /** This viewer controls the desktop input. */
+  ownControl: boolean;
   viewerStatus: ViewerStatus;
   /** The viewer route, once the lease is held. */
   proxyUrl: string | null;
@@ -44,14 +48,26 @@ function waitingStatus({
   };
 }
 
+/** Who has the connected desktop: this user, another, Computer Use or nobody. */
+function controlStatus(facts: ConnectionFacts): DesktopStatus {
+  if (facts.ownControl)
+    return {
+      label: "You have control; agents wait",
+      tone: "success",
+      busy: false,
+    };
+  if (facts.userControl)
+    return { label: "Someone else has control", tone: "warning", busy: false };
+  return facts.computerUseActive
+    ? { label: "Computer Use is in control", tone: "warning", busy: false }
+    : { label: "Connected", tone: "success", busy: false };
+}
+
 export function desktopStatus(facts: ConnectionFacts): DesktopStatus {
   if (facts.stopped) return { label: "Stopped", tone: "muted", busy: false };
   if (failed(facts))
     return { label: "Unavailable", tone: "danger", busy: false };
-  if (!facts.connected) return waitingStatus(facts);
-  return facts.computerUseActive
-    ? { label: "Computer Use is in control", tone: "warning", busy: false }
-    : { label: "Connected", tone: "success", busy: false };
+  return facts.connected ? controlStatus(facts) : waitingStatus(facts);
 }
 
 /** A message over the screen while it shows no desktop. */

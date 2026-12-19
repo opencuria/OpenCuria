@@ -752,6 +752,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credentials/{credential_id}/usage/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the uses of a website login
+         * @description Return the newest uses of a credential, never its values.
+         *
+         *     Owners of personal credentials and admins of organization credentials see
+         *     every use; other members see their own.
+         */
+        get: operations["apps_credentials_api_credentials_list_credential_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/harness/conversations/": {
         parameters: {
             query?: never;
@@ -2978,6 +3001,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/desktop/release-control/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give desktop control back
+         * @description Give the desktop input back to agents (closing the viewer does too).
+         */
+        post: operations["apps_runners_api_interactive_sessions_release_desktop_control"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/desktop/renew/": {
         parameters: {
             query?: never;
@@ -3048,8 +3091,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take desktop control from computer-use
-         * @description Abort busy computer-use sessions so the viewer can drive the desktop.
+         * Take control of the desktop
+         * @description Give the viewer's user the desktop input; running agents wait, never stop.
          */
         post: operations["apps_runners_api_interactive_sessions_take_desktop_control"];
         delete?: never;
@@ -4442,6 +4485,7 @@ export interface components {
             service_id: string;
             /** Value */
             value?: string | null;
+            website_login?: components["schemas"]["WebsiteLoginIn"] | null;
         };
         /**
          * CredentialGapOut
@@ -4466,6 +4510,11 @@ export interface components {
          * @description Credential metadata - value is never exposed.
          */
         CredentialOut: {
+            /**
+             * Allowed Origins
+             * @default []
+             */
+            allowed_origins: string[];
             /**
              * Created At
              * Format: date-time
@@ -4524,6 +4573,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
         };
         /**
          * CredentialServiceActivationToggleIn
@@ -4613,7 +4667,7 @@ export interface components {
          * @description Where a credential is stored and how it may be used.
          * @enum {string}
          */
-        CredentialType: "env" | "file" | "ssh_key" | "mcp_oauth" | "provider_secret";
+        CredentialType: "env" | "file" | "ssh_key" | "mcp_oauth" | "provider_secret" | "website_login";
         /**
          * CredentialUpdateIn
          * @description Payload for updating an existing credential.
@@ -4623,7 +4677,37 @@ export interface components {
             name?: string | null;
             /** Value */
             value?: string | null;
+            website_login?: components["schemas"]["WebsiteLoginIn"] | null;
         };
+        /**
+         * CredentialUsageOut
+         * @description One use of a website login; never its values.
+         */
+        CredentialUsageOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Origin */
+            origin: string;
+            result: components["schemas"]["CredentialUsageResult"];
+            /** User Label */
+            user_label: string;
+            /** Workspace Name */
+            workspace_name: string;
+        };
+        /**
+         * CredentialUsageResult
+         * @description What a use of a website login did (never its values).
+         * @enum {string}
+         */
+        CredentialUsageResult: "filled" | "submitted" | "origin_not_allowed" | "no_login_form";
         /**
          * DeletionApprovalOut
          * @description The approved graph of a request; retries add their bookkeeping keys.
@@ -4839,6 +4923,16 @@ export interface components {
             text: string;
         };
         /**
+         * DesktopControlOut
+         * @description Who controls the desktop input after taking it or giving it back.
+         */
+        DesktopControlOut: {
+            /** Own Control */
+            own_control: boolean;
+            /** User Control */
+            user_control: boolean;
+        };
+        /**
          * DesktopRenewOut
          * @description Own renewable viewer intent only.
          */
@@ -4908,10 +5002,20 @@ export interface components {
              * @default false
              */
             mcp_active: boolean;
+            /**
+             * Own Control
+             * @default false
+             */
+            own_control: boolean;
             /** Proxy Url */
             proxy_url: string | null;
             /** Revision */
             revision: number | null;
+            /**
+             * User Control
+             * @default false
+             */
+            user_control: boolean;
             /**
              * Viewer Held
              * @default false
@@ -4935,14 +5039,6 @@ export interface components {
             task_id: string;
         };
         /**
-         * DesktopTakeControlOut
-         * @description Response schema after taking control of the desktop from computer-use.
-         */
-        DesktopTakeControlOut: {
-            /** Aborted Session Ids */
-            aborted_session_ids: string[];
-        };
-        /**
          * DesktopTicketOut
          * @description Single-use ticket for opening the desktop viewer (``?ticket=``).
          */
@@ -4951,6 +5047,17 @@ export interface components {
             expires_in: number;
             /** Ticket */
             ticket: string;
+        };
+        /**
+         * DesktopViewerIn
+         * @description The authenticated user's viewer tab.
+         */
+        DesktopViewerIn: {
+            /**
+             * Viewer Client Id
+             * Format: uuid
+             */
+            viewer_client_id: string;
         };
         /**
          * DesktopViewerIntentIn
@@ -6632,6 +6739,11 @@ export interface components {
              * @default
              */
             on_run_end?: string;
+            /**
+             * Shared Browser
+             * @default false
+             */
+            shared_browser?: boolean;
         };
         /**
          * McpToolPolicyOut
@@ -6666,6 +6778,11 @@ export interface components {
              * @default
              */
             on_run_end: string;
+            /**
+             * Shared Browser
+             * @default false
+             */
+            shared_browser: boolean;
         };
         /**
          * MemberOut
@@ -9715,6 +9832,23 @@ export interface components {
             target?: components["schemas"]["VoiceTarget"] | null;
         };
         /**
+         * WebsiteLoginIn
+         * @description User name, secrets and origins of a website login.
+         *
+         *     On update, null keeps a field and an empty ``totp_seed`` removes it.
+         *     Password and TOTP seed are write-only.
+         */
+        WebsiteLoginIn: {
+            /** Allowed Origins */
+            allowed_origins?: string[] | null;
+            /** Password */
+            password?: string | null;
+            /** Totp Seed */
+            totp_seed?: string | null;
+            /** Username */
+            username?: string | null;
+        };
+        /**
          * WindowsActivationStatus
          * @description Last activation result reported by the runner.
          * @enum {string}
@@ -12081,6 +12215,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicKeyOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_credentials_api_credentials_list_credential_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialUsageOut"][];
                 };
             };
             /** @description Forbidden */
@@ -18819,6 +18993,59 @@ export interface operations {
             };
         };
     };
+    apps_runners_api_interactive_sessions_release_desktop_control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopViewerIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopControlOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_runners_api_interactive_sessions_renew_desktop: {
         parameters: {
             query?: never;
@@ -18985,7 +19212,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopViewerIn"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -18993,7 +19224,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DesktopTakeControlOut"];
+                    "application/json": components["schemas"]["DesktopControlOut"];
                 };
             };
             /** @description Forbidden */

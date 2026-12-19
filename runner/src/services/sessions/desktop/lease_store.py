@@ -26,7 +26,24 @@ _LIVE_STATES = {"reserved", "held"}
 
 
 class DesktopInputBusyError(ValueError):
-    """Another live lease owns the workspace input stream."""
+    """Another live lease owns the workspace input stream.
+
+    ``user_control`` is set when that owner is a user's viewer.
+    """
+
+    def __init__(self, message: str, *, user_control: bool = False) -> None:
+        super().__init__(message)
+        self.user_control = user_control
+
+
+@dataclass(frozen=True)
+class InputState:
+    """Who owns the workspace input and how often users took it over."""
+
+    owner: str | None
+    user_control: bool
+    user_generation: int
+    fence: int
 
 
 @dataclass(frozen=True)
@@ -159,19 +176,9 @@ class DesktopLeaseStore:
                 return operation(db)
 
     @staticmethod
-    def _row(row: sqlite3.Row | None) -> LeaseRow | None:
-        if row is None:
-            return None
-        return _lease_row(row)
-
-    @classmethod
-    def _lease(cls, db: sqlite3.Connection, lease_id: str) -> LeaseRow | None:
+    def _lease(db: sqlite3.Connection, lease_id: str) -> LeaseRow | None:
         """Read one lease row inside a transaction."""
-        return cls._row(
-            db.execute(
-                "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
-            ).fetchone()
-        )
+        return _lease_by_id(db, lease_id)
 
     async def input_ownership(self, claim: InputClaim, *, acquire: bool) -> int:
         """Serialize input across desktop consumers under live lease fencing."""
@@ -197,6 +204,27 @@ class DesktopLeaseStore:
             if acquire:
                 return _acquire_input(db, claim, lease, row)
             return _release_input(db, claim, lease, row)
+
+        return await asyncio.to_thread(self._run, operation)
+
+    async def input_state(self, workspace_id: str) -> InputState:
+        """Read the input owner; a user owns it through a live viewer lease."""
+
+        def operation(db: sqlite3.Connection) -> InputState:
+            row: sqlite3.Row | None = db.execute(
+                "SELECT * FROM desktop_input WHERE workspace_id=?", (workspace_id,)
+            ).fetchone()
+            if row is None:
+                return InputState(
+                    owner=None, user_control=False, user_generation=0, fence=0
+                )
+            owner = self._lease(db, row["lease_id"]) if row["lease_id"] else None
+            return InputState(
+                owner=row["lease_id"],
+                user_control=bool(owner and owner["kind"] == "viewer" and _live(owner)),
+                user_generation=int(row["user_generation"]),
+                fence=int(row["fence"]),
+            )
 
         return await asyncio.to_thread(self._run, operation)
 
@@ -518,7 +546,14 @@ def _create_schema(db: sqlite3.Connection) -> None:
         state TEXT NOT NULL, guest_token TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS desktop_input (
         workspace_id TEXT PRIMARY KEY, lease_id TEXT,
-        last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL)""")
+        last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL,
+        user_generation INTEGER NOT NULL DEFAULT 0)""")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(desktop_input)")}
+    if "user_generation" not in columns:  # Ledgers of earlier runner versions.
+        db.execute(
+            "ALTER TABLE desktop_input "
+            "ADD COLUMN user_generation INTEGER NOT NULL DEFAULT 0"
+        )
     db.execute(
         "CREATE INDEX IF NOT EXISTS lease_workspace_state "
         "ON desktop_leases(workspace_id,state)"
@@ -535,6 +570,14 @@ def _create_schema(db: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS recording_workspace_state "
         "ON desktop_recordings(workspace_id,state)"
     )
+
+
+def _lease_by_id(db: sqlite3.Connection, lease_id: str) -> LeaseRow | None:
+    """Read one lease row inside a transaction."""
+    row: sqlite3.Row | None = db.execute(
+        "SELECT * FROM desktop_leases WHERE lease_id=?", (lease_id,)
+    ).fetchone()
+    return None if row is None else _lease_row(row)
 
 
 def _recording_row(row: sqlite3.Row) -> LeaseRow:
@@ -555,7 +598,12 @@ def _acquire_input(
     lease: LeaseRow,
     row: sqlite3.Row | None,
 ) -> int:
-    """Hand the workspace input to a live held lease; return the new fence."""
+    """Hand the workspace input to a live held lease; return the new fence.
+
+    A user's viewer takes input over from an agent (it never waits); agents
+    and other viewers wait while someone else owns it. A viewer whose lease
+    lapsed no longer holds anyone off.
+    """
     activation_revision = claim.activation_revision
     sequence_matches = (activation_revision or 0) == lease["activation_revision"]
     if (
@@ -568,14 +616,26 @@ def _acquire_input(
         raise ValueError("Stale desktop input activation")
     if lease["state"] != "held" or lease["expires_at"] <= time.time():
         raise ValueError("Desktop input requires a live held lease")
-    if row and row["lease_id"] not in (None, claim.lease_id):
-        raise DesktopInputBusyError("Workspace desktop is busy")
+    owner_id = row["lease_id"] if row else None
+    viewer = lease["kind"] == "viewer"
+    if owner_id not in (None, claim.lease_id):
+        owner = _lease_by_id(db, owner_id)
+        user_owned = bool(owner and owner["kind"] == "viewer")
+        if user_owned and owner is not None and _live(owner):
+            raise DesktopInputBusyError(
+                "A user controls the desktop", user_control=True
+            )
+        if not viewer and not user_owned:
+            raise DesktopInputBusyError("Workspace desktop is busy")
     fence: int = (row["fence"] if row else 0) + int(
         row is None or row["last_lease_id"] != claim.lease_id
     )
+    user_generation = (int(row["user_generation"]) if row else 0) + int(
+        viewer and owner_id != claim.lease_id
+    )
     db.execute(
-        "INSERT OR REPLACE INTO desktop_input VALUES (?,?,?,?)",
-        (claim.workspace_id, claim.lease_id, claim.lease_id, fence),
+        "INSERT OR REPLACE INTO desktop_input VALUES (?,?,?,?,?)",
+        (claim.workspace_id, claim.lease_id, claim.lease_id, fence, user_generation),
     )
     return fence
 

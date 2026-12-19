@@ -1,7 +1,7 @@
 /**
  * A client double for the desktop panel tests: desktop lease calls that
- * hold the viewer, the workspace's desktop size and realtime events the test
- * emits.
+ * hold the viewer, control this viewer takes and gives back, the
+ * workspace's desktop size and realtime events the test emits.
  */
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { buildClient } from "@opencuria/client/client.fixtures";
@@ -11,7 +11,12 @@ import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 type Handler = (event: Record<string, unknown>) => void;
 
-function heldStatus(revision: number): DesktopStatus {
+interface Control {
+  user_control: boolean;
+  own_control: boolean;
+}
+
+function heldStatus(revision: number, control: Control): DesktopStatus {
   return {
     active: true,
     proxy_url: "/ws/desktop/ws/",
@@ -22,25 +27,36 @@ function heldStatus(revision: number): DesktopStatus {
     epoch: "epoch",
     holder_count: 1,
     mcp_active: false,
+    ...control,
   };
 }
 
 export function fakeClient() {
   const handlers = new Map<string, Set<Handler>>();
   let revision = 0;
+  let control: Control = { user_control: false, own_control: false };
+  const held = () => heldStatus(revision, control);
+  /** Who controls the input, as the server reports it from now on. */
+  const setControl = (next: Control) => {
+    control = next;
+    return Promise.resolve(control);
+  };
   const desktop = {
     start: jest.fn((_id: string, intent: { intent_revision: number }) => {
       revision = intent.intent_revision;
       return Promise.resolve({ task_id: "start" });
     }),
     stop: jest.fn(() => Promise.resolve({ task_id: "stop" })),
-    renew: jest.fn(() => Promise.resolve(heldStatus(revision))),
+    renew: jest.fn(() => Promise.resolve(held())),
     status: jest.fn(() =>
-      Promise.resolve(
-        revision ? heldStatus(revision) : { ...heldStatus(0), active: false },
-      ),
+      Promise.resolve(revision ? held() : { ...held(), active: false }),
     ),
-    takeControl: jest.fn(() => Promise.resolve({ aborted_session_ids: [] })),
+    takeControl: jest.fn<Promise<Control>, [string, string]>(() =>
+      setControl({ user_control: true, own_control: true }),
+    ),
+    releaseControl: jest.fn<Promise<Control>, [string, string]>(() =>
+      setControl({ user_control: false, own_control: false }),
+    ),
     readClipboard: jest.fn(() => Promise.resolve({ text: "from desktop" })),
     writeClipboard: jest.fn((_id: string, text: string) =>
       Promise.resolve({ text }),
@@ -82,5 +98,5 @@ export function fakeClient() {
     handlers.get(event)?.forEach((handler) => {
       handler(data);
     });
-  return { client, desktop, workspaces, realtime, emit };
+  return { client, desktop, workspaces, realtime, emit, setControl };
 }

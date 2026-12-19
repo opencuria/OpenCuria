@@ -25,6 +25,7 @@ import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import { SteerBubble } from "./PromptBubble";
 import {
   CodePanel,
+  DesktopControlCard,
   QuestionCard,
   TodoCard,
   ToolAttachmentCard,
@@ -96,6 +97,8 @@ export function BlockView({
       </View>
     );
   if (block.kind === "question") return <QuestionCard part={block.part} />;
+  if (block.kind === "desktop_control")
+    return <DesktopControlCard part={block.part} />;
   if (block.kind === "todos")
     return todos?.length ? <TodoCard todos={todos} /> : null;
   const [first] = block.parts;

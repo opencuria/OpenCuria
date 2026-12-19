@@ -82,7 +82,7 @@ describe("BlockView content blocks", () => {
     });
   });
 
-  it("shows a steer, an answered question and the to-do list", () => {
+  it("shows a steer, an answered question, the to-do list and a desktop request", () => {
     const todos: HarnessTodo[] = [
       {
         id: "a",
@@ -98,6 +98,17 @@ describe("BlockView content blocks", () => {
     expect(screen.getByTestId("chat-question-q1")).toBeTruthy();
     show({ kind: "todos", part: step("w1") }, { todos });
     expect(screen.getByTestId("chat-todos")).toBeTruthy();
+    show({
+      kind: "desktop_control",
+      part: step("d1", {
+        tool: "desktop",
+        state: "running",
+        display: { desktop_control: { reason: "Solve the captcha" } },
+      }),
+    });
+    expect(screen.getByTestId("chat-desktop-control-d1")).toHaveTextContent(
+      /Solve the captcha/,
+    );
   });
 
   it("shows no to-do card without to-dos", () => {

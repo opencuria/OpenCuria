@@ -9,9 +9,11 @@ local shells, and never use the ORM directly.
 from __future__ import annotations
 
 import abc
-from collections.abc import Awaitable, Callable
+import base64
+import binascii
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Generic
+from typing import Any, Generic, cast
 
 import structlog
 from pydantic import BaseModel
@@ -25,6 +27,7 @@ from apps.harness.access.base import (
 from apps.harness.access.guest import guest_of
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.providers.base import ToolSchema
+from apps.harness.redaction import secret_variants, strip_secrets, strip_secrets_deep
 
 from .spill import preserve_full_output
 from .truncate import truncate_tool_output
@@ -33,6 +36,8 @@ log = structlog.get_logger(__name__)
 
 #: A tool's argument model (tools without one take any validated model).
 ArgsT = TypeVar("ArgsT", bound=BaseModel, default=BaseModel)
+#: Returns the secret values a run's tool results must never show.
+SecretSource = Callable[[], Awaitable[Iterable[str]]]
 
 
 class ToolError(Exception):
@@ -183,11 +188,78 @@ class Tool(abc.ABC, Generic[ArgsT]):
         """Execute the tool with validated *args* in context *ctx*."""
 
 
+def _strip_attachment(attachment: dict[str, Any], secrets: tuple[str, ...]) -> None:
+    """Strip secrets from a text data-URL attachment; images stay as they are."""
+    url = attachment.get("url")
+    if not isinstance(url, str) or not url.startswith("data:text/"):
+        return
+    header, _, payload = url.partition(",")
+    if not header.endswith(";base64"):
+        attachment["url"] = f"{header},{strip_secrets(payload, secrets)}"
+        return
+    try:
+        text = base64.b64decode(payload, validate=True).decode()
+    except (binascii.Error, UnicodeDecodeError):
+        return
+    stripped = strip_secrets(text, secrets)
+    if stripped != text:
+        attachment["url"] = f"{header},{base64.b64encode(stripped.encode()).decode()}"
+
+
+def strip_result_secrets(result: ToolResult, secrets: tuple[str, ...]) -> None:
+    """Remove secret values from everything a result shows, in place.
+
+    Images cannot be redacted; text, text blocks, metadata and text
+    attachments can.
+    """
+    result.output = strip_secrets(result.output, secrets)
+    result.metadata = cast(
+        "dict[str, Any]", strip_secrets_deep(result.metadata, secrets)
+    )
+    if result.content is not None:
+        result.content = [
+            {**block, "text": strip_secrets(block["text"], secrets)}
+            if block.get("type") == "text" and isinstance(block.get("text"), str)
+            else block
+            for block in result.content
+        ]
+    for attachment in result.attachments:
+        _strip_attachment(attachment, secrets)
+
+
+def _stripped_error(exc: Exception, secrets: tuple[str, ...]) -> ToolError | None:
+    """Return *exc* without secret values, or None when it shows none."""
+    message = str(exc)
+    content = exc.content if isinstance(exc, ToolError) else None
+    stripped = strip_secrets(message, secrets)
+    safe_content = (
+        cast("list[dict[str, Any]]", strip_secrets_deep(content, secrets))
+        if content is not None
+        else None
+    )
+    if stripped == message and safe_content == content:
+        return None
+    tool = exc.tool if isinstance(exc, ToolError) else ""
+    return ToolError(stripped, tool=tool, content=safe_content)
+
+
 class ToolRegistry:
-    """Register, validate and execute harness tools."""
+    """Register, validate and execute harness tools.
+
+    ``secrets``, when set, names values (e.g. website-login passwords) no
+    tool result or error may show; :meth:`execute` strips them, also in
+    their encoded forms, before truncation and spill.
+    """
 
     def __init__(self) -> None:
         self._tools: dict[str, Tool[Any]] = {}
+        self.secrets: SecretSource | None = None
+
+    async def _secrets(self) -> tuple[str, ...]:
+        """Return the current secret values with their encoded forms."""
+        if self.secrets is None:
+            return ()
+        return secret_variants(await self.secrets())
 
     def register(self, tool: Tool[Any]) -> Tool[Any]:
         """Register *tool* under its ``name``."""
@@ -257,7 +329,16 @@ class ToolRegistry:
             session_id=ctx.session_id,
             agent=ctx.agent_name,
         )
-        result = await tool.execute(validated, ctx)
+        try:
+            result = await tool.execute(validated, ctx)
+        except Exception as exc:
+            stripped = _stripped_error(exc, await self._secrets())
+            if stripped is None:
+                raise
+            raise stripped from None
+        secrets = await self._secrets()
+        if secrets:
+            strip_result_secrets(result, secrets)
         direction = getattr(tool, "truncate_direction", "head")
         if direction not in ("head", "tail"):
             direction = "head"

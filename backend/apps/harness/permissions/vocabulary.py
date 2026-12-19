@@ -17,7 +17,10 @@ EXPLORE_FILE_TOOLS = frozenset({"Write", "Edit", "NotebookEdit"})
 #: delegate).
 DELEGATION_TOOLS = frozenset({"Task", "Agent"})
 #: The registry tools behind those Claude tools, refused to explore agents.
-EXPLORE_DENIED_REGISTRY_TOOLS = frozenset({"write", "edit", "task"})
+EXPLORE_DENIED_REGISTRY_TOOLS = frozenset({"write", "edit", "task", "browser_login"})
+#: Registry tools the Claude and Codex engines run through OpenCuria (besides
+#: the ``process_`` and ``mcp_`` families), never their own duplicates.
+EXTENSION_TOOLS = frozenset({"question", "todowrite", "browser_login"})
 #: Registry tool families refused to explore agents (MCP, managed processes).
 EXPLORE_DENIED_REGISTRY_PREFIXES = ("mcp_", "process_")
 

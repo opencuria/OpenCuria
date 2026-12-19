@@ -3,7 +3,10 @@ import { Text } from "react-native";
 import { render, screen } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
-import { WorkspaceToolsSheet } from "./WorkspaceToolsSheet";
+import {
+  WorkspaceToolsSheet,
+  type WorkspaceToolsSheetProps,
+} from "./WorkspaceToolsSheet";
 import type { WorkspaceToolProps } from "./types";
 
 jest.mock(
@@ -38,6 +41,7 @@ function mockPanel(name: string) {
     active,
     workspaceName,
     onFullscreenChange,
+    desktopControlRequested,
   }: WorkspaceToolProps) {
     React.useEffect(() => {
       mockMounts.push(name);
@@ -46,7 +50,7 @@ function mockPanel(name: string) {
     return (
       <Text
         testID={`panel-${name}`}
-      >{`${name}:${active ? "active" : "hidden"}:${workspaceName}`}</Text>
+      >{`${name}:${active ? "active" : "hidden"}:${workspaceName}${desktopControlRequested ? ":requested" : ""}`}</Text>
     );
   };
 }
@@ -59,19 +63,24 @@ jest.mock("./panels", () => ({
   },
 }));
 
-function renderSheet(visible = true, onClose = jest.fn()) {
-  return render(
+function sheet(props: Partial<WorkspaceToolsSheetProps> = {}) {
+  return (
     <ThemeProvider>
       <WorkspaceToolsSheet
-        visible={visible}
-        onClose={onClose}
+        visible
+        onClose={jest.fn()}
         client={{} as OpenCuriaClient}
         workspaceId="ws"
         workspaceName="demo-app"
         media={null}
+        {...props}
       />
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+}
+
+function renderSheet() {
+  return render(sheet());
 }
 
 beforeEach(() => {
@@ -120,4 +129,25 @@ it("hides its header while a panel is full screen, without remounting it", () =>
   React.act(() => mockFullscreen.get("desktop")?.(false));
   expect(screen.getByTestId("workspace-tools-header")).toBeTruthy();
   expect(mockMounts).toEqual(["git", "desktop"]);
+});
+
+it("opens on the desktop an agent asked the user to take over, then on Git again", () => {
+  const { rerender } = render(
+    sheet({ initialTool: "desktop", desktopControlRequested: true }),
+  );
+  expect(screen.getByTestId("sections")).toHaveTextContent(
+    "Git|Desktop|Terminal|Files@1",
+  );
+  expect(screen.getByTestId("panel-desktop")).toHaveTextContent(
+    "desktop:active:demo-app:requested",
+  );
+  expect(screen.queryByTestId("panel-git")).toBeNull();
+
+  rerender(sheet({ visible: false }));
+  expect(screen.queryByTestId("workspace-tools-sheet")).toBeNull();
+  rerender(sheet());
+  expect(screen.getByTestId("panel-git")).toHaveTextContent(
+    "git:active:demo-app",
+  );
+  expect(screen.queryByTestId("panel-desktop")).toBeNull();
 });

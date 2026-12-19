@@ -235,7 +235,9 @@ class _ExternalRun:
         mcp_snapshot = await sync_to_async(self.ports.plugin_runtime.prepare)(
             self.session.workspace_id, self.organization_id
         )
-        tools, computer_options = await base_tools(accessor, self.organization_id)
+        tools, computer_options = await base_tools(
+            accessor, self.organization_id, self.session.workspace_id
+        )
         if (self.session.agent_name or "").lower() not in _HIDDEN_AGENTS:
             accessor = await self._setup_mcp(
                 accessor, tools, mcp_snapshot, computer_options

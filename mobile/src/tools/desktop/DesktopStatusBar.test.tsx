@@ -18,7 +18,7 @@ function renderBar(props: Partial<DesktopStatusBarProps> = {}) {
         status={{ label: "Connected", tone: "success", busy: false }}
         zoomLevel={1}
         onFit={handlers.onFit}
-        takeControl={null}
+        control={null}
         menu={{
           actions: [{ id: "stop", title: "Stop desktop" }],
           onSelect: handlers.onSelect,
@@ -51,17 +51,29 @@ describe("DesktopStatusBar", () => {
     expect(onFit).toHaveBeenCalledTimes(1);
   });
 
-  it("offers Take control while Computer Use drives the desktop", () => {
+  it("offers Take control while an agent drives the desktop", () => {
     const onPress = jest.fn();
-    renderBar({ takeControl: { busy: false, onPress } });
+    renderBar({ control: { own: false, busy: false, onPress } });
+    expect(screen.queryByTestId("desktop-release-control")).toBeNull();
     fireEvent.press(screen.getByRole("button", { name: "Take control" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Give back control while the user has it", () => {
+    const onPress = jest.fn();
+    renderBar({ control: { own: true, busy: false, onPress } });
+    expect(screen.queryByTestId("desktop-take-control")).toBeNull();
+    fireEvent.press(screen.getByTestId("desktop-release-control"));
+    expect(screen.getByTestId("desktop-release-control")).toHaveTextContent(
+      "Give back control",
+    );
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   it("waits while taking control is in progress", () => {
     const onPress = jest.fn();
     renderBar({
-      takeControl: { busy: true, onPress },
+      control: { own: false, busy: true, onPress },
       status: { label: "Connecting…", tone: "warning", busy: true },
     });
     const pill = screen.getByRole("button", { name: "Take control" });

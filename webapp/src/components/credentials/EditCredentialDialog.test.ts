@@ -62,6 +62,41 @@ describe('EditCredentialDialog', () => {
       name: 'Notion Team',
     })
   })
+  it('edits a website login without showing its secrets and sends only changes', async () => {
+    const login = {
+      credential_type: 'website_login' as const,
+      name: 'GitHub',
+      username: 'me@example.com',
+      allowed_origins: ['https://github.com'],
+    }
+    const wrapper = await mountDialog(login)
+    expect(wrapper.get<HTMLInputElement>('#website-login-username').element.value).toBe(
+      'me@example.com',
+    )
+    expect(wrapper.get<HTMLInputElement>('#website-login-password').element.value).toBe('')
+    expect(wrapper.get<HTMLTextAreaElement>('#website-login-origins').element.value).toBe(
+      'https://github.com',
+    )
+    await wrapper.find('#edit-credential-form').trigger('submit')
+    await flushPromises()
+    expect(credentialStore.updateCredential).not.toHaveBeenCalled()
+
+    const edited = await mountDialog(login)
+    await edited.get('#website-login-password').setValue('new-password')
+    await edited
+      .get('#website-login-origins')
+      .setValue('https://github.com\nhttps://gist.github.com')
+    await edited.find('#edit-credential-form').trigger('submit')
+    await flushPromises()
+    expect(credentialStore.updateCredential).toHaveBeenCalledWith('oauth-1', {
+      website_login: {
+        username: 'me@example.com',
+        password: 'new-password',
+        allowed_origins: ['https://github.com', 'https://gist.github.com'],
+      },
+    })
+  })
+
   it('discards edited names and secrets on Cancel without any automatic writes', async () => {
     const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'TOKEN' })
     await wrapper.get('input').setValue('Draft name')

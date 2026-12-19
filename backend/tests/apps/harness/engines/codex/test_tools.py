@@ -260,6 +260,21 @@ def test_only_the_integration_surface_is_an_extension() -> None:
     assert not is_extension_tool(registry.get("read"))
 
 
+def test_browser_login_reaches_codex_but_never_explore_agents() -> None:
+    from apps.harness.computer_use.desktop import AgentDesktop
+    from apps.harness.permissions.vocabulary import EXPLORE_DENIED_REGISTRY_TOOLS
+    from apps.harness.tools.base import ToolRegistry
+    from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
+    from tests.apps.harness.support.fakes import FakeAccessor
+
+    registry = ToolRegistry()
+    registry.register(
+        BrowserLoginTool(AgentDesktop(FakeAccessor(), "owner"), LoginRun("", ""))
+    )
+    assert is_extension_tool(registry.get("browser_login"))
+    assert "browser_login" in EXPLORE_DENIED_REGISTRY_TOOLS
+
+
 @pytest.mark.parametrize(
     ("name", "key"), [("mcp_notes_add", "notes"), ("notes", "mcp_notes_add")]
 )

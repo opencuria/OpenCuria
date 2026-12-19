@@ -56,6 +56,34 @@ function createComputerUseRuns() {
   }
 }
 
+/**
+ * Who controls the desktop input: a user who took control (agents' desktop
+ * and browser actions wait meanwhile), this tab's viewer in particular, and
+ * agents asking the user to take over.
+ */
+function createInputControl() {
+  const userControl = ref(false)
+  const ownControl = ref(false)
+  const requests = ref<Set<string>>(new Set())
+  const controlRequested = computed(() => requests.value.size > 0)
+
+  function setControl(user: boolean, own: boolean): void {
+    userControl.value = user
+    ownControl.value = own
+  }
+
+  /** Track one agent's request to take over (`waiting` false settles it). */
+  function setControlRequest(id: string, waiting: boolean): void {
+    if (requests.value.has(id) === waiting) return
+    const next = new Set(requests.value)
+    if (waiting) next.add(id)
+    else next.delete(id)
+    requests.value = next
+  }
+
+  return { userControl, ownControl, controlRequested, setControl, setControlRequest }
+}
+
 /** The proxied KasmVNC session of one workspace. */
 function createDesktopConnection() {
   const isConnecting = ref(false)
@@ -95,7 +123,12 @@ function createDesktopConnection() {
 export const useDesktopStore = defineStore('desktop', () => {
   const viewer = createViewerIntent()
   const computerUse = createComputerUseRuns()
+  const control = createInputControl()
   const connection = createDesktopConnection()
+  /** An agent drives the desktop and this tab has not taken control. */
+  const agentDriving = computed(
+    () => computerUse.computerUseActive.value && !control.ownControl.value,
+  )
   const isOpen = ref(false)
   const viewerGeneration = ref(0)
 
@@ -117,6 +150,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     isOpen.value = false
     connection.setDisconnected()
     computerUse.setComputerUseActive(false)
+    control.setControl(false, false)
     connection.workspaceId.value = null
     viewerGeneration.value = 0
   }
@@ -127,6 +161,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     isOpen,
     ...connection,
     ...computerUse,
+    ...control,
+    agentDriving,
     viewerGeneration,
     open,
     close,

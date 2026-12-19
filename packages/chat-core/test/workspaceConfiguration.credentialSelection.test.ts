@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { toggleWorkspaceCredentialSelection } from "../src/workspaceConfiguration";
+import {
+  evaluateWorkspacePluginSelection,
+  toggleWorkspaceCredentialSelection,
+} from "../src/workspaceConfiguration";
 import { present } from "./testUtils";
 
 describe("workspaceCredentialSelection", () => {
@@ -18,6 +21,32 @@ describe("workspaceCredentialSelection", () => {
         credentials,
       ),
     ).toEqual(["cred-3", "cred-2"]);
+  });
+
+  it("keeps several website logins, which share one service", () => {
+    const logins = [
+      { id: "github", service_id: "web", credential_type: "website_login" },
+      { id: "gitlab", service_id: "web", credential_type: "website_login" },
+    ];
+    const selected = toggleWorkspaceCredentialSelection(
+      ["github"],
+      present(logins[1]),
+      logins,
+    );
+
+    expect(selected).toEqual(["github", "gitlab"]);
+    expect(
+      evaluateWorkspacePluginSelection({
+        plugins: [],
+        credentials: logins.map((login) => ({
+          ...login,
+          oauth_connected: false,
+        })),
+        organizationId: null,
+        pluginIds: [],
+        credentialIds: selected,
+      }).duplicateServiceIds,
+    ).toEqual([]);
   });
 
   it("removes a credential when it is toggled off", () => {

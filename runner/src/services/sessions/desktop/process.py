@@ -51,6 +51,11 @@ DESKTOP_SESSION_COMMAND = (
     Path(__file__).with_name("desktop_session.sh").read_text(encoding="utf-8")
 )
 
+#: The shared workspace browser launcher, installed on every desktop start.
+WORKSPACE_BROWSER_COMMAND = (
+    Path(__file__).with_name("workspace_browser.sh").read_text(encoding="utf-8")
+)
+
 #: Exit 0 once the exact :1 Xvnc display is gone (bounded ~5 s after SIGTERM).
 DESKTOP_STOPPED_PROBE = (
     'i=0; while [ "$i" -lt 20 ]; do '
@@ -315,8 +320,9 @@ class DesktopProcesses:
     def _desktop_start_command(width: int, height: int) -> str:
         """Return the shell used to start Xvnc at a fixed geometry.
 
-        The runner writes the managed session script on every start, so
-        images need no baked copy. Readiness requires X11, Kasm websocket port
+        The runner writes the managed session script and the shared browser
+        launcher on every start, so images need no baked copy. Readiness
+        requires X11, Kasm websocket port
         6901, and accessibility activation on the session bus before XFCE
         launches user applications.
         Baked or user-edited xstartup files are retained for standalone VNC use.
@@ -340,6 +346,11 @@ class DesktopProcesses:
             + DESKTOP_SESSION_COMMAND
             + "OPENCURIA_DESKTOP_SESSION\n"
             "chmod +x /root/.vnc/opencuria-session\n"
+            "cat >/usr/local/bin/opencuria-browser <<'OPENCURIA_WORKSPACE_BROWSER'\n"
+            + WORKSPACE_BROWSER_COMMAND
+            + "OPENCURIA_WORKSPACE_BROWSER\n"
+            "chmod 755 /usr/local/bin/opencuria-browser\n"
+            "/usr/local/bin/opencuria-browser --install\n"
             # Per-start marker: clearing it here guarantees the session runs
             # again after every Xvnc (re)start. It must not persist across
             # starts, otherwise a restarted Xvnc would show an empty desktop.

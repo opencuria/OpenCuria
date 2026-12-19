@@ -111,6 +111,20 @@ def test_app_ports_are_ports_of_processes_opencuria_started():
     assert listening.ports == {5900, 9222, 4000, 5173, 3001, 8000}
 
 
+def test_the_shared_browser_devtools_port_is_never_forwarded():
+    sockets = (
+        "LISTEN 0 511 127.0.0.1:39222 0.0.0.0:* "
+        'users:(("chrome",pid=1210,fd=9))\n' + TREE_SOCKETS
+    )
+    listening = parse_listening(
+        f"{sockets}--opencuria-sessions--\n{TREE}", 1200, (1200,)
+    )
+    # Even a browser a started process launched keeps its DevTools private.
+    assert 39222 not in listening.ports
+    assert 39222 not in listening.apps
+    assert listening.port_for(39222) is None
+
+
 def test_older_probes_without_parents_still_parse():
     listening = snapshot(SS, "1200 1200\n1201 1200\n", session=1200)
     assert listening.owned == (3000, 9229)

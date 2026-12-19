@@ -420,6 +420,74 @@ class DesktopLeaseStoreTests(DesktopLeaseTestCase):
             await self.store.input_ownership(self.claim("two"), acquire=True)
         assert await self.store.input_ownership(self.claim("two"), acquire=False) == 1
 
+    async def test_a_user_viewer_takes_input_over_and_holds_agents_off(self):
+        await self.reserve(kind="computeruse")
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer")
+        await self.reserve(lease_id="other-user", owner_id="8", kind="viewer")
+        for lease_id in ("one", "user", "other-user"):
+            await self.store.activate(lease_id, "epoch", 1)
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 1
+        # The user's viewer preempts the agent's in-flight operation.
+        assert await self.store.input_ownership(self.claim("user"), acquire=True) == 2
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control, state.user_generation) == (
+            "user",
+            True,
+            1,
+        )
+        with pytest.raises(DesktopInputBusyError) as busy:
+            await self.store.input_ownership(self.claim(), acquire=True)
+        assert busy.value.user_control
+        # Another user never takes control away from the first.
+        with pytest.raises(DesktopInputBusyError):
+            await self.store.input_ownership(self.claim("other-user"), acquire=True)
+        # The preempted agent's late release leaves the user's control alone.
+        await self.store.input_ownership(self.claim(), acquire=False)
+        assert (await self.store.input_state(str(self.ws))).user_control
+        await self.store.input_ownership(self.claim("user"), acquire=False)
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control, state.user_generation) == (
+            None,
+            False,
+            1,
+        )
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 3
+
+    async def test_a_lapsed_user_viewer_no_longer_holds_agents_off(self):
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer", ttl=10)
+        await self.reserve(ttl=600)
+        await self.store.activate("user", "epoch", 1)
+        await self.store.activate("one", "epoch", 1)
+        await self.store.input_ownership(self.claim("user"), acquire=True)
+        self.advance(11)
+        assert not (await self.store.input_state(str(self.ws))).user_control
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 2
+
+    async def test_ending_the_user_viewer_gives_control_back(self):
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer")
+        await self.store.activate("user", "epoch", 1)
+        await self.store.input_ownership(self.claim("user"), acquire=True)
+        await self.store.mark_closing("user")
+        await self.store.finish("user")
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control) == (None, False)
+
+    async def test_ledgers_of_earlier_versions_gain_the_user_generation(self):
+        import sqlite3
+
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.store.path) as db:
+            db.execute(
+                "CREATE TABLE desktop_input (workspace_id TEXT PRIMARY KEY, "
+                "lease_id TEXT, last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO desktop_input VALUES (?,?,?,?)",
+                (str(self.ws), None, "x", 4),
+            )
+        state = await self.store.input_state(str(self.ws))
+        assert (state.fence, state.user_generation) == (4, 0)
+
     async def test_input_after_an_unhold_request_is_stale(self):
         await self.reserve(kind="computeruse")
         await self.store.activate("one", "epoch", 1, 1)

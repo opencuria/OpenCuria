@@ -148,10 +148,10 @@ class CredentialServiceSvc:
             ValueError: The type is unknown or its injection field is invalid.
         """
         credential_type = definition.credential_type
-        if (
-            credential_type not in CredentialType.values
-            or credential_type == CredentialType.PROVIDER_SECRET
-        ):
+        if credential_type not in CredentialType.values or credential_type in {
+            CredentialType.PROVIDER_SECRET,
+            CredentialType.WEBSITE_LOGIN,  # One built-in service (catalog).
+        }:
             raise ValueError("Invalid credential type")
         bare = replace(definition, env_var_name="", target_path="", oauth_server_url="")
         if credential_type == CredentialType.MCP_OAUTH:

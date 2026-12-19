@@ -73,15 +73,32 @@ function ScreenOverlay({
   );
 }
 
-/** Take control from Computer Use; a failure becomes a toast. */
-function takeControl(viewer: DesktopViewerState): void {
-  viewer.takeControl().catch(() => {
-    showToast({
-      title: "Could not take control",
-      message: "Computer Use is still running. Try again.",
-      tone: "error",
-    });
-  });
+/**
+ * The status bar's control pill: Give back control while this viewer has
+ * it, Take control while an agent drives or asked for the desktop. A
+ * failure becomes a toast.
+ */
+function controlPill(
+  viewer: DesktopViewerState,
+  connected: boolean,
+  requested: boolean,
+) {
+  const own = viewer.ownControl;
+  if (!connected || !(own || viewer.computerUseActive || requested))
+    return null;
+  return {
+    own,
+    busy: viewer.controlBusy,
+    onPress: () => {
+      (own ? viewer.releaseControl() : viewer.takeControl()).catch(() => {
+        showToast({
+          title: own ? "Could not give control back" : "Could not take control",
+          message: "Try again.",
+          tone: "error",
+        });
+      });
+    },
+  };
 }
 
 /** The viewer page, the pointer and the input of the panel. */
@@ -98,7 +115,9 @@ function useDesktopSession({
     ...{ client, workspaceId, viewer, pointer, setFb },
   });
   const connected = Boolean(page.proxyUrl) && page.viewerStatus === "connected";
-  const canControl = connected && !viewer.computerUseActive;
+  // Agents wait while the user has control, so the user may drive.
+  const canControl =
+    connected && (!viewer.computerUseActive || viewer.ownControl);
   const facts: ConnectionFacts = {
     stopped: !viewer.snapshot.wanted && !viewer.snapshot.connecting,
     startupFailed: viewer.snapshot.startupFailed,
@@ -106,6 +125,8 @@ function useDesktopSession({
     recoveryError: page.recoveryError,
     connected,
     computerUseActive: viewer.computerUseActive,
+    userControl: viewer.userControl,
+    ownControl: viewer.ownControl,
     viewerStatus: page.viewerStatus,
     proxyUrl: page.proxyUrl,
   };
@@ -286,16 +307,11 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
           status={desktopStatus(session.facts)}
           zoomLevel={zoom.zoomLevel}
           onFit={zoom.fitToScreen}
-          takeControl={
-            session.connected && viewer.computerUseActive
-              ? {
-                  busy: viewer.takeControlBusy,
-                  onPress: () => {
-                    takeControl(viewer);
-                  },
-                }
-              : null
-          }
+          control={controlPill(
+            viewer,
+            session.connected,
+            Boolean(props.desktopControlRequested),
+          )}
           menu={menu}
         />
       )}

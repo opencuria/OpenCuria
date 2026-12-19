@@ -511,6 +511,35 @@ describe("ChatMessages", () => {
     expect(screen.getByText("Sent Notes to your phone")).toBeTruthy();
   });
 
+  it("asks to take the desktop over in place and opens it through the host", () => {
+    const transcript = message([
+      part("bash", "tool", "", 0),
+      {
+        ...part("desktop", "tool", "", 1),
+        tool: "desktop",
+        state: "running",
+        display: { desktop_control: { reason: "Enter the SMS code" } },
+      },
+    ]);
+    const onOpenDesktop = jest.fn();
+    render(
+      <ThemeProvider>
+        <ChatMessages
+          messages={[transcript]}
+          busy
+          streamingMessageId="m1"
+          onOpenDesktop={onOpenDesktop}
+        />
+      </ThemeProvider>,
+    );
+    // Its own card, not folded into the run of work before it.
+    expect(
+      screen.getByTestId("chat-desktop-control-desktop"),
+    ).toHaveTextContent(/Enter the SMS code/);
+    fireEvent.press(screen.getByTestId("desktop-control-open"));
+    expect(onOpenDesktop).toHaveBeenCalledTimes(1);
+  });
+
   it("opens a tapped picture full screen in a gallery of the whole chat", async () => {
     const messages: HarnessMessage[] = [
       {

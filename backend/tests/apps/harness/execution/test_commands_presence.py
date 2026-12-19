@@ -42,7 +42,7 @@ async def _wait_for_command() -> HarnessCommand:
 async def test_request_without_worker_is_withdrawn_and_reported_unavailable():
     with pytest.raises(ServiceUnavailableError) as raised:
         await asyncio.wait_for(
-            _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())}),
+            _client().call("abort", {"session_id": str(uuid.uuid4())}),
             3,
         )
     assert raised.value.code == "execution_unavailable"
@@ -55,7 +55,7 @@ async def test_queued_request_behind_live_worker_waits_as_backpressure():
     owner = uuid.uuid4()
     await sync_to_async(Heartbeats.beat)(owner)
     call = asyncio.create_task(
-        _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())})
+        _client().call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -77,7 +77,7 @@ async def test_claimed_request_of_crashed_worker_fails_and_stays_for_recovery():
     owner = uuid.uuid4()
     await sync_to_async(Heartbeats.beat)(owner)
     call = asyncio.create_task(
-        _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())})
+        _client().call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -109,9 +109,7 @@ async def test_claimed_request_of_a_live_worker_keeps_waiting_for_its_reply():
 
     await sync_to_async(Heartbeats.beat)(owner)
     call = asyncio.create_task(
-        _client(heartbeats=Presence).call(
-            "abort_computeruse", {"workspace_id": str(uuid.uuid4())}
-        )
+        _client(heartbeats=Presence).call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -157,7 +155,7 @@ async def test_reply_published_just_before_owner_stopped_is_returned():
         repository=Storage, interval=0.001, liveness_interval=0
     )
     assert await asyncio.wait_for(
-        client.call("abort_computeruse", {"workspace_id": str(uuid.uuid4())}), 3
+        client.call("abort", {"session_id": str(uuid.uuid4())}), 3
     ) == ["done"]
 
 

@@ -35,10 +35,12 @@ from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.shielding import cleanup_rpc
-from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
+from apps.harness.browser.shared import SharedBrowserError, ensure_shared_browser
+from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError, InputTurn
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.computer_use.recordings import is_valid_recording_path
 from apps.harness.tools.base import ToolError, ToolResult
+from apps.harness.tools.desktop import observed_through
 
 from .builtin import ApprovalCheck
 from .discovery import (
@@ -113,6 +115,8 @@ class _ToolCall:
     arguments: dict[str, Any]
     timeout: float
     owns_input: bool = False
+    #: What users did to the desktop around this call (shared desktop only).
+    turn: InputTurn | None = None
 
 
 @dataclass
@@ -560,7 +564,12 @@ class McpServerConnection:
             return False
         binding = await self._workspace().desktop_action("input_acquire", lease.claim())
         if not binding.get("ok"):
-            raise ToolError("Workspace desktop is busy", tool=self.desc)
+            raise ToolError(
+                "The user has control of the desktop; retry later"
+                if binding.get("user_control")
+                else "Workspace desktop is busy",
+                tool=self.desc,
+            )
         lease.binding.update(binding)
         return True
 
@@ -588,25 +597,39 @@ class McpServerConnection:
                 await cleanup_rpc(self.desktop_lease.aclose())
             raise RuntimeError("Desktop worker stop could not be confirmed")
 
+    def _operation_desktop(self, original_name: str) -> AgentDesktop | None:
+        """Return the shared desktop a call of *original_name* operates, if any."""
+        required = self.policy.desktop_tools
+        if required is not None and original_name not in required:
+            return None
+        return self.agent_desktop
+
     @asynccontextmanager
     async def _desktop_operation(
         self, original_name: str
-    ) -> AsyncGenerator[None, None]:
-        """Share activation and serialization across this agent's MCP servers."""
+    ) -> AsyncGenerator[InputTurn | None, None]:
+        """Share activation and serialization across this agent's MCP servers.
+
+        Servers that drive the shared workspace browser get it started first.
+        """
         policy = self.policy
-        required = policy.desktop_tools
-        desktop = self.agent_desktop
-        if desktop is None or (required is not None and original_name not in required):
-            yield
+        desktop = self._operation_desktop(original_name)
+        if desktop is None:
+            yield None
             return
-        async with desktop.operation(exclusive_input=policy.exclusive_input):
+        async with desktop.operation(exclusive_input=policy.exclusive_input) as turn:
             if policy.desktop_kind == "computeruse" and self.run_context.get(
                 "enable_recording"
             ):
                 await desktop.record()
+            if policy.shared_browser and guest_of(desktop.accessor).x11_desktop:
+                try:
+                    await ensure_shared_browser(self._workspace(), desktop.environment)
+                except SharedBrowserError as exc:
+                    raise ToolError(str(exc), tool=self.desc) from exc
             self._turn_ended = False
             try:
-                yield
+                yield turn
             except BaseException:
                 # Fence late native work before releasing the shared input owner.
                 await cleanup_rpc(self.notify_turn_ended("Interrupt"))
@@ -657,7 +680,7 @@ class McpServerConnection:
                             "input_release", self.desktop_lease.claim()
                         )
                     )
-            return normalize_call_result(result)
+            return observed_through(normalize_call_result(result), call.turn)
 
     async def _run_call(
         self, session: ClientSession, call: _ToolCall
@@ -683,10 +706,17 @@ class McpServerConnection:
     async def _call_under_deadline(
         self, session: ClientSession, call: _ToolCall
     ) -> types.CallToolResult:
-        """Run *call* within its budget under the desktop operation."""
+        """Run *call* within its budget under the desktop operation.
+
+        Waiting while a user controls the desktop does not count against it.
+        """
+        desktop = self._operation_desktop(call.name)
+        if desktop is not None and self.policy.exclusive_input:
+            await desktop.wait_while_user_controls()
         try:
             with anyio.fail_after(call.timeout):
-                async with self._desktop_operation(call.name):
+                async with self._desktop_operation(call.name) as turn:
+                    call.turn = turn
                     if self.agent_desktop is None:
                         call.owns_input = await self._prepare_desktop(call.name)
                     return await session.call_tool(

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import structlog
 
 from apps.accounts.models import User
-from apps.credentials.domain import WorkspaceScope
+from apps.credentials.domain import WebsiteLoginInput, WorkspaceScope
 from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES, CredentialType
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.tokens import oauth_credential_status
@@ -19,6 +19,11 @@ from apps.credentials.repositories.credentials import (
     OrgCredentialServiceActivationRepository,
 )
 from apps.credentials.services.deletion_guards import collect_deletion_blockers
+from apps.credentials.services.website_logins import (
+    changed_material,
+    is_website_login,
+    new_material,
+)
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value, generate_ssh_keypair
 
@@ -65,10 +70,14 @@ class ResolvedCredentials:
 
 @dataclass(frozen=True)
 class CredentialChange:
-    """A credential edit: a new name and/or a new plaintext value (None keeps)."""
+    """A credential edit: a new name and/or a new plaintext value (None keeps).
+
+    Website logins change through ``website_login`` instead of ``value``.
+    """
 
     name: str | None = None
     value: str | None = None
+    website_login: WebsiteLoginInput | None = None
 
 
 class CredentialSvc:
@@ -129,13 +138,14 @@ class CredentialSvc:
         *,
         service_id: uuid.UUID,
         name: str | None,
-        value: str | None,
+        value: str | WebsiteLoginInput | None,
         user: User,
         org_id: uuid.UUID | None = None,
     ) -> Credential:
         """Create a personal credential owned by the user.
 
-        When ``org_id`` is given, the service must be visible in that org
+        Website logins take a :class:`WebsiteLoginInput` as *value*. When
+        ``org_id`` is given, the service must be visible in that org
         (global or org-owned); otherwise any existing service resolves.
         """
         service = self._get_service_or_raise(service_id, org_id=org_id, user=user)
@@ -160,10 +170,13 @@ class CredentialSvc:
         organization_id: uuid.UUID,
         service_id: uuid.UUID,
         name: str | None,
-        value: str | None,
+        value: str | WebsiteLoginInput | None,
         user: User,
     ) -> Credential:
-        """Create an org-scoped credential. Caller must verify admin role."""
+        """Create an org-scoped credential. Caller must verify admin role.
+
+        Website logins take a :class:`WebsiteLoginInput` as *value*.
+        """
         service = self._get_service_or_raise(service_id, org_id=organization_id)
         if service.owner_id is not None:
             raise ValueError("Personal credential services take personal credentials")
@@ -172,7 +185,9 @@ class CredentialSvc:
             raise ValueError("MCP OAuth credentials must be created via OAuth connect")
 
         credential = self.credentials.create_org(
-            organization_id, self._material(service, name, value), created_by=user
+            organization_id,
+            self._material(service, name, value),
+            created_by=user,
         )
         logger.info(
             "Org credential created: %s (service=%s, org=%s)",
@@ -266,6 +281,21 @@ class CredentialSvc:
             and change.value is not None
         ):
             raise ValueError("MCP OAuth tokens can only be updated via OAuth connect")
+        if is_website_login(cred):
+            if change.value is not None:
+                raise ValueError("Website logins change through website_login")
+            if change.website_login is None:
+                return self.credentials.update(cred, name=change.name)
+            login = changed_material(cred, change.website_login)
+            return self.credentials.update(
+                cred,
+                name=change.name,
+                encrypted_value=login.encrypted_value,
+                username=login.username,
+                allowed_origins=login.allowed_origins,
+            )
+        if change.website_login is not None:
+            raise ValueError("Only website logins take website_login")
         encrypted = encrypt_value(change.value) if change.value else None
         return self.credentials.update(
             cred, name=change.name, encrypted_value=encrypted
@@ -379,6 +409,22 @@ class CredentialSvc:
             credentials, owner_id=scope.owner_id, org_id=scope.organization_id
         )
 
+    def workspace_website_logins(self, workspace: object) -> list[Credential]:
+        """Return the website logins attached to a workspace its owner may use.
+
+        *workspace* is a workspace with its runner loaded (see
+        :class:`WorkspaceScope`). Attachments outside the owner's and the
+        workspace organization's credentials fail closed.
+        """
+        scope = WorkspaceScope.of(workspace)
+        if scope is None or scope.owner_id is None or scope.organization_id is None:
+            raise ConflictError("Workspace owner and organization are required")
+        logins = self.credentials.website_logins_for_workspace(scope.id)
+        self._validate_credential_ownership(
+            logins, owner_id=scope.owner_id, org_id=scope.organization_id
+        )
+        return logins
+
     def _resolve(
         self,
         credentials: list[Credential],
@@ -461,6 +507,8 @@ class CredentialSvc:
             if svc.credential_type == CredentialType.MCP_OAUTH.value:
                 result.oauth_credentials.append(cred.id)
                 continue
+            if svc.credential_type == CredentialType.WEBSITE_LOGIN.value:
+                continue  # Filled by the backend (browser_login), never written.
             plaintext = decrypt_value(cred.encrypted_value)
             if svc.credential_type == CredentialType.SSH_KEY.value:
                 result.ssh_keys.append(plaintext)
@@ -480,10 +528,15 @@ class CredentialSvc:
 
     @staticmethod
     def assert_unique_workspace_credentials(credentials: list[Credential]) -> None:
-        """Reject attaching multiple credentials from the same service."""
+        """Reject attaching multiple credentials from the same service.
+
+        Website logins are exempt: a workspace may hold several accounts.
+        """
         seen_service_ids: set[uuid.UUID] = set()
 
         for credential in credentials:
+            if is_website_login(credential):
+                continue
             if credential.service_id in seen_service_ids:
                 raise ConflictError(
                     "Only one credential per credential service can be attached "
@@ -526,18 +579,38 @@ class CredentialSvc:
 
     @staticmethod
     def _material(
-        service: CredentialService, name: str | None, value: str | None
+        service: CredentialService,
+        name: str | None,
+        value: str | WebsiteLoginInput | None,
     ) -> CredentialMaterial:
-        """Encrypt *value* (or a new SSH key pair) for a credential of *service*."""
+        """Encrypt *value* (or a new SSH key pair) for a credential of *service*.
+
+        Website logins take a :class:`WebsiteLoginInput`, all others a string.
+        """
         name = name or f"{service.name} Credential"
+        website_login = value if isinstance(value, WebsiteLoginInput) else None
+        if service.credential_type == CredentialType.WEBSITE_LOGIN.value:
+            if website_login is None:
+                raise ValueError("A website login needs website_login, not a value")
+            login = new_material(website_login)
+            return CredentialMaterial(
+                service,
+                name,
+                login.encrypted_value,
+                username=login.username,
+                allowed_origins=login.allowed_origins,
+            )
+        if website_login is not None:
+            raise ValueError("Only website logins take website_login")
         if service.credential_type == CredentialType.SSH_KEY.value:
             private_pem, public_openssh = generate_ssh_keypair()
             return CredentialMaterial(
                 service, name, encrypt_value(private_pem), public_openssh
             )
-        if not value:
+        plaintext = value if isinstance(value, str) else ""
+        if not plaintext:
             raise ValueError("A value is required for non-SSH credentials.")
-        return CredentialMaterial(service, name, encrypt_value(value))
+        return CredentialMaterial(service, name, encrypt_value(plaintext))
 
     @staticmethod
     def _is_visible(credential: Credential, *, user: User, org_id: uuid.UUID) -> bool:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Literal
 
@@ -9,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import override
 
 from apps.harness.access.guest import guest_of
-from apps.harness.computer_use.desktop import AgentDesktop
+from apps.harness.computer_use.desktop import AgentDesktop, InputTurn
 
 from .base import Tool, ToolContext, ToolError, ToolResult
 
@@ -33,16 +34,61 @@ _DESKTOP_LIFECYCLE = (
     "reports active, own_claim, own_claim_state, held_by_others, "
     "other_claim_count, and needs_start. If needs_start is true, call start "
     "before relying on the display. The claim ends automatically when this "
-    "agent run finishes."
+    "agent run finishes. "
 )
+_USER_CONTROL = (
+    "request_user_control asks the user to take over the desktop and waits "
+    "until they give control back: use it for captchas, passkeys, SMS or "
+    "e-mail codes, or a login without a stored website login, and say in "
+    "reason what they should do. While a user has control, your desktop and "
+    "browser actions wait."
+)
+_OPERATED_NOTE = (
+    "[The user operated the desktop since your last action: observe its "
+    "current state before acting.]"
+)
+_PREEMPTED = (
+    "The user took control of the desktop during this action, so its "
+    "observation was withheld. Call again once they give control back."
+)
+_RETURNED = (
+    "The user gave control back. Observe the desktop's current state before acting."
+)
+
+
+def observed_through(result: ToolResult, turn: InputTurn | None) -> ToolResult:
+    """Shape a desktop result by what users did around the operation.
+
+    A user who took control during it may have typed a password, so its
+    observation is withheld; after a user operated the desktop the agent is
+    told to observe again.
+    """
+    if turn is None:
+        return result
+    if turn.preempted:
+        return ToolResult(output=_PREEMPTED, metadata=result.metadata)
+    if not turn.user_operated:
+        return result
+    result.output = f"{_OPERATED_NOTE}\n{result.output}"
+    if result.content is not None:
+        result.content = [{"type": "text", "text": _OPERATED_NOTE}, *result.content]
+    return result
 
 
 class DesktopArgs(BaseModel):
     """Explicit actions are idempotent; a toggle would be unsafe to retry."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["start", "stop", "status"] = Field(
-        description="Start or release this agent's desktop claim, or inspect status."
+    action: Literal["start", "stop", "status", "request_user_control"] = Field(
+        description=(
+            "Start or release this agent's desktop claim, inspect status, or "
+            "ask the user to take over the desktop."
+        )
+    )
+    reason: str = Field(
+        default="",
+        max_length=500,
+        description="For request_user_control: what the user should do.",
     )
 
 
@@ -65,10 +111,14 @@ class DesktopTool(Tool[DesktopArgs]):
             if guest_of(getattr(desktop, "accessor", None)).x11_desktop
             else _SESSION_ISOLATED_GUI
         )
-        self.description = _DESKTOP_CLAIM + shell_gui + _DESKTOP_LIFECYCLE
+        self.description = (
+            _DESKTOP_CLAIM + shell_gui + _DESKTOP_LIFECYCLE + _USER_CONTROL
+        )
 
     def title(self, args: DesktopArgs) -> str:
         """Describe the concrete action for approvals and the timeline."""
+        if getattr(args, "action", "") == "request_user_control":
+            return "Desktop: waiting for you to take over"
         return f"Desktop: {getattr(args, 'action', 'status')}"
 
     @override
@@ -77,8 +127,30 @@ class DesktopTool(Tool[DesktopArgs]):
     ) -> ToolResult:
         """Operate on the bound run identity, never caller-supplied lease IDs."""
         validated = self.coerce_args(args)
+        if validated.action == "request_user_control":
+            return await self._await_user(validated, ctx)
         try:
             result = await self.desktop.action(validated.action)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
         return ToolResult(output=json.dumps(result), metadata=result)
+
+    async def _await_user(self, args: DesktopArgs, ctx: ToolContext) -> ToolResult:
+        """Wait until the user took the desktop over and gave it back.
+
+        The chat shows the request with the reason; the run's question
+        timeout (if any) bounds the wait.
+        """
+        try:
+            async with asyncio.timeout(ctx.question_timeout or None):
+                await self.desktop.await_user_turn()
+        except TimeoutError as exc:
+            raise ToolError(
+                "The user did not take over the desktop in time", tool=self.name
+            ) from exc
+        except Exception as exc:
+            raise ToolError(str(exc), tool=self.name) from exc
+        return ToolResult(
+            output=_RETURNED,
+            metadata={"user_control": "returned", "reason": args.reason},
+        )

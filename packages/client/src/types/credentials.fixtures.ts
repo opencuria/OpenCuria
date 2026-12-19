@@ -25,6 +25,8 @@ export function buildCredential(
     oauth_expires_at: null,
     oauth_reconnect_required: false,
     oauth_status: "",
+    username: "",
+    allowed_origins: [],
     created_by_id: null,
     created_at: AT,
     updated_at: AT,

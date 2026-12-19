@@ -27,6 +27,33 @@ class ServiceDefinition:
 
 
 @dataclass(frozen=True)
+class WebsiteLoginInput:
+    """A website login to create or change; None keeps a field on update.
+
+    ``totp_seed`` "" removes the seed. Password and seed are plaintext and
+    only ever encrypted.
+    """
+
+    username: str | None = None
+    password: str | None = None
+    totp_seed: str | None = None
+    allowed_origins: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class CredentialUse:
+    """Who used a website login where, for its usage log (never values)."""
+
+    credential_id: uuid.UUID
+    user_id: int | None
+    workspace_id: uuid.UUID | None
+    workspace_name: str
+    chat_id: uuid.UUID | None
+    origin: str
+    result: str
+
+
+@dataclass(frozen=True)
 class ProviderSecretScope:
     """Who an internal provider secret belongs to.
 

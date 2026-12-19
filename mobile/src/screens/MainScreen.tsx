@@ -131,12 +131,30 @@ function useMainChat(
   return chat;
 }
 
+/**
+ * The desktop an agent asked the user to take over: opening it from the
+ * chat starts the tools sheet there and offers Take control. The request
+ * ends when the sheet closes; other ways of opening it start on Git.
+ */
+function useDesktopRequest(chat: WorkspaceChat) {
+  const [requested, setRequested] = useState(false);
+  if (requested && chat.sheet !== "tools") setRequested(false);
+  return {
+    requested,
+    open: () => {
+      setRequested(true);
+      chat.openSheet("tools");
+    },
+  };
+}
+
 /** What the sidebar and the other parts of the screen share. */
 interface MainView {
   chat: WorkspaceChat;
   apps: Apps;
   schedules: Schedules;
   scopeKey: string;
+  desktop: ReturnType<typeof useDesktopRequest>;
 }
 
 /** Workspaces, scheduled tasks, apps and chats; online-only rows go offline. */
@@ -251,6 +269,7 @@ function MainChatView({
             onPullUpAtEnd: () => {
               chat.openSheet("tools");
             },
+            onOpenDesktop: view.desktop.open,
           }
         : {})}
       pullUpLabel="Git, Desktop, Terminal & Files"
@@ -360,7 +379,7 @@ function MainSheets({
   client: OpenCuriaClient;
   openRunChat: (workspaceId: string, sessionId: string) => void;
 }): React.JSX.Element {
-  const { chat, apps, schedules } = view;
+  const { chat, apps, schedules, desktop } = view;
   const { workspace, sheet, workspaceId } = chat;
   const catalog = useAgentCatalog(chat);
   return (
@@ -375,6 +394,8 @@ function MainSheets({
           workspaceId={workspace.id}
           workspaceName={workspace.name}
           media={chat.media}
+          initialTool={desktop.requested ? "desktop" : "git"}
+          desktopControlRequested={desktop.requested}
           {...definedProps({ onInsertIntoChat: chat.insertIntoChat })}
         />
       ) : null}
@@ -499,6 +520,7 @@ export function MainScreen(): React.JSX.Element {
   useViewedNotification(chat.chat.activeSessionId);
   useWidgetAppsRequest(chat.setSheet);
   const actions = useMainActions(chat, setDrawerError);
+  const desktop = useDesktopRequest(chat);
 
   if (!client || !user)
     return (
@@ -512,6 +534,7 @@ export function MainScreen(): React.JSX.Element {
     apps,
     schedules,
     scopeKey: `${client.api.baseUrl}:${chat.session?.organizationId ?? ""}`,
+    desktop,
   };
   return (
     <View style={styles.root}>

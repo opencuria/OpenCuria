@@ -21,6 +21,17 @@ export function useCredentials() {
   return useResource(resources, CREDENTIALS, () => client.credentials.list());
 }
 
+/** The newest uses of a website login (only loaded for one). */
+export function useCredentialUsage(credentialId: string, enabled: boolean) {
+  const { client, resources } = useSettings();
+  return useResource(
+    resources,
+    `credential-usage:${credentialId}`,
+    () => client.credentials.usage(credentialId),
+    { enabled },
+  );
+}
+
 /** Credential services the user can add credentials for. */
 export function useActiveServices() {
   const { client, resources } = useSettings();

@@ -25,6 +25,7 @@ from apps.harness.mcp_client.session_host import (
     session_hosts,
 )
 from apps.harness.tools.base import Tool, ToolRegistry
+from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services import runtime as plugin_runtime
 from apps.plugins.services.runtime_snapshot import (
@@ -78,6 +79,8 @@ class RunScope:
     owner_id: str = ""
     #: The member who started the run; the built-in server acts for them.
     user_id: str = ""
+    #: Website logins are attached: a Linux desktop offers ``browser_login``.
+    browser_logins: bool = False
 
 
 _NO_SCOPE = RunScope()
@@ -201,6 +204,8 @@ class McpRuntime:
         self._child_order: list[McpRuntime] = []
         #: The run, passed on to servers added mid-run.
         self._scope = _NO_SCOPE
+        #: Website logins are attached and the guest has a Linux desktop.
+        self._browser_logins = False
 
     async def execution_accessor(
         self, accessor: WorkspaceAccessor
@@ -277,6 +282,7 @@ class McpRuntime:
                 entries = await self._attach_kept(entries, opening)
             for entry in entries:
                 await self._add_entry(entry, opening)
+            self._browser_logins = scope.browser_logins and guest.x11_desktop
             if self.skipped:
                 log.warning(
                     "mcp_discovery_health",
@@ -626,7 +632,26 @@ class McpRuntime:
             for connection in self.connections
         ):
             names.append(self._register_desktop_tool(registry, desktop))
+        if desktop is not None and self._browser_logins:
+            names.append(self._register_scoped(registry, self._login_tool(desktop)))
         return names
+
+    def _login_tool(self, desktop: AgentDesktop) -> BrowserLoginTool:
+        return BrowserLoginTool(
+            desktop,
+            LoginRun(chat_id=self._scope.session_id, user_id=self._scope.user_id),
+        )
+
+    def _register_scoped(self, registry: ToolRegistry, tool: Tool[Any]) -> str:
+        """Register a desktop tool; child agents get their own desktop's."""
+        if tool.name in registry.names():
+            raise McpServerHealthError(f"Tool name collision: {tool.name}")
+        registry.register(
+            ScopedDesktopTool(tool, self.agent_scopes)
+            if self.agent_scopes is not None
+            else tool
+        )
+        return tool.name
 
     def _register_desktop_tool(
         self, registry: ToolRegistry, desktop: AgentDesktop

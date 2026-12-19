@@ -1,4 +1,7 @@
-/** Cards for tool attachments, published apps, questions, code and todos. */
+/**
+ * Cards for tool attachments, published apps, questions, desktop take-over
+ * requests, code and todos.
+ */
 import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
@@ -9,17 +12,23 @@ import {
   CircleX,
   FileCode2,
   MessageSquareText,
+  Monitor,
 } from "lucide-react-native";
+import { desktopControlRequest } from "@opencuria/chat-core/desktopControl";
 import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
 import type { ToolAttachment } from "@opencuria/chat-core/harnessAttachments";
 import type { PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
-import { NativeAction } from "../../ui/controls";
+import { Button, NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
 import { MentionImage } from "./PromptBubble";
 import type { PartDetailProps } from "./ChatMessages.types";
-import { PublishedAppContext, styles } from "./transcriptShared";
+import {
+  DesktopControlContext,
+  PublishedAppContext,
+  styles,
+} from "./transcriptShared";
 
 /** A tool's picture inline; other files open in the file viewer. */
 export function ToolAttachmentCard({
@@ -88,6 +97,39 @@ export function PublishedAppBlock({
   );
 }
 
+/** A framed card in the transcript, led by a small icon and a bold title. */
+function TitledCard({
+  Icon,
+  title,
+  testID,
+  children,
+}: React.PropsWithChildren<{
+  Icon: typeof Monitor;
+  title: string;
+  testID: string;
+}>): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      testID={testID}
+      style={[
+        styles.questionCard,
+        { borderColor: theme.border, backgroundColor: theme.surfaceMuted },
+      ]}
+    >
+      <View style={styles.questionHeader}>
+        <Icon size={16} color={theme.mutedText} />
+        <Text
+          style={[styles.detailTitle, styles.cardTitle, { color: theme.text }]}
+        >
+          {title}
+        </Text>
+      </View>
+      {children}
+    </View>
+  );
+}
+
 export function QuestionCard({
   part,
 }: {
@@ -98,19 +140,11 @@ export function QuestionCard({
     ? part.display.question_rows
     : [];
   return (
-    <View
+    <TitledCard
+      Icon={MessageSquareText}
+      title="Question"
       testID={`chat-question-${part.id}`}
-      style={[
-        styles.questionCard,
-        { borderColor: theme.border, backgroundColor: theme.surfaceMuted },
-      ]}
     >
-      <View style={styles.questionHeader}>
-        <MessageSquareText size={16} color={theme.mutedText} />
-        <Text style={[styles.detailTitle, { color: theme.text }]}>
-          Question
-        </Text>
-      </View>
       {rows.length ? (
         rows.map((row, index) => (
           <View key={index} style={{ gap: 4 }}>
@@ -131,7 +165,57 @@ export function QuestionCard({
           markdown={part.output || part.title || "Question answered"}
         />
       )}
-    </View>
+    </TitledCard>
+  );
+}
+
+/**
+ * An agent asks the user to take the desktop over (a captcha, a code) and
+ * waits until they gave control back; afterwards a quiet line remains.
+ */
+export function DesktopControlCard({
+  part,
+}: {
+  part: HarnessPart;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const openDesktop = React.useContext(DesktopControlContext);
+  const request = desktopControlRequest(part);
+  const testID = `chat-desktop-control-${part.id}`;
+  if (!request) return null;
+  if (!request.waiting)
+    return (
+      <Text
+        testID={testID}
+        style={[styles.stepText, styles.stepRow, { color: theme.mutedText }]}
+      >
+        {part.state === "error"
+          ? "The agent stopped waiting for you"
+          : "You gave control back"}
+      </Text>
+    );
+  return (
+    <TitledCard
+      Icon={Monitor}
+      title="The agent asks you to take over the desktop"
+      testID={testID}
+    >
+      {request.reason ? (
+        <Text style={{ color: theme.text, fontSize: 14, lineHeight: 21 }}>
+          {request.reason}
+        </Text>
+      ) : null}
+      {openDesktop ? (
+        <Button
+          title="Open desktop"
+          symbol="desktopcomputer"
+          compact
+          onPress={openDesktop}
+          style={styles.cardAction}
+          testID="desktop-control-open"
+        />
+      ) : null}
+    </TitledCard>
   );
 }
 

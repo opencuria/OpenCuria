@@ -8,7 +8,7 @@ from typing import Literal
 
 from ninja import Schema
 
-from apps.credentials.enums import CredentialType
+from apps.credentials.enums import CredentialType, CredentialUsageResult
 
 # --- Credential Service (catalog) ---
 
@@ -29,6 +29,19 @@ class CredentialServiceCreateIn(Schema):
 # --- Credential ---
 
 
+class WebsiteLoginIn(Schema):
+    """User name, secrets and origins of a website login.
+
+    On update, null keeps a field and an empty ``totp_seed`` removes it.
+    Password and TOTP seed are write-only.
+    """
+
+    username: str | None = None
+    password: str | None = None
+    totp_seed: str | None = None
+    allowed_origins: list[str] | None = None
+
+
 class CredentialCreateIn(Schema):
     """Payload for creating a new credential."""
 
@@ -36,6 +49,7 @@ class CredentialCreateIn(Schema):
     name: str = ""
     value: str | None = None  # plaintext - not required for SSH keys
     organization_credential: bool = False  # True → org-owned, False → personal
+    website_login: WebsiteLoginIn | None = None  # website logins instead of value
 
 
 class CredentialUpdateIn(Schema):
@@ -43,6 +57,7 @@ class CredentialUpdateIn(Schema):
 
     name: str | None = None
     value: str | None = None  # plaintext - encrypted server-side
+    website_login: WebsiteLoginIn | None = None
 
 
 class CredentialOut(Schema):
@@ -65,6 +80,19 @@ class CredentialOut(Schema):
     oauth_status: Literal["connected", "reconnect_required", "disconnected", ""] = ""
     oauth_reconnect_required: bool = False
     oauth_expires_at: datetime | None = None
+    username: str = ""
+    allowed_origins: list[str] = []
+
+
+class CredentialUsageOut(Schema):
+    """One use of a website login; never its values."""
+
+    id: uuid.UUID
+    created_at: datetime
+    user_label: str
+    workspace_name: str
+    origin: str
+    result: CredentialUsageResult
 
 
 class PublicKeyOut(Schema):

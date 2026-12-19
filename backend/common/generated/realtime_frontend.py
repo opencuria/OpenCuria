@@ -9,6 +9,15 @@ from typing import Any, Final, Generic, Literal, NotRequired, Protocol, TypeAlia
 
 from typing_extensions import Self, TypedDict
 
+class DesktopControl(TypedDict):
+    """
+    A user took the desktop input or gave it back; agents wait while a user controls it.
+    """
+
+    workspace_id: str
+    user_control: bool
+
+
 JsonValue: TypeAlias = Any
 """
 Any JSON value.
@@ -726,6 +735,7 @@ TERMINAL_ERROR: Final = ServerEvent[TerminalError]("terminal:error", TerminalErr
 DESKTOP_STARTED: Final = ServerEvent[DesktopStarted]("desktop:started", DesktopStarted)
 DESKTOP_STOPPED: Final = ServerEvent[DesktopStopped]("desktop:stopped", DesktopStopped)
 DESKTOP_VIEWER_RELEASED: Final = ServerEvent[DesktopViewerReleased]("desktop:viewer_released", DesktopViewerReleased)
+DESKTOP_CONTROL: Final = ServerEvent[DesktopControl]("desktop:control", DesktopControl)
 FILES_LIST_RESULT: Final = ServerEvent[FilesListResult]("files:list_result", FilesListResult)
 FILES_FIND_RESULT: Final = ServerEvent[FilesFindResult]("files:find_result", FilesFindResult)
 HARNESS_PART_UPDATED: Final = ServerEvent[HarnessPartUpdated]("harness.part_updated", HarnessPartUpdated)
@@ -758,6 +768,7 @@ SERVER_EVENTS: Final = (
     DESKTOP_STARTED,
     DESKTOP_STOPPED,
     DESKTOP_VIEWER_RELEASED,
+    DESKTOP_CONTROL,
     FILES_LIST_RESULT,
     FILES_FIND_RESULT,
     HARNESS_PART_UPDATED,

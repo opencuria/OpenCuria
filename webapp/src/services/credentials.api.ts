@@ -10,6 +10,7 @@ export const {
   update: updateCredential,
   delete: deleteCredential,
   publicKey: getPublicKey,
+  usage: getCredentialUsage,
   disconnectOAuth: disconnectOAuthCredential,
   listServices: listCredentialServices,
 } = createCredentialsApi(getApiClient)

@@ -1405,6 +1405,16 @@
               }
             ],
             "title": "Value"
+          },
+          "website_login": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebsiteLoginIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1455,6 +1465,14 @@
       "CredentialOut": {
         "description": "Credential metadata - value is never exposed.",
         "properties": {
+          "allowed_origins": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Origins",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -1553,6 +1571,11 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
           }
         },
         "required": [
@@ -1572,7 +1595,9 @@
           "oauth_connected",
           "oauth_status",
           "oauth_reconnect_required",
-          "oauth_expires_at"
+          "oauth_expires_at",
+          "username",
+          "allowed_origins"
         ],
         "title": "CredentialOut",
         "type": "object"
@@ -1720,7 +1745,8 @@
           "file",
           "ssh_key",
           "mcp_oauth",
-          "provider_secret"
+          "provider_secret",
+          "website_login"
         ],
         "title": "CredentialType",
         "type": "string"
@@ -1749,10 +1775,71 @@
               }
             ],
             "title": "Value"
+          },
+          "website_login": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebsiteLoginIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "CredentialUpdateIn",
         "type": "object"
+      },
+      "CredentialUsageOut": {
+        "description": "One use of a website login; never its values.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CredentialUsageResult"
+          },
+          "user_label": {
+            "title": "User Label",
+            "type": "string"
+          },
+          "workspace_name": {
+            "title": "Workspace Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "user_label",
+          "workspace_name",
+          "origin",
+          "result"
+        ],
+        "title": "CredentialUsageOut",
+        "type": "object"
+      },
+      "CredentialUsageResult": {
+        "description": "What a use of a website login did (never its values).",
+        "enum": [
+          "filled",
+          "submitted",
+          "origin_not_allowed",
+          "no_login_form"
+        ],
+        "title": "CredentialUsageResult",
+        "type": "string"
       },
       "DeletionApprovalOut": {
         "additionalProperties": true,
@@ -2277,6 +2364,25 @@
         "title": "DesktopClipboardWriteIn",
         "type": "object"
       },
+      "DesktopControlOut": {
+        "description": "Who controls the desktop input after taking it or giving it back.",
+        "properties": {
+          "own_control": {
+            "title": "Own Control",
+            "type": "boolean"
+          },
+          "user_control": {
+            "title": "User Control",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_control",
+          "own_control"
+        ],
+        "title": "DesktopControlOut",
+        "type": "object"
+      },
       "DesktopRenewOut": {
         "description": "Own renewable viewer intent only.",
         "properties": {
@@ -2399,6 +2505,11 @@
             "title": "Mcp Active",
             "type": "boolean"
           },
+          "own_control": {
+            "default": false,
+            "title": "Own Control",
+            "type": "boolean"
+          },
           "proxy_url": {
             "anyOf": [
               {
@@ -2421,6 +2532,11 @@
             ],
             "title": "Revision"
           },
+          "user_control": {
+            "default": false,
+            "title": "User Control",
+            "type": "boolean"
+          },
           "viewer_held": {
             "default": false,
             "title": "Viewer Held",
@@ -2441,7 +2557,9 @@
           "holder_count",
           "viewer_lease_state",
           "revision",
-          "epoch"
+          "epoch",
+          "user_control",
+          "own_control"
         ],
         "title": "DesktopStatusOut",
         "type": "object"
@@ -2461,24 +2579,6 @@
         "title": "DesktopStopOut",
         "type": "object"
       },
-      "DesktopTakeControlOut": {
-        "description": "Response schema after taking control of the desktop from computer-use.",
-        "properties": {
-          "aborted_session_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "Aborted Session Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "aborted_session_ids"
-        ],
-        "title": "DesktopTakeControlOut",
-        "type": "object"
-      },
       "DesktopTicketOut": {
         "description": "Single-use ticket for opening the desktop viewer (``?ticket=``).",
         "properties": {
@@ -2496,6 +2596,21 @@
           "expires_in"
         ],
         "title": "DesktopTicketOut",
+        "type": "object"
+      },
+      "DesktopViewerIn": {
+        "description": "The authenticated user's viewer tab.",
+        "properties": {
+          "viewer_client_id": {
+            "format": "uuid",
+            "title": "Viewer Client Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer_client_id"
+        ],
+        "title": "DesktopViewerIn",
         "type": "object"
       },
       "DesktopViewerIntentIn": {
@@ -5715,6 +5830,11 @@
             "default": "",
             "title": "On Run End",
             "type": "string"
+          },
+          "shared_browser": {
+            "default": false,
+            "title": "Shared Browser",
+            "type": "boolean"
           }
         },
         "title": "McpToolPolicy",
@@ -5802,6 +5922,11 @@
             "default": "",
             "title": "On Run End",
             "type": "string"
+          },
+          "shared_browser": {
+            "default": false,
+            "title": "Shared Browser",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5813,7 +5938,8 @@
           "omit_tools_from",
           "on_run_end",
           "desktop_kind",
-          "exclusive_input"
+          "exclusive_input",
+          "shared_browser"
         ],
         "title": "McpToolPolicyOut",
         "type": "object"
@@ -12187,6 +12313,60 @@
         "title": "VoiceView",
         "type": "object"
       },
+      "WebsiteLoginIn": {
+        "description": "User name, secrets and origins of a website login.\n\nOn update, null keeps a field and an empty ``totp_seed`` removes it.\nPassword and TOTP seed are write-only.",
+        "properties": {
+          "allowed_origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Origins"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_seed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Seed"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "WebsiteLoginIn",
+        "type": "object"
+      },
       "WindowsActivationStatus": {
         "description": "Last activation result reported by the runner.",
         "enum": [
@@ -16101,6 +16281,75 @@
           }
         ],
         "summary": "Get SSH public key",
+        "tags": [
+          "credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/{credential_id}/usage/": {
+      "get": {
+        "description": "Return the newest uses of a credential, never its values.\n\nOwners of personal credentials and admins of organization credentials see\nevery use; other members see their own.",
+        "operationId": "apps_credentials_api_credentials_list_credential_usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialUsageOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the uses of a website login",
         "tags": [
           "credentials"
         ]
@@ -26256,6 +26505,91 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/desktop/release-control/": {
+      "post": {
+        "description": "Give the desktop input back to agents (closing the viewer does too).",
+        "operationId": "apps_runners_api_interactive_sessions_release_desktop_control",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopViewerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopControlOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Give desktop control back",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/desktop/renew/": {
       "post": {
         "description": "Renew only the authenticated tab's existing held lease.",
@@ -26520,7 +26854,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/desktop/take-control/": {
       "post": {
-        "description": "Abort busy computer-use sessions so the viewer can drive the desktop.",
+        "description": "Give the viewer's user the desktop input; running agents wait, never stop.",
         "operationId": "apps_runners_api_interactive_sessions_take_desktop_control",
         "parameters": [
           {
@@ -26534,12 +26868,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopViewerIn"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DesktopTakeControlOut"
+                  "$ref": "#/components/schemas/DesktopControlOut"
                 }
               }
             },
@@ -26587,7 +26931,7 @@
             "APIKeyInHeader": []
           }
         ],
-        "summary": "Take desktop control from computer-use",
+        "summary": "Take control of the desktop",
         "tags": [
           "workspaces"
         ]

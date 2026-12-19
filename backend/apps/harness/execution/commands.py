@@ -15,7 +15,6 @@ from django.core.serializers.json import DjangoJSONEncoder
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from apps.harness.contracts.commands import (
-    AbortComputerUseCommand,
     CommandError,
     EditCommand,
     PermissionCommand,
@@ -178,7 +177,6 @@ _STEER = TypeAdapter(SteerCommand)
 _WITHDRAW = TypeAdapter(WithdrawCommand)
 _PERMISSION = TypeAdapter(PermissionCommand)
 _QUESTION = TypeAdapter(QuestionCommand)
-_ABORT_COMPUTERUSE = TypeAdapter(AbortComputerUseCommand)
 _PERMISSION_REPLY = TypeAdapter(PermissionReply)
 _QUESTION_REPLY = TypeAdapter(QuestionReply)
 
@@ -197,7 +195,6 @@ class HarnessCommandDispatcher:
             "withdraw": self._withdraw,
             "permission": self._permission,
             "question": self._question,
-            "abort_computeruse": self._abort_computeruse,
         }
 
     async def execute(self, kind: str, payload: JsonObject) -> JsonValue:
@@ -283,13 +280,6 @@ class HarnessCommandDispatcher:
             answers=command["answers"],
             reject=command.get("reject", False),
         )
-
-    async def _abort_computeruse(self, payload: JsonObject) -> JsonValue:
-        command = _validated(_ABORT_COMPUTERUSE, "abort_computeruse", payload)
-        rows = await self.service.abort_busy_computeruse_for_workspace(
-            command["workspace_id"]
-        )
-        return [str(row.id) for row in rows]
 
 
 def _reply_id(value: JsonValue) -> uuid.UUID:
@@ -514,20 +504,3 @@ class RemoteHarnessService:
         return _steer_reply(
             await self.client.call("withdraw", command, session_id=session.id)
         )
-
-    async def abort_busy_computeruse_for_workspace(
-        self, workspace_id: uuid.UUID
-    ) -> list[HarnessSession]:
-        """Release computer-use tasks without touching their API worker's lifetime.
-
-        Sessions deleted since their abort are left out.
-        """
-        command: AbortComputerUseCommand = {"workspace_id": workspace_id}
-        result = await self.client.call("abort_computeruse", command)
-        if not isinstance(result, list):
-            raise ServiceError("Execution reply is not a list", code="bad_reply")
-        rows = [
-            await sync_to_async(self.sessions.get_by_id)(_reply_id(value))
-            for value in result
-        ]
-        return [row for row in rows if row is not None]

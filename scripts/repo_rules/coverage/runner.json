@@ -22,10 +22,10 @@
     "src/services": 90,
     "src/services/*": 96,
     "src/services/git": 89,
-    "src/services/sessions": 87,
+    "src/services/sessions": 88,
     "src/services/sessions/*": 91,
     "src/services/sessions/background": 94,
-    "src/services/sessions/desktop": 82,
+    "src/services/sessions/desktop": 83,
     "src/services/sessions/streams": 94,
     "total": 88
   }

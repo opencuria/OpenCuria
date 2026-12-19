@@ -36,27 +36,29 @@ export interface WorkspaceToolsSheetProps {
   workspaceName: string;
   media: MediaCache | null;
   onInsertIntoChat?: ((text: string) => void) | undefined;
+  /** The section each presentation starts on; Git by default. */
+  initialTool?: WorkspaceToolId | undefined;
+  /** An agent asked the user to take the desktop over. */
+  desktopControlRequested?: boolean | undefined;
 }
 
 /**
  * The section on screen and the sections mounted so far; every presentation
- * starts on Git again.
+ * starts on the initial section again.
  */
-function useToolSections(visible: boolean) {
-  const [tool, setTool] = useState<WorkspaceToolId>("git");
+function useToolSections(visible: boolean, initialTool: WorkspaceToolId) {
+  const [tool, setTool] = useState<WorkspaceToolId>(initialTool);
   const [mounted, setMounted] = useState<ReadonlySet<WorkspaceToolId>>(
-    () => new Set(["git"]),
+    () => new Set([initialTool]),
   );
   // Set by the visible panel, e.g. the desktop on a phone turned sideways.
   const [fullscreen, setFullscreen] = useState(false);
   const [shown, setShown] = useState(visible);
   if (shown !== visible) {
     setShown(visible);
-    if (!visible) {
-      setTool("git");
-      setMounted(new Set(["git"]));
-      setFullscreen(false);
-    }
+    setTool(initialTool);
+    setMounted(new Set([initialTool]));
+    setFullscreen(false);
   }
   const choose = (next: WorkspaceToolId) => {
     setTool(next);
@@ -165,8 +167,10 @@ function ToolPanels({
 /**
  * Git, Desktop, Terminal and Files of the chat's workspace in a full-screen
  * native sheet: UIKit full-screen presentation on iOS, a system dialog on
- * Android. Close sits leading, the sections trailing; Git opens first.
- * Sections mount on first use and stay alive while the sheet is open.
+ * Android. Close sits leading, the sections trailing; Git opens first
+ * unless the host names another section (e.g. the desktop an agent asked
+ * the user to take over). Sections mount on first use and stay alive while
+ * the sheet is open.
  */
 export function WorkspaceToolsSheet({
   visible,
@@ -176,10 +180,12 @@ export function WorkspaceToolsSheet({
   workspaceName,
   media,
   onInsertIntoChat,
+  initialTool = "git",
+  desktopControlRequested,
 }: WorkspaceToolsSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const sections = useToolSections(visible);
+  const sections = useToolSections(visible, initialTool);
   if (!visible) return null;
   return (
     <Modal
@@ -224,6 +230,7 @@ export function WorkspaceToolsSheet({
             media,
             bottomInset: insets.bottom,
             onInsertIntoChat,
+            desktopControlRequested,
             onFullscreenChange: sections.setFullscreen,
           }}
         />

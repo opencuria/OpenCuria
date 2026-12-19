@@ -7,6 +7,7 @@ import type {
   Credential,
   CredentialCreateInput,
   CredentialUpdateInput,
+  CredentialUsage,
 } from '@opencuria/client/types/credentials'
 import type { CredentialService } from '@opencuria/chat-core/plugins'
 import * as credentialsApi from '@/services/credentials.api'
@@ -153,7 +154,16 @@ function createCredentialEdits(catalog: CredentialCatalog) {
     }
   }
 
-  return { createCredential, updateCredential, deleteCredential, getPublicKey }
+  async function getUsage(credentialId: string): Promise<CredentialUsage[] | null> {
+    try {
+      return await credentialsApi.getCredentialUsage(credentialId)
+    } catch (e: unknown) {
+      useNotificationStore().error('Error', e instanceof Error ? e.message : 'Failed to load usage')
+      return null
+    }
+  }
+
+  return { createCredential, updateCredential, deleteCredential, getPublicKey, getUsage }
 }
 
 /** OAuth grants: connecting and reconnecting leave the app for the provider's authorization page. */

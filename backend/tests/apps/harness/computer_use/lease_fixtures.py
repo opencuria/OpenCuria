@@ -74,6 +74,8 @@ class FakeDesktopRunner:
     display_starts: int = 0
     display_stops: int = 0
     input_owner: str | None = None
+    #: How often a user's viewer took the input over.
+    user_generation: int = 0
     leases: dict[str, LeaseRow] = field(default_factory=dict[str, LeaseRow])
     requests: list[HarnessDesktopAction] = field(
         default_factory=list[HarnessDesktopAction]
@@ -119,6 +121,7 @@ class FakeDesktopRunner:
             "lease_status": self._lease_status,
             "input_acquire": lambda args: self._input(args, acquire=True),
             "input_release": lambda args: self._input(args, acquire=False),
+            "input_status": lambda _args: self._input_status(),
             "record_start": self._record_start,
             "record_stop": self._record_stop,
         }
@@ -262,20 +265,43 @@ class FakeDesktopRunner:
             "lease_live": live,
         }
 
+    def user_control(self) -> bool:
+        """Whether a user's viewer owns the input."""
+        owner = self.leases.get(self.input_owner or "")
+        return owner is not None and owner.kind == "viewer"
+
     def _input(self, args: JsonObject, *, acquire: bool) -> JsonObject:
+        """Serialize input; a viewer (a user taking control) preempts agents."""
         if args.get("epoch") != self.epoch:
             raise RunnerRejectedError("Stale desktop input epoch")
         lease_id = str(args.get("lease_id") or "")
+        owned = self.input_owner == lease_id
         if acquire:
-            if self.input_owner not in (None, lease_id):
-                return {"ok": False, "busy": True}
+            row = self.leases.get(lease_id)
+            viewer = row is not None and row.kind == "viewer"
+            if self.input_owner not in (None, lease_id) and (
+                self.user_control() or not viewer
+            ):
+                return {"ok": False, "busy": True, "user_control": self.user_control()}
+            if viewer and not owned:
+                self.user_generation += 1
             self.input_owner = lease_id
-        elif self.input_owner == lease_id:
+        elif owned:
             self.input_owner = None
         return {
             "ok": True,
             "input_generation": next(self._input_generations),
+            "user_generation": self.user_generation,
+            "owned": owned,
             "generation": self.display_starts,
+        }
+
+    def _input_status(self) -> JsonObject:
+        return {
+            "ok": True,
+            "user_control": self.user_control(),
+            "user_generation": self.user_generation,
+            "input_owner": self.input_owner,
         }
 
     def _record_start(self, args: JsonObject) -> JsonObject:

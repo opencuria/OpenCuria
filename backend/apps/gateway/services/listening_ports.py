@@ -18,6 +18,8 @@ import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
+from common.workspace_browser import CDP_PORT
+
 _SEPARATOR = "--opencuria-sessions--"
 
 #: Run inside the workspace (as root, so ``ss`` sees every owner).
@@ -28,6 +30,10 @@ LISTENING_COMMAND = [
 ]
 
 _PID = re.compile(r"pid=(\d+)")
+#: OpenCuria's own loopback services that no gateway ever forwards to, even
+#: when a process OpenCuria started launched them: the shared browser's
+#: DevTools would hand out its logged-in sessions.
+RESERVED_PORTS = frozenset({CDP_PORT})
 
 
 @dataclass(frozen=True)
@@ -111,7 +117,7 @@ def _sockets(text: str) -> Iterable[tuple[int, set[int]]]:
         if len(fields) < 5 or fields[0] != "LISTEN":
             continue
         port = _local_port(fields[3])
-        if port is not None:
+        if port is not None and port not in RESERVED_PORTS:
             yield port, {int(pid) for pid in _PID.findall(" ".join(fields[5:]))}
 
 

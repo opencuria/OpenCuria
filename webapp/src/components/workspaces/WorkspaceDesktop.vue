@@ -37,6 +37,7 @@ const {
   stopDesktop,
   handleReconnect,
   takeControl,
+  releaseControl,
   copyFromVmClipboard,
   pasteToVmClipboard,
 } = useDesktopSession(toRef(props, 'workspaceId'))
@@ -84,12 +85,16 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
           <DesktopConnectionDot />
         </div>
         <div class="flex items-center gap-1">
-          <DesktopTakeControl :busy="takeControlBusy" @take-control="takeControl" />
+          <DesktopTakeControl
+            :busy="takeControlBusy"
+            @take-control="takeControl"
+            @release-control="releaseControl"
+          />
           <Button
             variant="ghost"
             size="icon-sm"
             class="h-6 w-6 opacity-50 hover:opacity-100"
-            :disabled="!desktopStore.isConnected || clipboardBusy || desktopStore.computerUseActive"
+            :disabled="!desktopStore.isConnected || clipboardBusy || desktopStore.agentDriving"
             title="Copy VM clipboard to local clipboard"
             @click="copyFromVmClipboard({ fallback: 'none' })"
           >
@@ -99,7 +104,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
             variant="ghost"
             size="icon-sm"
             class="h-6 w-6 opacity-50 hover:opacity-100"
-            :disabled="!desktopStore.isConnected || clipboardBusy || desktopStore.computerUseActive"
+            :disabled="!desktopStore.isConnected || clipboardBusy || desktopStore.agentDriving"
             title="Paste local clipboard into VM clipboard"
             @click="pasteToVmClipboard()"
           >

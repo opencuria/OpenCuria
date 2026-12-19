@@ -94,6 +94,8 @@ class McpToolPolicy(Schema):
     on_run_end: str = ""
     desktop_kind: Literal["mcp", "computeruse"] = "mcp"
     exclusive_input: bool = False
+    #: Drives the workspace's shared browser (Linux), started on demand.
+    shared_browser: bool = False
 
 
 class McpToolPolicyOut(McpToolPolicy):

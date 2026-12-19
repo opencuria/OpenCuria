@@ -475,19 +475,6 @@ class HarnessService:
         """Release local tracking of a settled run."""
         self.collaborators.cancellation().drop_run_tracking(key)
 
-    async def abort_busy_computeruse_for_workspace(
-        self, workspace_id: uuid.UUID
-    ) -> list[HarnessSession]:
-        """Abort busy computer-use sessions for *workspace_id*.
-
-        Parent build/plan sessions are left running. Each aborted child
-        still releases its desktop lease in the computer-use ``finally``.
-        """
-        sessions = await sync_to_async(
-            self.sessions.list_busy_computeruse_for_workspace
-        )(workspace_id)
-        return [await self.abort_run(session.id) for session in sessions]
-
     # -- internals ----------------------------------------------------------
 
     def spawn_background(self, coro: Awaitable[None]) -> asyncio.Task[None]:

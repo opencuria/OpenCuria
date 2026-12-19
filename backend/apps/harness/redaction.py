@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import html
+import json
 import re
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 from typing_extensions import TypeIs
 
@@ -67,6 +71,67 @@ def _clean_secrets(secrets: Iterable[str]) -> tuple[str, ...]:
             reverse=True,
         )
     )
+
+
+def _base64_runs(secret: bytes) -> set[str]:
+    """Base64 characters of *secret* that do not depend on its neighbours.
+
+    Inside a longer encoded blob a secret starts at any of three byte
+    alignments; each alignment yields one stable run of characters.
+    """
+    runs: set[str] = set()
+    for offset in range(3):
+        encoded = base64.b64encode(b"\0" * offset + secret).decode("ascii")
+        start = -(-offset * 8 // 6)
+        end = (offset + len(secret)) * 8 // 6
+        run = encoded[start:end]
+        runs.update({run, run.replace("+", "-").replace("/", "_")})
+    return runs
+
+
+def secret_variants(secrets: Iterable[str]) -> tuple[str, ...]:
+    """Return *secrets* with the encodings a tool result may show them in.
+
+    Base64 (standard and URL-safe, at every alignment), URL encoding and
+    JSON and HTML escaping; :func:`redact_text` drops ones too short to match.
+    """
+    variants: set[str] = set()
+    for secret in secrets:
+        if not secret:
+            continue
+        variants.update(
+            {
+                secret,
+                quote(secret, safe=""),
+                quote(secret),
+                quote_plus(secret),
+                json.dumps(secret)[1:-1],
+                json.dumps(secret, ensure_ascii=False)[1:-1],
+                html.escape(secret),
+                *_base64_runs(secret.encode()),
+            }
+        )
+    return tuple(variants)
+
+
+def strip_secrets(value: str, secrets: Iterable[str]) -> str:
+    """Replace only the given secret values, leaving every other text as is."""
+    text = str(value or "")
+    for secret in _clean_secrets(secrets):
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
+def strip_secrets_deep(value: object, secrets: tuple[str, ...]) -> object:
+    """Apply :func:`strip_secrets` to every string inside *value*."""
+    if isinstance(value, str):
+        return strip_secrets(value, secrets)
+    if _is_mapping(value):
+        return {key: strip_secrets_deep(item, secrets) for key, item in value.items()}
+    if _is_sequence(value):
+        items = [strip_secrets_deep(item, secrets) for item in value]
+        return items if isinstance(value, list) else tuple(items)
+    return value
 
 
 def redact_text(value: str, secrets: Iterable[str] = ()) -> str:
@@ -292,4 +357,7 @@ __all__ = [
     "redact_text",
     "redact_title",
     "redact_value",
+    "secret_variants",
+    "strip_secrets",
+    "strip_secrets_deep",
 ]

@@ -20,6 +20,7 @@ export function buildMcpToolPolicy(
     internal_tools: [],
     omit_tools_from: [],
     on_run_end: "",
+    shared_browser: false,
     ...overrides,
   };
 }

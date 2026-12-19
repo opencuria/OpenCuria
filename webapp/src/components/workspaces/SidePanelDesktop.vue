@@ -23,8 +23,15 @@ const props = defineProps<{
 }>()
 
 const desktopStore = useDesktopStore()
-const { error, takeControlBusy, startDesktop, stopDesktop, handleReconnect, takeControl } =
-  useDesktopSession(toRef(props, 'workspaceId'))
+const {
+  error,
+  takeControlBusy,
+  startDesktop,
+  stopDesktop,
+  handleReconnect,
+  takeControl,
+  releaseControl,
+} = useDesktopSession(toRef(props, 'workspaceId'))
 
 onMounted(() => {
   if (!desktopStore.isConnected && !desktopStore.isConnecting) {
@@ -50,7 +57,11 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
         <DesktopConnectionDot />
       </div>
       <div class="flex items-center gap-1">
-        <DesktopTakeControl :busy="takeControlBusy" @take-control="takeControl" />
+        <DesktopTakeControl
+          :busy="takeControlBusy"
+          @take-control="takeControl"
+          @release-control="releaseControl"
+        />
         <Button
           v-if="desktopStore.isConnected"
           variant="ghost"

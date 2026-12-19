@@ -8,6 +8,8 @@ jest.mock("expo-crypto", () => ({
   randomUUID: () => "11111111-2222-4333-8444-555555555555",
 }));
 
+const VIEWER = "11111111-2222-4333-8444-555555555555";
+
 async function flush() {
   for (let index = 0; index < 6; index += 1)
     await act(async () => {
@@ -50,7 +52,7 @@ describe("useDesktopViewer", () => {
     expect(fake.desktop.start).toHaveBeenCalledWith(
       "ws",
       expect.objectContaining({
-        viewer_client_id: "11111111-2222-4333-8444-555555555555",
+        viewer_client_id: VIEWER,
       }),
       expect.anything(),
     );
@@ -87,22 +89,69 @@ describe("useDesktopViewer", () => {
     expect(result.current.computerUseActive).toBe(false);
   });
 
-  it("takes control back and restores the runs when that fails", async () => {
+  it("takes control for this viewer while agents wait, and gives it back", async () => {
     const fake = fakeClient();
     const { result } = renderViewer(fake.client);
     await flush();
     act(() => {
       fake.emit("harness.subtask_started", computerUse("run-1"));
     });
+    await act(() => result.current.takeControl());
+    expect(fake.desktop.takeControl).toHaveBeenCalledWith("ws", VIEWER);
+    expect(result.current).toMatchObject({
+      ownControl: true,
+      userControl: true,
+      // Computer Use waits; it is not stopped.
+      computerUseActive: true,
+      controlBusy: false,
+    });
+    await act(() => result.current.releaseControl());
+    expect(fake.desktop.releaseControl).toHaveBeenCalledWith("ws", VIEWER);
+    expect(result.current.ownControl).toBe(false);
+    expect(result.current.userControl).toBe(false);
+  });
+
+  it("keeps watching when taking control fails", async () => {
+    const fake = fakeClient();
+    const { result } = renderViewer(fake.client);
+    await flush();
     fake.desktop.takeControl.mockRejectedValueOnce(new Error("Busy"));
     await act(async () => {
       await expect(result.current.takeControl()).rejects.toThrow("Busy");
     });
-    expect(result.current.computerUseActive).toBe(true);
-    expect(result.current.takeControlBusy).toBe(false);
-    await act(() => result.current.takeControl());
-    expect(fake.desktop.takeControl).toHaveBeenLastCalledWith("ws");
-    expect(result.current.computerUseActive).toBe(false);
+    expect(result.current.ownControl).toBe(false);
+    expect(result.current.controlBusy).toBe(false);
+  });
+
+  it("follows control taken or given back on this workspace", async () => {
+    const fake = fakeClient();
+    const { result } = renderViewer(fake.client);
+    await flush();
+    const statuses = () => fake.desktop.status.mock.calls.length;
+    const before = statuses();
+    act(() => {
+      fake.emit("desktop:control", {
+        workspace_id: "other",
+        user_control: true,
+      });
+    });
+    expect(result.current.userControl).toBe(false);
+    // Someone else's viewer took it: this one does not hold it.
+    void fake.setControl({ user_control: true, own_control: false });
+    act(() => {
+      fake.emit("desktop:control", { workspace_id: "ws", user_control: true });
+    });
+    expect(result.current.userControl).toBe(true);
+    expect(result.current.ownControl).toBe(false);
+    await flush();
+    expect(statuses()).toBeGreaterThan(before);
+    expect(result.current.userControl).toBe(true);
+    void fake.setControl({ user_control: false, own_control: false });
+    act(() => {
+      fake.emit("desktop:control", { workspace_id: "ws", user_control: false });
+    });
+    expect(result.current.userControl).toBe(false);
+    await flush();
   });
 
   it("refreshes on desktop events of this workspace, reconnects and returning to the app", async () => {

@@ -96,6 +96,7 @@ export interface ServerEvents {
   "desktop:started": DesktopStarted;
   "desktop:stopped": DesktopStopped;
   "desktop:viewer_released": DesktopViewerReleased;
+  "desktop:control": DesktopControl;
   "files:list_result": FilesListResult;
   "files:find_result": FilesFindResult;
   "harness.part_updated": HarnessPartUpdated;
@@ -310,6 +311,16 @@ export interface DesktopViewerReleased {
   holder_count: number;
   generation?: number;
   epoch?: string;
+}
+/**
+ * A user took the desktop input or gave it back; agents wait while a user controls it.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "DesktopControl".
+ */
+export interface DesktopControl {
+  workspace_id: string;
+  user_control: boolean;
 }
 /**
  * Directory listing; error and code are set when the request failed.
@@ -815,6 +826,7 @@ export const SERVER_EVENT_NAMES = [
   "desktop:started",
   "desktop:stopped",
   "desktop:viewer_released",
+  "desktop:control",
   "files:list_result",
   "files:find_result",
   "harness.part_updated",

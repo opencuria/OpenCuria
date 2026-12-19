@@ -299,9 +299,33 @@ describe("pluginCredentialSections", () => {
       footerTone: "danger",
     });
     expect(selection([], []).sections.at(-1)).toMatchObject({
-      footer: "One credential per service. Secrets stay on the server.",
+      footer:
+        "One credential per service; several website logins. Secrets stay on the server.",
       footerTone: "muted",
     });
+  });
+
+  it("lets several website logins be selected at once", () => {
+    const login = (id: string) =>
+      buildCredential({
+        id,
+        name: id,
+        service_id: "svc-login",
+        service_name: "Website Login",
+        credential_type: "website_login",
+      });
+    const both = selection([], ["login-github"], {
+      credentials: [login("login-github"), login("login-gitlab")],
+    });
+    toggleRow(both.sections, "credential-login-gitlab", true);
+    expect(both.onCredentialIds).toHaveBeenLastCalledWith([
+      "login-github",
+      "login-gitlab",
+    ]);
+    const selected = selection([], ["login-github", "login-gitlab"], {
+      credentials: [login("login-github"), login("login-gitlab")],
+    });
+    expect(selected.valid).toBe(true);
   });
 
   it("lists selections the catalog no longer has, to turn them off", () => {

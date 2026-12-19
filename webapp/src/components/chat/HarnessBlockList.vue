@@ -8,7 +8,9 @@ import HarnessWorkRow from './HarnessWorkRow.vue'
 import HarnessWorkedGroup from './HarnessWorkedGroup.vue'
 import HarnessSubtaskCard from './HarnessSubtaskCard.vue'
 import HarnessPatchCard from './HarnessPatchCard.vue'
+import HarnessDesktopControlCard from './HarnessDesktopControlCard.vue'
 import { isQuestionToolPart } from '@opencuria/chat-core/harnessBlocks'
+import { desktopControlRequest } from '@opencuria/chat-core/desktopControl'
 import HarnessCompactionRow from './HarnessCompactionRow.vue'
 import HarnessSteerRow from './HarnessSteerRow.vue'
 import HarnessPageControls from './HarnessPageControls.vue'
@@ -116,6 +118,10 @@ watch(blockIdentities, (next, previous) => {
         <HarnessPatchCard v-else-if="entry.block.part.type === 'patch'" :part="entry.block.part" />
         <HarnessQuestionCard
           v-else-if="entry.block.part.type === 'tool' && isQuestionToolPart(entry.block.part)"
+          :part="entry.block.part"
+        />
+        <HarnessDesktopControlCard
+          v-else-if="desktopControlRequest(entry.block.part)"
           :part="entry.block.part"
         />
         <div

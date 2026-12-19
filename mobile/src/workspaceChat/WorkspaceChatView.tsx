@@ -122,6 +122,8 @@ export interface WorkspaceChatViewProps {
   /** Offline, without a chat open. */
   emptyText?: string | undefined;
   renderPublishedApp?: RenderPublishedApp | undefined;
+  /** Opens the workspace desktop an agent asked the user to take over. */
+  onOpenDesktop?: (() => void) | undefined;
   onPullUpAtEnd?: (() => void) | undefined;
   pullUpLabel?: string | undefined;
   /** Opens Settings on a page; the model sheet links to providers. */
@@ -356,6 +358,7 @@ type TranscriptProps = Pick<
   | "onPullUpAtEnd"
   | "pullUpLabel"
   | "renderPublishedApp"
+  | "onOpenDesktop"
 >;
 
 /** The transcript waits for the lists and the navigation (unless it failed). */

@@ -30,6 +30,25 @@ describe('desktop store leases', () => {
     expect(store.computerUseActive).toBe(false)
   })
 
+  it('lets an agent drive until this tab takes control, and tracks requests', () => {
+    const store = useDesktopStore()
+    store.setComputerUseActive(true)
+    expect(store.agentDriving).toBe(true)
+    store.setControl(true, false)
+    expect(store.agentDriving).toBe(true)
+    store.setControl(true, true)
+    expect(store.agentDriving).toBe(false)
+    store.setControlRequest('part-1', true)
+    store.setControlRequest('part-1', true)
+    store.setControlRequest('part-2', true)
+    store.setControlRequest('part-1', false)
+    expect(store.controlRequested).toBe(true)
+    store.setControlRequest('part-2', false)
+    expect(store.controlRequested).toBe(false)
+    store.reset()
+    expect([store.userControl, store.ownControl]).toEqual([false, false])
+  })
+
   it('clears computer-use state on reset but not on viewer disconnect', () => {
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')

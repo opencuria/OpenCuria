@@ -305,6 +305,33 @@ it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the 
   reopened.unmount();
 });
 
+it("opens the desktop an agent asked the user to take over, and Git again afterwards", async () => {
+  const client = mockClient();
+  mockUseSession.mockReturnValue(sessionValue(client));
+  const tree = render(
+    <ThemeProvider>
+      <MainScreen />
+    </ThemeProvider>,
+  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
+  act(() => {
+    mockTranscript.props?.onOpenDesktop?.();
+  });
+  expect(screen.getByTestId("workspace-tools-sheet")).toHaveTextContent(
+    `${runningWorkspace.name}:desktop:requested`,
+  );
+  // Closing ends the request; the next presentation starts on Git.
+  fireEvent.press(screen.getByTestId("workspace-tools-sheet"));
+  expect(screen.queryByTestId("workspace-tools-sheet")).toBeNull();
+  fireEvent.press(screen.getByTestId("test-pull-up"));
+  expect(screen.getByTestId("workspace-tools-sheet")).toHaveTextContent(
+    `${runningWorkspace.name}:git`,
+  );
+  tree.unmount();
+});
+
 it("hides the previous chat during navigation and preserves the new transcript while it loads", async () => {
   const client = mockClient();
   client.conversations.list.mockResolvedValue([

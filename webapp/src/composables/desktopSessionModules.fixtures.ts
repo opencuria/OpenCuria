@@ -13,6 +13,7 @@ export function workspacesApiModule() {
     stopDesktop: vi.fn(),
     renewDesktop: vi.fn(),
     takeDesktopControl: vi.fn(),
+    releaseDesktopControl: vi.fn(),
     writeDesktopClipboard: vi.fn(),
     readDesktopClipboard: vi.fn(),
     copyDesktopSelectionDuringGesture: vi.fn(),

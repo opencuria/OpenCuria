@@ -292,6 +292,12 @@ export function createCredentialsApi(getApi: () => ApiClient) {
         path: { credential_id: credentialId },
         signal,
       }),
+    /** Newest uses of a website login, never its values. */
+    usage: (credentialId: string, signal?: AbortSignal) =>
+      getApi().get(`${credential}usage/`, {
+        path: { credential_id: credentialId },
+        signal,
+      }),
     /** Removes the OAuth grant; workspace attachments are kept. */
     disconnectOAuth: async (credentialId: string, signal?: AbortSignal) => {
       await getApi().delete(`${credential}oauth/disconnect/`, {

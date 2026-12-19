@@ -73,6 +73,7 @@ const stubs = {
     props: ['credential'],
   },
   PublicKeyDialog: { template: '<div />' },
+  CredentialUsageDialog: { template: '<div />' },
   ...dialogStubs,
 }
 function mountPanel(props: Record<string, unknown> = {}) {

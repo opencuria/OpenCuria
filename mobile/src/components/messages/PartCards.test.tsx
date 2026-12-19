@@ -6,12 +6,13 @@ import { ThemeProvider, getTheme } from "../../ui/theme";
 import { imageMentionMarkdown } from "../chatGallery";
 import {
   CodePanel,
+  DesktopControlCard,
   PublishedAppBlock,
   QuestionCard,
   TodoCard,
   ToolAttachmentCard,
 } from "./PartCards";
-import { PublishedAppContext } from "./transcriptShared";
+import { DesktopControlContext, PublishedAppContext } from "./transcriptShared";
 
 type Fixtures = typeof import("../../ui/testing.fixtures");
 
@@ -175,6 +176,64 @@ describe("QuestionCard", () => {
       "Asked about colors",
       "Question answered",
     ]);
+  });
+});
+
+describe("DesktopControlCard", () => {
+  const request = (overrides: Partial<HarnessPart>): HarnessPart => ({
+    id: "d1",
+    session_id: "s1",
+    type: "tool",
+    tool: "desktop",
+    title: "Desktop: waiting for you to take over",
+    state: "running",
+    output: "",
+    display: { desktop_control: { reason: "Solve the captcha" } },
+    ...overrides,
+  });
+
+  it("asks the user to take the desktop over and opens it", () => {
+    const openDesktop = jest.fn();
+    show(
+      <DesktopControlContext.Provider value={openDesktop}>
+        <DesktopControlCard part={request({})} />
+      </DesktopControlContext.Provider>,
+    );
+    const card = screen.getByTestId("chat-desktop-control-d1");
+    expect(card).toHaveTextContent(
+      "The agent asks you to take over the desktopSolve the captchaOpen desktop",
+    );
+    fireEvent.press(screen.getByTestId("desktop-control-open"));
+    expect(openDesktop).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no button where the host has no desktop", () => {
+    show(
+      <DesktopControlCard
+        part={request({ display: { desktop_control: {} } })}
+      />,
+    );
+    expect(screen.getByTestId("chat-desktop-control-d1")).toHaveTextContent(
+      "The agent asks you to take over the desktop",
+    );
+    expect(screen.queryByTestId("desktop-control-open")).toBeNull();
+  });
+
+  it("leaves a quiet line once the agent no longer waits", () => {
+    show(<DesktopControlCard part={request({ state: "completed" })} />);
+    const done = screen.getByTestId("chat-desktop-control-d1");
+    expect(done).toHaveTextContent("You gave control back");
+    expect(done).toHaveStyle({ color: light.mutedText });
+    show(<DesktopControlCard part={request({ id: "d2", state: "error" })} />);
+    expect(screen.getByTestId("chat-desktop-control-d2")).toHaveTextContent(
+      "The agent stopped waiting for you",
+    );
+    expect(screen.queryByTestId("desktop-control-open")).toBeNull();
+  });
+
+  it("renders nothing for other desktop calls", () => {
+    show(<DesktopControlCard part={request({ display: {} })} />);
+    expect(screen.queryByTestId("chat-desktop-control-d1")).toBeNull();
   });
 });
 

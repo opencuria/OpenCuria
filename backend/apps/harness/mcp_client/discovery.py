@@ -56,6 +56,8 @@ class ToolPolicy:
     on_run_end: str = ""
     desktop_kind: str = "mcp"
     exclusive_input: bool = False
+    #: The server drives the workspace's shared browser (started on demand).
+    shared_browser: bool = False
 
     @classmethod
     def of(cls, raw: Mapping[str, object]) -> ToolPolicy:
@@ -72,6 +74,7 @@ class ToolPolicy:
             on_run_end=on_run_end if isinstance(on_run_end, str) else "",
             desktop_kind=desktop_kind if isinstance(desktop_kind, str) else "mcp",
             exclusive_input=bool(raw.get("exclusive_input")),
+            shared_browser=bool(raw.get("shared_browser")),
         )
 
 
