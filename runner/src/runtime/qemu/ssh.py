@@ -340,7 +340,9 @@ class QemuSSH(QemuNetwork):
         ssh: asyncssh.SSHClientConnection, command: str, *, check: bool
     ) -> asyncssh.SSHCompletedProcess:
         """Run a guest command to completion; a cancelled caller closes it."""
-        process = await open_channel(ssh.create_process(command))
+        process: asyncssh.SSHClientProcess[str] = await open_channel(
+            ssh.create_process(command)
+        )
         try:
             return await process.wait(check=check)
         finally:

@@ -49,7 +49,9 @@ _TERMINAL_MODES = {PTY_IUTF8: 1}
 _EXEC_READ_CHUNK = 64 * 1024
 
 
-#: The SSH processes this runtime opens: binary mode on every stream.
+#: SSH processes opened in binary mode (``encoding=None``), as behind every
+#: handle this runtime returns. AsyncSSH cannot infer the stream type from
+#: ``encoding``, so each opened process declares it.
 GuestProcess = asyncssh.SSHClientProcess[bytes]
 
 
@@ -119,7 +121,9 @@ class QemuGuestExec(QemuSSH):
             instance_id,
             self._build_shell_command(command.argv, command.workdir, command.env),
         )
-        process = await open_channel(ssh.create_process(cmd_str, encoding=None))
+        process: GuestProcess = await open_channel(
+            ssh.create_process(cmd_str, encoding=None)
+        )
         try:
             process.stdin.write_eof()
             stdout, stderr = await _read_bounded(process, command.max_output)
@@ -147,7 +151,9 @@ class QemuGuestExec(QemuSSH):
         guest_command = await self._guest_command(
             instance_id, self._build_shell_command(command, workdir)
         )
-        process = await open_channel(ssh.create_process(guest_command, encoding=None))
+        process: GuestProcess = await open_channel(
+            ssh.create_process(guest_command, encoding=None)
+        )
         try:
             process.stdin.write(data)
             process.stdin.write_eof()
@@ -186,7 +192,7 @@ class QemuGuestExec(QemuSSH):
         path = guest_temp_path(f"opencuria-cmd-{uuid.uuid4().hex}.sh")
         ssh = await self._get_ssh(instance_id)
         uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
-        upload = await open_channel(
+        upload: GuestProcess = await open_channel(
             ssh.create_process(f"bash <(printf %s {uploader}|base64 -d)", encoding=None)
         )
         try:
@@ -201,7 +207,9 @@ class QemuGuestExec(QemuSSH):
 
     @staticmethod
     def _require_exit_status(
-        process: GuestProcess | asyncssh.SSHCompletedProcess,
+        process: GuestProcess
+        | asyncssh.SSHClientProcess[str]
+        | asyncssh.SSHCompletedProcess,
     ) -> int:
         """Require exit evidence where the execution contract promises an int."""
         try:
@@ -252,7 +260,7 @@ class QemuGuestExec(QemuSSH):
                 instance_id,
                 f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n',
             )
-        process = await open_channel(
+        process: GuestProcess = await open_channel(
             ssh.create_process(
                 cmd_str,
                 term_type="xterm-256color",
@@ -352,7 +360,9 @@ class QemuGuestExec(QemuSSH):
             ssh = await self._get_ssh(instance_id)
             kill_cmd = self._build_stream_kill_command(pidfile)
             guest_command = await self._guest_command(instance_id, kill_cmd)
-            proc = await open_channel(ssh.create_process(guest_command))
+            proc: asyncssh.SSHClientProcess[str] = await open_channel(
+                ssh.create_process(guest_command)
+            )
             try:
                 await proc.wait_closed()
             finally:
@@ -590,7 +600,7 @@ class QemuGuestExec(QemuSSH):
         # Upload and extract via stdin pipe
         # encoding=None is required to write raw bytes (binary mode)
         extract = await self._guest_command(instance_id, f"tar xf - -C {quoted_path}")
-        process = await open_channel(
+        process: GuestProcess = await open_channel(
             ssh.create_process(extract, stdin=asyncssh.PIPE, encoding=None)
         )
         try:
