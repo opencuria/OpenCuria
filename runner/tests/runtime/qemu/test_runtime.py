@@ -376,6 +376,7 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
             "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
             "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
             "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+            "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
             "DISABLE_UPDATES": "1",
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",

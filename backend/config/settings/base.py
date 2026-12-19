@@ -213,6 +213,12 @@ COMPUTER_USE_SESSION_IDLE_SECONDS = float(
     os.getenv("COMPUTER_USE_SESSION_IDLE_SECONDS", "900")
 )
 
+# A Claude run waits this long between turns for its background tasks (shells,
+# agents), which wake the agent when they end, before it stops them.
+CLAUDE_BACKGROUND_TASK_WAIT_SECONDS = float(
+    os.getenv("CLAUDE_BACKGROUND_TASK_WAIT_SECONDS", str(6 * 60 * 60))
+)
+
 
 # --- Logging (structlog over the standard library: logging_setup.py) ---
 

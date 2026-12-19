@@ -107,6 +107,22 @@ def engine() -> ClaudeEngine:
     return ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
 
 
+async def test_background_tasks_stop_only_over_a_connected_client(
+    engine: ClaudeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(RuntimeError, match="not connected"):
+        await engine._stop_background_task("shell")
+    stopped: list[str] = []
+
+    class Client:
+        async def stop_task(self, task_id: str) -> None:
+            stopped.append(task_id)
+
+    monkeypatch.setattr(engine, "_client", Client())
+    await engine._stop_background_task("shell")
+    assert stopped == ["shell"]
+
+
 def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     engine = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
     sid = str(uuid.uuid4())

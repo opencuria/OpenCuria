@@ -94,6 +94,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
             "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
             "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
             "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+            "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
             "DISABLE_UPDATES": "1",
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
@@ -151,6 +152,7 @@ def test_isolated_agent_env_rejects_runner_owned_environment(key):
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
         "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
@@ -169,6 +171,7 @@ def test_isolated_agent_env_rejects_unmanaged_config_dir():
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
         "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
@@ -187,6 +190,7 @@ def test_isolated_agent_env_requires_exactly_one_authentication_value():
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
         "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
@@ -205,6 +209,7 @@ def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
         "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
@@ -214,31 +219,40 @@ def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("value", [None, "1", "true", "2"])
-def test_host_rejects_missing_or_enabled_fork_subagent(value):
-    env = _claude_env(
-        f"{ISOLATED_AGENT_CONFIG_ROOT}/{uuid.uuid4()}/config",
-        **({} if value is None else {"CLAUDE_CODE_FORK_SUBAGENT": value}),
-    )
+#: Fixed Claude settings with values the runner must refuse (None: missing).
+_FIXED_SETTING_VIOLATIONS = [
+    *(("CLAUDE_CODE_FORK_SUBAGENT", value) for value in (None, "1", "true", "2")),
+    *(
+        ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", value)
+        for value in (None, "0", "true")
+    ),
+]
+
+
+@pytest.mark.parametrize(("key", "value"), _FIXED_SETTING_VIOLATIONS)
+def test_host_rejects_missing_or_changed_fixed_settings(key, value):
+    env = _claude_env(f"{ISOLATED_AGENT_CONFIG_ROOT}/{uuid.uuid4()}/config")
     if value is None:
-        env.pop("CLAUDE_CODE_FORK_SUBAGENT")
+        env.pop(key)
+    else:
+        env[key] = value
     with pytest.raises(ValueError, match="fixed Claude SDK environment"):
         isolated_agent_env(env)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", [None, "1", "true", "2"])
-async def test_guest_supervisor_rejects_missing_or_enabled_fork_subagent(
-    tmp_path, value
+@pytest.mark.parametrize(("key", "value"), _FIXED_SETTING_VIOLATIONS)
+async def test_guest_supervisor_rejects_missing_or_changed_fixed_settings(
+    tmp_path, key, value
 ):
     config_root = tmp_path / "claude-root"
     config = config_root / str(uuid.uuid4()) / "config"
     config.mkdir(parents=True)
     env = _claude_env(str(config))
     if value is None:
-        env.pop("CLAUDE_CODE_FORK_SUBAGENT")
+        env.pop(key)
     else:
-        env["CLAUDE_CODE_FORK_SUBAGENT"] = value
+        env[key] = value
     marker = tmp_path / "child-ran"
     home = guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex)
     argv = managed_isolated_argv(
@@ -270,7 +284,7 @@ async def test_guest_supervisor_rejects_missing_or_enabled_fork_subagent(
 
 
 @pytest.mark.asyncio
-async def test_guest_supervisor_forwards_fixed_fork_subagent_setting(tmp_path):
+async def test_guest_supervisor_forwards_fixed_settings(tmp_path):
     config_root = tmp_path / "claude-root"
     config = config_root / str(uuid.uuid4()) / "config"
     config.mkdir(parents=True)
@@ -307,6 +321,7 @@ async def test_guest_supervisor_forwards_fixed_fork_subagent_setting(tmp_path):
     assert proc.returncode == 0, stderr.decode()
     child_env = json.loads(marker.read_text())
     assert child_env["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
+    assert child_env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
     assert child_env["CLAUDE_AGENT_SDK_VERSION"] == "0.2.180"
 
 

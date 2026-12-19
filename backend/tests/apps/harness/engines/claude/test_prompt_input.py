@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import replace
 from typing import Any
@@ -36,6 +37,8 @@ def _engine(rule: str = "allow", answer: str | None = None) -> ClaudeEngine:
 async def test_the_prompt_comes_first_then_steers_as_they_arrive() -> None:
     engine = _engine()
     channel, delivered = recording_channel()
+    assert engine._options is not None
+    engine._options = replace(engine._options, steering=channel)
     channel.submit("also check the tests")
     stream = engine._input_stream("Fix the bug", channel)
     first = await anext(stream)
@@ -52,16 +55,54 @@ async def test_the_prompt_comes_first_then_steers_as_they_arrive() -> None:
     assert delivered == [["also check the tests"]]
     channel.submit("and the docs")
     assert (await anext(stream))["message"]["content"] == "and the docs"
+    # The gate's release ends the feed; later steers wait for a follow-up run.
+    engine._task_gate.release()
+    channel.submit("after the run")
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+    assert [entry.content for entry in channel.pending()] == ["after the run"]
+
+
+async def test_steers_reach_the_cli_while_a_background_task_runs() -> None:
+    engine = _engine()
+    channel, delivered = recording_channel()
+    assert engine._options is not None
+    engine._options = replace(engine._options, steering=channel)
+    stream = engine._input_stream("Run the suite in the background", channel)
+    await anext(stream)
+    engine._task_gate.task_started("suite")
+    engine._task_gate.turn_ended()
+    channel.submit("how far is it?")
+    steer = await anext(stream)
+    assert steer["message"]["content"] == "how far is it?"
+    assert delivered == [["how far is it?"]]
+    engine._task_gate.close()
+
+
+async def test_the_input_outlives_an_ended_feed_until_the_gate_releases() -> None:
+    engine = _engine()
+    channel, _delivered = recording_channel()
+    stream = engine._input_stream("Hello", channel)
+    await anext(stream)
     channel.end_feed()
+    pending = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0.01)
+    assert not pending.done()
+    engine._task_gate.release()
     with pytest.raises(StopAsyncIteration):
-        await anext(stream)
+        await pending
 
 
-async def test_without_steering_only_the_prompt_is_sent() -> None:
-    stream = _engine()._input_stream("Hello", None)
+async def test_without_steering_the_prompt_waits_for_the_gate() -> None:
+    engine = _engine()
+    stream = engine._input_stream("Hello", None)
     assert (await anext(stream))["message"]["content"] == "Hello"
+    pending = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0.01)
+    assert not pending.done()
+    engine._task_gate.turn_ended()
     with pytest.raises(StopAsyncIteration):
-        await anext(stream)
+        await pending
 
 
 async def test_new_conversations_replay_history_and_resumed_ones_do_not() -> None:

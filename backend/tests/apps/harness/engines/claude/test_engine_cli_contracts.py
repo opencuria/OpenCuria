@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import shlex
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
+from apps.harness.engines.claude.message_projector import CONTROL_CHANNEL_REFUSAL
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
@@ -620,3 +624,164 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
         if "WORKFLOW-AGENT" in json.dumps(request["messages"][:1])
     ]
     assert len(agent_requests) == 4
+
+
+_AFTER_COMMAND = "echo AFTER_NOTIFICATION"
+
+
+def _background_responder(
+    background: str, *, after: str = _AFTER_COMMAND
+) -> Callable[[dict[str, Any], int], bytes]:
+    """Start *background* in the background and end the turn; once the CLI
+    reports the task, run *after* in a follow-up turn (empty: just answer)."""
+
+    def respond(payload: dict[str, Any], index: int) -> bytes:
+        history = json.dumps(payload.get("messages") or [])
+        if not payload.get("tools"):
+            return api_final_message(f"title-{index}")
+        if "bg-call" not in history:
+            return api_tool_message(
+                "Bash",
+                "bg-call",
+                {"command": background, "run_in_background": True},
+            )
+        if after and "task-notification" in history and "after-call" not in history:
+            return api_tool_message("Bash", "after-call", {"command": after})
+        return api_final_message(f"answer-{index}")
+
+    return respond
+
+
+async def test_real_cli_follow_up_turn_after_a_background_shell_is_gated(
+    tmp_path: Path,
+) -> None:
+    """The turn a finished background shell wakes still runs OpenCuria's gate."""
+    await _require_pinned_cli()
+    run = await run_local_cli_fixture(
+        tmp_path,
+        tool_name="",
+        tool_arguments={},
+        tools=default_tool_registry(),
+        evaluator=PermissionEvaluator(global_rules={"bash": {_AFTER_COMMAND: "ask"}}),
+        prompt="Run the check in the background, then report.",
+        cwd="/workspace",
+        responder=_background_responder("sleep 1; echo BG_DONE"),
+    )
+
+    assert CONTROL_CHANNEL_REFUSAL not in json.dumps(run.requests)
+    assert [p["action"] for p in run.permissions] == [_AFTER_COMMAND]
+    after = [
+        event
+        for event in run.events
+        if event.get("call_id") == "after-call"
+        and event.get("type") in {"tool_started", "tool_completed", "tool_error"}
+    ]
+    assert [event["type"] for event in after] == ["tool_started", "tool_completed"]
+    assert "AFTER_NOTIFICATION" in after[-1]["output"]
+
+
+async def test_real_cli_delivers_a_steer_while_a_background_shell_runs(
+    tmp_path: Path,
+) -> None:
+    """A message typed while the agent waits wakes it at once, in the same run."""
+    await _require_pinned_cli()
+    from apps.harness.contracts.steering import SteeringChannel
+
+    delivered: list[str] = []
+
+    async def deliver(entries: list[Any]) -> None:
+        delivered.extend(entry.content for entry in entries)
+
+    channel = SteeringChannel(deliver=deliver)
+    respond = _background_responder("sleep 4; echo BG_DONE", after="")
+
+    def steer_after_the_turn(payload: dict[str, Any], index: int) -> bytes:
+        body = respond(payload, index)
+        history = json.dumps(payload.get("messages") or [])
+        if b"answer-" in body and "STEER_MARKER" not in history:
+            # The turn ends now; the shell keeps running for seconds.
+            asyncio.get_running_loop().call_later(
+                0.5, channel.submit, "STEER_MARKER how far is it?"
+            )
+        return body
+
+    run = await run_local_cli_fixture(
+        tmp_path,
+        tool_name="",
+        tool_arguments={},
+        tools=default_tool_registry(),
+        prompt="Run the suite in the background.",
+        cwd="/workspace",
+        steering=channel,
+        responder=steer_after_the_turn,
+    )
+
+    assert delivered == ["STEER_MARKER how far is it?"]
+    assert channel.pending() == []
+    conversation = [json.dumps(r["messages"]) for r in run.requests if r.get("tools")]
+    steered = next(i for i, text in enumerate(conversation) if "STEER_MARKER" in text)
+    notified = next(
+        i for i, text in enumerate(conversation) if "task-notification" in text
+    )
+    # The steer reached the agent before the shell finished, not after the run.
+    assert steered < notified
+    assert "task-notification" not in conversation[steered]
+
+
+async def test_real_cli_stops_background_tasks_that_outlive_the_wait(
+    tmp_path: Path, settings: Any
+) -> None:
+    """A task running past the wait is stopped while the channel is open."""
+    await _require_pinned_cli()
+    settings.CLAUDE_BACKGROUND_TASK_WAIT_SECONDS = 1
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    with capture_logs() as logs:
+        run = await run_local_cli_fixture(
+            tmp_path,
+            tool_name="",
+            tool_arguments={},
+            tools=default_tool_registry(),
+            prompt="Start the server in the background.",
+            cwd="/workspace",
+            responder=_background_responder("sleep 120", after=""),
+        )
+
+    assert loop.time() - started < 30
+    assert run.result.finish_reason == "stop"
+    events = [log["event"] for log in logs]
+    assert "claude_background_task_wait_exceeded" in events
+    assert "claude_background_tasks_unsettled" not in events
+
+
+async def test_real_cli_stop_while_waiting_for_a_background_task_is_immediate(
+    tmp_path: Path,
+) -> None:
+    """Stopping a run that waits for a background shell ends it at once."""
+    await _require_pinned_cli()
+    loop = asyncio.get_running_loop()
+    respond = _background_responder("sleep 120", after="")
+    stop_at: list[float] = []
+
+    def stop_after_the_turn(payload: dict[str, Any], index: int) -> bytes:
+        body = respond(payload, index)
+        if b"answer-" in body:
+            stop_at.append(loop.time() + 0.5)
+            loop.call_later(0.5, run.cancel)
+        return body
+
+    run = asyncio.ensure_future(
+        run_local_cli_fixture(
+            tmp_path,
+            tool_name="",
+            tool_arguments={},
+            tools=default_tool_registry(),
+            prompt="Start the server in the background.",
+            cwd="/workspace",
+            responder=stop_after_the_turn,
+        )
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert stop_at
+    assert loop.time() - stop_at[0] < 10

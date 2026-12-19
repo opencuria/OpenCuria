@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.tools.base import ToolResult
 
-from .events import StepState
+from .events import QueuedCall, StepState
 
 
 class SubagentIdentities(Protocol):
@@ -46,7 +46,7 @@ class ClaudeEnginePort(SubagentIdentities, Protocol):
     #: Task/Agent calls that may still start a subagent.
     pending_task_tool_ids: set[str]
     #: Native calls the stream projected before their hook arrived.
-    early_queued_calls: set[str]
+    early_queued_calls: dict[str, QueuedCall]
     stopped_subagents: set[str]
     managed_skill_names: set[str]
     #: Step state by scope ("" is the root, else the parent tool call id).

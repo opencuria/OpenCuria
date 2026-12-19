@@ -31,7 +31,6 @@ from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts.engine import RunOptions, RunResult
-from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -51,6 +50,7 @@ from apps.harness.redaction import redact_text, redact_value
 from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.skill_documents import SkillPackage
 
+from .background_tasks import BackgroundTaskGate, background_task_wait_seconds
 from .engine_base import ArtifactEnsurer
 from .events import StepState
 from .message_projection import NativeFileChangeTracker
@@ -243,11 +243,33 @@ class ClaudeEngine(
         self._root_reasoning = []
         self._stream_redactors = {}
         self._pending_stream_text = {}
-        self.early_queued_calls = set()
+        self.early_queued_calls = {}
         self._projected_tool_calls = {}
         self._child_text = {}
         self._bound_session_ids = set()
         self.managed_skill_names = set()
+        self._task_gate = self._new_task_gate()
+
+    def _new_task_gate(self) -> BackgroundTaskGate:
+        """Return the background-task gate of a run."""
+        return BackgroundTaskGate(
+            wait_seconds=background_task_wait_seconds(),
+            stop_task=self._stop_background_task,
+            on_release=self._end_steering_feed,
+        )
+
+    async def _stop_background_task(self, task_id: str) -> None:
+        """Stop one CLI task over the run's still open control channel."""
+        client = self._client
+        if client is None:
+            raise RuntimeError("Claude client is not connected")
+        await client.stop_task(task_id)
+
+    def _end_steering_feed(self) -> None:
+        """Turn later steers into a follow-up run: the CLI's input ends."""
+        steering = self._options.steering if self._options is not None else None
+        if steering is not None:
+            steering.end_feed()
 
     @staticmethod
     async def _noop_emit(_event: dict[str, Any]) -> None:
@@ -540,9 +562,7 @@ class ClaudeEngine(
         run_error: BaseException | None = None
         try:
             client = await self._start_process(process, scope, launch)
-            terminal, output, usage = await self._converse(
-                client, scope.options.steering
-            )
+            terminal, output, usage = await self._converse(client)
             return await self._finish_run(terminal, output, usage, launch)
         except asyncio.CancelledError as exc:
             self._clear_native_snapshots()
@@ -584,17 +604,16 @@ class ClaudeEngine(
         client = process.client = ClaudeSDKClient(
             options=launch.sdk_options, transport=transport
         )
-        # Let the SDK own the input-stream lifecycle: its async-iterable
-        # connect path keeps stdin available through task continuations,
-        # then closes it once the session reaches idle.
+        # The input stream ends once the task gate releases it; the SDK then
+        # closes stdin when the CLI reports idle (see BackgroundTaskGate).
         self._client = client
         await client.connect(self._input_stream(scope.prompt, scope.options.steering))
         return client
 
     async def _converse(
-        self, client: ClaudeSDKClient, steering: SteeringChannel | None
+        self, client: ClaudeSDKClient
     ) -> tuple[ResultMessage, str, Usage]:
-        """Project SDK messages until the result; return it with output and usage."""
+        """Project SDK messages until the CLI exits; return the last result."""
         terminal: ResultMessage | None = None
         output = ""
         usage = Usage()
@@ -603,10 +622,10 @@ class ClaudeEngine(
                 outcome = await self.handle_message(message)
                 if outcome is not None:
                     terminal, output, usage = outcome
-                    if steering is not None:
-                        # The turn is over: later steers become a follow-up
-                        # run and the SDK may close the CLI's stdin.
-                        steering.end_feed()
+                    # The turn is over. With no background task left to wake
+                    # the agent, later steers become a follow-up run and the
+                    # SDK may close the CLI's stdin.
+                    self._task_gate.turn_ended()
                     await self.bind_external_session(str(terminal.session_id or ""))
         except ResultError as exc:
             # The CLI deliberately exits nonzero after error_max_turns;
@@ -707,9 +726,12 @@ class ClaudeEngine(
         self._root_reasoning.clear()
         self._child_text.clear()
         self._bound_session_ids.clear()
+        self._task_gate.close()
+        self._task_gate = self._new_task_gate()
 
     def _clear_run_state(self) -> None:
         """Drop run-scoped references once the CLI process has been released."""
+        self._task_gate.close()
         self._native_file_snapshots.clear()
         self._options = None
         self._agent = None

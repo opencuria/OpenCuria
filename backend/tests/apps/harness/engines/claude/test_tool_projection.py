@@ -10,7 +10,7 @@ import pytest
 
 from apps.harness.engines.claude import tool_projection
 from apps.harness.engines.claude.engine import ClaudeEngine
-from apps.harness.engines.claude.events import StepState
+from apps.harness.engines.claude.events import QueuedCall, StepState
 from apps.harness.todos.service import TodoService
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
@@ -200,7 +200,9 @@ async def test_native_calls_queue_at_their_stream_position() -> None:
             "metadata": {"source_tool": "Read", "registry_tool": "read"},
         }
     ]
-    assert engine.early_queued_calls == {"r1"}
+    assert engine.early_queued_calls == {
+        "r1": QueuedCall("read", queued[0]["step"], "")
+    }
 
 
 async def test_abandoned_calls_and_workflows_are_closed(monkeypatch) -> None:

@@ -80,6 +80,17 @@ class StepState:
     reasoning: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class QueuedCall:
+    """A native tool call the stream projected before its hook arrived."""
+
+    #: Registry tool of the call.
+    tool: str
+    step: int
+    #: Parent Task/Agent call of a subagent's call ("" at the root).
+    parent: str
+
+
 #: Hook ``agent_type`` of the agents an ultracode Workflow run spawns.
 WORKFLOW_AGENT_TYPE = "workflow-subagent"
 

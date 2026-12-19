@@ -23,7 +23,12 @@ class ClaudePromptInput(ClaudeEngineBase):
     async def _input_stream(
         self, prompt: str, steering: SteeringChannel | None
     ) -> AsyncIterator[dict[str, Any]]:
-        """Yield the user prompt, then steers typed while the turn runs."""
+        """Yield the user prompt, then steers, until the task gate releases.
+
+        The input stays open while a background task can still wake the
+        agent: the SDK closes the CLI's stdin once this stream ends, and a
+        follow-up turn without it runs without hooks or permission requests.
+        """
         user_content = await self._prompt_with_history(prompt)
         yield {
             "type": "user",
@@ -35,14 +40,15 @@ class ClaudePromptInput(ClaudeEngineBase):
             "session_id": "default",
             "origin": {"kind": "human"},
         }
-        # Messages typed while the turn runs reach the CLI as they
-        # arrive. ``priority: next`` makes it fold them into the running
-        # turn after the current tool; the default (``later``) would
-        # hold them back until the turn is over.
+        # Messages typed while the turn runs, or while the agent waits for a
+        # background task, reach the CLI as they arrive. ``priority: next``
+        # makes it fold them into the running turn after the current tool;
+        # the default (``later``) would hold them back until the turn is
+        # over. The gate's release ends the feed.
         while steering is not None:
             entry = await steering.next()
             if entry is None:
-                return
+                break
             yield {
                 "type": "user",
                 "message": {
@@ -54,6 +60,7 @@ class ClaudePromptInput(ClaudeEngineBase):
                 "priority": "next",
                 "origin": {"kind": "human"},
             }
+        await self._task_gate.wait()
 
     async def _prompt_with_history(self, prompt: str) -> str | list[dict[str, Any]]:
         """Hydrate current prompt and non-resumed history into Claude blocks."""

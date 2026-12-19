@@ -8,9 +8,14 @@ from typing import Any
 import pytest
 from claude_agent_sdk import ResultMessage
 from claude_agent_sdk._internal.message_parser import parse_message
+from structlog.testing import capture_logs
 
-from apps.harness.engines.claude.events import WorkflowRun
+from apps.harness.engines.claude.events import QueuedCall, WorkflowRun
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
+from apps.harness.engines.claude.message_projector import (
+    CONTROL_CHANNEL_REFUSAL,
+    UNHOOKED_REFUSAL_ERROR,
+)
 from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
 from apps.harness.providers.base import Usage
 from apps.harness.tools import default_tool_registry
@@ -580,3 +585,172 @@ async def test_agents_belong_to_their_own_workflow(engine_events) -> None:
     await engine.handle_workflow_progress("wf-2", [done])
     finished = [e["subtask_id"] for e in events if e["type"] == "subtask_finished"]
     assert finished == ["agent-9"]
+
+
+def _task_frame(subtype: str, task: str, **data: Any) -> Any:
+    """Parse one CLI task lifecycle frame like the SDK does."""
+    return parse_message(
+        {
+            "type": "system",
+            "subtype": subtype,
+            "task_id": task,
+            "description": task,
+            "status": data.pop("status", "completed"),
+            "output_file": "",
+            "summary": "",
+            "uuid": f"uuid-{task}",
+            "session_id": SESSION,
+            **data,
+        }
+    )
+
+
+def _session_state(state: str) -> Any:
+    return parse_message(
+        {"type": "system", "subtype": "session_state_changed", "state": state}
+    )
+
+
+async def test_tasks_of_every_type_hold_the_input_until_they_end(
+    engine_events,
+) -> None:
+    engine, _ = engine_events
+    gate = engine._task_gate
+    for task, task_type in (("sh", "local_bash"), ("agent", "local_agent")):
+        await engine.handle_message(
+            _task_frame("task_started", task, task_type=task_type)
+        )
+    await engine.handle_message(_task_frame("task_notification", "sh"))
+    gate.turn_ended()
+    assert not gate.released
+    await engine.handle_message(_task_frame("task_notification", "agent"))
+    # The idle from before the notifications is stale; only a fresh one counts.
+    assert not gate.released
+    gate.turn_ended()
+    assert gate.released
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "killed", "stopped"])
+async def test_a_terminal_task_update_ends_a_task(engine_events, status) -> None:
+    engine, _ = engine_events
+    gate = engine._task_gate
+    await engine.handle_message(
+        _task_frame("task_started", "sh", task_type="local_bash")
+    )
+    await engine.handle_message(
+        _task_frame("task_updated", "sh", patch={"status": "running"})
+    )
+    gate.turn_ended()
+    assert not gate.released
+    await engine.handle_message(
+        _task_frame("task_updated", "sh", patch={"status": status})
+    )
+    gate.turn_ended()
+    assert gate.released
+
+
+async def test_a_fresh_idle_with_no_task_left_releases_the_input(
+    engine_events,
+) -> None:
+    engine, _ = engine_events
+    gate = engine._task_gate
+    await engine.handle_message(
+        _task_frame("task_started", "sh", task_type="local_bash")
+    )
+    gate.turn_ended()
+    await engine.handle_message(_session_state("idle"))
+    await engine.handle_message(
+        _task_frame("task_notification", "sh", status="stopped")
+    )
+    await engine.handle_message(_session_state("running"))
+    assert not gate.released
+    await engine.handle_message(_session_state("idle"))
+    assert gate.released
+
+
+def _tool_result(call_id: str, content: str, *, is_error: bool = True) -> Any:
+    return parse_message(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": content,
+                        "is_error": is_error,
+                    }
+                ],
+            },
+        }
+    )
+
+
+async def test_a_refusal_of_a_call_that_never_reached_the_hook_is_a_system_error(
+    engine_events,
+) -> None:
+    engine, events = engine_events
+    engine.early_queued_calls["root"] = QueuedCall("bash", 3, "")
+    engine.early_queued_calls["child"] = QueuedCall("read", 1, "task-call")
+    children: list[tuple[str, dict[str, Any]]] = []
+
+    async def on_child(parent: str, event: dict[str, Any]) -> None:
+        children.append((parent, event))
+
+    engine.on_child_event = on_child
+    with capture_logs() as logs:
+        await engine.handle_message(_tool_result("root", CONTROL_CHANNEL_REFUSAL))
+        await engine.handle_message(_tool_result("child", CONTROL_CHANNEL_REFUSAL))
+    assert [e for e in events if e["type"] == "tool_error"] == [
+        {
+            "type": "tool_error",
+            "step": 3,
+            "call_id": "root",
+            "tool": "bash",
+            "error": UNHOOKED_REFUSAL_ERROR,
+        }
+    ]
+    assert children == [
+        (
+            "task-call",
+            {
+                "type": "tool_error",
+                "step": 1,
+                "call_id": "child",
+                "tool": "read",
+                "error": UNHOOKED_REFUSAL_ERROR,
+            },
+        )
+    ]
+    assert engine.early_queued_calls == {}
+    refused = [
+        log
+        for log in logs
+        if log["event"] == "claude_tool_refused_without_control_channel"
+    ]
+    assert [(log["call_id"], log["log_level"]) for log in refused] == [
+        ("root", "error"),
+        ("child", "error"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("queued", "content", "is_error"),
+    [
+        # A call the hook handled: OpenCuria asked, so a refusal is real.
+        (False, CONTROL_CHANNEL_REFUSAL, True),
+        # Any other error of an unhooked call stays the CLI's own business.
+        (True, "InputValidationError: command is required", True),
+        (True, "The user doesn't want to proceed", False),
+    ],
+)
+async def test_other_tool_results_are_not_system_errors(
+    engine_events, queued, content, is_error
+) -> None:
+    engine, events = engine_events
+    if queued:
+        engine.early_queued_calls["call"] = QueuedCall("bash", 1, "")
+    await engine.handle_message(_tool_result("call", content, is_error=is_error))
+    assert events == []
+    assert ("call" in engine.early_queued_calls) is queued

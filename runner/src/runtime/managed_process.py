@@ -164,7 +164,8 @@ if action == 'start':
         allowed = {
             'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR',
             'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_VERSION',
-            'CLAUDE_CODE_SDK_READS_SESSION_STATE', 'DISABLE_UPDATES',
+            'CLAUDE_CODE_SDK_READS_SESSION_STATE',
+            'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'DISABLE_UPDATES',
             'DISABLE_TELEMETRY', 'DISABLE_ERROR_REPORTING',
             'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_FORK_SUBAGENT',
             'DISABLE_AUTOUPDATER',
@@ -211,6 +212,7 @@ if action == 'start':
                     'CLAUDE_CODE_ENTRYPOINT': 'sdk-py',
                     'CLAUDE_AGENT_SDK_VERSION': '0.2.180',
                     'CLAUDE_CODE_SDK_READS_SESSION_STATE': '1',
+                    'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS': '1',
                     'DISABLE_UPDATES': '1', 'DISABLE_TELEMETRY': '1',
                     'DISABLE_ERROR_REPORTING': '1', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
                     'CLAUDE_CODE_FORK_SUBAGENT': '0',

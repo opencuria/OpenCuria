@@ -265,7 +265,7 @@ class ClaudeToolHooks:
         }
         engine.tool_arguments[call.call_id] = dict(call.arguments)
         if early_queued:
-            engine.early_queued_calls.discard(call.call_id)
+            engine.early_queued_calls.pop(call.call_id, None)
             return
         await engine.publish(
             {

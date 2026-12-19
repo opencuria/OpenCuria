@@ -24,6 +24,7 @@ from apps.harness.providers.base import LLMMessage, Usage
 from apps.harness.redaction import StreamingRedactor
 from apps.harness.tools.base import ToolRegistry
 
+from .background_tasks import BackgroundTaskGate
 from .events import WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
 from .permissionbridge import PermissionBridge
@@ -73,6 +74,8 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _sdk_server_tools: dict[str, dict[str, str]]
     _image_history: list[LLMMessage]
     _native_file_snapshots: dict[str, FileSnapshot]
+    #: Holds the CLI's input open while a background task may wake the agent.
+    _task_gate: BackgroundTaskGate
 
     # Projection state of the run.
     _steps: int

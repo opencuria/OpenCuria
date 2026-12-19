@@ -442,7 +442,7 @@ layers = [
   "engine_base",
   "mcp_bridge | permissionbridge | sdk_server | session_store",
   "materializer | policy | ports | sdk_internals | transcript_media",
-  "errors | events | message_projection | runtime_state | servers | transport",
+  "background_tasks | errors | events | message_projection | runtime_state | servers | transport",
 ]
 
 [[tool.importlinter.contracts]]

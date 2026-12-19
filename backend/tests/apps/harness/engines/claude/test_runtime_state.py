@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import stat
 from dataclasses import replace
@@ -13,6 +14,7 @@ from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.engines.catalog import CLAUDE_AGENT_SDK_VERSION
 from apps.harness.engines.claude.runtime_state import (
     _SAFE_WRITE_SCRIPT,
     MAX_MANAGED_FILE_BYTES,
@@ -24,6 +26,10 @@ from apps.harness.engines.claude.runtime_state import (
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.claude_fixtures import LocalProcessStream
 from tests.apps.harness.support.fakes import FakeAccessor
+
+_RUNNER_AGENT_ENV = (
+    Path(__file__).resolve().parents[6] / "runner/src/runtime/agent_env.py"
+)
 
 
 class _LocalAccessor(FakeAccessor):
@@ -333,9 +339,38 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
     state = _runtime(tmp_path / "managed")
     environment = state.cli_environment(str(tmp_path / "managed/session/config"))
     assert environment["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
+    # The engine follows the CLI's idle/running states (BackgroundTaskGate).
+    assert environment["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
     assert environment["ANTHROPIC_API_KEY"] == "not-a-real-secret"
     assert "HOME" not in environment
     assert "PATH" not in environment
     state.auth_env = {"HOME": "/home/agent"}
     with pytest.raises(ValueError, match="blocked"):
         state.cli_environment(str(tmp_path / "managed/session/config"))
+
+
+def _runner_constant(name: str) -> Any:
+    """Read one literal constant of the runner's Claude environment policy."""
+    source = _RUNNER_AGENT_ENV.read_text()
+    for node in ast.parse(source).body:
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == name
+        ):
+            value = node.value
+            if isinstance(value, ast.Call):  # frozenset({...})
+                value = value.args[0]
+            return ast.literal_eval(value)
+    raise AssertionError(f"{name} not found in the runner's agent_env.py")
+
+
+def test_cli_environment_is_what_the_runner_accepts(tmp_path: Path) -> None:
+    """The runner refuses any other CLI environment, so both must agree."""
+    state = _runtime(tmp_path / "managed")
+    state.sdk_version = CLAUDE_AGENT_SDK_VERSION
+    environment = state.cli_environment(str(tmp_path / "managed/session/config"))
+    allowed = set(_runner_constant("_AGENT_ENV_ALLOWLIST"))
+    fixed = _runner_constant("_AGENT_FIXED_ENV")
+    assert set(environment) <= allowed
+    assert {key: environment.get(key) for key in fixed} == fixed

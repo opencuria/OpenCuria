@@ -6,6 +6,7 @@ from typing import Any
 
 import structlog
 from claude_agent_sdk import (
+    TERMINAL_TASK_STATUSES,
     AssistantMessage,
     ResultMessage,
     StreamEvent,
@@ -32,6 +33,18 @@ from .events import ClaudeEventNormalizer, StepState
 from .runtime_state import CLI_TOTAL_COST_KEY
 
 log = structlog.get_logger(__name__)
+
+#: Claude Code's tool result when it cannot ask the host for permission (its
+#: control channel is closed); it reads like the user's refusal.
+CONTROL_CHANNEL_REFUSAL = (
+    "The user doesn't want to take this action right now. STOP what you are "
+    "doing and wait for the user to tell you how to proceed."
+)
+#: What the chat shows instead: the call never reached OpenCuria.
+UNHOOKED_REFUSAL_ERROR = (
+    "System error: Claude Code refused this call without asking OpenCuria "
+    "(its control channel was closed). No one declined it."
+)
 
 
 class ClaudeMessageProjection(ClaudeEngineBase):
@@ -78,6 +91,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
 
     async def _handle_system(self, message: SystemMessage) -> None:
         """Route task lifecycle and session frames."""
+        self._track_task_gate(message)
         if isinstance(message, TaskStartedMessage):
             await self._handle_task_started(message)
         elif isinstance(message, TaskProgressMessage):
@@ -90,6 +104,22 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 if session_id:
                     await self.bind_external_session(session_id)
             await self.handle_task_updated(message)
+
+    def _track_task_gate(self, message: SystemMessage) -> None:
+        """Tell the task gate about tasks of every type and the CLI's state."""
+        data = message.data or {}
+        task = str(data.get("task_id") or "")
+        if message.subtype == "task_started":
+            self._task_gate.task_started(task)
+        elif message.subtype == "task_notification":
+            self._task_gate.task_settled(task)
+        elif message.subtype == "task_updated":
+            patch = data.get("patch")
+            status = patch.get("status") if isinstance(patch, dict) else None
+            if status in TERMINAL_TASK_STATUSES:
+                self._task_gate.task_settled(task)
+        elif message.subtype == "session_state_changed":
+            self._task_gate.session_state(str(data.get("state") or ""))
 
     async def _handle_task_started(self, message: TaskStartedMessage) -> None:
         """Remember a Workflow run's task id, else admit the task as a subtask."""
@@ -236,6 +266,11 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         for call_id, value, is_error in tool_results:
             state = self.tool_events.get(call_id)
             if state is None:
+                if is_error and (
+                    ClaudeEventNormalizer.tool_output(value).strip()
+                    == CONTROL_CHANNEL_REFUSAL
+                ):
+                    await self._project_unhooked_refusal(call_id)
                 continue
             result = self.tool_results.pop(call_id, None)
             output = ClaudeEventNormalizer.tool_output(
@@ -260,6 +295,34 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             )
             if state.get("tool") == "todowrite":
                 await self.send_todos(state.get("parent_tool_use_id"))
+
+    async def _project_unhooked_refusal(self, call_id: str) -> None:
+        """Show a refusal the CLI sent without asking OpenCuria as a system error.
+
+        Claude Code answers a permission request it cannot send (its control
+        channel is closed) with a text that reads like the user's refusal. A
+        call that never reached the PreToolUse hook was never put to the user,
+        so its refusal is a system failure, never a user decision.
+        """
+        queued = self.early_queued_calls.pop(call_id, None)
+        if queued is None:
+            return
+        log.error(
+            "claude_tool_refused_without_control_channel",
+            call_id=call_id,
+            tool=queued.tool,
+            secret_safe=True,
+        )
+        await self.publish(
+            {
+                "type": "tool_error",
+                "step": queued.step,
+                "call_id": call_id,
+                "tool": queued.tool,
+                "error": UNHOOKED_REFUSAL_ERROR,
+            },
+            parent_tool_use_id=queued.parent or None,
+        )
 
     async def handle_task_progress(self, message: TaskProgressMessage) -> None:
         """Project SDK task progress while its parent task remains active."""

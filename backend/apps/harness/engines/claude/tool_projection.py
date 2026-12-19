@@ -14,7 +14,7 @@ from apps.harness.redaction import redact_text
 from apps.harness.todos.service import TodoService
 
 from .engine_base import ClaudeEngineBase
-from .events import StepState, WorkflowRun
+from .events import QueuedCall, StepState, WorkflowRun
 from .mcp_bridge import sanitize_mcp_attachments
 from .policy import NATIVE_TOOL_KEYS, workflow_label
 
@@ -77,7 +77,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         attachments: list[dict[str, Any]] | None = None,
     ) -> None:
         state = self.tool_events.pop(call_id, None)
-        self.early_queued_calls.discard(call_id)
+        self.early_queued_calls.pop(call_id, None)
         self.tool_arguments.pop(call_id, None)
         tool_result = self.tool_results.pop(call_id, None)
         if state is None:
@@ -125,7 +125,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         self, call_id: str, error: str, *, parent_id: str | None
     ) -> None:
         state = self.tool_events.pop(call_id, None)
-        self.early_queued_calls.discard(call_id)
+        self.early_queued_calls.pop(call_id, None)
         self.tool_arguments.pop(call_id, None)
         self.tool_results.pop(call_id, None)
         run = self._workflow_runs.get(call_id)
@@ -234,7 +234,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         else:
             state.awaiting_next_step = False
             step = state.step
-        self.early_queued_calls.add(call_id)
+        self.early_queued_calls[call_id] = QueuedCall(registry_name, step, parent)
         await self.publish(
             {
                 "type": "tool_queued",
