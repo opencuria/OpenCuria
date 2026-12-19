@@ -21,15 +21,15 @@ TEST_SENDER = "OpenCuria <noreply@test.local>"
 
 
 class InlineExecutor:
-    """An executor that runs each task in the caller's thread."""
+    """An executor that runs each task in the caller's thread.
+
+    A task that raises fails the test at once instead of hiding in its future.
+    """
 
     def submit(self, fn: Callable[..., T], /, *args: object) -> Future[T]:
         """Run *fn* now and return its settled future."""
         future: Future[T] = Future()
-        try:
-            future.set_result(fn(*args))
-        except Exception as exc:  # noqa: BLE001 -- a future carries any failure
-            future.set_exception(exc)
+        future.set_result(fn(*args))
         return future
 
 
