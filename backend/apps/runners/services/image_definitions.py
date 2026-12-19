@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.accounts.services.admins import is_instance_admin
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.domain.guest_os import distro_guest_os, is_supported_base_distro
 from apps.runners.exceptions import (
     AdminRoleRequiredError,

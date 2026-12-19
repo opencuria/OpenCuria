@@ -40,7 +40,7 @@ from apps.accounts.models import APIKeyPermission, User
 from apps.accounts.services.api_keys import API_KEY_MARKER, APIKeyService
 from apps.oauth_server import endpoints
 from apps.oauth_server.services.tokens import TokenService
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 
 from .context import OrganizationRole, Principal
 from .public import PRINCIPAL_SCOPE_KEY, create_public_server

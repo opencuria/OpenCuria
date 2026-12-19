@@ -42,7 +42,7 @@ from apps.harness.repositories.agent_settings import (
     RecentModelRepository,
     SubagentConfigRepository,
 )
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import NotFoundError, ServiceError
 
 log = structlog.get_logger(__name__)

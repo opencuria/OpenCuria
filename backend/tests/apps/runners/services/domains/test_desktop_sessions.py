@@ -268,7 +268,7 @@ def selection(monkeypatch):
         return_value={"ok": True, "text": "selected"}
     )
     monkeypatch.setattr(
-        "apps.organizations.services.OrganizationService.get_active_membership",
+        "apps.organizations.services.organizations.OrganizationService.get_active_membership",
         Mock(return_value=SimpleNamespace(role="member")),
     )
     monkeypatch.setattr(

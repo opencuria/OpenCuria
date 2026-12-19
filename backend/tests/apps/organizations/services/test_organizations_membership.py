@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 from tests.apps.accounts.factories import create_user
 

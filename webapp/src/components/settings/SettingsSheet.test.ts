@@ -171,6 +171,7 @@ function mountSheet() {
         // create-*/edit-Dialoge rendern DialogTrigger ohne DialogRoot (gestubbt)
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },
+        MembersPanel: { name: 'MembersPanel', template: '<div />' },
         RunnersPanel: {
           name: 'RunnersPanel',
           props: ['runnerId', 'contextVersion'],
@@ -222,6 +223,7 @@ describe('SettingsSheet', () => {
     for (const tab of [
       'account',
       'general',
+      'members',
       'provider',
       'agents',
       'credentials',
@@ -245,6 +247,7 @@ describe('SettingsSheet', () => {
     const wrapper = mountSheet()
     for (const tab of [
       'general',
+      'members',
       'agents',
       'runners',
       'credential-services',
@@ -274,20 +277,35 @@ describe('SettingsSheet', () => {
     expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
-    for (const tab of ['agents', 'credential-services', 'image-definitions', 'windows'] as const) {
+    for (const tab of [
+      'agents',
+      'members',
+      'credential-services',
+      'image-definitions',
+      'windows',
+    ] as const) {
       await wrapper.setProps({ tab })
       await settleAsyncComponents()
       expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
       expect(wrapper.findComponent({ name: 'WindowsLicensingTab' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'MembersPanel' }).exists()).toBe(false)
     }
     authMock.isAdmin = true
+  })
+
+  it('shows admins the members of the organization', async () => {
+    const wrapper = mountSheet()
+    await wrapper.setProps({ open: true, tab: 'members' })
+    await settleAsyncComponents()
+    expect(wrapper.findComponent({ name: 'MembersPanel' }).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Members')
   })
 
   it('opens admin-only and unknown tabs as the first member tab for non-admins', async () => {
     authMock.isAdmin = false
     const wrapper = mountSheet()
 
-    for (const tab of ['runners', 'general', 'image-definitions', 'windows', 'nope']) {
+    for (const tab of ['runners', 'general', 'members', 'image-definitions', 'windows', 'nope']) {
       window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }))
       await flushPromises()
       await wrapper.vm.$nextTick()

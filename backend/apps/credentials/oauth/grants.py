@@ -11,7 +11,7 @@ from apps.credentials.models import (
     McpOAuthClientRegistration,
 )
 from apps.organizations.models import Membership
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 
 from .metadata import registration_fingerprint, registration_metadata_safe
 from .repositories import McpOAuthRepository, NewGrantValues

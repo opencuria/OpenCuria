@@ -11,7 +11,7 @@ import uuid
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories.provider_turns import ProviderTurnRepository
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 
 
 class ProviderAccountRevokedError(ValueError):

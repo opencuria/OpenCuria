@@ -1,16 +1,19 @@
 """
-Organization and Membership models for multi-tenancy.
+Organization, Membership and Invitation models for multi-tenancy.
 
 Organizations are the central tenant concept. Runners belong to
-organizations, users are members of organizations with a role.
+organizations, users are members of organizations with a role, and admins
+invite new members by email address.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from apps.accounts.models import User
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
@@ -128,3 +131,53 @@ class Membership(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} → {self.organization} ({self.role})"
+
+
+class Invitation(models.Model):
+    """A pending invitation of one email address into an organization.
+
+    Only the SHA-256 hash of the link's token is stored. Accepting or revoking
+    the invitation deletes it; an expired one stays listed until an admin
+    renews or revokes it. Each address has at most one per organization.
+    """
+
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="invitations",
+    )
+    organization_id: uuid.UUID
+    email: models.EmailField[str, str] = models.EmailField()
+    role: models.CharField[str, str] = models.CharField(
+        max_length=20,
+        choices=MembershipRole.choices,
+        default=MembershipRole.MEMBER,
+    )
+    token_hash: models.CharField[str, str] = models.CharField(
+        max_length=64, unique=True
+    )
+    invited_by: models.ForeignKey[User | None] = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    invited_by_id: int | None
+    created_at = creation_timestamp()
+    expires_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+
+    class Meta:
+        db_table = "organizations_invitation"
+        constraints = [
+            models.UniqueConstraint(
+                Lower("email"),
+                models.F("organization"),
+                name="unique_invitation_email",
+            ),
+        ]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.email} → {self.organization} ({self.role})"

@@ -165,7 +165,7 @@ def test_credential_service_org_slug_constraints():
 
 @pytest.mark.django_db
 def test_member_orgs_do_not_auto_enable_playwright():
-    from apps.organizations.services import OrganizationService
+    from apps.organizations.services.organizations import OrganizationService
 
     user = create_user(email=f"seed-{uuid.uuid4().hex[:8]}@t.local", password="secret")
     org = OrganizationService().create_organization(name="SeedOrg", user=user)

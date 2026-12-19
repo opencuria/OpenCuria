@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import pytest
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import CredentialService
 from apps.notifications.models import MobileDevice
-from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.organizations.models import (
+    Invitation,
+    Membership,
+    MembershipRole,
+    Organization,
+)
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -92,3 +98,23 @@ def test_optional_organization_rows_are_global_or_deleted_with_their_org() -> No
     remaining = set(CredentialService.objects.values_list("slug", flat=True))
     assert "org-token" not in remaining
     assert global_service.slug in remaining
+
+
+def test_invitations_name_their_address_and_outlive_their_inviter() -> None:
+    organization = _org("invites")
+    inviter = create_user(email="inviter@example.com")
+    invitation = Invitation.objects.create(
+        organization=organization,
+        email="pat@example.com",
+        role=MembershipRole.ADMIN,
+        token_hash="a" * 64,
+        invited_by=inviter,
+        expires_at=timezone.now(),
+    )
+
+    assert str(invitation) == f"pat@example.com → {organization} (admin)"
+    inviter.delete()
+    invitation.refresh_from_db()
+    assert invitation.invited_by is None
+    organization.delete()
+    assert not Invitation.objects.exists()

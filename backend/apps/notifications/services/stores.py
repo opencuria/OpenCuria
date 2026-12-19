@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.repositories import NotificationRepository
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 
 
 class NotificationStores:

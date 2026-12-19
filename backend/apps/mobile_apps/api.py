@@ -20,7 +20,7 @@ from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.mobile_apps.services.backends import AppBackendService
 from apps.mobile_apps.services.published_apps import AppListing, AppManifest, AppService
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id

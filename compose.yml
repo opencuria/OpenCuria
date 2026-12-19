@@ -95,6 +95,13 @@ services:
       SSO_KEYCLOAK_CLIENT_ID: ${SSO_KEYCLOAK_CLIENT_ID:-}
       SSO_KEYCLOAK_CLIENT_SECRET: ${SSO_KEYCLOAK_CLIENT_SECRET:-}
       SSO_KEYCLOAK_SCOPE: ${SSO_KEYCLOAK_SCOPE:-}
+      # Optional outgoing email (password resets, invitations); no host: off.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SENDER: ${SMTP_SENDER:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
     volumes: &backend_volumes
       - backend-runtime:/var/lib/opencuria/backend
     ports:

@@ -19,6 +19,25 @@ export const router = createRouter({
       meta: { guest: true },
     },
     {
+      path: '/forgot-password',
+      name: 'forgot-password',
+      component: () => import('@/views/ForgotPasswordView.vue'),
+      meta: { guest: true },
+    },
+    {
+      // A reset link from an email or an admin.
+      path: '/reset-password/:token',
+      name: 'reset-password',
+      component: () => import('@/views/ResetPasswordView.vue'),
+      meta: { guest: true },
+    },
+    {
+      // An invitation link: signed-in and signed-out visitors alike.
+      path: '/invite/:token',
+      name: 'invitation',
+      component: () => import('@/views/InvitationView.vue'),
+    },
+    {
       // A web preview opened without its login gets a fresh ticket here.
       path: '/preview/:key',
       name: 'preview-entry',

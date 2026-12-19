@@ -24,7 +24,7 @@ from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.harness.schemas import HarnessSessionOut
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import (
     AuthenticationError,

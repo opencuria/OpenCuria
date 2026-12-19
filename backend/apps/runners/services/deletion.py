@@ -7,7 +7,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.accounts.services.admins import is_instance_admin, require_instance_admin
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.domain.deletion import DeletionGraph, DeletionTarget, GraphEntity
 from apps.runners.models.images import CapturedImage, ImageInstance
 from apps.runners.repositories.deletion import DeletionRepository, DeletionRequestView

@@ -6,7 +6,7 @@
     "apps/runners"
   ],
   "floors": {
-    "apps": 93,
+    "apps": 94,
     "apps/accounts": 98,
     "apps/credentials": 93,
     "apps/gateway": 90,
@@ -43,7 +43,7 @@
     "apps/mobile_apps": 93,
     "apps/notifications": 96,
     "apps/oauth_server": 99,
-    "apps/organizations": 94,
+    "apps/organizations": 96,
     "apps/plugins": 97,
     "apps/previews": 97,
     "apps/runners": 94,

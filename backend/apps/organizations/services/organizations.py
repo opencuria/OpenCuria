@@ -17,11 +17,10 @@ from typing import Final, TypedDict
 import structlog
 
 from apps.accounts.models import User
+from apps.organizations.events import publish_organization_created
+from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.organizations.repositories import MembershipRepository, OrganizationRepository
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-
-from .events import publish_organization_created
-from .models import Membership, MembershipRole, Organization
-from .repositories import MembershipRepository, OrganizationRepository
 
 logger = structlog.get_logger(__name__)
 

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services.stores import NotificationStores
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 
 
 def test_the_default_stores_are_the_real_ones() -> None:

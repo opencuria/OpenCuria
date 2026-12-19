@@ -30,6 +30,11 @@ class UserRepository:
             return None
 
     @staticmethod
+    def find_by_email(email: str) -> User | None:
+        """Fetch the user whose email matches ignoring case, disabled ones too."""
+        return User.objects.filter(email__iexact=email).order_by("id").first()
+
+    @staticmethod
     def get_by_id(user_id: int) -> User | None:
         """Fetch a user by primary key, including disabled accounts."""
         try:
@@ -46,6 +51,15 @@ class UserRepository:
     def hash_dummy_password(password: str) -> None:
         """Spend one password hash so unknown emails cost as much as known ones."""
         make_password(password)
+
+    @staticmethod
+    def create_with_password(email: str, password: str, **profile: str) -> User:
+        """Insert an account that signs in with *password*.
+
+        Raises:
+            IntegrityError: An account with *email* exists.
+        """
+        return User.objects.create_user(email=email, password=password, **profile)
 
     @staticmethod
     def create_without_password(email: str, **profile: str) -> User:

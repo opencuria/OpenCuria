@@ -13,6 +13,9 @@ export async function signInRouter(path: string) {
       { path: '/sso/callback', component: Page },
       { path: '/preview/:key', component: Page },
       { path: '/oauth/authorize', component: Page },
+      { path: '/forgot-password', component: Page },
+      { path: '/reset-password/:token', component: Page },
+      { path: '/invite/:token', component: Page },
     ],
   })
   await router.push(path)

@@ -13,7 +13,7 @@ import structlog
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.domain.lifecycle_values import (
     realtime_operation,
     realtime_sharing,

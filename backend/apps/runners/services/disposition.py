@@ -13,7 +13,7 @@ from asgiref.sync import sync_to_async
 from apps.accounts.models import APIKeyPermission
 from apps.accounts.services.admins import is_instance_admin, require_instance_admin
 from apps.licensing.services.admission import WindowsLicenseAdmission
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.domain.json_guards import is_mapping, is_object
 from apps.runners.repositories.disposition import (
     DispositionRepository,

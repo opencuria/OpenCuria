@@ -12,7 +12,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.accounts.services.admins import is_instance_admin
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.exceptions import RunnerNotFoundError
 from apps.runners.repositories.runners import RunnerRepository
 from common.exceptions import AuthenticationError

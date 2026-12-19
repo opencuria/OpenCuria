@@ -21,7 +21,7 @@ from apps.credentials.repositories.credentials import (
     OrgCredentialServiceActivationRepository,
 )
 from apps.organizations.models import Membership, Organization
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value
 

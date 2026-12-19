@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import structlog
 from django.utils import timezone
 
-from apps.organizations.services import UNSET, OrganizationService, Unset
+from apps.organizations.services.organizations import UNSET, OrganizationService, Unset
 from apps.runners.domain.json_guards import is_object
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage

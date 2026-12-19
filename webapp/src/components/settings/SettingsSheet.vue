@@ -29,6 +29,7 @@ import {
   Shield,
   Sparkles,
   UserRound,
+  Users,
 } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -45,6 +46,7 @@ import {
 
 const AccountPanel = defineAsyncComponent(() => import('./AccountPanel.vue'))
 const WorkspacePolicyTab = defineAsyncComponent(() => import('./WorkspacePolicyTab.vue'))
+const MembersPanel = defineAsyncComponent(() => import('./MembersPanel.vue'))
 const ProviderConfigTab = defineAsyncComponent(() => import('./ProviderConfigTab.vue'))
 const AgentConfigTab = defineAsyncComponent(() => import('./AgentConfigTab.vue'))
 const CredentialServicesTab = defineAsyncComponent(() => import('./CredentialServicesTab.vue'))
@@ -93,6 +95,7 @@ interface SettingsNavItem {
 const navItems: SettingsNavItem[] = [
   { id: 'account', label: 'Account', icon: UserRound },
   { id: 'general', label: 'General', icon: Settings2, adminOnly: true },
+  { id: 'members', label: 'Members', icon: Users, adminOnly: true },
   { id: 'provider', label: 'Provider & Models', icon: Bot },
   { id: 'agents', label: 'Agents', icon: Sparkles, adminOnly: true },
   { id: 'credentials', label: 'Credentials', icon: KeyRound },
@@ -331,6 +334,7 @@ watch(
           >
             <AccountPanel v-if="open && shownTab === 'account'" />
             <WorkspacePolicyTab v-else-if="open && shownTab === 'general'" />
+            <MembersPanel v-else-if="open && shownTab === 'members'" />
             <ProviderConfigTab v-else-if="open && shownTab === 'provider'" />
             <AgentConfigTab v-else-if="open && shownTab === 'agents'" />
             <CredentialsPanel

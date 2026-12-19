@@ -19,7 +19,7 @@ from apps.organizations.schemas import (
     OrganizationOut,
     OrganizationWorkspacePolicyUpdateIn,
 )
-from apps.organizations.services import UNSET, OrganizationService
+from apps.organizations.services.organizations import UNSET, OrganizationService
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 

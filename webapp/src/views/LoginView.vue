@@ -22,10 +22,19 @@ function afterLogin(): string {
   return loginTarget(route.query['next'])
 }
 
-const email = ref('')
+/** A text query parameter, else an empty string. */
+function queryText(name: string): string {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : ''
+}
+
+// Invitations and password resets send people here with their address.
+const email = ref(queryText('email'))
 const password = ref('')
 const error = ref('')
 const ssoProvider = ref<SsoProvider | null>(null)
+const emailEnabled = ref(false)
+const passwordReset = queryText('reset') === '1'
 
 async function handleLogin() {
   error.value = ''
@@ -48,6 +57,7 @@ async function handleLogin() {
 async function loadProviders() {
   const providers = await authApi.getAuthProviders()
   ssoProvider.value = providers.sso.enabled ? providers.sso : null
+  emailEnabled.value = providers.email_enabled
 }
 
 function buildRandomState(length = 32): string {
@@ -103,6 +113,15 @@ onMounted(async () => {
           <CardTitle class="text-xl">Sign in</CardTitle>
         </CardHeader>
 
+        <p
+          v-if="passwordReset"
+          class="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+          role="status"
+          data-testid="login-password-reset"
+        >
+          Your password was changed. Sign in with the new one.
+        </p>
+
         <form class="space-y-4" @submit.prevent="handleLogin">
           <div class="space-y-2">
             <Label for="email">Email</Label>
@@ -117,7 +136,17 @@ onMounted(async () => {
           </div>
 
           <div class="space-y-2">
-            <Label for="password">Password</Label>
+            <div class="flex items-center justify-between gap-2">
+              <Label for="password">Password</Label>
+              <RouterLink
+                v-if="emailEnabled"
+                :to="{ path: '/forgot-password', query: email ? { email } : {} }"
+                class="text-xs text-muted-foreground hover:text-foreground"
+                data-testid="login-forgot-password"
+              >
+                Forgot password?
+              </RouterLink>
+            </div>
             <Input
               id="password"
               v-model="password"

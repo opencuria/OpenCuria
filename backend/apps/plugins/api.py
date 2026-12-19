@@ -22,7 +22,7 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.plugins.schemas import (
     CorePluginIn,
     CorePluginOut,

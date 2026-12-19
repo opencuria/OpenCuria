@@ -21,7 +21,7 @@ from asgiref.sync import sync_to_async
 from mcp.shared.memory import create_client_server_memory_streams
 
 from apps.harness.mcp_client.builtin import BuiltinServer
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_access import workspace_allows
 from common.workspace_sharing import WorkspaceAccess

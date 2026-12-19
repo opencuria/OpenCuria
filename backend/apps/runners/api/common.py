@@ -10,7 +10,7 @@ from django.http import HttpRequest
 from ninja import Status
 
 from apps.accounts.api_auth import authenticated_user
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import get_runner_service
 from common.api_errors import error_status

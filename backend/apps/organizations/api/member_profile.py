@@ -16,7 +16,7 @@ from apps.accounts.schemas import ProfileUpdateIn
 from apps.accounts.services.account import AccountService, has_password
 from apps.accounts.services.admins import is_instance_admin
 from apps.organizations.schemas import UserOrgOut, UserWithOrgsOut
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import InvalidRequestError
 from common.schemas import ErrorOut
 

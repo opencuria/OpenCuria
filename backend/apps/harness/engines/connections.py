@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import NotFoundError
 
 AUTH_TYPE_TO_ENV = {

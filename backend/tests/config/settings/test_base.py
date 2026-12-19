@@ -60,3 +60,42 @@ def test_socketio_events_cross_processes_through_redis(
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == [expected or redis_url] * 2
+
+
+def _email_settings(**env: str) -> list[str]:
+    result = run_python(
+        "from django.conf import settings as s; print(s.SMTP_HOST, s.EMAIL_PORT, "
+        "s.EMAIL_USE_TLS, s.EMAIL_USE_SSL, s.EMAIL_HOST_USER, s.DEFAULT_FROM_EMAIL, "
+        "sep='|')",
+        DJANGO_SETTINGS_MODULE="config.settings.development",
+        **env,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip().split("|")
+
+
+def test_empty_compose_values_leave_email_off() -> None:
+    assert _email_settings(
+        SMTP_HOST="",
+        SMTP_PORT="",
+        SMTP_USER="",
+        SMTP_PASSWORD="",
+        SMTP_SENDER="",
+        SMTP_SECURITY="",
+    ) == ["", "587", "True", "False", "", ""]
+
+
+def test_smtp_variables_configure_django_email() -> None:
+    assert _email_settings(
+        SMTP_HOST="mail.example.com",
+        SMTP_PORT="2525",
+        SMTP_USER="bot@example.com",
+        SMTP_SECURITY="ssl",
+    ) == [
+        "mail.example.com",
+        "2525",
+        "False",
+        "True",
+        "bot@example.com",
+        "bot@example.com",
+    ]

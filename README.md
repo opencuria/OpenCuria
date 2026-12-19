@@ -193,6 +193,14 @@ PostgreSQL in production.
   `SSO_KEYCLOAK_CLIENT_SECRET` in `.env` (`SSO_KEYCLOAK_SCOPE` defaults to
   `openid email profile`); the client must allow the redirect URI
   `PUBLIC_URL/sso/callback`. `AUTH_BACKEND_CLASS` selects another `AuthBackend`.
+- **Members and email:** admins invite people under **Settings → Members** and copy
+  the link (valid 7 days); they can also hand a member a password reset link.
+  Email is optional: set `SMTP_HOST` and `SMTP_SENDER` (`OpenCuria
+  <noreply@example.com>`), as needed `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_PORT` and
+  `SMTP_SECURITY` (`starttls` on 587 by default, `ssl` on 465, `none`) in `.env`;
+  quote values with `$` in single quotes. Invitations are then mailed too and the
+  login offers "Forgot password?". Test it with
+  `docker compose exec backend python manage.py sendtestemail you@example.com`.
 - **Self-hosted models:** provider base URLs must resolve to public addresses; allow
   private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 

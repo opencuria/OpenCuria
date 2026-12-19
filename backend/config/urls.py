@@ -31,7 +31,9 @@ from apps.notifications.api import notification_router
 from apps.oauth_server import endpoints as oauth_endpoints
 from apps.oauth_server import views as oauth_views
 from apps.oauth_server.api import connected_apps_router, oauth_router
+from apps.organizations.api.invitations import invitation_router
 from apps.organizations.api.member_profile import member_profile_router
+from apps.organizations.api.members import member_router
 from apps.organizations.api.organizations import org_router
 from apps.plugins.api import plugin_router, skill_router
 from apps.previews.api import preview_router
@@ -96,6 +98,8 @@ api.add_router("/auth/", member_profile_router)
 api.add_router("/auth/", connected_apps_router)
 api.add_router("/oauth/", oauth_router)
 api.add_router("/organizations/", org_router)
+api.add_router("/organizations/", member_router)
+api.add_router("/invitations/", invitation_router)
 api.add_router("/licensing/", licensing_router)
 api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)

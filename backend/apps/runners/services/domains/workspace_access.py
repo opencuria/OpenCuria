@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.exceptions import WorkspaceNotFoundError
 from common.workspace_sharing import WorkspaceAccess, access_level
 

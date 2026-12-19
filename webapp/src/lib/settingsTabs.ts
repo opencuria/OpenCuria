@@ -12,6 +12,7 @@ export const SETTINGS_QUERY_PARAM = 'settings'
 const SETTINGS_TABS = [
   'account',
   'general',
+  'members',
   'provider',
   'agents',
   'credentials',

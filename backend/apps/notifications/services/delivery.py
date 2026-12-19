@@ -48,7 +48,7 @@ from apps.notifications.services import messages
 from apps.notifications.services.messages import JsonObject
 from apps.notifications.services.outbox import activity_refresh
 from apps.notifications.services.stores import NotificationStores
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.utils import decrypt_value
 
 log = structlog.get_logger(__name__)

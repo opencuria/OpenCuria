@@ -6,6 +6,8 @@ delegates to ``APIKeyService``.
 
 Pass all three to NinjaAPI(auth=[JWTAuth(), APIKeyBearer(), APIKeyInHeader()])
 so Django Ninja tries each in order and accepts the first that succeeds.
+Public endpoints that take credentials or links rate-limit each client with
+``CredentialRateThrottle``.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import uuid
 from django.http import HttpRequest
 from ninja.errors import AuthenticationError as NinjaAuthenticationError
 from ninja.security import APIKeyHeader, HttpBearer
+from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.auth_backends import get_auth_backend
 from apps.accounts.models import User
@@ -27,6 +30,19 @@ from common.tickets import EntryGrant
 API_KEY_ATTRIBUTE = "api_key"
 #: Request attribute holding the ID of the login session of a JWT request.
 LOGIN_SESSION_ATTRIBUTE = "login_session_id"
+
+
+class CredentialRateThrottle(AnonRateThrottle):
+    """Limit one credential endpoint per client address.
+
+    ``NINJA_NUM_PROXIES`` decides which ``X-Forwarded-For`` entry is the client.
+    """
+
+    RATE = "10/m"
+
+    def __init__(self, endpoint: str) -> None:
+        self.scope = f"auth-{endpoint}"
+        super().__init__(self.RATE)
 
 
 class JWTAuth(HttpBearer):

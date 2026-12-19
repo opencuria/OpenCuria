@@ -12,6 +12,8 @@ from pathlib import Path
 import django_stubs_ext
 from corsheaders.defaults import default_headers
 
+from config.settings.email_setup import email_settings
+
 # Django classes the type checker treats as generic (ModelAdmin[Model], ...)
 # accept subscripts at runtime too.
 django_stubs_ext.monkeypatch()
@@ -141,6 +143,22 @@ SSO_KEYCLOAK_CLIENT_SECRET = os.getenv("SSO_KEYCLOAK_CLIENT_SECRET", "").strip()
 SSO_KEYCLOAK_SCOPE = (
     os.getenv("SSO_KEYCLOAK_SCOPE", "").strip() or "openid email profile"
 )
+
+# Optional outgoing email over SMTP (email_setup.py, common/mail.py): password
+# reset and invitation mails. Without SMTP_HOST no email leaves the instance;
+# features then offer links to copy instead.
+_EMAIL = email_settings(os.environ)
+SMTP_HOST = _EMAIL.host
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = _EMAIL.host
+EMAIL_PORT = _EMAIL.port
+EMAIL_HOST_USER = _EMAIL.user
+EMAIL_HOST_PASSWORD = _EMAIL.password
+EMAIL_USE_TLS = _EMAIL.use_tls
+EMAIL_USE_SSL = _EMAIL.use_ssl
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = _EMAIL.sender
+SERVER_EMAIL = _EMAIL.sender
 
 AUTH_PASSWORD_VALIDATORS = [
     {

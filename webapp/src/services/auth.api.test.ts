@@ -6,8 +6,10 @@ import {
   createApiKey,
   deleteApiKey,
   endAllSessions,
+  checkPasswordReset,
   endSession,
   exchangeSsoCode,
+  forgotPassword,
   getAuthProviders,
   getMe,
   listApiKeyPermissions,
@@ -16,6 +18,7 @@ import {
   login,
   logout,
   refresh,
+  resetPassword,
   updateApiKey,
   updateProfile,
 } from './auth.api'
@@ -43,6 +46,21 @@ describe('auth API', () => {
     expect(requestBody(fetchMock)).toEqual({ email: 'me@example.com', password: 'pw' })
     expect(requestBody(fetchMock, 1)).toEqual({ refresh_token: 'r' })
     expect(requestBody(fetchMock, 2)).toEqual({ code: 'c', redirect_uri: 'https://app.test/sso' })
+  })
+
+  it('asks for reset links, checks them and sets passwords through them', async () => {
+    const fetchMock = stubFetch({ email: 'me@example.com' })
+    await forgotPassword('me@example.com')
+    await expect(checkPasswordReset('tok')).resolves.toEqual({ email: 'me@example.com' })
+    await resetPassword({ token: 'tok', new_password: 'new-pass' })
+    expect(requests(fetchMock)).toEqual([
+      ['/api/v1/auth/password/forgot/', 'POST'],
+      ['/api/v1/auth/password/reset/check/', 'POST'],
+      ['/api/v1/auth/password/reset/', 'POST'],
+    ])
+    expect(requestBody(fetchMock)).toEqual({ email: 'me@example.com' })
+    expect(requestBody(fetchMock, 1)).toEqual({ token: 'tok' })
+    expect(requestBody(fetchMock, 2)).toEqual({ token: 'tok', new_password: 'new-pass' })
   })
 
   it('rejects wrong credentials with the server message', async () => {

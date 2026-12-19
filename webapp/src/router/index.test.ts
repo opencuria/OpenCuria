@@ -23,6 +23,9 @@ vi.mock('@/views/WorkspacesView.vue', () => page)
 vi.mock('@/views/ScheduledTasksView.vue', () => page)
 vi.mock('@/views/WorkspaceDetailView.vue', () => page)
 vi.mock('@/views/PreviewEntryView.vue', () => page)
+vi.mock('@/views/ForgotPasswordView.vue', () => page)
+vi.mock('@/views/ResetPasswordView.vue', () => page)
+vi.mock('@/views/InvitationView.vue', () => page)
 
 const { router } = await import('./index')
 
@@ -65,6 +68,18 @@ describe('router guard', () => {
     expect(await land('/workspaces/ws-1')).toBe('/login')
     expect(await land('/create-organization')).toBe('/login')
     expect(await land('/sso/callback')).toBe('/sso/callback')
+    expect(await land('/forgot-password')).toBe('/forgot-password')
+    expect(await land('/reset-password/tok')).toBe('/reset-password/tok')
+  })
+
+  it('opens invitations signed in or out, with or without an organization', async () => {
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    Object.assign(auth, { isAuthenticated: true })
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    expect(await land('/reset-password/tok')).toBe('/create-organization')
+    Object.assign(auth, { hasOrganizations: true })
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    expect(await land('/forgot-password')).toBe('/')
   })
 
   it('keeps the way back of a preview that asks for a login', async () => {

@@ -15,7 +15,7 @@ from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission, User
 from apps.accounts.services.admins import require_instance_admin
 from apps.organizations.models import Organization
-from apps.organizations.services import UNSET, OrganizationService, Unset
+from apps.organizations.services.organizations import UNSET, OrganizationService, Unset
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.schemas.runners import (

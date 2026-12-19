@@ -1,4 +1,4 @@
-"""The signed-in user's own name and password."""
+"""Creating accounts; the signed-in user's own name and password."""
 
 from __future__ import annotations
 
@@ -79,3 +79,73 @@ def test_local_accounts_have_a_password(user: User) -> None:
     assert has_password(user)
     user.password = ""
     assert not has_password(user)
+
+
+def test_new_accounts_sign_in_with_their_password() -> None:
+    created = AccountService().create_account(
+        email="new@example.com",
+        password="a-strong-passphrase-42",
+        first_name=" New ",
+        last_name="Person",
+    )
+
+    assert (created.email, created.first_name, created.last_name) == (
+        "new@example.com",
+        "New",
+        "Person",
+    )
+    assert created.is_active
+    assert created.check_password("a-strong-passphrase-42")
+    assert AccountService.account_exists("NEW@example.com")
+
+
+def test_an_existing_address_in_any_case_cannot_get_a_second_account(
+    user: User,
+) -> None:
+    with pytest.raises(ConflictError) as raised:
+        AccountService().create_account(
+            email="Account@Example.com",
+            password="a-strong-passphrase-42",
+            first_name="",
+            last_name="",
+        )
+
+    assert raised.value.code == "account_exists"
+    assert User.objects.count() == 1
+
+
+def test_a_concurrent_signup_of_the_same_address_conflicts(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unique email column decides when the lookup raced another signup."""
+    monkeypatch.setattr(AccountService, "account_exists", staticmethod(lambda _: False))
+
+    with pytest.raises(ConflictError, match="Sign in instead"):
+        AccountService().create_account(
+            email=user.email,
+            password="a-strong-passphrase-42",
+            first_name="",
+            last_name="",
+        )
+
+
+@pytest.mark.parametrize(
+    ("password", "first_name", "message"),
+    [
+        ("short", "", "too short"),
+        ("newperson-example", "", "too similar"),
+        ("a-strong-passphrase-42", "x" * 151, "at most 150"),
+    ],
+)
+def test_new_accounts_follow_the_password_and_name_rules(
+    password: str, first_name: str, message: str
+) -> None:
+    with pytest.raises(InvalidRequestError, match=message):
+        AccountService().create_account(
+            email="newperson@example.com",
+            password=password,
+            first_name=first_name,
+            last_name="",
+        )
+
+    assert not User.objects.filter(email="newperson@example.com").exists()

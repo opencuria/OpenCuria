@@ -15,6 +15,7 @@ vi.mock('@/services/socket', () => ({ connect: vi.fn() }))
 
 const NO_SSO: AuthProviders = {
   password_enabled: true,
+  email_enabled: false,
   sso: {
     enabled: false,
     provider: null,
@@ -25,6 +26,7 @@ const NO_SSO: AuthProviders = {
 }
 const KEYCLOAK: AuthProviders = {
   password_enabled: true,
+  email_enabled: false,
   sso: {
     enabled: true,
     provider: 'keycloak',
@@ -34,9 +36,9 @@ const KEYCLOAK: AuthProviders = {
   },
 }
 
-async function mountLogin(providers: AuthProviders = NO_SSO) {
+async function mountLogin(providers: AuthProviders = NO_SSO, path = '/login') {
   vi.mocked(getAuthProviders).mockResolvedValue(providers)
-  const router = await signInRouter('/login')
+  const router = await signInRouter(path)
   const wrapper = mount(LoginView, {
     global: { plugins: [router], stubs: { OpenCuriaLogo: true } },
   })
@@ -81,6 +83,8 @@ describe('LoginView', () => {
       ['/preview/k3x7-8000?path=%2Fadmin%2F', '/preview/k3x7-8000?path=%2Fadmin%2F'],
       ['/preview/k3x7-x?path=%2F', '/'],
       ['/oauth/authorize?request=r1', '/oauth/authorize?request=r1'],
+      ['/invite/AbC_d-9', '/invite/AbC_d-9'],
+      ['/invite/a/b', '/'],
       ['https://evil.example/preview/k3x7', '/'],
       ['//evil.example', '/'],
       ['/workspaces', '/'],
@@ -93,6 +97,28 @@ describe('LoginView', () => {
       await flushPromises()
       expect(router.currentRoute.value.fullPath).toBe(landed)
     }
+  })
+
+  it('offers a reset link only on instances that send email', async () => {
+    const quiet = await mountLogin()
+    expect(quiet.wrapper.find('[data-testid="login-forgot-password"]').exists()).toBe(false)
+
+    const { router, wrapper } = await mountLogin({ ...NO_SSO, email_enabled: true })
+    await wrapper.get('#email').setValue('me@example.com')
+    await wrapper.get('[data-testid="login-forgot-password"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/forgot-password?email=me@example.com')
+  })
+
+  it('fills in the address it was sent with and confirms a password reset', async () => {
+    const { wrapper } = await mountLogin(NO_SSO, '/login?email=pat%40example.com&reset=1')
+
+    expect((wrapper.get('#email').element as HTMLInputElement).value).toBe('pat@example.com')
+    expect(wrapper.get('[data-testid="login-password-reset"]').text()).toContain(
+      'Your password was changed',
+    )
+    const plain = await mountLogin()
+    expect(plain.wrapper.find('[data-testid="login-password-reset"]').exists()).toBe(false)
   })
 
   it('asks for both fields and shows a refused sign-in', async () => {
@@ -156,7 +182,7 @@ describe('LoginView', () => {
 
   it('refuses an SSO provider without an endpoint', async () => {
     const { wrapper } = await mountLogin({
-      password_enabled: true,
+      ...KEYCLOAK,
       sso: { ...KEYCLOAK.sso, provider: 'oidc', authorization_endpoint: null },
     })
     await wrapper

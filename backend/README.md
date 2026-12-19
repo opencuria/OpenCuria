@@ -5,7 +5,8 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 
 ## Layout
 
-- `apps/accounts`, `apps/organizations`: users, JWT/API-key auth, memberships.
+- `apps/accounts`, `apps/organizations`: users, JWT/API-key auth, password resets,
+  memberships and invitations; `common/mail.py` sends the optional email.
 - `apps/credentials`: Fernet-encrypted secrets; `oauth/` runs MCP OAuth server-side.
 - `apps/plugins`: skills, MCP servers and credential requirements per workspace.
 - `apps/harness`: providers, tools, permissions, engines and the agentic loop.

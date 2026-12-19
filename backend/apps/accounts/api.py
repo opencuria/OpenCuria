@@ -1,9 +1,9 @@
 """
 REST API endpoints for authentication.
 
-Public endpoints (auth=None): login, refresh, providers, SSO callback.
-Logout, sessions, password and API key management require a valid JWT: API
-keys never manage sign-ins or credentials.
+Public endpoints (auth=None): login, refresh, providers, SSO callback and
+password resets through a link. Logout, sessions, password and API key
+management require a valid JWT: API keys never manage sign-ins or credentials.
 """
 
 from __future__ import annotations
@@ -14,23 +14,36 @@ import uuid
 from django.http import HttpRequest
 from ninja import Router, Status
 from ninja.errors import AuthenticationError as NinjaAuthenticationError
-from ninja.throttling import AnonRateThrottle, UserRateThrottle
+from ninja.throttling import UserRateThrottle
 
-from apps.accounts.api_auth import JWTAuth, authenticated_user, login_session_id
-from apps.accounts.auth_backends import DjangoJWTBackend, TokenPair, get_auth_backend
+from apps.accounts.api_auth import (
+    CredentialRateThrottle,
+    JWTAuth,
+    authenticated_user,
+    login_session_id,
+)
+from apps.accounts.auth_backends import (
+    DjangoJWTBackend,
+    FailedLogins,
+    TokenPair,
+    get_auth_backend,
+)
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.accounts.services.account import AccountService
 from apps.accounts.services.api_keys import APIKeyService
+from apps.accounts.services.password_reset import PasswordResetService
 from apps.accounts.services.sessions import LoginSessionService
 from apps.accounts.services.sso import KeycloakSsoService, get_sso_provider_config
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
     InvalidRequestError,
+    LinkInvalidError,
     NotFoundError,
     ServiceError,
     TooManyAttemptsError,
 )
+from common.mail import EmailNotSentError, email_enabled
 
 from .schemas import (
     APIKeyCreatedOut,
@@ -42,6 +55,10 @@ from .schemas import (
     LoginIn,
     LoginSessionOut,
     PasswordChangeIn,
+    PasswordForgotIn,
+    PasswordResetIn,
+    PasswordResetLinkIn,
+    PasswordResetOut,
     RefreshIn,
     SsoCallbackIn,
     SsoProviderOut,
@@ -52,19 +69,6 @@ auth_router = Router(tags=["auth"])
 
 #: Error responses carry a message and a machine-readable code.
 ErrorBody = dict[str, str]
-
-
-class CredentialRateThrottle(AnonRateThrottle):
-    """Limit one credential endpoint per client address.
-
-    ``NINJA_NUM_PROXIES`` decides which ``X-Forwarded-For`` entry is the client.
-    """
-
-    RATE = "10/m"
-
-    def __init__(self, endpoint: str) -> None:
-        self.scope = f"auth-{endpoint}"
-        super().__init__(self.RATE)
 
 
 class AccountRateThrottle(UserRateThrottle):
@@ -173,7 +177,9 @@ def providers(request: HttpRequest) -> AuthProvidersOut:
             client_id=provider.client_id,
             scope=provider.scope,
         )
-    return AuthProvidersOut(password_enabled=True, sso=sso)
+    return AuthProvidersOut(
+        password_enabled=True, sso=sso, email_enabled=email_enabled()
+    )
 
 
 @auth_router.post(
@@ -199,6 +205,78 @@ def sso_callback(
         return _error(401, e)
 
     return _tokens(DjangoJWTBackend().generate_tokens(user, _user_agent(request)))
+
+
+# ---------------------------------------------------------------------------
+# Forgotten passwords
+# ---------------------------------------------------------------------------
+
+
+@auth_router.post(
+    "/password/forgot/",
+    response={204: None, 409: dict, 429: dict},
+    auth=None,
+    throttle=CredentialRateThrottle("password-forgot"),
+    summary="Email a password reset link",
+)
+def forgot_password(
+    request: HttpRequest, payload: PasswordForgotIn
+) -> Status[None] | Status[ErrorBody]:
+    """Email a reset link if the address has an account with a password.
+
+    The answer never tells whether it has: unknown addresses get 204 as well.
+    409 when this instance sends no email.
+    """
+    del request  # Ninja passes the request positionally; the body says it all.
+    try:
+        PasswordResetService().request_by_email(payload.email)
+    except EmailNotSentError as e:
+        return _error(409, e)
+    return Status(204, None)
+
+
+@auth_router.post(
+    "/password/reset/check/",
+    response={200: PasswordResetOut, 400: dict, 429: dict},
+    auth=None,
+    throttle=CredentialRateThrottle("password-reset-check"),
+    summary="Check a password reset link",
+)
+def check_password_reset(
+    request: HttpRequest, payload: PasswordResetLinkIn
+) -> Status[PasswordResetOut] | Status[ErrorBody]:
+    """Return the account of a link that still works, before a password is chosen."""
+    del request  # Ninja passes the request positionally; the token says it all.
+    try:
+        user = PasswordResetService().user_of(payload.token)
+    except LinkInvalidError as e:
+        return _error(400, e)
+    return Status(200, PasswordResetOut(email=user.email))
+
+
+@auth_router.post(
+    "/password/reset/",
+    response={200: PasswordResetOut, 400: dict, 409: dict, 429: dict},
+    auth=None,
+    throttle=CredentialRateThrottle("password-reset"),
+    summary="Set a new password through a reset link",
+)
+def reset_password(
+    request: HttpRequest, payload: PasswordResetIn
+) -> Status[PasswordResetOut] | Status[ErrorBody]:
+    """Set a new password, end the link and sign out every device.
+
+    The account's failed logins are forgotten, so it can sign in right away.
+    """
+    del request  # Ninja passes the request positionally; the body says it all.
+    try:
+        user = PasswordResetService().reset(payload.token, payload.new_password)
+    except (LinkInvalidError, InvalidRequestError) as e:
+        return _error(400, e)
+    except ConflictError as e:
+        return _error(409, e)
+    FailedLogins().reset(user.email)
+    return Status(200, PasswordResetOut(email=user.email))
 
 
 # ---------------------------------------------------------------------------

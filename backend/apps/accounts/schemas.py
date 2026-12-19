@@ -55,6 +55,13 @@ class AuthProvidersOut(Schema):
 
     password_enabled: bool = True
     sso: SsoProviderOut
+    email_enabled: bool = Field(
+        default=False,
+        description=(
+            "Whether this instance sends email: password reset links and "
+            "invitations by mail"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +81,30 @@ class PasswordChangeIn(Schema):
 
     current_password: str
     new_password: str
+
+
+class PasswordForgotIn(Schema):
+    """Request schema for asking for a password reset link by email."""
+
+    email: str = Field(..., max_length=254)
+
+
+class PasswordResetLinkIn(Schema):
+    """A password reset link's token, to check before choosing a password."""
+
+    token: str = Field(..., max_length=512)
+
+
+class PasswordResetIn(PasswordResetLinkIn):
+    """Request schema for setting a new password through a reset link."""
+
+    new_password: str
+
+
+class PasswordResetOut(Schema):
+    """The account a password reset link is for."""
+
+    email: str
 
 
 class LoginSessionOut(Schema):

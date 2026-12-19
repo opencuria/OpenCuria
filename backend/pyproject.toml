@@ -1039,7 +1039,7 @@ strict = [
   "apps/organizations/models.py",
   "apps/organizations/repositories.py",
   "apps/organizations/schemas.py",
-  "apps/organizations/services.py",
+  "apps/organizations/services",
   "apps/credentials/admin.py",
   "apps/credentials/api",
   "apps/credentials/apps.py",

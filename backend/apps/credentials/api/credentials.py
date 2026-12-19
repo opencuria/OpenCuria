@@ -38,7 +38,7 @@ from apps.credentials.services.service_definitions import (
     CredentialServiceSvc,
     OrgCredentialServiceActivationSvc,
 )
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
