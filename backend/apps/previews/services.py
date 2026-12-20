@@ -23,8 +23,8 @@ from asgiref.sync import sync_to_async
 from apps.accounts.services.sessions import LoginSessionService
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.runner_accessor import create_harness_accessor
-from apps.harness.browser.test_login_files import OriginLogins, TestLoginFinder
-from apps.harness.browser.test_logins import TestLoginFile, preview_origin
+from apps.harness.browser.local_login_files import OriginLogins, TestLoginFinder
+from apps.harness.browser.local_logins import TestLoginFile, preview_origin
 from apps.previews.policy import (
     AUTH_PATH,
     cookie_header,

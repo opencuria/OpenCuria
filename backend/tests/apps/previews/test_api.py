@@ -8,7 +8,7 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.previews import api as previews_api
 from apps.previews.services import PreviewTestLogins
 from common.exceptions import ConflictError, NotFoundError

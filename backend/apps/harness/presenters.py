@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from apps.harness.browser.test_logins import TestLoginFile
+from apps.harness.browser.local_logins import TestLoginFile
 from apps.harness.engines.schemas import EngineModelOut
 from apps.harness.models.sessions import HarnessSessionMode, HarnessSessionStatus
 from apps.harness.part_display import (

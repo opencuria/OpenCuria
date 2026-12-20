@@ -26,7 +26,7 @@ from apps.runners.services.composition import get_runner_service
 from common.exceptions import ServiceError
 from common.listening_ports import LISTENING_COMMAND, parse_listening
 
-from .test_logins import (
+from .local_logins import (
     MAX_FILE_BYTES,
     TEST_LOGINS_FILE,
     TestLoginFile,

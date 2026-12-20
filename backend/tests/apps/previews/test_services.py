@@ -10,8 +10,8 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.accounts.services.sessions import LoginSessionService
-from apps.harness.browser.test_login_files import LookupShell
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
+from apps.harness.browser.local_login_files import LookupShell
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.previews.services import PreviewService
 from apps.runners.domain.previews import PreviewRef
 from apps.runners.models.workspaces import WorkspaceProcess

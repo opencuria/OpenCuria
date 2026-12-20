@@ -12,13 +12,13 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import logins as logins_api
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.harness.browser.login_menu import (
     DesktopFill,
     DesktopLogins,
     FillResult,
     WebsiteLoginOption,
 )
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import api_client

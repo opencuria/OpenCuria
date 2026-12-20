@@ -37,8 +37,8 @@ from .choices import (
     website_scope,
     website_values,
 )
-from .test_login_files import TestLoginFinder, WorkspaceLogins
-from .test_logins import TestLoginFile, is_local_origin
+from .local_login_files import TestLoginFinder, WorkspaceLogins
+from .local_logins import TestLoginFile, is_local_origin
 
 if TYPE_CHECKING:
     from apps.accounts.models import User

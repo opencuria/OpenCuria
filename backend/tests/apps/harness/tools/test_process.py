@@ -8,8 +8,8 @@ import pytest
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.process_launch import BackgroundProcessLaunch
-from apps.harness.browser.test_login_files import LookupShell
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
+from apps.harness.browser.local_login_files import LookupShell
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.process import (
     ProcessDeleteTool,

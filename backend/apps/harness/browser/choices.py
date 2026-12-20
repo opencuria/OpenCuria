@@ -1,7 +1,7 @@
 """Which stored login may fill a tab: website logins and test logins.
 
 Website logins (credentials) fill their allowed https origins only and are
-decrypted only for a fill. Test logins (``test_logins``) fill only the local
+decrypted only for a fill. Test logins (``local_logins``) fill only the local
 origin they name; forms there may submit to any local origin of the
 workspace (an app's API usually runs on another port).
 """
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from apps.credentials.models import Credential
 from apps.credentials.services.website_logins import WebsiteLoginSvc
 
+from .local_logins import TestLogin, is_local_origin, same_local_origin
 from .login import FieldKind, FillScope
-from .test_logins import TestLogin, is_local_origin, same_local_origin
 
 
 def website_scope(credential: Credential) -> FillScope:

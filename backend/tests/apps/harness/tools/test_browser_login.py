@@ -17,8 +17,8 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import (
     OrgCredentialServiceActivationSvc,
 )
-from apps.harness.browser.test_login_files import LookupShell
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
+from apps.harness.browser.local_login_files import LookupShell
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
 from tests.apps.harness.browser.devtools_fixtures import (

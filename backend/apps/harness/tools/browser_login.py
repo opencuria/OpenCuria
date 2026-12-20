@@ -33,8 +33,8 @@ from apps.harness.browser.choices import (
     website_scope,
     website_values,
 )
-from apps.harness.browser.test_login_files import OriginLogins, TestLoginFinder
-from apps.harness.browser.test_logins import (
+from apps.harness.browser.local_login_files import OriginLogins, TestLoginFinder
+from apps.harness.browser.local_logins import (
     TEST_LOGINS_FILE,
     TestLogin,
     is_local_origin,

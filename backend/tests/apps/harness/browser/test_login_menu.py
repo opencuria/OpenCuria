@@ -17,9 +17,9 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import (
     OrgCredentialServiceActivationSvc,
 )
+from apps.harness.browser.local_login_files import LookupShell
+from apps.harness.browser.local_logins import TestLogin, TestLoginFile
 from apps.harness.browser.login_menu import DesktopFill, LoginMenuService
-from apps.harness.browser.test_login_files import LookupShell
-from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.organizations.models import Organization
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.workspaces import Workspace

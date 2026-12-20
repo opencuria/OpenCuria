@@ -18,7 +18,7 @@ from apps.harness.browser.choices import (
     website_scope,
     website_values,
 )
-from apps.harness.browser.test_logins import TestLogin
+from apps.harness.browser.local_logins import TestLogin
 from tests.apps.runners.factories import create_member, create_org, create_user
 
 pytestmark = pytest.mark.django_db

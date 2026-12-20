@@ -19,8 +19,8 @@ from typing_extensions import override
 from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, RunnerAccessorError
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.access.process_launch import BackgroundProcessLaunch
-from apps.harness.browser.test_login_files import TestLoginFinder, WorkdirLogins
-from apps.harness.browser.test_logins import format_hint
+from apps.harness.browser.local_login_files import TestLoginFinder, WorkdirLogins
+from apps.harness.browser.local_logins import format_hint
 from apps.runners.enums import ProcessKind
 from common.exceptions import ServiceError
 

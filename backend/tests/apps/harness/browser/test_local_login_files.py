@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 from apps.harness.access.base import ExecResult
-from apps.harness.browser import test_login_files as files_module
-from apps.harness.browser.test_login_files import (
+from apps.harness.browser import local_login_files as files_module
+from apps.harness.browser.local_login_files import (
     ProcessRow,
     RunnerSources,
     TestLoginFinder,

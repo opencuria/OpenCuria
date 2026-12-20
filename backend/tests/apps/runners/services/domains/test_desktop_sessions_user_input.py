@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import create_member
 from tests.apps.runners.services.domains.desktop_fixtures import input_service
@@ -21,7 +22,8 @@ def desktop(workspace, user, monkeypatch):
 
 
 def _hold(service, workspace, user, viewer=VIEWER):
-    return service.desktop_sessions.user_input(
+    sessions: DesktopSessionsService = service.desktop_sessions
+    return sessions.user_input(
         workspace.id,
         user=user,
         organization_id=workspace.runner.organization_id,

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from apps.harness.browser.test_logins import (
+from apps.harness.browser.local_logins import (
     MAX_ERRORS,
     MAX_FILE_BYTES,
     MAX_LOGINS,
