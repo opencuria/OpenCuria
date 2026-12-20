@@ -1,4 +1,4 @@
-import React, { type RefObject } from "react";
+import React, { useState, type RefObject } from "react";
 import {
   ActivityIndicator,
   StyleSheet,
@@ -13,6 +13,7 @@ import { showToast } from "../../ui/toast";
 import { KEY_ACCESSORY_HEIGHT } from "../KeyAccessoryBar";
 import type { WorkspaceToolProps } from "../types";
 import { DesktopKeyControls, DesktopKeyboardInput } from "./DesktopKeyboard";
+import { DesktopLoginsSheet } from "./DesktopLoginsSheet";
 import { DesktopScreen, type DesktopScreenHandle } from "./DesktopScreen";
 import { DesktopStatusBar } from "./DesktopStatusBar";
 import { DesktopTrackpad } from "./DesktopTrackpad";
@@ -288,11 +289,15 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
   const layout = usePanelLayout(props, { ...view, fb: session.fb }, input);
   useScreenBox(session.viewport, layout.box);
   const zoom = useZoom(session.viewport);
+  const [loginsOpen, setLoginsOpen] = useState(false);
   const menu = desktopMenu({
     ...{ client: props.client, workspaceId, inject: page.inject, viewer },
     ...{ canControl, connected: session.connected, retry: page.retry },
     ...{ zoomLevel: zoom.zoomLevel, fitToScreen: zoom.fitToScreen },
     dismissKeyboard: input.dismissKeyboard,
+    openLogins: () => {
+      setLoginsOpen(true);
+    },
   });
   const background = view.fullscreen ? FULLSCREEN_BACKGROUND : theme.background;
   // Slots stay in place across full screen (null instead of removal), so the
@@ -329,6 +334,16 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
         shown={active && canControl && !view.fullscreen}
         bottomInset={bottomInset}
       />
+      {loginsOpen ? (
+        <DesktopLoginsSheet
+          client={props.client}
+          workspaceId={workspaceId}
+          viewerClientId={viewer.coordinator.viewerClientId}
+          onClose={() => {
+            setLoginsOpen(false);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

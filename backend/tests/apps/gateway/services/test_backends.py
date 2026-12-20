@@ -378,3 +378,66 @@ async def test_app_ports_need_the_grant_and_a_running_process():
     with pytest.raises(BackendError) as closed:
         await nothing.resolve_port(GRANT, 8000)
     assert closed.value.code == "backend_port_closed"
+
+
+def _target() -> backends.BackendTarget:
+    return backends.BackendTarget(
+        workspace_id=uuid.uuid4(),
+        process_id=uuid.uuid4(),
+        process_name="api",
+        pid=1200,
+        port=3000,
+        address=API,
+    )
+
+
+async def test_http_connections_wait_for_a_free_slot_then_refuse(monkeypatch):
+    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
+    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+    service = service_for(FakeRunners(), FakeWorkspace(ALIVE))
+    target = _target()
+    first = await service.open_stream(target)
+
+    with pytest.raises(BackendError) as busy:
+        await service.open_stream(target)
+
+    assert (busy.value.status, busy.value.retry_after) == (503, 2)
+    await first.aclose()
+    await (await service.open_stream(target)).aclose()
+
+
+async def test_a_connection_relays_its_stream_and_returns_its_slot_once(monkeypatch):
+    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
+    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+    service = service_for(FakeRunners(), FakeWorkspace(ALIVE))
+    target = _target()
+    stream = await service.open_stream(target)
+
+    await stream.send(b"GET / HTTP/1.1\r\n\r\n")
+    await stream.send_eof()
+    assert await stream.receive() == b""
+    assert await stream.wait_closed() is None
+    await stream.aclose()
+    await stream.aclose()
+
+    # The one slot came back once: one more connection, then a refusal.
+    second = await service.open_stream(target)
+    with pytest.raises(BackendError):
+        await service.open_stream(target)
+    await second.aclose()
+
+
+async def test_a_connection_that_cannot_open_returns_its_slot(monkeypatch):
+    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
+    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+
+    class Refusing(FakeWorkspace):
+        def open_tcp(self, host, port, timeout=None):
+            raise OSError("connection refused")
+
+    service = service_for(FakeRunners(), Refusing(ALIVE))
+    target = _target()
+
+    for _ in range(2):
+        with pytest.raises(OSError, match="connection refused"):
+            await service.open_stream(target)

@@ -9,10 +9,22 @@ from pathlib import Path
 
 import pytest
 
+from apps.harness.browser.login import LOGIN_KIT
 from apps.previews.realtime import ingress
 from tests.apps.runners.support.workflows import run_program
 
-BRIDGE = Path(ingress.__file__).with_name("bridge.js").read_text(encoding="utf-8")
+#: The bridge with a stand-in login kit (the real kit runs in Chrome:
+#: ``tests/apps/harness/browser/test_login_chrome.py``).
+BRIDGE = (
+    Path(ingress.__file__)
+    .with_name("bridge.js")
+    .read_text(encoding="utf-8")
+    .replace(
+        "__OPENCURIA_LOGIN_KIT__",
+        "({ find: function (doc) { return doc.loginFields || {}; },"
+        " set: function (el, value) { el.value = value; } })",
+    )
+)
 LOCALHOST = Path(ingress.__file__).with_name("localhost.js").read_text(encoding="utf-8")
 WEB_ORIGIN = "https://oc.test"
 
@@ -249,8 +261,43 @@ def test_the_companion_stays_inert_outside_an_iframe():
     )
 
 
+FILL_CHECKS = r"""
+const user = make('input', { type: 'email' });
+const secret = make('input', { type: 'password' });
+document.currentScript = { getAttribute: (name) => (name === 'data-port' ? '5173' : null) };
+run(true);
+// Page reports name the workspace port the preview stands for.
+assert.equal(last('opencuria:preview-page').data.port, 5173);
+document.loginFields = { username: user, password: secret };
+const fill = { type: 'opencuria:preview-fill-login', username: 'admin@example.com', password: 'admin' };
+// Only the framing web app may fill: not another window, not another origin.
+message(fill, {}, WEB_ORIGIN);
+message(fill, parentWindow, 'https://evil.test');
+assert.equal(user.value, undefined);
+assert.equal(last('opencuria:preview-login-filled'), undefined);
+message(fill);
+assert.equal(user.value, 'admin@example.com');
+assert.equal(secret.value, 'admin');
+const filled = last('opencuria:preview-login-filled');
+assert.equal(filled.origin, WEB_ORIGIN);
+assert.deepEqual(plain(filled.data.filled), ['username', 'password']);
+// One step of a multi-step login: only the fields the page has.
+document.loginFields = { username: user };
+message({ type: 'opencuria:preview-fill-login', username: 'next', password: 42 });
+assert.equal(user.value, 'next');
+assert.deepEqual(plain(last('opencuria:preview-login-filled').data.filled), ['username']);
+"""
+
+
+def test_the_bridge_fills_test_logins_only_for_the_framing_web_app():
+    _run(FILL_CHECKS)
+
+
 def test_ingress_serves_the_bridge_with_the_web_apps_origin():
     assert ingress._ORIGIN_PLACEHOLDER in BRIDGE
+    # The bridge fills with the workspace browser's login kit.
+    assert "__OPENCURIA_LOGIN_KIT__" not in ingress._BRIDGE
+    assert LOGIN_KIT.strip() in ingress._BRIDGE
     # One script: the workspace's localhost first, then the companion.
     assert ingress._BRIDGE.index("__opencuriaLocalhost") < ingress._BRIDGE.index(
         "__opencuriaBridge"

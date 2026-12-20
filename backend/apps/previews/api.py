@@ -6,7 +6,7 @@ The proxy in front asks ``/tls/`` before it gets a preview host's certificate.
 from __future__ import annotations
 
 from django.http import HttpRequest
-from ninja import Router, Status
+from ninja import Query, Router, Status
 
 from apps.accounts.api_auth import (
     authenticated_user,
@@ -14,11 +14,14 @@ from apps.accounts.api_auth import (
     entry_grant,
 )
 from apps.accounts.models import APIKeyPermission
+from apps.harness.presenters import login_files_out
+from apps.harness.schemas import TestLoginsOut
 from apps.previews.schemas import (
     PreviewEntryIn,
     PreviewEntryOut,
     PreviewOpenIn,
     PreviewOut,
+    PreviewTestLoginsQuery,
 )
 from apps.previews.services import PreviewService
 from common.api_errors import api_key_permission_denied, error_status
@@ -34,6 +37,7 @@ _PERMISSION = APIKeyPermission.WORKSPACES_PROCESSES_RUN
 Answer = (
     Status[PreviewOut]
     | Status[PreviewEntryOut]
+    | Status[TestLoginsOut]
     | Status[ErrorOut]
     | Status[dict[str, str]]
     | Status[None]
@@ -117,3 +121,48 @@ def preview_entry(request: HttpRequest, key: str, payload: PreviewEntryIn) -> An
     except NotFoundError as exc:
         return error_status(404, exc)
     return Status(200, PreviewEntryOut(url=entry.url, expires_in=entry.expires_in))
+
+
+@preview_router.get(
+    "/{key}/test-logins/",
+    response={200: TestLoginsOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="List the test logins of a preview page's app",
+)
+async def preview_test_logins(
+    request: HttpRequest, key: str, query: Query[PreviewTestLoginsQuery]
+) -> Answer:
+    """Return the test logins of ``http://localhost:<port>``, which the page shows.
+
+    *key* names the preview (or one of its port views); *port* is the
+    workspace port of the page, as the preview's bridge reports it. The
+    web app fills and copies them; secret website logins are never offered
+    in previews.
+    """
+    if not check_api_key_permission(
+        request, APIKeyPermission.WORKSPACES_PROCESSES_READ
+    ):
+        return api_key_permission_denied(
+            APIKeyPermission.WORKSPACES_PROCESSES_READ.value
+        )
+    try:
+        found = await PreviewService().test_logins(
+            key,
+            query.port,
+            user_id=authenticated_user(request).id,
+            organization_id=get_organization_id(request),
+        )
+    except NotFoundError as exc:
+        return error_status(404, exc)
+    except ConflictError as exc:
+        return error_status(409, exc)
+    except (RuntimeError, TimeoutError, OSError):
+        return Status(
+            409,
+            ErrorOut(
+                detail="The workspace did not answer; try again when it runs.",
+                code="workspace_unreachable",
+            ),
+        )
+    return Status(
+        200, TestLoginsOut(origin=found.origin, files=login_files_out(found.files))
+    )

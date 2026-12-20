@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import pytest
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.process_launch import BackgroundProcessLaunch
+from apps.harness.browser.test_login_files import LookupShell
+from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.process import (
     ProcessDeleteTool,
@@ -291,3 +295,94 @@ def test_process_start_tells_agents_how_web_apps_reach_the_user() -> None:
         assert rule in description
     for gone in ("one port", "relative URLs", "X-Forwarded-Host"):
         assert gone not in description
+
+
+@dataclass
+class FakeWorkdirLogins:
+    """The test-login file of a working directory's repository."""
+
+    found: TestLoginFile | Exception
+    workdirs: list[str] = field(default_factory=list[str])
+
+    async def for_workdir(self, shell: LookupShell, workdir: str) -> TestLoginFile:
+        self.workdirs.append(workdir)
+        if isinstance(self.found, Exception):
+            raise self.found
+        return self.found
+
+
+_APP = "/workspace/app"
+_VALID = TestLoginFile(
+    _APP, (TestLogin("Admin", "http://localhost:5173", "a", "b"),), (), True
+)
+
+
+async def _start(finder: FakeWorkdirLogins, accessor: FakeAccessor, **args: object):
+    return await ProcessStartTool(finder).execute(
+        {"command": "npm run dev", "name": "web", "workdir": _APP, **args},
+        _ctx(accessor),
+    )
+
+
+async def test_a_new_preview_tells_the_agent_where_test_logins_go() -> None:
+    finder = FakeWorkdirLogins(TestLoginFile(_APP))
+    accessor = PreviewAccessor()
+
+    first = await _start(finder, accessor, for_user=True)
+    again = await _start(finder, accessor, for_user=True)
+
+    assert first.output.endswith(
+        "If the app has a login, keep its test accounts in "
+        "/workspace/app/.opencuria/test-logins.json as "
+        '{"version":1,"logins":[{"name","origin":"http://localhost:<port>",'
+        '"username","password"}]} so the user can fill them into the preview.'
+    )
+    # A restart is no new preview: the hint is not repeated.
+    assert "test-logins.json" not in again.output
+    assert finder.workdirs == [_APP, _APP]
+
+
+async def test_an_invalid_file_is_reported_instead_on_every_start() -> None:
+    errors = tuple(f"Login {i}: name is missing" for i in range(1, 6))
+    finder = FakeWorkdirLogins(TestLoginFile(_APP, (), errors, True))
+    accessor = PreviewAccessor()
+
+    await _start(finder, accessor, for_user=True)
+    result = await _start(finder, accessor, for_user=True)
+
+    assert result.output.endswith(
+        " /workspace/app/.opencuria/test-logins.json is invalid: "
+        "Login 1: name is missing; Login 2: name is missing; "
+        "Login 3: name is missing; 2 more."
+    )
+
+
+@pytest.mark.parametrize(
+    ("finder", "accessor", "args"),
+    [
+        # A valid file: nothing more to say.
+        (FakeWorkdirLogins(_VALID), PreviewAccessor(), {"for_user": True}),
+        # The lookup is best effort.
+        (
+            FakeWorkdirLogins(RuntimeError("lookup failed")),
+            PreviewAccessor(),
+            {"for_user": True},
+        ),
+        # Work processes and apps without a preview get no hint.
+        (FakeWorkdirLogins(TestLoginFile(_APP)), PreviewAccessor(), {}),
+        (FakeWorkdirLogins(TestLoginFile(_APP)), FakeAccessor(), {"for_user": True}),
+    ],
+)
+async def test_no_hint_without_a_new_preview_lacking_a_valid_file(
+    finder: FakeWorkdirLogins, accessor: FakeAccessor, args: dict[str, object]
+) -> None:
+    result = await _start(finder, accessor, **args)
+
+    assert "test-logins" not in result.output
+    assert result.output.endswith(
+        "Logs: read /workspace/.opencuria/processes/proc-1.log."
+    )
+
+
+def test_test_logins_add_nothing_to_the_tool_description() -> None:
+    assert "login" not in ProcessStartTool().description.lower()

@@ -1,9 +1,15 @@
 /**
  * A client double for the desktop panel tests: desktop lease calls that
- * hold the viewer, control this viewer takes and gives back, the
- * workspace's desktop size and realtime events the test emits.
+ * hold the viewer, control this viewer takes and gives back, the logins of
+ * the browser's active tab, the workspace's desktop size and realtime events
+ * the test emits.
  */
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import type {
+  DesktopLoginFill,
+  DesktopLoginFillResult,
+  DesktopLogins,
+} from "@opencuria/client/logins";
 import { buildClient } from "@opencuria/client/client.fixtures";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { DesktopStatus } from "@opencuria/chat-core/desktopViewer";
@@ -72,6 +78,21 @@ export function fakeClient() {
         ),
     ),
   };
+  const logins = {
+    desktop: jest.fn<Promise<DesktopLogins>, [string]>(() =>
+      Promise.resolve({
+        origin: "https://example.com",
+        test_logins: [],
+        website_logins: [{ id: "cred-1", name: "Example", username: "ada" }],
+      }),
+    ),
+    fillDesktop: jest.fn<
+      Promise<DesktopLoginFillResult>,
+      [string, DesktopLoginFill]
+    >((_id, fill) =>
+      Promise.resolve({ status: "filled", origin: fill.origin, filled: [] }),
+    ),
+  };
   const workspaces = {
     get: jest.fn<Promise<Workspace>, [string, AbortSignal?]>(() =>
       Promise.resolve(
@@ -91,6 +112,7 @@ export function fakeClient() {
   };
   const client: OpenCuriaClient = buildClient({
     desktop,
+    logins,
     workspaces,
     realtime,
   });
@@ -98,5 +120,5 @@ export function fakeClient() {
     handlers.get(event)?.forEach((handler) => {
       handler(data);
     });
-  return { client, desktop, workspaces, realtime, emit, setControl };
+  return { client, desktop, logins, workspaces, realtime, emit, setControl };
 }

@@ -110,6 +110,13 @@ the values and tool results are scrubbed of them. Code running in the workspace
 can still read what was typed into its browser, and members a workspace is shared
 with for use share its signed-in sessions.
 
+Test accounts of your own app live in its repository as
+`.opencuria/test-logins.json` (`{"version": 1, "logins": [{"name", "origin",
+"username", "password", "note"}]}`), so every workspace with the repository has
+them. They are test data, shown and copied in the web preview, the desktop and
+the workspace overview, and filled only into local origins of the workspace
+(`http(s)://localhost:<port>` or `127.0.0.1`, and the preview of that port).
+
 ## Use OpenCuria from Claude (MCP)
 
 Claude, Claude Code, Cursor and other MCP clients use OpenCuria's tools at

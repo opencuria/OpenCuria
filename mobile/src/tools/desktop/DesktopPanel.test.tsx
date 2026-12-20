@@ -28,6 +28,7 @@ jest.mock("expo-clipboard", () => ({
 
 const mockToasts: unknown[] = [];
 jest.mock("../../ui/toast", () => ({
+  ...jest.requireActual<typeof import("../../ui/toast")>("../../ui/toast"),
   showToast: (toast: unknown) => mockToasts.push(toast),
 }));
 
@@ -302,6 +303,38 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
   });
   expect(screen.getByTestId("desktop-status")).toHaveTextContent("Stopped");
   expect(screen.getByTestId("desktop-stopped")).toBeTruthy();
+});
+
+it("fills a login from the menu with this viewer and closes the logins", async () => {
+  const fake = await renderConnected();
+  fireEvent.press(screen.getByTestId("desktop-menu"));
+  await actAsync(() => {
+    fireEvent.press(screen.getByLabelText("Logins"));
+  });
+  expect(fake.logins.desktop).toHaveBeenCalledWith("ws");
+  expect(
+    screen.getByTestId("desktop-logins-sheet", { includeHiddenElements: true }),
+  ).toBeTruthy();
+  await actAsync(() => {
+    fireEvent.press(
+      screen.getByTestId("website-login-fill:cred-1", {
+        includeHiddenElements: true,
+      }),
+    );
+  });
+  expect(fake.logins.fillDesktop).toHaveBeenCalledWith("ws", {
+    viewer_client_id: "11111111-2222-4333-8444-555555555555",
+    origin: "https://example.com",
+    credential_id: "cred-1",
+  });
+  expect(
+    screen.queryByTestId("desktop-logins-sheet", {
+      includeHiddenElements: true,
+    }),
+  ).toBeNull();
+  expect(mockToasts).toEqual([
+    expect.objectContaining({ title: "Login filled", tone: "success" }),
+  ]);
 });
 
 it("shows the screen alone, like a full-screen video, while a phone is turned sideways", async () => {

@@ -32,6 +32,7 @@ from typing_extensions import override
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.browser import login
 from apps.harness.browser.cdp import CdpConnection, CdpObject
+from apps.previews.realtime import ingress
 from tests.apps.harness.support.fakes import FakeAccessor
 
 _CANDIDATES = ("/opt/google/chrome/google-chrome", "google-chrome", "chromium")
@@ -86,6 +87,33 @@ PAGES = {
     "/framed": """<p>Sign in below</p>
         <iframe src="https://evil.test:{port}/react" width="400" height="200"></iframe>""",
     "/empty": "<p>Nothing to fill</p>",
+    # The web app framing a preview: it fills a test login through the bridge.
+    "/preview": """
+        <iframe src="/preview-app"></iframe>
+        <script>
+        addEventListener('message', (event) => {
+          const app = document.querySelector('iframe').contentWindow;
+          if (event.data.type === 'opencuria:preview-page' && !window.reportedPort) {
+            window.reportedPort = event.data.port;
+            app.postMessage({type: 'opencuria:preview-fill-login',
+              username: 'admin@example.com', password: 'admin'}, location.origin);
+          } else if (event.data.type === 'opencuria:preview-login-filled') {
+            window.fills = (window.fills || 0) + 1;
+            document.title = 'filled:' + event.data.filled.join(',');
+          }
+        });
+        </script>""",
+    # A preview page of workspace port 5173 with the served bridge script.
+    "/preview-app": f"""
+        <input name="email" type="email" autocomplete="username">
+        <input name="pw" type="password">{_TRACKED}
+        <script>window.postMessage({{type: 'opencuria:preview-fill-login',
+          username: 'own', password: 'own'}}, '*');</script>
+        <script data-port="5173">{
+        ingress._BRIDGE.replace(
+            ingress._ORIGIN_PLACEHOLDER, '"https://login.test:{port}"'
+        )
+    }</script>""",
 }
 
 
@@ -386,3 +414,30 @@ async def test_never_inspects_frames_or_pages_of_other_origins(
     assert site.origin("evil.test") in framed.frame_origins
     page = await _open(cdp, site.url("evil.test", "/react"))
     assert await login.find_login_form(cdp, page, {site.origin("login.test")}) is None
+
+
+async def test_the_preview_bridge_fills_a_test_login_for_the_framing_web_app(
+    cdp: CdpConnection, site: Site
+) -> None:
+    """The bridge fills with the same kit, only for the web app framing it."""
+    page = await _open(cdp, site.url("login.test", "/preview"))
+
+    title = ""
+    for _ in range(100):
+        title = await _evaluate(cdp, page.session_id, "document.title")
+        if title:
+            break
+        await asyncio.sleep(0.05)
+
+    assert title == "filled:username,password"
+    assert await _evaluate(cdp, page.session_id, "window.reportedPort") == 5173
+    await asyncio.sleep(0.2)
+    # The page's own message (not the web app's) filled nothing.
+    assert await _evaluate(cdp, page.session_id, "window.fills") == 1
+    state = await _evaluate(cdp, page.session_id, "frames[0].loginState")
+    assert state == {
+        "email": "admin@example.com",
+        "email:changed": True,
+        "pw": "admin",
+        "pw:changed": True,
+    }

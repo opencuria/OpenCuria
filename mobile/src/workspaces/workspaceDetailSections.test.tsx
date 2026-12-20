@@ -12,6 +12,7 @@ import {
 } from "../ui/formRows.fixtures";
 import {
   ACCESS_ROUTE,
+  TEST_LOGINS_ROUTE,
   detailSections,
   type DetailContext,
 } from "./workspaceDetailSections";
@@ -81,6 +82,7 @@ describe("detailSections", () => {
     expect(sections.map((section) => section.id)).toEqual([
       "header",
       "status",
+      "test-logins",
       "general",
       "sharing",
       "access",
@@ -91,6 +93,7 @@ describe("detailSections", () => {
       "workspace-header",
       "image",
       "runner",
+      "test-logins-link",
       "name",
       "sharing-level",
       "access-link",
@@ -246,6 +249,12 @@ describe("detailSections", () => {
     expect(link(null)).toMatchObject({ subtitle: "Loading…", busy: true });
   });
 
+  it("links to the test logins of the workspace's apps", () => {
+    expect(
+      rowOfKind(detailSections(context(running)), "test-logins-link", "link"),
+    ).toMatchObject({ title: "Test logins", route: TEST_LOGINS_ROUTE });
+  });
+
   it("removes, or retries a failed removal", () => {
     const sheet = context(running);
     pressRow(detailSections(sheet), "remove");
@@ -303,6 +312,7 @@ describe("detailSections", () => {
       [
         "header",
         "status",
+        "test-logins",
         "general",
         "sharing",
         "access",
@@ -313,10 +323,10 @@ describe("detailSections", () => {
     ],
     [
       "manage",
-      ["header", "status", "general", "resources", "danger"],
+      ["header", "status", "test-logins", "general", "resources", "danger"],
       ["open", "stop", "reset"],
     ],
-    ["use", ["header", "status"], ["open"]],
+    ["use", ["header", "status", "test-logins"], ["open"]],
     ["previews", ["header", "status"], []],
   ])(
     "shows %s access only the sections and actions it allows",

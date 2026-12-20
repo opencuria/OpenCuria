@@ -22,6 +22,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
 import DesktopConnectionDot from './DesktopConnectionDot.vue'
 import DesktopTakeControl from './DesktopTakeControl.vue'
+import DesktopLoginMenu from './DesktopLoginMenu.vue'
 import { Monitor, RefreshCw, Square, Copy, ClipboardPaste, X } from '@lucide/vue'
 
 const props = defineProps<{
@@ -85,6 +86,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
           <DesktopConnectionDot />
         </div>
         <div class="flex items-center gap-1">
+          <DesktopLoginMenu />
           <DesktopTakeControl
             :busy="takeControlBusy"
             @take-control="takeControl"

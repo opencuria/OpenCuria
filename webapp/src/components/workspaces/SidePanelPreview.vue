@@ -8,7 +8,8 @@
  * elements the agent shows (`preview_show`). "Open in new tab" opens the
  * web app's entry route, which logs the new tab into the same page. Pages of
  * other workspace ports open in the preview's port views (origins of their
- * own); the panel follows the iframe there.
+ * own); the panel follows the iframe there. "Logins" lists the test logins
+ * of the app on the page's port and fills one through the bridge.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AppWindow, ExternalLink, RefreshCw } from '@lucide/vue'
@@ -25,7 +26,15 @@ import { useNotificationStore } from '@/stores/notifications'
 import { previewEntryPath, previewViewLabel, usePreviewsStore } from '@/stores/previews'
 import { useProcessesStore } from '@/stores/processes'
 import { registerPointingPreview } from '@/services/voicePointing'
+import { previewTestLogins } from '@/services/logins.api'
 import { isRecord } from '@opencuria/chat-core/records'
+import {
+  previewFilledFields,
+  previewFillMessage,
+  previewFillNotice,
+} from '@opencuria/chat-core/testLogins'
+import type { TestLogin, TestLoginFile } from '@opencuria/client/logins'
+import LoginMenu from './LoginMenu.vue'
 
 const props = defineProps<{
   workspaceId: string
@@ -41,6 +50,11 @@ const page = ref('/')
 /** The port view the iframe shows (its origin and label); null: the preview's pages. */
 const view = ref<{ origin: string; label: string } | null>(null)
 const ready = ref(false)
+/** The workspace port of the page (the preview stands for localhost:<port>). */
+const port = ref(0)
+const logins = ref<TestLoginFile[]>([])
+const loginsLoading = ref(false)
+const loginsError = ref('')
 
 const apps = computed(() =>
   processesStore
@@ -75,6 +89,7 @@ watch(
     ready.value = false
     page.value = '/'
     view.value = null
+    port.value = 0
     if (process && !previews.frameFor(props.workspaceId, process))
       void previews.load(props.workspaceId, process)
   },
@@ -108,8 +123,9 @@ function labelOf(messageOrigin: string): string | null {
 }
 
 /** The page a bridge reports: the panel follows it (and the view it is on). */
-function showPage(url: string, messageOrigin: string, label: string): void {
+function showPage(url: string, messageOrigin: string, label: string, pagePort: unknown): void {
   page.value = url
+  port.value = typeof pagePort === 'number' && pagePort > 0 ? pagePort : 0
   view.value = messageOrigin === origin.value ? null : { origin: messageOrigin, label }
   ready.value = true
   flushShow()
@@ -122,10 +138,42 @@ function onMessage(event: MessageEvent): void {
   const label = labelOf(event.origin)
   if (!label || !isRecord(data)) return
   if (data['type'] === 'opencuria:preview-page' && typeof data['url'] === 'string') {
-    showPage(data['url'], event.origin, label)
+    showPage(data['url'], event.origin, label, data['port'])
   } else if (data['type'] === 'opencuria:preview-shown' && data['found'] === false) {
     notifications.info('Not on this page', 'The element the agent shows was not found.')
+  } else {
+    reportFill(previewFilledFields(data))
   }
+}
+
+/** Tell the user what the bridge filled (null: not the bridge's fill answer). */
+function reportFill(filled: string[] | null): void {
+  if (filled === null) return
+  const notice = previewFillNotice(filled)
+  if (notice.ok) notifications.success(notice.title, notice.detail)
+  else notifications.info(notice.title, notice.detail)
+}
+
+/** The local origin the page stands for, or null before its bridge reported. */
+const localOrigin = computed(() => (port.value ? `http://localhost:${String(port.value)}` : null))
+
+async function loadLogins(): Promise<void> {
+  const label = view.value?.label ?? frame.value?.preview.key
+  logins.value = []
+  loginsError.value = ''
+  if (!label || !port.value) return
+  loginsLoading.value = true
+  try {
+    logins.value = (await previewTestLogins(label, port.value)).files
+  } catch (e: unknown) {
+    loginsError.value = e instanceof Error ? e.message : 'Could not load the logins.'
+  } finally {
+    loginsLoading.value = false
+  }
+}
+
+function fillLogin(login: TestLogin): void {
+  post(previewFillMessage(login))
 }
 
 function reload(): void {
@@ -178,6 +226,15 @@ onBeforeUnmount(() => {
         data-testid="side-panel-preview-page"
         >{{ frame ? shownPage : '' }}</span
       >
+      <LoginMenu
+        :origin="localOrigin"
+        :test-logins="logins"
+        :loading="loginsLoading"
+        :error="loginsError"
+        :disabled="!frame"
+        @open="loadLogins"
+        @fill-test="fillLogin"
+      />
       <Button
         variant="ghost"
         size="icon-sm"

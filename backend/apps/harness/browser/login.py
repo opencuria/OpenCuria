@@ -1,16 +1,22 @@
-"""Fill a website login into the shared browser's active tab over DevTools.
+"""Fill a login into the shared browser's active tab over DevTools.
 
 Origins come from the browser (frame tree, form action), never from the
-agent. Field detection and filling run in an isolated JavaScript world, so
-page scripts cannot observe the detector; values are set through the native
-setter with input and change events so frameworks like React see them.
+agent or the user's client. Field detection and filling run in an isolated
+JavaScript world, so page scripts cannot observe the detector; values are
+set through the native setter with input and change events so frameworks
+like React see them. :func:`fill_checked` fills a website login or a test
+login only where its origins allow.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, cast
+
+from apps.credentials.enums import CredentialUsageResult
 
 from .cdp import CdpConnection, CdpError, CdpObject
 
@@ -21,57 +27,24 @@ _FIELD_KINDS: tuple[FieldKind, ...] = ("username", "password", "totp")
 _PROBE_SECONDS = 3.0
 _WORLD = "opencuria-login"
 
-# Runs in the isolated world of one frame; keeps the found elements on the
-# world's own window (invisible to the page) and reports only their kinds.
-_DETECT = r"""
-(() => {
-  const visible = (el) => {
-    if (!el || el.disabled || el.readOnly) return false;
-    const box = el.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) return false;
-    const style = getComputedStyle(el);
-    return style.visibility !== "hidden" && style.display !== "none";
-  };
-  const describe = (el) => [el.name, el.id, el.getAttribute("aria-label"),
-    el.placeholder].join(" ").toLowerCase();
-  const auto = (el) => (el.getAttribute("autocomplete") || "").toLowerCase();
-  const inputs = Array.from(document.querySelectorAll("input")).filter(visible);
-  const isTotp = (el) => auto(el).includes("one-time-code") || (
-    el.type !== "password" &&
-    /(^|[^a-z])(otp|totp|2fa|mfa|one.?time|verification.?code|auth.?code|security.?code|two.?factor)([^a-z]|$)/
-      .test(describe(el)));
-  const passwords = inputs.filter((el) => el.type === "password" && !isTotp(el));
-  const password = passwords.find((el) => auto(el) !== "new-password") || passwords[0];
-  const totp = inputs.find(isTotp);
-  const texts = inputs.filter((el) =>
-    ["text", "email", "tel", ""].includes(el.type) && !isTotp(el));
-  const pick = (list) =>
-    list.find((el) => /(^|\s)(username|email)(\s|$)/.test(auto(el))) ||
-    list.find((el) => el.type === "email") ||
-    list.find((el) => /user|login|e-?mail|account|identifier/.test(describe(el)));
-  let username;
-  if (password) {
-    const before = texts.filter((el) => el.form === password.form &&
-      (el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING));
-    username = pick(before) || before[before.length - 1];
-  } else if (!totp) {
-    username = pick(texts);
-  }
-  const fields = { username, password, totp };
+#: The login kit (``login_kit.js``): finds a page's login fields and sets
+#: their values like typing. The preview bridge embeds the same kit.
+LOGIN_KIT = Path(__file__).with_name("login_kit.js").read_text(encoding="utf-8")
+
+# Runs in the isolated world of one frame; keeps the found elements and the
+# kit on the world's own window (invisible to the page) and reports only
+# their kinds.
+_DETECT = f"""
+(() => {{
+  const kit = {LOGIN_KIT.strip()};
+  const fields = kit.find(document);
   window.__opencuriaLogin = fields;
-  const target = password || totp || username;
-  const form = target && target.form;
-  let action = null;
-  if (form) {
-    const submitter = form.querySelector(
-      "button[type=submit], input[type=submit], button:not([type])");
-    action = (submitter && submitter.formAction) || form.action || location.href;
-  }
-  return {
+  window.__opencuriaLoginKit = kit;
+  return {{
     fields: Object.keys(fields).filter((kind) => fields[kind]),
-    action: action === null ? null : new URL(action, location.href).origin,
-  };
-})()
+    action: kit.action(fields, document),
+  }};
+}})()
 """
 
 _FRAME_SOURCES = r"""
@@ -84,12 +57,7 @@ _FILL = r"""
 function (kind, value) {
   const el = window.__opencuriaLogin && window.__opencuriaLogin[kind];
   if (!el || !el.isConnected) return false;
-  el.focus();
-  const setter = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype, "value").set;
-  setter.call(el, value);
-  el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
+  window.__opencuriaLoginKit.set(el, value);
   return true;
 }
 """
@@ -268,7 +236,10 @@ async def find_login_form(
 
 
 async def fill(
-    cdp: CdpConnection, page: LoginPage, form: LoginForm, values: dict[FieldKind, str]
+    cdp: CdpConnection,
+    page: LoginPage,
+    form: LoginForm,
+    values: Mapping[FieldKind, str],
 ) -> tuple[FieldKind, ...]:
     """Fill the form's fields that have a value; return the filled kinds.
 
@@ -324,3 +295,60 @@ async def submit(cdp: CdpConnection, page: LoginPage, form: LoginForm) -> None:
             },
             session_id=page.session_id,
         )
+
+
+@dataclass(frozen=True)
+class FillScope:
+    """Where a login may go: the page and frame origins, and form targets."""
+
+    #: Origins the tab and the login frame must have.
+    pages: frozenset[str]
+    #: Whether the form may submit to an origin.
+    action_allowed: Callable[[str], bool]
+
+
+@dataclass(frozen=True)
+class FillOutcome:
+    """What filling did: a usage status, the origin it refers to, the fields."""
+
+    status: CredentialUsageResult
+    origin: str
+    filled: tuple[FieldKind, ...] = ()
+
+
+async def fill_checked(
+    cdp: CdpConnection,
+    page: LoginPage,
+    scope: FillScope,
+    values: Callable[[], Mapping[FieldKind, str]],
+    *,
+    and_submit: bool,
+) -> FillOutcome:
+    """Fill the login form of *page* when *scope* allows its origins.
+
+    Refused (``origin_not_allowed``): a tab of another origin, a login form
+    only in a frame of another origin, a form submitting elsewhere. *values*
+    is called only once every check passed, so a stored login is decrypted
+    only for a fill.
+
+    Raises:
+        LoginFillError: The browser rejected a fill.
+        CdpError: The browser did not answer.
+    """
+    refused = CredentialUsageResult.ORIGIN_NOT_ALLOWED
+    no_form = CredentialUsageResult.NO_LOGIN_FORM
+    if page.origin not in scope.pages:
+        return FillOutcome(refused, page.origin)
+    form = await find_login_form(cdp, page, set(scope.pages))
+    if form is None:
+        foreign = any(frame not in scope.pages for frame in page.frame_origins)
+        return FillOutcome(refused if foreign else no_form, page.origin)
+    if form.action_origin is not None and not scope.action_allowed(form.action_origin):
+        return FillOutcome(refused, form.action_origin)
+    filled = await fill(cdp, page, form, dict(values()))
+    if not filled:
+        return FillOutcome(no_form, page.origin)
+    if and_submit:
+        await submit(cdp, page, form)
+        return FillOutcome(CredentialUsageResult.SUBMITTED, page.origin, filled)
+    return FillOutcome(CredentialUsageResult.FILLED, page.origin, filled)

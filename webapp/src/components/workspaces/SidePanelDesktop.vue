@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import DesktopConnectionDot from './DesktopConnectionDot.vue'
 import DesktopTakeControl from './DesktopTakeControl.vue'
+import DesktopLoginMenu from './DesktopLoginMenu.vue'
 import { Monitor, Maximize2, RefreshCw, Square } from '@lucide/vue'
 
 const props = defineProps<{
@@ -57,6 +58,7 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
         <DesktopConnectionDot />
       </div>
       <div class="flex items-center gap-1">
+        <DesktopLoginMenu />
         <DesktopTakeControl
           :busy="takeControlBusy"
           @take-control="takeControl"

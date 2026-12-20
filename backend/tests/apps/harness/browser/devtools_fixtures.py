@@ -194,3 +194,67 @@ class DevToolsAccessor(FakeAccessor):
         stream = _Stream(self.devtools)
         self.devtools.streams.append(stream)
         return stream
+
+
+@dataclass
+class LoginTab:
+    """A browser with a background tab and the active tab a login page shows."""
+
+    origin: str = "https://github.com"
+    frames: list[str] = field(default_factory=list[str])
+    fields: list[str] = field(default_factory=lambda: ["username", "password"])
+    #: Where the form submits to; "" means the page's own origin.
+    action: str | None = ""
+    submit: str = "clicked"
+    reject_fill: bool = False
+    #: The background tab is closing and never answers.
+    closing_background: bool = False
+
+    def answer(
+        self, method: str, params: dict[str, Any], session: str | None
+    ) -> dict[str, Any]:
+        """Answer the DevTools commands ``browser_login`` sends."""
+        if method == "Runtime.evaluate":
+            return self._evaluate(params, session)
+        if method == "Runtime.callFunctionOn":
+            return self._call(params)
+        answers = {
+            "Target.getTargets": lambda: {
+                "targetInfos": [
+                    {"targetId": "worker", "type": "service_worker"},
+                    {"targetId": "background", "type": "page"},
+                    {"targetId": "active", "type": "page"},
+                ]
+            },
+            "Target.attachToTarget": lambda: {"sessionId": f"s-{params['targetId']}"},
+            "Page.getFrameTree": self._frame_tree,
+            "Page.createIsolatedWorld": lambda: {"executionContextId": 7},
+            "Input.dispatchKeyEvent": dict,
+        }
+        return answers[method]()
+
+    def _frame_tree(self) -> dict[str, Any]:
+        children = [
+            {"frame": {"id": f"f{index}", "securityOrigin": origin}}
+            for index, origin in enumerate(self.frames)
+        ]
+        frame = {"id": "top", "securityOrigin": self.origin}
+        return {"frameTree": {"frame": frame, "childFrames": children}}
+
+    def _evaluate(self, params: dict[str, Any], session: str | None) -> dict[str, Any]:
+        if "iframe" in params["expression"]:
+            return {"result": {"value": []}}
+        if "contextId" not in params:
+            if self.closing_background and session == "s-background":
+                raise DevToolsError("Target closed")
+            visible = session == "s-active"
+            return {"result": {"value": ["visible" if visible else "hidden", visible]}}
+        action = self.origin if self.action == "" else self.action
+        return {"result": {"value": {"fields": self.fields, "action": action}}}
+
+    def _call(self, params: dict[str, Any]) -> dict[str, Any]:
+        if "arguments" not in params:
+            return {"result": {"value": self.submit}}
+        if self.reject_fill:
+            raise DevToolsError("Cannot find context")
+        return {"result": {"value": True}}

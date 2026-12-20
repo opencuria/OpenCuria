@@ -7,7 +7,10 @@
  * only to the OpenCuria web app framing the page, by postMessage to and from
  * WEB_ORIGIN. While the web app records, it reports the page, pointer and
  * clicks (with the element under them), console output, errors and fetch/XHR
- * requests; on request it outlines an element the agent shows (preview_show).
+ * requests; on request it outlines an element the agent shows (preview_show)
+ * and fills a test login of the app into the page's login form. Its page
+ * reports name the workspace port the page comes from (the preview stands
+ * for http://localhost:<port>).
  */
 (function () {
   "use strict";
@@ -16,6 +19,10 @@
     return;
   }
   window.__opencuriaBridge = true;
+  var script = document.currentScript;
+  var LOCAL_PORT = Number((script && script.getAttribute("data-port")) || 0);
+  // The login kit of the workspace browser (apps/harness/browser/login_kit.js).
+  var LOGIN_KIT = __OPENCURIA_LOGIN_KIT__;
   var parentWindow = window.parent;
   var session = null;
   var lastMove = 0;
@@ -73,6 +80,7 @@
       // Set while the web app records: the page then counts for the recording.
       sessionId: session,
       url: pagePath(),
+      port: LOCAL_PORT,
       title: clip(document.title, MAX_TEXT),
       width: window.innerWidth,
       height: window.innerHeight,
@@ -438,6 +446,24 @@
   };
   document.addEventListener("pointerdown", clearOverlay, true);
 
+  // -- Test logins -----------------------------------------------------------
+
+  // Fills the user name and password of a test login into the page's login
+  // form (only what the form asks for; one step of a multi-step login).
+  var fillLogin = function (username, password) {
+    var fields = LOGIN_KIT.find(document);
+    var values = { username: username, password: password };
+    var filled = [];
+    ["username", "password"].forEach(function (kind) {
+      var element = fields[kind];
+      if (element && values[kind]) {
+        LOGIN_KIT.set(element, values[kind]);
+        filled.push(kind);
+      }
+    });
+    post({ type: "opencuria:preview-login-filled", filled: filled });
+  };
+
   // -- Messages from the web app ---------------------------------------------
 
   window.addEventListener("message", function (event) {
@@ -461,6 +487,11 @@
       });
     } else if (data.type === "opencuria:preview-ping") {
       reportPage();
+    } else if (data.type === "opencuria:preview-fill-login") {
+      fillLogin(
+        typeof data.username === "string" ? data.username : "",
+        typeof data.password === "string" ? data.password : ""
+      );
     }
   });
   var ready = function () {

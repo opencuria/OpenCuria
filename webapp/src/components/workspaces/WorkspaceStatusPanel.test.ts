@@ -25,6 +25,9 @@ vi.mock('@/services/plugins.api', () => ({
   ]),
   rerunWorkspaceSetup: vi.fn(),
 }))
+vi.mock('@/services/logins.api', () => ({
+  workspaceTestLogins: vi.fn().mockResolvedValue({ origin: null, files: [] }),
+}))
 
 const GIB = 1024 ** 3
 const latest = vi.mocked(getRunnerMetricsLatest)
@@ -180,5 +183,16 @@ describe('WorkspaceStatusPanel', () => {
 
     expect(own.find('[data-testid="workspace-plugin-setups"]').text()).toContain('Setting up…')
     expect(shared.find('[data-testid="workspace-plugin-setups"]').exists()).toBe(false)
+  })
+
+  it('lists the test logins of a running workspace only', async () => {
+    const running = mountPanel(makeWorkspace())
+    const offline = mountPanel(makeWorkspace(), true)
+    const stopped = mountPanel(makeWorkspace({ status: 'stopped' }))
+    await flushPromises()
+
+    expect(running.find('[data-testid="workspace-test-logins"]').exists()).toBe(true)
+    expect(offline.find('[data-testid="workspace-test-logins"]').exists()).toBe(false)
+    expect(stopped.find('[data-testid="workspace-test-logins"]').exists()).toBe(false)
   })
 })

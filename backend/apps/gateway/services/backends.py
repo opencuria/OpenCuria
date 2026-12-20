@@ -6,7 +6,7 @@ service checks that the grant still holds, makes sure the workspace runs
 (resuming a stopped one), starts the named persistent process when it is not
 running, finds the port it listens on and opens connections to it. Web
 previews also reach the other app ports of the workspace: ports of processes
-OpenCuria started, never its own services (``listening_ports``).
+OpenCuria started, never its own services (``common.listening_ports``).
 """
 
 from __future__ import annotations
@@ -22,15 +22,6 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.gateway.addresses import ProcessAddress
-from apps.gateway.services.listening_ports import (
-    LISTENING_COMMAND,
-    PAGE_PROBE,
-    PAGE_PROBE_LIMIT,
-    ListeningSnapshot,
-    page_port,
-    page_score,
-    parse_listening,
-)
 from apps.gateway.services.ports import (
     GatewayRunners,
     GatewayShellFactory,
@@ -42,6 +33,15 @@ from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.runners.enums import ProcessKind, ProcessStatus
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import ServiceError
+from common.listening_ports import (
+    LISTENING_COMMAND,
+    PAGE_PROBE,
+    PAGE_PROBE_LIMIT,
+    ListeningSnapshot,
+    page_port,
+    page_score,
+    parse_listening,
+)
 from common.workspace_lifecycle import WorkspaceOperation
 from common.workspace_lifecycle import WorkspaceStatus as Status
 from common.workspace_sharing import WorkspaceAccess
@@ -544,7 +544,7 @@ class WorkspaceBackendService:
         return owners.get(port)
 
     async def _page_score(self, workspace_id: uuid.UUID, port: int) -> int:
-        """Ask *port* for its start page (see ``listening_ports.page_score``)."""
+        """Ask *port* for its start page (see ``common.listening_ports.page_score``)."""
         stream: WorkspaceByteStream | None = None
         head = b""
         try:

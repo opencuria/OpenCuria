@@ -37,3 +37,9 @@ class PreviewEntryOut(Schema):
 
     url: str
     expires_in: int
+
+
+class PreviewTestLoginsQuery(Schema):
+    """The workspace port of the preview page whose test logins to list."""
+
+    port: int = Field(ge=1, le=65535)

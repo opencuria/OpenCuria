@@ -2332,6 +2332,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/previews/{key}/test-logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the test logins of a preview page's app
+         * @description Return the test logins of ``http://localhost:<port>``, which the page shows.
+         *
+         *     *key* names the preview (or one of its port views); *port* is the
+         *     workspace port of the page, as the preview's bridge reports it. The
+         *     web app fills and copies them; secret website logins are never offered
+         *     in previews.
+         */
+        get: operations["apps_previews_api_preview_test_logins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/provider-config/": {
         parameters: {
             query?: never;
@@ -3001,6 +3026,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the logins that fit the desktop browser's active tab
+         * @description Return the test and website logins for the active tab's origin.
+         *
+         *     Website logins are named with their user name only: the menu fills them
+         *     and never shows or copies their secrets.
+         */
+        get: operations["apps_harness_api_logins_desktop_logins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/fill/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill a login into the desktop browser's active tab
+         * @description Fill a test or website login while the viewer holds the desktop input.
+         *
+         *     Agents wait meanwhile and observe nothing of the fill. Nothing is
+         *     submitted; the user does that.
+         */
+        post: operations["apps_harness_api_logins_fill_desktop_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/desktop/release-control/": {
         parameters: {
             query?: never;
@@ -3660,6 +3731,29 @@ export interface paths {
          * @description Start an interactive PTY terminal in a workspace VM.
          */
         post: operations["apps_runners_api_interactive_sessions_start_terminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/test-logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the test logins of a workspace's apps
+         * @description Return each repository's ``.opencuria/test-logins.json`` with its errors.
+         *
+         *     Test logins are test data of the user's own app, so their passwords are
+         *     part of the answer (to show and copy).
+         */
+        get: operations["apps_harness_api_logins_workspace_test_logins"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4933,6 +5027,53 @@ export interface components {
             user_control: boolean;
         };
         /**
+         * DesktopLoginFillIn
+         * @description A login to fill into the active tab: one test or one website login.
+         */
+        DesktopLoginFillIn: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Origin */
+            origin: string;
+            /**
+             * Test Login
+             * @default
+             */
+            test_login?: string;
+            /**
+             * Viewer Client Id
+             * Format: uuid
+             */
+            viewer_client_id: string;
+        };
+        /**
+         * DesktopLoginFillOut
+         * @description What filling did; never a value.
+         */
+        DesktopLoginFillOut: {
+            /** Filled */
+            filled: string[];
+            /** Origin */
+            origin: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "filled" | "origin_not_allowed" | "no_login_form" | "origin_changed" | "login_not_found" | "browser_unavailable" | "failed";
+        };
+        /**
+         * DesktopLoginsOut
+         * @description The logins that fit the active tab of the shared workspace browser.
+         */
+        DesktopLoginsOut: {
+            /** Origin */
+            origin: string | null;
+            /** Test Logins */
+            test_logins: components["schemas"]["TestLoginFileOut"][];
+            /** Website Logins */
+            website_logins: components["schemas"]["DesktopWebsiteLoginOut"][];
+        };
+        /**
          * DesktopRenewOut
          * @description Own renewable viewer intent only.
          */
@@ -5071,6 +5212,21 @@ export interface components {
              * Format: uuid
              */
             viewer_client_id: string;
+        };
+        /**
+         * DesktopWebsiteLoginOut
+         * @description A website login the desktop menu fills; its password is never shown.
+         */
+        DesktopWebsiteLoginOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Username */
+            username: string;
         };
         /**
          * DeviceOut
@@ -7913,6 +8069,14 @@ export interface components {
             workspace_id: string;
         };
         /**
+         * PreviewTestLoginsQuery
+         * @description The workspace port of the preview page whose test logins to list.
+         */
+        PreviewTestLoginsQuery: {
+            /** Port */
+            port: number;
+        };
+        /**
          * ProcessKind
          * @description Persistence scope of a workspace background process.
          * @enum {string}
@@ -9347,6 +9511,47 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /**
+         * TestLoginFileOut
+         * @description One repository's ``.opencuria/test-logins.json``.
+         */
+        TestLoginFileOut: {
+            /** Errors */
+            errors: string[];
+            /** Logins */
+            logins: components["schemas"]["TestLoginOut"][];
+            /** Path */
+            path: string;
+        };
+        /**
+         * TestLoginOut
+         * @description A test account of the user's app: test data the user sees and copies.
+         */
+        TestLoginOut: {
+            /** Name */
+            name: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Origin */
+            origin: string;
+            /** Password */
+            password: string;
+            /** Username */
+            username: string;
+        };
+        /**
+         * TestLoginsOut
+         * @description Test-login files of a workspace, or those for one local origin.
+         */
+        TestLoginsOut: {
+            /** Files */
+            files: components["schemas"]["TestLoginFileOut"][];
+            /** Origin */
+            origin: string | null;
         };
         /**
          * TimelineWindowIn
@@ -16698,6 +16903,57 @@ export interface operations {
             };
         };
     };
+    apps_previews_api_preview_test_logins: {
+        parameters: {
+            query: {
+                port: number;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestLoginsOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_harness_api_settings_get_org_provider_config: {
         parameters: {
             query?: never;
@@ -18993,6 +19249,117 @@ export interface operations {
             };
         };
     };
+    apps_harness_api_logins_desktop_logins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopLoginsOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_harness_api_logins_fill_desktop_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopLoginFillIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopLoginFillOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_runners_api_interactive_sessions_release_desktop_control: {
         parameters: {
             query?: never;
@@ -21114,6 +21481,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalStartOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_harness_api_logins_workspace_test_logins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestLoginsOut"];
                 };
             };
             /** @description Forbidden */

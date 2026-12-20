@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,9 +17,14 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import (
     OrgCredentialServiceActivationSvc,
 )
+from apps.harness.browser.test_login_files import LookupShell
+from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
-from tests.apps.harness.browser.devtools_fixtures import DevToolsError, FakeDevTools
+from tests.apps.harness.browser.devtools_fixtures import (
+    FakeDevTools,
+    LoginTab,
+)
 from tests.apps.harness.computer_use.lease_fixtures import DesktopWorld
 from tests.apps.runners.factories import (
     create_member,
@@ -30,70 +36,6 @@ from tests.apps.runners.factories import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SEED = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
-
-
-@dataclass
-class Page:
-    """What the fake browser's active tab shows."""
-
-    origin: str = "https://github.com"
-    frames: list[str] = field(default_factory=list[str])
-    fields: list[str] = field(default_factory=lambda: ["username", "password"])
-    #: Where the form submits to; "" means the page's own origin.
-    action: str | None = ""
-    submit: str = "clicked"
-    reject_fill: bool = False
-    #: The background tab is closing and never answers.
-    closing_background: bool = False
-
-    def answer(
-        self, method: str, params: dict[str, Any], session: str | None
-    ) -> dict[str, Any]:
-        """Answer the DevTools commands ``browser_login`` sends."""
-        if method == "Runtime.evaluate":
-            return self._evaluate(params, session)
-        if method == "Runtime.callFunctionOn":
-            return self._call(params)
-        answers = {
-            "Target.getTargets": lambda: {
-                "targetInfos": [
-                    {"targetId": "worker", "type": "service_worker"},
-                    {"targetId": "background", "type": "page"},
-                    {"targetId": "active", "type": "page"},
-                ]
-            },
-            "Target.attachToTarget": lambda: {"sessionId": f"s-{params['targetId']}"},
-            "Page.getFrameTree": self._frame_tree,
-            "Page.createIsolatedWorld": lambda: {"executionContextId": 7},
-            "Input.dispatchKeyEvent": dict,
-        }
-        return answers[method]()
-
-    def _frame_tree(self) -> dict[str, Any]:
-        children = [
-            {"frame": {"id": f"f{index}", "securityOrigin": origin}}
-            for index, origin in enumerate(self.frames)
-        ]
-        frame = {"id": "top", "securityOrigin": self.origin}
-        return {"frameTree": {"frame": frame, "childFrames": children}}
-
-    def _evaluate(self, params: dict[str, Any], session: str | None) -> dict[str, Any]:
-        if "iframe" in params["expression"]:
-            return {"result": {"value": []}}
-        if "contextId" not in params:
-            if self.closing_background and session == "s-background":
-                raise DevToolsError("Target closed")
-            visible = session == "s-active"
-            return {"result": {"value": ["visible" if visible else "hidden", visible]}}
-        action = self.origin if self.action == "" else self.action
-        return {"result": {"value": {"fields": self.fields, "action": action}}}
-
-    def _call(self, params: dict[str, Any]) -> dict[str, Any]:
-        if "arguments" not in params:
-            return {"result": {"value": self.submit}}
-        if self.reject_fill:
-            raise DevToolsError("Cannot find context")
-        return {"result": {"value": True}}
 
 
 @pytest.fixture
@@ -133,16 +75,51 @@ def logins(db):
     return owner, workspace, login
 
 
+@dataclass
+class FakeFinder:
+    """The app's test-login files for a local origin, or a failing lookup."""
+
+    files: list[TestLoginFile] = field(default_factory=list[TestLoginFile])
+    fail: bool = False
+    origins: list[str] = field(default_factory=list[str])
+
+    async def for_origin(
+        self, shell: LookupShell, workspace_id: uuid.UUID, origin: str
+    ) -> list[TestLoginFile]:
+        self.origins.append(origin)
+        if self.fail:
+            raise RuntimeError("The test-login lookup failed in the workspace")
+        return [
+            TestLoginFile(file.root, file.matching(origin), file.errors, True)
+            for file in self.files
+        ]
+
+
+def _app(*names: str) -> FakeFinder:
+    logins = tuple(
+        TestLogin(name, LOCAL, f"{name.lower()}@example.com", f"{name}-pw")
+        for name in names
+    )
+    return FakeFinder([TestLoginFile("/workspace/app", logins, (), True)])
+
+
+LOCAL = "http://localhost:5173"
+
+
 async def _run(
     world: DesktopWorld,
-    page: Page,
+    page: LoginTab,
     workspace,
     owner,
+    *,
+    finder: FakeFinder | None = None,
     **args: object,
 ) -> tuple[dict[str, Any], FakeDevTools]:
     devtools = FakeDevTools(page.answer)
     tool = BrowserLoginTool(
-        await world.agent(), LoginRun(chat_id="", user_id=str(owner.id))
+        await world.agent(),
+        LoginRun(chat_id="", user_id=str(owner.id)),
+        finder or FakeFinder(),
     )
     registry = ToolRegistry()
     registry.register(tool)
@@ -176,7 +153,7 @@ async def test_fills_the_login_of_the_active_tabs_origin_and_submits(
     github = await sync(login)("github", "https://github.com")
     await sync(workspace.credentials.add)(github)
 
-    answer, devtools = await _run(desktop_world, Page(), workspace, owner)
+    answer, devtools = await _run(desktop_world, LoginTab(), workspace, owner)
 
     assert answer == {
         "status": "submitted",
@@ -209,7 +186,7 @@ async def test_fills_the_totp_code_and_can_leave_submitting_to_the_agent(
     desktop_world, logins
 ) -> None:
     owner, workspace, _login = logins
-    page = Page(origin="https://gitlab.com", fields=["totp"], action=None)
+    page = LoginTab(origin="https://gitlab.com", fields=["totp"], action=None)
 
     answer, devtools = await _run(desktop_world, page, workspace, owner, submit=False)
 
@@ -223,7 +200,7 @@ async def test_fills_the_totp_code_and_can_leave_submitting_to_the_agent(
 
 async def test_a_closing_tab_never_stalls_the_login(desktop_world, logins) -> None:
     owner, workspace, _login = logins
-    page = Page(origin="https://gitlab.com", closing_background=True)
+    page = LoginTab(origin="https://gitlab.com", closing_background=True)
 
     answer, _devtools = await _run(desktop_world, page, workspace, owner)
 
@@ -234,7 +211,7 @@ async def test_presses_enter_when_the_form_cannot_submit_itself(
     desktop_world, logins
 ) -> None:
     owner, workspace, _login = logins
-    page = Page(origin="https://gitlab.com", fields=["password"], submit="enter")
+    page = LoginTab(origin="https://gitlab.com", fields=["password"], submit="enter")
 
     answer, devtools = await _run(desktop_world, page, workspace, owner)
 
@@ -248,27 +225,29 @@ async def test_presses_enter_when_the_form_cannot_submit_itself(
 @pytest.mark.parametrize(
     ("page", "status", "origin"),
     [
-        (Page(origin="http://gitlab.com"), "no_credential", "http://gitlab.com"),
-        (Page(origin="https://evil.test"), "no_credential", "https://evil.test"),
+        (LoginTab(origin="http://gitlab.com"), "no_credential", "http://gitlab.com"),
+        (LoginTab(origin="https://evil.test"), "no_credential", "https://evil.test"),
         (
-            Page(origin="https://gitlab.com", action="https://evil.test"),
+            LoginTab(origin="https://gitlab.com", action="https://evil.test"),
             "origin_not_allowed",
             "https://evil.test",
         ),
         (
-            Page(origin="https://gitlab.com", fields=[], frames=["https://evil.test"]),
+            LoginTab(
+                origin="https://gitlab.com", fields=[], frames=["https://evil.test"]
+            ),
             "origin_not_allowed",
             "https://gitlab.com",
         ),
         (
-            Page(origin="https://gitlab.com", fields=[]),
+            LoginTab(origin="https://gitlab.com", fields=[]),
             "no_login_form",
             "https://gitlab.com",
         ),
     ],
 )
 async def test_nothing_is_filled_outside_the_allowed_origins(
-    desktop_world, logins, page: Page, status: str, origin: str
+    desktop_world, logins, page: LoginTab, status: str, origin: str
 ) -> None:
     owner, workspace, _login = logins
 
@@ -283,7 +262,7 @@ async def test_a_named_login_is_never_filled_on_another_origin(
     desktop_world, logins
 ) -> None:
     owner, workspace, _login = logins
-    page = Page(origin="https://github.com")
+    page = LoginTab(origin="https://github.com")
 
     answer, devtools = await _run(
         desktop_world, page, workspace, owner, credential="GITLAB"
@@ -303,7 +282,7 @@ async def test_several_matching_logins_are_offered_by_name_only(
         await sync(workspace.credentials.add)(
             await sync(login)(name, "https://gitlab.com")
         )
-    page = Page(origin="https://gitlab.com")
+    page = LoginTab(origin="https://gitlab.com")
 
     answer, devtools = await _run(desktop_world, page, workspace, owner)
 
@@ -324,7 +303,7 @@ async def test_unknown_names_and_logins_not_enabled_here_are_never_used(
     await sync(login)("github", "https://github.com")  # Not attached.
 
     answer, _devtools = await _run(
-        desktop_world, Page(), workspace, owner, credential="github"
+        desktop_world, LoginTab(), workspace, owner, credential="github"
     )
 
     assert answer["status"] == "credential_not_found"
@@ -336,13 +315,13 @@ async def test_a_closed_browser_or_a_rejected_fill_is_reported_without_values(
     desktop_world, logins
 ) -> None:
     owner, workspace, _login = logins
-    devtools = FakeDevTools(Page().answer, down=True)
+    devtools = FakeDevTools(LoginTab().answer, down=True)
     tool = BrowserLoginTool(await desktop_world.agent(), LoginRun("", ""))
     context = ToolContext("s1", str(workspace.id), devtools.accessor())
     closed = await tool.execute({}, context)
     assert json.loads(closed.output)["status"] == "browser_unavailable"
 
-    page = Page(origin="https://gitlab.com", reject_fill=True)
+    page = LoginTab(origin="https://gitlab.com", reject_fill=True)
     answer, _devtools = await _run(desktop_world, page, workspace, owner)
     assert answer == {
         "status": "failed",
@@ -369,8 +348,100 @@ async def test_waits_out_and_reports_a_user_who_keeps_control(
     await desktop_world.accessor.desktop_action("input_acquire", viewer)
 
     with pytest.raises(ToolError, match="The user has control of the desktop"):
-        await _run(desktop_world, Page(), workspace, owner)
+        await _run(desktop_world, LoginTab(), workspace, owner)
     assert await sync(CredentialUsage.objects.count)() == 0
+
+
+async def test_fills_the_apps_test_login_on_its_local_origin(
+    desktop_world, logins
+) -> None:
+    owner, workspace, _login = logins
+    finder = _app("Admin")
+
+    answer, devtools = await _run(
+        desktop_world, LoginTab(origin=LOCAL), workspace, owner, finder=finder
+    )
+
+    assert answer == {
+        "status": "submitted",
+        "origin": LOCAL,
+        "credential": "Admin",
+        "filled": ["username", "password"],
+    }
+    assert _fills(devtools) == [
+        ("username", "admin@example.com"),
+        ("password", "Admin-pw"),
+    ]
+    assert finder.origins == [LOCAL]
+    # Test logins are test data: no usage log.
+    assert await sync(CredentialUsage.objects.count)() == 0
+
+
+async def test_several_test_logins_are_offered_by_name(desktop_world, logins) -> None:
+    owner, workspace, _login = logins
+    finder = _app("Admin", "Viewer")
+    page = LoginTab(origin="http://127.0.0.1:5173")
+
+    answer, devtools = await _run(desktop_world, page, workspace, owner, finder=finder)
+    assert answer["status"] == "choose_credential"
+    assert answer["credentials"] == ["Admin", "Viewer"]
+    assert _fills(devtools) == []
+
+    answer, devtools = await _run(
+        desktop_world, page, workspace, owner, finder=finder, credential="viewer"
+    )
+    assert answer["credential"] == "Viewer"
+    assert ("password", "Viewer-pw") in _fills(devtools)
+
+    answer, _devtools = await _run(
+        desktop_world, page, workspace, owner, finder=finder, credential="Root"
+    )
+    assert answer["status"] == "credential_not_found"
+    assert answer["credentials"] == ["gitlab", "Admin", "Viewer"]
+
+
+@pytest.mark.parametrize(
+    ("finder", "page", "status"),
+    [
+        (FakeFinder(), LoginTab(origin=LOCAL), "no_credential"),
+        (FakeFinder(fail=True), LoginTab(origin=LOCAL), "no_credential"),
+        (_app("Admin"), LoginTab(origin="http://localhost:3000"), "no_credential"),
+        (
+            _app("Admin"),
+            LoginTab(origin=LOCAL, action="https://evil.test"),
+            "origin_not_allowed",
+        ),
+    ],
+)
+async def test_test_logins_fill_only_their_local_origin(
+    desktop_world, logins, finder: FakeFinder, page: LoginTab, status: str
+) -> None:
+    owner, workspace, _login = logins
+
+    answer, devtools = await _run(desktop_world, page, workspace, owner, finder=finder)
+
+    assert answer["status"] == status
+    assert _fills(devtools) == []
+    if status == "no_credential":
+        assert ".opencuria/test-logins.json" in answer["message"]
+
+
+async def test_test_logins_are_never_looked_up_for_other_sites(
+    desktop_world, logins
+) -> None:
+    owner, workspace, _login = logins
+    finder = _app("Admin")
+
+    answer, _devtools = await _run(
+        desktop_world,
+        LoginTab(origin="https://gitlab.com"),
+        workspace,
+        owner,
+        finder=finder,
+    )
+
+    assert answer["credential"] == "gitlab"
+    assert finder.origins == []
 
 
 def sync(function):

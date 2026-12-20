@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypedDict
 
@@ -227,6 +228,42 @@ class DesktopSessionsService:
             user_control=control["user_control"],
         )
         return control
+
+    @asynccontextmanager
+    async def user_input(
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        user: User,
+        organization_id: uuid.UUID,
+        viewer_client_id: uuid.UUID,
+    ) -> AsyncGenerator[None]:
+        """Hold the desktop input for the user's viewer while the block runs.
+
+        A viewer that controls the desktop keeps control. Otherwise it takes
+        control for the block and gives it back afterwards: agents wait and
+        drop what they observed meanwhile, as with "Take control". The block
+        is short (filling a login), so the change is not announced.
+
+        Raises:
+            ConflictError: The viewer holds no lease, or another user
+                controls the desktop.
+        """
+        await self._viewer_workspace(
+            workspace_id, user=user, organization_id=organization_id
+        )
+        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
+        if (await self._control(workspace_id, identity))["own_control"]:
+            yield
+            return
+        claim = await self._held_viewer_claim(workspace_id, identity)
+        result = await self._viewer_rpc(workspace_id, "input_acquire", claim)
+        if not result.get("ok"):
+            raise ConflictError("Another user controls the desktop")
+        try:
+            yield
+        finally:
+            await self._viewer_rpc(workspace_id, "input_release", claim)
 
     async def _control(
         self, workspace_id: uuid.UUID, identity: ViewerIdentity | None

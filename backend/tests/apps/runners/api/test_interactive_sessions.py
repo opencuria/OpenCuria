@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from django.test import Client
@@ -17,7 +17,6 @@ from apps.organizations.models import MembershipRole
 from apps.runners.api import interactive_sessions as interactive_sessions_api
 from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import RunnerStatus
-from apps.runners.services.composition import RunnerService
 from common.tickets import DESKTOP_TICKETS, EntryGrant
 from tests.apps.runners.factories import (
     api_client,
@@ -26,6 +25,7 @@ from tests.apps.runners.factories import (
     create_user,
     create_workspace,
 )
+from tests.apps.runners.services.domains.desktop_fixtures import input_service
 from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
@@ -36,59 +36,10 @@ ACTIONS = ["clipboard/read", "clipboard/write", *CONTROL]
 VIEWER = uuid.UUID("00000000-0000-4000-8000-000000000001")
 
 
-class FakeInput:
-    """The runner's lease ledger as far as desktop control needs it."""
-
-    def __init__(self) -> None:
-        self.lease_state = "held"
-        self.owner: str | None = None
-        self.busy = False
-        self.calls: list[str] = []
-
-    async def handle(self, _service, _workspace_id, action, args):
-        self.calls.append(action)
-        if action == "lease_status":
-            return {"lease_state": self.lease_state, "epoch": "e", "revision": 1}
-        if action == "input_acquire":
-            if self.busy:
-                return {"ok": False, "busy": True, "user_control": True}
-            self.owner = args["lease_id"]
-            return {"ok": True, "user_generation": 1}
-        if action == "input_release":
-            owned = self.owner == args["lease_id"]
-            self.owner = None if owned else self.owner
-            return {"ok": True, "owned": owned}
-        if action == "input_status":
-            return {
-                "ok": True,
-                "user_control": self.owner is not None or self.busy,
-                "input_owner": self.owner,
-            }
-        raise AssertionError(f"unexpected desktop action {action}")
-
-
 @pytest.fixture
 def desktop(workspace, monkeypatch):
     """Real service policy; only runner and harness transport are replaced."""
-    ledger = FakeInput()
-    gateway = Mock(
-        busy_workspace_ids=Mock(return_value=set()),
-        has_busy_computeruse_session=Mock(return_value=False),
-        desktop_action=AsyncMock(side_effect=ledger.handle),
-    )
-    gateway.ledger = ledger
-    service = RunnerService(harness_gateway=gateway)
-    service.runner_transport.call_runner = AsyncMock(
-        return_value={"ok": True, "text": "clipboard"}
-    )
-    monkeypatch.setitem(
-        service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
-    )
-    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
-    emit = AsyncMock()
-    monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
-    gateway.emit = emit
-    return service, gateway
+    return input_service(workspace.id, monkeypatch)
 
 
 def _desktop(

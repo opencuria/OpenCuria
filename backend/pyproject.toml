@@ -371,7 +371,7 @@ type = "layers"
 containers = ["apps.harness.api"]
 exhaustive = true
 layers = [
-  "commit_messages | conversations | engines | provider_accounts | scheduled_messages | sessions | settings | voice",
+  "commit_messages | conversations | engines | logins | provider_accounts | scheduled_messages | sessions | settings | voice",
   "common",
 ]
 

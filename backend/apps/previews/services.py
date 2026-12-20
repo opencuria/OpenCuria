@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -21,6 +21,10 @@ from urllib.parse import quote
 from asgiref.sync import sync_to_async
 
 from apps.accounts.services.sessions import LoginSessionService
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.browser.test_login_files import OriginLogins, TestLoginFinder
+from apps.harness.browser.test_logins import TestLoginFile, preview_origin
 from apps.previews.policy import (
     AUTH_PATH,
     cookie_header,
@@ -57,6 +61,14 @@ class OpenedPreview:
 
 
 @dataclass(frozen=True)
+class PreviewTestLogins:
+    """The test logins of the local origin a preview page stands for."""
+
+    origin: str
+    files: list[TestLoginFile]
+
+
+@dataclass(frozen=True)
 class PreviewEntry:
     """A single-use URL that logs the browser into a preview."""
 
@@ -71,10 +83,15 @@ class PreviewService:
         self,
         runners: Callable[[], RunnerService] = get_runner_service,
         configuration: Callable[[], PreviewSettings] = preview_settings,
+        finder: OriginLogins | None = None,
+        accessor: Callable[[RunnerService, str], Awaitable[WorkspaceAccessor]]
+        | None = None,
     ) -> None:
         """Compose the service over the runner services."""
         self._runners = runners
         self.configuration = configuration
+        self.finder: OriginLogins = finder or TestLoginFinder()
+        self._accessor = accessor or create_harness_accessor
 
     async def open(
         self,
@@ -136,6 +153,34 @@ class PreviewService:
         if url is None:
             raise NotFoundError("Preview", label)
         return PreviewEntry(url=url, expires_in=PREVIEW_TICKETS.ticket_max_age)
+
+    async def test_logins(
+        self, label: str, port: int, *, user_id: int, organization_id: uuid.UUID
+    ) -> PreviewTestLogins:
+        """Return the test logins of workspace *port*, which a preview page shows.
+
+        A preview page stands for ``http://localhost:<port>`` of the
+        workspace (its process's port or one of its port views); the logins
+        come from the repository of the process listening there. Only test
+        logins: secret website logins never go into pages the agent wrote.
+
+        Raises:
+            NotFoundError: For unknown previews and those the user may not open.
+            RunnerOfflineError: The workspace cannot be reached.
+            RuntimeError: The lookup failed in the workspace.
+        """
+        ref = parse_label(label)
+        target = None if ref is None else await sync_to_async(self.find)(ref)
+        if target is None or not await sync_to_async(self.may_open)(
+            target, user_id, organization_id
+        ):
+            raise NotFoundError("Preview", label)
+        origin = preview_origin(port)
+        shell = await self._accessor(self._runners(), str(target.workspace_id))
+        files = await self.finder.for_origin(shell, target.workspace_id, origin)
+        return PreviewTestLogins(
+            origin=origin, files=[file for file in files if file.present]
+        )
 
     def entry_url(
         self, target: PreviewTarget, path: str, grant: EntryGrant

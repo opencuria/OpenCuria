@@ -20,6 +20,7 @@ from apps.credentials.api.oauth import credential_oauth_router, service_oauth_ro
 from apps.harness.api.commit_messages import commit_message_router
 from apps.harness.api.conversations import conversation_router
 from apps.harness.api.engines import engines_router
+from apps.harness.api.logins import login_router
 from apps.harness.api.provider_accounts import provider_accounts_router
 from apps.harness.api.scheduled_messages import scheduled_message_router
 from apps.harness.api.sessions import session_router
@@ -110,6 +111,7 @@ api.add_router("/workspaces/", workspace_image_instance_router)
 api.add_router("/workspaces/", git_router)
 api.add_router("/workspaces/", commit_message_router)
 api.add_router("/workspaces/", voice_router)
+api.add_router("/workspaces/", login_router)
 api.add_router("/workspaces/", workspace_file_router)
 api.add_router("/voice/", voice_settings_router)
 api.add_router("/image-instances/", image_instance_router)

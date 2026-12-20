@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from apps.harness.browser.test_logins import TestLoginFile
 from apps.harness.engines.schemas import EngineModelOut
 from apps.harness.models.sessions import HarnessSessionMode, HarnessSessionStatus
 from apps.harness.part_display import (
@@ -24,6 +25,8 @@ from apps.harness.schemas import (
     HarnessPartOut,
     HarnessSessionOut,
     ProviderConfigOut,
+    TestLoginFileOut,
+    TestLoginOut,
 )
 from apps.harness.sessions.conversations import NO_ATTENTION, SessionAttention
 from common.generated import realtime_frontend as frontend_events
@@ -252,3 +255,24 @@ def engine_model_to_out(model: ProviderModel) -> EngineModelOut:
         context_length=model.context_length,
         max_output_tokens=model.max_output_tokens,
     )
+
+
+def login_files_out(files: Sequence[TestLoginFile]) -> list[TestLoginFileOut]:
+    """Map test-login files (with their skipped entries) to their schemas."""
+    return [
+        TestLoginFileOut(
+            path=file.path,
+            logins=[
+                TestLoginOut(
+                    name=login.name,
+                    origin=login.origin,
+                    username=login.username,
+                    password=login.password,
+                    note=login.note,
+                )
+                for login in file.logins
+            ],
+            errors=list(file.errors),
+        )
+        for file in files
+    ]

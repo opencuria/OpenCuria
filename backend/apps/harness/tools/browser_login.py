@@ -1,7 +1,9 @@
-"""``browser_login``: fill a stored website login into the shared workspace browser.
+"""``browser_login``: fill a stored login into the shared workspace browser.
 
-The backend decrypts the login only here, reads the active tab's origin
-from the browser itself, checks it against the login's allowed origins and
+The backend reads the active tab's origin from the browser itself and picks
+a login for it: a website login the user stored (decrypted only here and
+filled only on its allowed https origins) or, on a local origin of the
+workspace, a test login of the app (``.opencuria/test-logins.json``). It
 fills the fields over DevTools. Results name statuses, origins and login
 names only: the model never sees a user name, password or TOTP code.
 """
@@ -9,7 +11,6 @@ names only: the model never sees a user name, password or TOTP code.
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +26,19 @@ from apps.credentials.models import Credential
 from apps.credentials.services.website_logins import WebsiteLoginSvc
 from apps.harness.browser import login as page_login
 from apps.harness.browser.cdp import CdpConnection, CdpError
+from apps.harness.browser.choices import (
+    TabLogins,
+    local_login_scope,
+    local_login_values,
+    website_scope,
+    website_values,
+)
+from apps.harness.browser.test_login_files import OriginLogins, TestLoginFinder
+from apps.harness.browser.test_logins import (
+    TEST_LOGINS_FILE,
+    TestLogin,
+    is_local_origin,
+)
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.runners.services.workspace_logins import WorkspaceLoginService
 
@@ -32,7 +46,6 @@ from .base import Tool, ToolContext, ToolError, ToolResult
 from .desktop import observed_through
 
 log = structlog.get_logger(__name__)
-_REFUSED = CredentialUsageResult.ORIGIN_NOT_ALLOWED
 _NO_FORM = CredentialUsageResult.NO_LOGIN_FORM
 
 
@@ -44,8 +57,8 @@ class BrowserLoginArgs(BaseModel):
         default="",
         max_length=255,
         description=(
-            "Name of the website login; leave empty to use the one stored for "
-            "the active tab's origin."
+            "Name of the login; leave empty to use the one stored for the "
+            "active tab's origin."
         ),
     )
     submit: bool = Field(default=True, description="Submit the form after filling it.")
@@ -65,21 +78,27 @@ class BrowserLoginTool(Tool[BrowserLoginArgs]):
     name = "browser_login"
     description = (
         "Sign in on the page open in the workspace browser (the one Playwright "
-        "and Computer Use drive) with a website login the user stored, without "
-        "seeing its values: fills user name, password and TOTP code of the "
-        "login for the active tab's origin and submits. Open the login page "
-        "first; for multi-step logins (e-mail first, then password, then a "
-        "code) call it once per step. Returns only a status. Never reveal or "
-        "read back filled values (no evaluating field values, no showing the "
-        "password). If no login is stored for the site, ask the user to take "
-        "over the desktop."
+        "and Computer Use drive) with a login the user stored (or a test login "
+        "on localhost), without seeing its values: fills user name, password "
+        "and TOTP code of the login for the active tab's origin and submits. "
+        "Open the login page first; for multi-step logins (e-mail, then "
+        "password, then a code) call it once per step. Returns only a status. "
+        "Never reveal or read back filled values (no evaluating or showing "
+        "them). If no login is stored for the site, ask the user to take over "
+        "the desktop."
     )
     args_schema = BrowserLoginArgs
     execution_tool = True
 
-    def __init__(self, desktop: AgentDesktop, run: LoginRun) -> None:
+    def __init__(
+        self,
+        desktop: AgentDesktop,
+        run: LoginRun,
+        finder: OriginLogins | None = None,
+    ) -> None:
         self.desktop = desktop
         self.run = run
+        self.finder: OriginLogins = finder or TestLoginFinder()
 
     def title(self, args: BrowserLoginArgs) -> str:
         """Name the login (never its values) for the timeline."""
@@ -116,12 +135,9 @@ class BrowserLoginTool(Tool[BrowserLoginArgs]):
             page = await page_login.active_page(cdp)
             if page is None:
                 return _Answer(_NO_FORM, "The browser has no open tab.")
-            return await self._fill(
-                cdp,
-                page,
-                args,
-                _Logins(workspace_id, found.workspace_name, found.logins),
-            )
+            tests = await self._test_logins(ctx, workspace_id, page.origin)
+            logins = _Logins(workspace_id, found.workspace_name, found.logins, tests)
+            return await self._fill(cdp, page, args, logins)
         except page_login.LoginFillError as exc:
             return _Answer("failed", str(exc))
         except CdpError as exc:
@@ -130,6 +146,19 @@ class BrowserLoginTool(Tool[BrowserLoginArgs]):
         finally:
             await cdp.aclose()
 
+    async def _test_logins(
+        self, ctx: ToolContext, workspace_id: uuid.UUID, origin: str
+    ) -> list[TestLogin]:
+        """Return the app's test logins for a local *origin* (none elsewhere)."""
+        if not is_local_origin(origin):
+            return []
+        try:
+            files = await self.finder.for_origin(ctx.accessor, workspace_id, origin)
+        except RuntimeError as exc:
+            log.info("browser_login_test_logins_failed", error_type=type(exc).__name__)
+            return []
+        return [login for file in files for login in file.logins]
+
     async def _fill(
         self,
         cdp: CdpConnection,
@@ -137,114 +166,86 @@ class BrowserLoginTool(Tool[BrowserLoginArgs]):
         args: BrowserLoginArgs,
         logins: _Logins,
     ) -> _Answer:
-        origin = page.origin
-        chosen = logins.choose(args.credential, origin)
-        if not isinstance(chosen, Credential):
+        chosen = logins.choose(args.credential, page.origin)
+        if isinstance(chosen, _Answer):
             return chosen
-        allowed = set(chosen.allowed_origins)
-        if not origin.startswith("https://") or origin not in allowed:
-            return await self._record(
-                logins, chosen, origin, _Answer(_REFUSED, origin=origin)
+        if isinstance(chosen, TestLogin):
+            outcome = await page_login.fill_checked(
+                cdp,
+                page,
+                local_login_scope(chosen, page.origin),
+                local_login_values(chosen),
+                and_submit=args.submit,
             )
-        form = await page_login.find_login_form(cdp, page, allowed)
-        if form is None:
-            status = (
-                _REFUSED
-                if any(frame not in allowed for frame in page.frame_origins)
-                else _NO_FORM
-            )
-            return await self._record(
-                logins, chosen, origin, _Answer(status, origin=origin)
-            )
-        if form.action_origin is not None and form.action_origin not in allowed:
-            return await self._record(
-                logins,
-                chosen,
-                origin,
-                _Answer(_REFUSED, origin=form.action_origin),
-            )
-        unlocked = WebsiteLoginSvc.unlock(chosen, at=time.time())
-        filled = await page_login.fill(
+            return _Answer.of(outcome, chosen.name)
+        outcome = await page_login.fill_checked(
             cdp,
             page,
-            form,
-            {
-                "username": unlocked.username,
-                "password": unlocked.password,
-                "totp": unlocked.totp_code,
-            },
+            website_scope(chosen),
+            lambda: website_values(chosen),
+            and_submit=args.submit,
         )
-        if not filled:
-            return await self._record(
-                logins, chosen, origin, _Answer(_NO_FORM, origin=origin)
-            )
-        if args.submit:
-            await page_login.submit(cdp, page, form)
-        status = (
-            CredentialUsageResult.SUBMITTED
-            if args.submit
-            else CredentialUsageResult.FILLED
-        )
-        return await self._record(
-            logins,
-            chosen,
-            origin,
-            _Answer(status, origin=origin, credential=chosen.name, filled=filled),
-        )
-
-    async def _record(
-        self, logins: _Logins, credential: Credential, origin: str, answer: _Answer
-    ) -> _Answer:
-        """Log the use of *credential* (never its values) and return *answer*."""
         await sync_to_async(WebsiteLoginSvc().record)(
             CredentialUse(
-                credential_id=credential.id,
+                credential_id=chosen.id,
                 user_id=int(self.run.user_id) if self.run.user_id.isdigit() else None,
                 workspace_id=logins.workspace_id,
                 workspace_name=logins.workspace_name,
                 chat_id=uuid.UUID(self.run.chat_id) if self.run.chat_id else None,
-                origin=origin[:2048],
-                result=CredentialUsageResult(answer.status),
+                origin=page.origin[:2048],
+                result=outcome.status,
             )
         )
-        return answer
+        return _Answer.of(outcome, chosen.name)
 
 
 @dataclass(frozen=True)
 class _Logins:
-    """The workspace and its usable website logins."""
+    """The workspace, its usable website logins and the app's test logins."""
 
     workspace_id: uuid.UUID
     workspace_name: str
     credentials: list[Credential]
+    tests: list[TestLogin]
 
-    def choose(self, name: str, origin: str) -> Credential | _Answer:
+    def choose(self, name: str, origin: str) -> Credential | TestLogin | _Answer:
         """Pick the named login, or the only one for *origin*."""
+        fitting = TabLogins.of(origin, self.credentials, self.tests)
         if name:
-            named = [
-                c for c in self.credentials if c.name.casefold() == name.casefold()
-            ]
-            if not named:
-                return _Answer(
-                    "credential_not_found",
-                    "No website login of that name is enabled for this workspace.",
-                    credentials=[c.name for c in self.credentials],
-                )
-            return named[0]
-        matching = [c for c in self.credentials if origin in c.allowed_origins]
-        if len(matching) == 1:
-            return matching[0]
-        if matching:
+            wanted = name.casefold()
+            named = [c for c in self.credentials if c.name.casefold() == wanted]
+            if named:
+                return named[0]
+            tests = [t for t in fitting.test if t.name.casefold() == wanted]
+            if tests:
+                return tests[0]
+            return _Answer(
+                "credential_not_found",
+                "No login of that name is enabled for this workspace or site.",
+                credentials=[
+                    *(c.name for c in self.credentials),
+                    *(t.name for t in fitting.test),
+                ],
+            )
+        choices: list[Credential | TestLogin] = [*fitting.website, *fitting.test]
+        if len(choices) == 1:
+            return choices[0]
+        if choices:
             return _Answer(
                 "choose_credential",
                 "Several logins fit this site; call again with one of these names.",
                 origin=origin,
-                credentials=[c.name for c in matching],
+                credentials=fitting.names,
             )
         return _Answer(
             "no_credential",
-            "No website login is enabled for this site; ask the user to take "
-            "over the desktop.",
+            (
+                f"No test login is stored for this local app ({TEST_LOGINS_FILE} "
+                "in its repository) and no website login fits it."
+                if is_local_origin(origin)
+                else "No website login is enabled for this site; ask the user "
+                "to take over the desktop."
+            ),
             origin=origin,
         )
 
@@ -259,6 +260,20 @@ class _Answer:
     credential: str = ""
     filled: tuple[str, ...] = ()
     credentials: list[str] | None = None
+
+    @classmethod
+    def of(cls, outcome: page_login.FillOutcome, name: str) -> _Answer:
+        """Report a fill; the login is named only when something was filled."""
+        filled = outcome.status in (
+            CredentialUsageResult.FILLED,
+            CredentialUsageResult.SUBMITTED,
+        )
+        return cls(
+            str(outcome.status),
+            origin=outcome.origin,
+            credential=name if filled else "",
+            filled=outcome.filled,
+        )
 
     def result(self) -> ToolResult:
         body: dict[str, Any] = {"status": self.status}

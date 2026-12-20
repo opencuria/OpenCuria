@@ -9,10 +9,12 @@ import { useProcessesStore } from '@/stores/processes'
 import { useNotificationStore } from '@/stores/notifications'
 import { makeProcess } from '@/stores/processes.fixtures'
 import { openPreview, previewEntry } from '@/services/previews.api'
+import { previewTestLogins } from '@/services/logins.api'
 import { registerPointingPreview } from '@/services/voicePointing'
 import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/previews.api', () => ({ openPreview: vi.fn(), previewEntry: vi.fn() }))
+vi.mock('@/services/logins.api', () => ({ previewTestLogins: vi.fn() }))
 vi.mock('@/services/voicePointing', () => ({ registerPointingPreview: vi.fn(() => vi.fn()) }))
 vi.mock('vue-sonner', async () => (await import('@/stores/processes.fixtures')).sonnerModule)
 
@@ -31,6 +33,12 @@ const stubs = {
   SelectContent: { template: '<slot />' },
   SelectItem: { template: '<option :value="value"><slot /></option>', props: ['value'] },
   LoadingSpinner: { template: '<div data-testid="spinner" />' },
+  LoginMenu: {
+    name: 'LoginMenu',
+    template: '<div data-testid="login-menu" />',
+    props: ['origin', 'testLogins', 'loading', 'error', 'disabled'],
+    emits: ['open', 'fill-test'],
+  },
 }
 
 const wrappers: VueWrapper[] = []
@@ -191,6 +199,71 @@ describe('SidePanelPreview', () => {
     fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/' })
     await flushPromises()
     expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/')
+  })
+
+  const admin = {
+    name: 'Admin',
+    origin: 'http://localhost:5173',
+    username: 'admin@example.com',
+    password: 'admin',
+    note: '',
+  }
+  const loginFiles = [
+    { path: '/workspace/app/.opencuria/test-logins.json', logins: [admin], errors: [] },
+  ]
+
+  /** The panel on a preview whose bridge did not report a page yet. */
+  async function mountWithLogins() {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    vi.mocked(previewTestLogins).mockResolvedValue({ origin: admin.origin, files: loginFiles })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const target = present(wrapper.find('iframe').element.contentWindow)
+    const post = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined)
+    return { wrapper, menu: wrapper.findComponent({ name: 'LoginMenu' }), post }
+  }
+
+  it("lists the test logins of the page's port and fills one through the bridge", async () => {
+    const { wrapper, menu, post } = await mountWithLogins()
+
+    // Before the bridge named the page's port there is nothing to look up.
+    menu.vm.$emit('open')
+    await flushPromises()
+    expect(previewTestLogins).not.toHaveBeenCalled()
+    expect(menu.props('origin')).toBeNull()
+
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/login', port: 5173 })
+    await flushPromises()
+    menu.vm.$emit('open')
+    await flushPromises()
+    expect(previewTestLogins).toHaveBeenCalledWith('k3x7', 5173)
+    expect(menu.props()).toMatchObject({ origin: admin.origin, testLogins: loginFiles, error: '' })
+
+    menu.vm.$emit('fill-test', admin)
+    expect(post).toHaveBeenCalledWith(
+      { type: 'opencuria:preview-fill-login', username: 'admin@example.com', password: 'admin' },
+      ORIGIN,
+    )
+  })
+
+  it("reports the bridge's fills and failed lookups", async () => {
+    const { wrapper, menu } = await mountWithLogins()
+    const success = vi.spyOn(useNotificationStore(), 'success')
+    const info = vi.spyOn(useNotificationStore(), 'info')
+
+    fromPreview(wrapper, { type: 'opencuria:preview-login-filled', filled: ['username'] })
+    fromPreview(wrapper, { type: 'opencuria:preview-login-filled', filled: [] })
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/login', port: 5173 })
+    await flushPromises()
+    vi.mocked(previewTestLogins).mockRejectedValueOnce(new Error('The workspace did not answer'))
+    menu.vm.$emit('open')
+    await flushPromises()
+
+    expect(success).toHaveBeenCalledWith('Login filled', expect.any(String))
+    expect(info).toHaveBeenCalledWith('No login form', expect.any(String))
+    expect(menu.props('error')).toBe('The workspace did not answer')
   })
 
   it('offers a retry when the preview cannot open', async () => {

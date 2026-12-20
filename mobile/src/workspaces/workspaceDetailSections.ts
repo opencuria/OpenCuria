@@ -1,7 +1,8 @@
 /**
  * The sections of the workspace detail sheet: status with quick actions,
- * name, sharing, plugins and credentials, resources and removal. Members see
- * only what their access to a shared workspace lets them do.
+ * test logins, name, sharing, plugins and credentials, resources and
+ * removal. Members see only what their access to a shared workspace lets
+ * them do.
  */
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
 import {
@@ -39,6 +40,9 @@ import {
 
 /** Route of the pushed "Plugins & Credentials" page. */
 export const ACCESS_ROUTE = "access";
+
+/** Route of the pushed "Test logins" page. */
+export const TEST_LOGINS_ROUTE = "test-logins";
 
 /** What the sections are built from. */
 export interface DetailContext {
@@ -307,6 +311,25 @@ function ownerSections(context: DetailContext): NativeFormSection[] {
   ];
 }
 
+/** The test accounts of the workspace's apps, for those who use it. */
+function testLoginsSections({ workspace }: DetailContext): NativeFormSection[] {
+  if (!workspaceAllows(workspace, "use")) return [];
+  return [
+    {
+      id: "test-logins",
+      rows: [
+        {
+          kind: "link",
+          id: "test-logins-link",
+          title: "Test logins",
+          symbol: "person.badge.key",
+          route: TEST_LOGINS_ROUTE,
+        },
+      ],
+    },
+  ];
+}
+
 function settingsSections(context: DetailContext): NativeFormSection[] {
   const { form, edit, editable, limits } = context;
   return [
@@ -399,6 +422,7 @@ export function detailSections(context: DetailContext): NativeFormSection[] {
         ? undefined
         : "Open its web previews in the web app.",
     },
+    ...testLoginsSections(context),
     ...(workspaceAllows(workspace, "manage")
       ? [...settingsSections(context), removeSection(context)]
       : []),

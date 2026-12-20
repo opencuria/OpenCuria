@@ -309,6 +309,16 @@ describe("WorkspaceDetailSheet", () => {
     expect(screen.getByTestId("workspace-access-page")).toBeTruthy();
   });
 
+  it("pushes the test logins page and loads them there", async () => {
+    const { client } = renderDetail(api);
+    expect(client.logins.workspace).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("test-logins-link"));
+    await settled();
+    expect(screen.getByTestId("workspace-test-logins-page")).toBeTruthy();
+    expect(client.logins.workspace).toHaveBeenCalledWith(api.id);
+    expect(screen.getByText("No test logins")).toBeTruthy();
+  });
+
   it("lets the owner change the sharing and sends only that change", async () => {
     const { client } = renderDetail(api);
     expect(screen.getByText("Only you can see it.")).toBeTruthy();
@@ -359,6 +369,7 @@ describe("WorkspaceDetailSheet", () => {
     expect(screen.queryByLabelText("Name")).toBeNull();
     expect(screen.queryByTestId("remove")).toBeNull();
     expect(screen.queryByTestId("workspace-header-stop")).toBeNull();
+    expect(screen.getByTestId("test-logins-link")).toBeTruthy();
     fireEvent.press(quick("open"));
     expect(onOpenChat).toHaveBeenCalledTimes(1);
   });

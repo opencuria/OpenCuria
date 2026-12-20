@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from asgiref.sync import async_to_sync
 
 from apps.accounts.services.sessions import LoginSessionService
+from apps.harness.browser.test_login_files import LookupShell
+from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.previews.services import PreviewService
 from apps.runners.domain.previews import PreviewRef
 from apps.runners.models.workspaces import WorkspaceProcess
@@ -16,6 +19,7 @@ from common.exceptions import ConflictError, NotFoundError
 from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import login_grant
+from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.previews.conftest import PREVIEW_DOMAIN, PreviewWorld, share
 
 pytestmark = pytest.mark.django_db
@@ -247,3 +251,71 @@ def test_port_mode_has_no_port_views(preview_world, settings):
     pages = service.find(PreviewRef(key=preview_world.key))
     assert pages is not None
     assert service.view_of(pages, 8000) is None
+
+
+@dataclass
+class OriginFinder:
+    """The test-login files of a local origin; records each lookup."""
+
+    error: Exception | None = None
+    lookups: list[tuple[uuid.UUID, str]] = field(
+        default_factory=list[tuple[uuid.UUID, str]]
+    )
+
+    async def for_origin(
+        self, shell: LookupShell, workspace_id: uuid.UUID, origin: str
+    ) -> list[TestLoginFile]:
+        self.lookups.append((workspace_id, origin))
+        if self.error is not None:
+            raise self.error
+        login = TestLogin("Admin", origin, "admin@example.com", "admin")
+        return [
+            TestLoginFile("/workspace/app", (login,), (), True),
+            TestLoginFile("/workspace/other"),
+        ]
+
+
+def preview_service(finder: OriginFinder) -> PreviewService:
+    async def accessor(_runners: object, workspace_id: str) -> FakeAccessor:
+        return FakeAccessor(workspace_id)
+
+    return PreviewService(finder=finder, accessor=accessor)
+
+
+def test_lists_the_test_logins_of_the_port_a_preview_page_shows(preview_world):
+    finder = OriginFinder()
+    service = preview_service(finder)
+
+    found = async_to_sync(service.test_logins)(
+        f"{preview_world.key}-8000",
+        8000,
+        user_id=preview_world.owner.id,
+        organization_id=preview_world.org.id,
+    )
+
+    assert found.origin == "http://localhost:8000"
+    assert [file.root for file in found.files] == ["/workspace/app"]
+    assert finder.lookups == [(preview_world.workspace.id, "http://localhost:8000")]
+
+
+def test_members_a_workspace_is_shared_with_for_previews_see_its_test_logins(
+    preview_world,
+):
+    finder = OriginFinder()
+    service = preview_service(finder)
+
+    def ask(label: str = ""):
+        return async_to_sync(service.test_logins)(
+            label or preview_world.key,
+            5173,
+            user_id=preview_world.stranger.id,
+            organization_id=preview_world.org.id,
+        )
+
+    with pytest.raises(NotFoundError):
+        ask()
+    with pytest.raises(NotFoundError):
+        ask("not a label")
+    assert finder.lookups == []
+    share(preview_world, WorkspaceSharing.PREVIEWS)
+    assert ask().origin == "http://localhost:5173"

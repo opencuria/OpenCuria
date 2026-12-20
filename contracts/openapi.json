@@ -2383,6 +2383,118 @@
         "title": "DesktopControlOut",
         "type": "object"
       },
+      "DesktopLoginFillIn": {
+        "description": "A login to fill into the active tab: one test or one website login.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "origin": {
+            "maxLength": 2048,
+            "title": "Origin",
+            "type": "string"
+          },
+          "test_login": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Test Login",
+            "type": "string"
+          },
+          "viewer_client_id": {
+            "format": "uuid",
+            "title": "Viewer Client Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "viewer_client_id",
+          "origin"
+        ],
+        "title": "DesktopLoginFillIn",
+        "type": "object"
+      },
+      "DesktopLoginFillOut": {
+        "description": "What filling did; never a value.",
+        "properties": {
+          "filled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Filled",
+            "type": "array"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "filled",
+              "origin_not_allowed",
+              "no_login_form",
+              "origin_changed",
+              "login_not_found",
+              "browser_unavailable",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "origin",
+          "filled"
+        ],
+        "title": "DesktopLoginFillOut",
+        "type": "object"
+      },
+      "DesktopLoginsOut": {
+        "description": "The logins that fit the active tab of the shared workspace browser.",
+        "properties": {
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "test_logins": {
+            "items": {
+              "$ref": "#/components/schemas/TestLoginFileOut"
+            },
+            "title": "Test Logins",
+            "type": "array"
+          },
+          "website_logins": {
+            "items": {
+              "$ref": "#/components/schemas/DesktopWebsiteLoginOut"
+            },
+            "title": "Website Logins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "origin",
+          "test_logins",
+          "website_logins"
+        ],
+        "title": "DesktopLoginsOut",
+        "type": "object"
+      },
       "DesktopRenewOut": {
         "description": "Own renewable viewer intent only.",
         "properties": {
@@ -2632,6 +2744,31 @@
           "intent_revision"
         ],
         "title": "DesktopViewerIntentIn",
+        "type": "object"
+      },
+      "DesktopWebsiteLoginOut": {
+        "description": "A website login the desktop menu fills; its password is never shown.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "username"
+        ],
+        "title": "DesktopWebsiteLoginOut",
         "type": "object"
       },
       "DeviceOut": {
@@ -8048,6 +8185,22 @@
         "title": "PreviewOut",
         "type": "object"
       },
+      "PreviewTestLoginsQuery": {
+        "description": "The workspace port of the preview page whose test logins to list.",
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "title": "PreviewTestLoginsQuery",
+        "type": "object"
+      },
       "ProcessKind": {
         "description": "Persistence scope of a workspace background process.",
         "enum": [
@@ -11288,6 +11441,100 @@
           "task_id"
         ],
         "title": "TerminalStartOut",
+        "type": "object"
+      },
+      "TestLoginFileOut": {
+        "description": "One repository's ``.opencuria/test-logins.json``.",
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "logins": {
+            "items": {
+              "$ref": "#/components/schemas/TestLoginOut"
+            },
+            "title": "Logins",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "logins",
+          "errors"
+        ],
+        "title": "TestLoginFileOut",
+        "type": "object"
+      },
+      "TestLoginOut": {
+        "description": "A test account of the user's app: test data the user sees and copies.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "password": {
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "origin",
+          "username",
+          "password",
+          "note"
+        ],
+        "title": "TestLoginOut",
+        "type": "object"
+      },
+      "TestLoginsOut": {
+        "description": "Test-login files of a workspace, or those for one local origin.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TestLoginFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          }
+        },
+        "required": [
+          "origin",
+          "files"
+        ],
+        "title": "TestLoginsOut",
         "type": "object"
       },
       "TimelineWindowIn": {
@@ -23109,6 +23356,91 @@
         ]
       }
     },
+    "/api/v1/previews/{key}/test-logins/": {
+      "get": {
+        "description": "Return the test logins of ``http://localhost:<port>``, which the page shows.\n\n*key* names the preview (or one of its port views); *port* is the\nworkspace port of the page, as the preview's bridge reports it. The\nweb app fills and copies them; secret website logins are never offered\nin previews.",
+        "operationId": "apps_previews_api_preview_test_logins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": true,
+            "schema": {
+              "maximum": 65535,
+              "minimum": 1,
+              "title": "Port",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestLoginsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the test logins of a preview page's app",
+        "tags": [
+          "previews"
+        ]
+      }
+    },
     "/api/v1/provider-config/": {
       "get": {
         "description": "Return the organization's helper-model and voice defaults.",
@@ -26500,6 +26832,176 @@
           }
         ],
         "summary": "Write text into desktop clipboard",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/": {
+      "get": {
+        "description": "Return the test and website logins for the active tab's origin.\n\nWebsite logins are named with their user name only: the menu fills them\nand never shows or copies their secrets.",
+        "operationId": "apps_harness_api_logins_desktop_logins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopLoginsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the logins that fit the desktop browser's active tab",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/fill/": {
+      "post": {
+        "description": "Fill a test or website login while the viewer holds the desktop input.\n\nAgents wait meanwhile and observe nothing of the fill. Nothing is\nsubmitted; the user does that.",
+        "operationId": "apps_harness_api_logins_fill_desktop_login",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopLoginFillIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopLoginFillOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Fill a login into the desktop browser's active tab",
         "tags": [
           "workspaces"
         ]
@@ -30002,6 +30504,81 @@
           }
         ],
         "summary": "Start interactive terminal",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/test-logins/": {
+      "get": {
+        "description": "Return each repository's ``.opencuria/test-logins.json`` with its errors.\n\nTest logins are test data of the user's own app, so their passwords are\npart of the answer (to show and copy).",
+        "operationId": "apps_harness_api_logins_workspace_test_logins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestLoginsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "List the test logins of a workspace's apps",
         "tags": [
           "workspaces"
         ]

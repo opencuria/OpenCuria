@@ -60,6 +60,7 @@ from apps.gateway.services.backends import (
     get_backend_service,
 )
 from apps.gateway.websocket_proxy import forward_websocket
+from apps.harness.browser.login import LOGIN_KIT
 from apps.previews.cors import (
     CORS_HEADER,
     CrossRequest,
@@ -99,11 +100,12 @@ from common.tickets import EntryGrant
 log = structlog.get_logger(__name__)
 
 #: The preview's script: the workspace's localhost, then the companion bridge
-#: (with the web app's origin filled in when served).
+#: with the login kit of the workspace browser (and the web app's origin
+#: filled in when served).
 _BRIDGE = "\n".join(
     Path(__file__).with_name(name).read_text(encoding="utf-8")
     for name in ("localhost.js", "bridge.js")
-)
+).replace("__OPENCURIA_LOGIN_KIT__", LOGIN_KIT.strip())
 _ORIGIN_PLACEHOLDER = '"__OPENCURIA_WEB_ORIGIN__"'
 _HTML = frozenset({b"text/html", b"application/xhtml+xml"})
 _CSP = frozenset({b"content-security-policy", b"content-security-policy-report-only"})

@@ -30,6 +30,7 @@ const uiStubs = {
     props: ['title'],
   },
   LoadingSpinner: { template: '<div />' },
+  DesktopLoginMenu: { name: 'DesktopLoginMenu', template: '<div />' },
 }
 
 const wrappers: VueWrapper[] = []
@@ -98,6 +99,12 @@ describe('SidePanelDesktop', () => {
     await flushPromises()
 
     expect(startDesktop).not.toHaveBeenCalled()
+  })
+
+  it('offers the login menu of the browser tab in its toolbar', () => {
+    const wrapper = mountPanel()
+
+    expect(wrapper.findComponent({ name: 'DesktopLoginMenu' }).exists()).toBe(true)
   })
 
   it('keeps the viewer and reports a toast when taking control fails', async () => {

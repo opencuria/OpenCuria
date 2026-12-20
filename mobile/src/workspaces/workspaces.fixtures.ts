@@ -106,6 +106,9 @@ export function mockClient() {
       recreate: jest.fn().mockResolvedValue({}),
       captureImage: jest.fn().mockResolvedValue({}),
     },
+    logins: {
+      workspace: jest.fn().mockResolvedValue({ origin: null, files: [] }),
+    },
     runners: { list: jest.fn().mockResolvedValue([runner]) },
     plugins: { list: jest.fn().mockResolvedValue([plugin]) },
     credentials: { list: jest.fn().mockResolvedValue([token]) },

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.gateway.services.listening_ports import (
+from common.listening_ports import (
     LISTENING_COMMAND,
     NO_PAGE,
     page_port,

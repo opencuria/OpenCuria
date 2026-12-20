@@ -21,6 +21,7 @@ import { createWorkspaceFilesApi, type WorkspaceFilesApi } from "./files";
 import { createGitApi, createTerminalApi } from "./workspaceTools";
 import { createAppsApi } from "./apps";
 import { createDesktopApi } from "./desktop";
+import { createLoginsApi } from "./logins";
 import { createVoiceApi } from "./voice";
 import { buildDesktopViewerUrl } from "@opencuria/chat-core/desktopSurface";
 import type { DesktopViewerIntent } from "@opencuria/chat-core/desktopViewer";
@@ -149,6 +150,8 @@ export interface OpenCuriaClient {
       signal?: AbortSignal,
     ): Promise<string>;
   };
+  /** Test logins of the workspace's apps and the desktop browser's login menu. */
+  logins: ReturnType<typeof createLoginsApi>;
   /** Workspace PTY: REST start plus Socket.IO input/resize/close. */
   terminal: ReturnType<typeof createTerminalApi>;
   /** Personal and organization skills. */
@@ -196,6 +199,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     apps: createAppsApi(() => api, options.wsBaseUrl),
     git: createGitApi(() => api),
     desktop: desktopApi(api, options.wsBaseUrl),
+    logins: createLoginsApi(() => api),
     terminal: createTerminalApi(() => api, realtime),
     skills: createSkillsApi(() => api),
     voice: createVoiceApi(() => api),

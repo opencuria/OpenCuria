@@ -29,7 +29,12 @@ import { pathStackMoves } from "../settings/settingsPath";
 import { SettingsPage } from "../settings/SettingsPage";
 import { CaptureImageSheet } from "./CaptureImageSheet";
 import type { WorkspaceCatalog } from "./useWorkspaceCatalog";
-import { ACCESS_ROUTE, detailSections } from "./workspaceDetailSections";
+import { TestLoginsPage } from "./TestLoginsPage";
+import {
+  ACCESS_ROUTE,
+  TEST_LOGINS_ROUTE,
+  detailSections,
+} from "./workspaceDetailSections";
 import {
   pluginCredentialSections,
   resourcesValid,
@@ -58,8 +63,9 @@ export interface WorkspaceDetailSheetProps {
 /**
  * One workspace: status and quick actions on top, then its settings and
  * removal, like an iOS settings page. Plugins and credentials live on a
- * pushed "Plugins & Credentials" page of the sheet's native navigation stack.
- * Members of a shared workspace see only what their access lets them change.
+ * pushed "Plugins & Credentials" page of the sheet's native navigation stack,
+ * the test logins of its apps on a pushed "Test logins" page. Members of a
+ * shared workspace see only what their access lets them change.
  */
 export function WorkspaceDetailSheet(
   props: WorkspaceDetailSheetProps,
@@ -289,6 +295,32 @@ function DetailSheet(props: DetailProps): React.JSX.Element {
   );
 }
 
+/** The pushed pages: plugins and credentials, and the test logins. */
+function detailRoute(
+  route: string,
+  {
+    client,
+    workspace,
+    access,
+    primaryAction,
+  }: Pick<DetailProps, "client" | "workspace"> & {
+    access: NativeFormSection[];
+    primaryAction: ModalPrimaryAction | undefined;
+  },
+): React.ReactNode {
+  if (route === TEST_LOGINS_ROUTE)
+    return <TestLoginsPage client={client} workspaceId={workspace.id} />;
+  if (route !== ACCESS_ROUTE) return null;
+  return (
+    <SettingsPage
+      title="Plugins & Credentials"
+      sections={access}
+      primaryAction={primaryAction}
+      testID="workspace-access-page"
+    />
+  );
+}
+
 function DetailModal({
   workspace,
   client,
@@ -344,14 +376,12 @@ function DetailModal({
               />
             }
             renderRoute={(route) =>
-              route === ACCESS_ROUTE ? (
-                <SettingsPage
-                  title="Plugins & Credentials"
-                  sections={pages.access}
-                  primaryAction={primaryAction}
-                  testID="workspace-access-page"
-                />
-              ) : null
+              detailRoute(route, {
+                client,
+                workspace,
+                access: pages.access,
+                primaryAction,
+              })
             }
           />
         </View>

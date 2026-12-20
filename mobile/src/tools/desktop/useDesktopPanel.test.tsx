@@ -214,6 +214,7 @@ describe("desktopMenu", () => {
       fitToScreen: jest.fn(),
       retry: jest.fn(),
       dismissKeyboard: jest.fn(),
+      openLogins: jest.fn(),
       ...overrides,
     };
     return { ...desktopMenu(parts), parts, fake, coordinator };
@@ -225,6 +226,7 @@ describe("desktopMenu", () => {
     ).toEqual([
       ["paste", false],
       ["copy", false],
+      ["logins", false],
       ["fit", false],
       ["reconnect", false],
       ["stop", undefined],
@@ -236,6 +238,7 @@ describe("desktopMenu", () => {
     expect(idle.actions.map((action) => [action.id, action.disabled])).toEqual([
       ["paste", true],
       ["copy", true],
+      ["logins", true],
       ["fit", true],
       ["reconnect", true],
       ["start", undefined],
@@ -326,6 +329,13 @@ describe("desktopMenu", () => {
         configurable: true,
       });
     }
+  });
+
+  it("opens the logins after closing the keyboard", async () => {
+    const { onSelect, parts } = await menu();
+    onSelect("logins");
+    expect(parts.dismissKeyboard).toHaveBeenCalledTimes(1);
+    expect(parts.openLogins).toHaveBeenCalledTimes(1);
   });
 
   it("fits, reconnects, stops after closing the keyboard and starts", async () => {

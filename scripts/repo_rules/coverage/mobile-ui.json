@@ -61,10 +61,10 @@
     "src/workspaceChat:statements": 96,
     "src/workspaces:branches": 92,
     "src/workspaces:functions": 93,
-    "src/workspaces:lines": 97,
-    "src/workspaces:statements": 97,
+    "src/workspaces:lines": 98,
+    "src/workspaces:statements": 98,
     "total:branches": 90,
-    "total:functions": 88,
+    "total:functions": 89,
     "total:lines": 94,
     "total:statements": 94
   }

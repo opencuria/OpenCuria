@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.browser.test_logins import TestLogin, TestLoginFile
 from apps.previews import api as previews_api
+from apps.previews.services import PreviewTestLogins
+from common.exceptions import ConflictError, NotFoundError
 from tests.apps.previews.conftest import PREVIEW_DOMAIN
 
 pytestmark = pytest.mark.django_db
@@ -114,3 +119,91 @@ def test_process_listings_name_preview_urls(preview_world):
     assert response.status_code == 200
     (web,) = response.json()
     assert web["preview_url"] == f"https://{preview_world.key}.{PREVIEW_DOMAIN}/"
+
+
+@pytest.fixture
+def test_logins(monkeypatch):
+    """The preview service's test-login lookup, answered without a workspace."""
+    found = PreviewTestLogins(
+        origin="http://localhost:5173",
+        files=[
+            TestLoginFile(
+                "/workspace/app",
+                (TestLogin("Admin", "http://localhost:5173", "admin@x.test", "pw"),),
+                ("Login 2: name is missing",),
+                True,
+            )
+        ],
+    )
+    answer = AsyncMock(return_value=found)
+    monkeypatch.setattr(previews_api.PreviewService, "test_logins", answer)
+    return answer
+
+
+def test_lists_the_test_logins_of_a_preview_page(preview_world, test_logins):
+    response = preview_world.client(permissions=[READ]).get(
+        f"/api/v1/previews/{preview_world.key}/test-logins/?port=5173"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "origin": "http://localhost:5173",
+        "files": [
+            {
+                "path": "/workspace/app/.opencuria/test-logins.json",
+                "logins": [
+                    {
+                        "name": "Admin",
+                        "origin": "http://localhost:5173",
+                        "username": "admin@x.test",
+                        "password": "pw",
+                        "note": "",
+                    }
+                ],
+                "errors": ["Login 2: name is missing"],
+            }
+        ],
+    }
+    assert test_logins.await_args.args == (preview_world.key, 5173)
+    assert test_logins.await_args.kwargs == {
+        "user_id": preview_world.owner.id,
+        "organization_id": preview_world.org.id,
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (NotFoundError("Preview", "k"), 404, "not_found"),
+        (ConflictError("Runner offline"), 409, "conflict"),
+        (RuntimeError("sh: /workspace/app: denied"), 409, "workspace_unreachable"),
+    ],
+)
+def test_preview_test_logins_answer_failures_plainly(
+    preview_world, test_logins, error, status, code
+):
+    test_logins.side_effect = error
+
+    response = preview_world.client().get(
+        f"/api/v1/previews/{preview_world.key}/test-logins/?port=5173"
+    )
+
+    assert response.status_code == status
+    assert response.json()["code"] == code
+    assert "/workspace/app" not in response.content.decode()
+
+
+@pytest.mark.parametrize("query", ["", "?port=0", "?port=70000", "?port=web"])
+def test_preview_test_logins_need_a_port_and_the_read_scope(
+    preview_world, test_logins, query
+):
+    invalid = preview_world.client().get(
+        f"/api/v1/previews/{preview_world.key}/test-logins/{query}"
+    )
+    denied = preview_world.client(
+        permissions=[APIKeyPermission.WORKSPACES_READ.value]
+    ).get(f"/api/v1/previews/{preview_world.key}/test-logins/?port=5173")
+
+    assert invalid.status_code == 422
+    assert denied.status_code == 403
+    test_logins.assert_not_awaited()
