@@ -249,12 +249,16 @@ class InvitationRepository:
 
     @staticmethod
     def get_by_token_hash(token_hash: str, *, lock: bool = False) -> Invitation | None:
-        """Fetch the invitation of a link with its organization and inviter."""
+        """Fetch the invitation of a link with its organization and inviter.
+
+        ``lock`` row-locks only the invitation: PostgreSQL cannot lock the
+        optional inviter, which an outer join loads.
+        """
         query = Invitation.objects.filter(token_hash=token_hash).select_related(
             "organization", "invited_by"
         )
         if lock:
-            query = query.select_for_update()
+            query = query.select_for_update(of=("self",))
         return query.first()
 
     @staticmethod
