@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import shutil
 import uuid
 from collections.abc import Sequence
@@ -54,22 +55,30 @@ def _warnings(logs: Sequence[EventDict]) -> list[EventDict]:
 
 
 @pytest.mark.asyncio
-async def test_a_flipped_bit_is_replaced_and_logged_with_both_hashes(setup_codex):
+async def test_a_flipped_bit_is_replaced_deleted_and_logged_with_both_hashes(
+    setup_codex,
+):
     manager, _runtime, _info = setup_codex
     installed = await _installed(manager)
     hashes = _hashes(manager)
     found = _flip_bit(installed / "bin/codex-exec-server")
     workspace_id = uuid.uuid4()
 
-    with structlog.testing.capture_logs() as logs:
+    with (
+        (installed / "bin/codex-exec-server").open("rb") as old,
+        structlog.testing.capture_logs() as logs,
+    ):
         await manager.ensure_runtime_artifact(workspace_id, "codex-agent", "0.166.0")
 
+        # The damaged file was moved with its tree, never written, then deleted.
+        assert os.fstat(old.fileno()).st_nlink == 0
+        assert hashlib.sha256(old.read()).hexdigest() == found
+
     codex.verify_tree(installed, hashes)
-    (aside,) = set_aside(installed)
-    assert codex.sha_file(aside / "bin/codex-exec-server") == found
+    assert not set_aside(installed)
     assert _warnings(logs) == [
         {
-            "event": "runtime_artifact_repaired",
+            "event": "runtime_artifact_replaced",
             "log_level": "warning",
             "workspace_id": str(workspace_id),
             "artifact_id": "codex-agent",
@@ -118,9 +127,9 @@ async def test_a_package_of_the_wrong_type_is_replaced_unfollowed(
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
 
     codex.verify_tree(installed, hashes)
-    codex.verify_tree(elsewhere, hashes)
-    (aside,) = set_aside(installed)
-    assert aside.is_symlink() == (kind == "symlink")
+    if kind == "symlink":
+        codex.verify_tree(elsewhere, hashes)
+    assert not set_aside(installed)
 
 
 @pytest.mark.asyncio
@@ -156,14 +165,18 @@ async def test_an_invalid_fresh_package_fails_once_as_damaged(tmp_path, monkeypa
 
     (failed,) = _warnings(logs)
     assert (failed["event"], failed["reason"]) == (
-        "runtime_artifact_repair_failed",
+        "runtime_artifact_replace_failed",
         "extra_file",
     )
     installs = [c for c in runtime.commands if c[0] == "python3" and "install" in c]
     assert len(installs) == 1
-    (aside,) = set_aside(final)
-    assert (aside / "leftover").read_text() == "old"
-    assert not list(final.parent.glob(".codex-stage-*"))
+    # The set-aside tree and the stage are gone; the next start replaces the
+    # published copy whose app-server answered another version.
+    assert sorted(p.name for p in final.parent.iterdir()) == [
+        ".install-lock",
+        "0.166.0",
+    ]
+    assert not (final / "leftover").exists()
     assert all(not source.exists() for source in runtime.uploads)
 
 
@@ -192,6 +205,7 @@ async def test_a_running_program_keeps_its_replaced_package(setup_codex, tmp_pat
 
         output, _ = await asyncio.wait_for(running.communicate(), 10)
         assert (running.returncode, output) == (0, b"alive\n")
+        assert not set_aside(installed)
     finally:
         if running.returncode is None:
             running.kill()
@@ -226,7 +240,7 @@ async def test_concurrent_guest_installers_both_end_with_a_valid_package(
     assert [result.returncode for result in results] == [0, 0]
     assert sorted(result.stdout.count("invalid ") for result in results) == [0, 1]
     codex.verify_tree(installed, hashes)
-    assert len(set_aside(installed)) == 1
+    assert not set_aside(installed)
     assert not any(source.exists() for source in sources)
 
 
@@ -240,20 +254,42 @@ def test_a_package_that_cannot_be_renamed_aside_is_damaged(tmp_path, monkeypatch
 
     monkeypatch.setattr(codex, "_rename_noreplace", refuse)
     report = io.StringIO()
+    entered = False
     with (
         redirect_stdout(report),
         pytest.raises(codex.DamagedInstallationError),
+        codex._set_aside(final, codex.InvalidInstallationError("missing_file")),
     ):
-        codex._set_aside(final, codex.InvalidInstallationError("missing_file"))
+        entered = True
 
+    assert not entered
     assert report.getvalue() == "invalid missing_file - -\n"
     assert final.is_dir()
 
 
-def test_an_earlier_set_aside_link_is_dropped_without_following_it(tmp_path):
-    parent = tmp_path / "codex-agent"
-    final = parent / "0.166.0"
-    final.mkdir(parents=True)
+def _install_request(manager, tmp_path: Path) -> codex._GuestRequest:
+    """The install request the runner sends, for the in-process installer."""
+    package = next((manager._state_dir / "artifacts").rglob("package.tar.gz"))
+    source = tmp_path / "upload.tar.gz"
+    shutil.copyfile(package, source)
+    return codex._GuestRequest(
+        "install",
+        source,
+        codex.sha_file(source),
+        Path(manager._guest_runtime_root),
+        TARGET,
+        codex.inspect_package(source, TARGET),
+    )
+
+
+@pytest.mark.asyncio
+async def test_leftover_set_aside_trees_go_on_the_next_run_unfollowed(
+    setup_codex, tmp_path
+):
+    manager, _runtime, _info = setup_codex
+    installed = await _installed(manager)
+    inode = installed.stat().st_ino
+    parent = installed.parent
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep").write_text("keep")
@@ -265,14 +301,50 @@ def test_an_earlier_set_aside_link_is_dropped_without_following_it(tmp_path):
     (earlier / "bin").chmod(0o555)
     earlier.chmod(0o555)
 
-    with redirect_stdout(io.StringIO()):
-        codex._set_aside(final, codex.InvalidInstallationError("wrong_mode"))
+    with structlog.testing.capture_logs() as logs:
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
 
-    (aside,) = parent.glob(codex.SET_ASIDE_PREFIX + "*")
-    assert aside.is_dir()
-    assert not final.exists()
+    assert not set_aside(installed)
+    assert installed.stat().st_ino == inode
+    assert not _warnings(logs)
     assert (outside / "keep").read_text() == "keep"
     assert outside.stat().st_mode & 0o777 == 0o555
+
+
+@pytest.mark.asyncio
+async def test_a_set_aside_package_still_in_use_goes_on_the_next_run(
+    setup_codex, tmp_path, monkeypatch
+):
+    """Windows cannot delete a running program; the next start deletes it."""
+    manager, _runtime, _info = setup_codex
+    installed = await _installed(manager)
+    request = _install_request(manager, tmp_path)
+    found = _flip_bit(installed / "codex-path/rg")
+    remove_tree = codex._remove_tree
+
+    def in_use(path: Path) -> None:
+        if path.name.startswith(codex.SET_ASIDE_PREFIX):
+            raise PermissionError(13, "in use")
+        remove_tree(path)
+
+    monkeypatch.setattr(codex, "_remove_tree", in_use)
+    report = io.StringIO()
+    with redirect_stdout(report):
+        codex._install(request, installed.parent, installed)
+
+    assert report.getvalue() == f"invalid hash_mismatch codex-path/rg {found}\n"
+    codex.verify_tree(installed, request.hashes)
+    (aside,) = set_aside(installed)
+    assert codex.sha_file(aside / "codex-path/rg") == found
+    inode = installed.stat().st_ino
+    monkeypatch.setattr(codex, "_remove_tree", remove_tree)
+
+    with redirect_stdout(report):
+        codex._install(request, installed.parent, installed)
+
+    assert report.getvalue().count("invalid") == 1
+    assert not set_aside(installed)
+    assert installed.stat().st_ino == inode
 
 
 def test_verification_names_the_missing_package_file(tmp_path, monkeypatch):

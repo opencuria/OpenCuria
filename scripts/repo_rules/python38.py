@@ -81,8 +81,8 @@ PY38_STDLIB = {
     ),
     "base64": _names("b64decode b64encode"),
     "collections": _names(""),
-    "collections.abc": _names("Sequence"),
-    "contextlib": _names("suppress"),
+    "collections.abc": _names("Generator Iterable Sequence"),
+    "contextlib": _names("contextmanager suppress"),
     "contextvars": _names("copy_context"),
     "ctypes": _names(
         "CDLL POINTER Structure Union byref c_char_p c_int c_long c_uint c_ulong "

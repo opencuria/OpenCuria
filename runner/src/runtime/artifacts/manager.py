@@ -247,11 +247,11 @@ class RuntimeArtifactManager(ArtifactTransfers):
                 found_sha256=set_aside.found_sha256,
             )
         if code == GUEST_EXIT_DAMAGED:
-            logger.warning("runtime_artifact_repair_failed", **fields)
+            logger.warning("runtime_artifact_replace_failed", **fields)
             raise ArtifactDamagedError
         installed = code == 0 and rest == version
         if installed and set_aside is not None:
-            logger.warning("runtime_artifact_repaired", **fields)
+            logger.warning("runtime_artifact_replaced", **fields)
         return installed
 
     async def _target(self, workspace_id: uuid.UUID) -> _Target:

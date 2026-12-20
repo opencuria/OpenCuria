@@ -72,14 +72,17 @@ async def test_codex_package_install_cache_verify_and_poison_replacement(setup_c
     helper.chmod(0o755)
     helper.write_text("poisoned executable")
     helper.chmod(0o555)
-    assert (
-        await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
-        == result
-    )
+    with helper.open("rb") as poisoned:
+        assert (
+            await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
+            == result
+        )
+        # The poisoned package was renamed aside, never overwritten or followed,
+        # and deleted after the fresh copy verified.
+        assert os.fstat(poisoned.fileno()).st_nlink == 0
+        assert poisoned.read() == b"poisoned executable"
     codex.verify_tree(installed, hashes)
-    # The poisoned package was renamed aside, never overwritten or followed.
-    (aside,) = set_aside(installed)
-    assert (aside / "codex-path/rg").read_text() == "poisoned executable"
+    assert not set_aside(installed)
     manager._download.assert_awaited_once()
 
 
@@ -129,8 +132,7 @@ async def test_codex_guest_config_path_and_artifact_symlinks_rejected(
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     assert not helper.is_symlink()
     assert linked.read_text() == "keep"
-    (aside,) = set_aside(helper.parent.parent)
-    assert (aside / "codex-path/rg").is_symlink()
+    assert not set_aside(helper.parent.parent)
 
 
 @pytest.mark.asyncio
@@ -380,8 +382,7 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     codex.verify_tree(
         installed, await asyncio.to_thread(codex.inspect_package, REAL_PACKAGE, TARGET)
     )
-    (aside,) = set_aside(installed)
-    assert (aside / "bin/codex-exec-server").read_bytes()[-1:] == b"\x01"
+    assert not set_aside(installed)
     assert all(not source.exists() for source in runtime.uploads)
 
 
@@ -462,12 +463,10 @@ async def test_codex_replaces_extra_installed_entries_and_hardlinks(
     installed.chmod(0o555)
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     assert not extra.exists()
-    (first,) = set_aside(installed)
-    assert (first / "extra").read_text() == "unexpected"
+    assert not set_aside(installed)
     os.link(installed / "codex-path/rg", tmp_path / "unexpected-hardlink")
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     assert (installed / "codex-path/rg").stat().st_nlink == 1
-    # Only the latest set-aside copy is kept.
-    (second,) = set_aside(installed)
-    assert second != first
-    assert (second / "codex-path/rg").samefile(tmp_path / "unexpected-hardlink")
+    # Deleting the set-aside tree drops only its own link of the shared file.
+    assert not set_aside(installed)
+    assert (tmp_path / "unexpected-hardlink").stat().st_nlink == 1

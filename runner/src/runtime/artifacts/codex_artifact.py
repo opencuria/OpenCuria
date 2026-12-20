@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, TypedDict
@@ -29,7 +30,7 @@ RENAME_NOREPLACE = 1
 #: Exit status when a fresh package fails verification or an invalid one
 #: cannot be set aside (``spec.GUEST_EXIT_DAMAGED``; this file runs standalone).
 EXIT_DAMAGED = 9
-#: Name prefix of the one invalid installation kept aside for inspection.
+#: Name prefix of an invalid installation renamed aside until it is deleted.
 SET_ASIDE_PREFIX = ".codex-corrupt-"
 _MIB = 1024 * 1024
 
@@ -444,21 +445,32 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def _set_aside(final: Path, problem: InvalidInstallationError) -> None:
-    """Report an invalid installation and rename it aside, never overwriting.
+def _discard_set_aside(paths: Iterable[Path]) -> None:
+    """Delete set-aside installations; one still in use (Windows) stays for now."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            _remove_tree(path)
 
-    Running programs keep their files. Only the latest set-aside copy stays;
-    one still in use (Windows) is left for a later attempt.
+
+@contextlib.contextmanager
+def _set_aside(
+    final: Path, problem: InvalidInstallationError
+) -> Generator[None, None, None]:
+    """Report an invalid installation and keep it renamed aside for the block.
+
+    The rename never overwrites, and running programs keep their files. The
+    set-aside copy is deleted when the block ends.
     """
     sys.stdout.write(f"invalid {problem.reason} {problem.relative} {problem.found}\n")
-    for previous in final.parent.glob(SET_ASIDE_PREFIX + "*"):
-        with contextlib.suppress(OSError):
-            _remove_tree(previous)
     aside = final.parent / (SET_ASIDE_PREFIX + os.urandom(16).hex())
     try:
         _rename_noreplace(final, aside)
     except OSError as exc:
         raise DamagedInstallationError("Invalid Codex package cannot move") from exc
+    try:
+        yield
+    finally:
+        _discard_set_aside([aside])
 
 
 @dataclass(frozen=True)
@@ -586,14 +598,23 @@ def _installation_problem(
 def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Keep an intact package, else publish one verified fresh copy.
 
-    An invalid package is set aside first; a fresh copy that fails
-    verification raises :class:`DamagedInstallationError` without a second try.
+    An invalid package is set aside first and deleted once the attempt ends,
+    like any set-aside copy an earlier attempt could not delete. A fresh copy
+    that fails verification raises :class:`DamagedInstallationError` without a
+    second try.
     """
-    if os.path.lexists(final):
-        problem = _installation_problem(final, request)
-        if problem is None:
-            return
-        _set_aside(final, problem)
+    _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
+    if not os.path.lexists(final):
+        _publish_fresh_copy(request, parent, final)
+        return
+    problem = _installation_problem(final, request)
+    if problem is not None:
+        with _set_aside(final, problem):
+            _publish_fresh_copy(request, parent, final)
+
+
+def _publish_fresh_copy(request: _GuestRequest, parent: Path, final: Path) -> None:
+    """Publish and reverify one fresh copy where no installation is."""
     _check_archive(request)
     stage = Path(tempfile.mkdtemp(prefix=".codex-stage-", dir=parent))
     try:

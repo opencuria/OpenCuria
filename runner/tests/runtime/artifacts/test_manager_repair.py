@@ -53,7 +53,7 @@ async def test_a_replaced_binary_is_logged_with_both_hashes(setup_manager):
     assert result["ok"] is True
     assert [entry for entry in logs if entry["log_level"] == "warning"] == [
         {
-            "event": "runtime_artifact_repaired",
+            "event": "runtime_artifact_replaced",
             "log_level": "warning",
             "workspace_id": str(workspace_id),
             "artifact_id": "claude-agent",
@@ -88,7 +88,7 @@ async def test_an_unreplaceable_binary_raises_the_damaged_error(
         await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
 
     (failed,) = [entry for entry in logs if entry["log_level"] == "warning"]
-    assert failed["event"] == "runtime_artifact_repair_failed"
+    assert failed["event"] == "runtime_artifact_replace_failed"
     assert failed.items() >= reported.items()
     assert ("reason" in failed) == bool(reported)
     # The upload is removed and verification never runs after the failure.
@@ -121,11 +121,15 @@ async def test_an_unexpected_report_is_a_plain_provisioning_failure(
     assert not isinstance(failure.value, ArtifactDamagedError)
     assert "SECRET" not in str(logs)
     assert "/etc/shadow" not in str(logs)
-    assert not any(entry["event"].startswith("runtime_artifact_rep") for entry in logs)
+    assert not any(
+        entry["event"]
+        in {"runtime_artifact_replaced", "runtime_artifact_replace_failed"}
+        for entry in logs
+    )
 
 
 @pytest.mark.asyncio
-async def test_a_flipped_bit_in_an_installed_binary_is_repaired_on_the_next_ensure(
+async def test_a_flipped_bit_in_an_installed_binary_is_replaced_on_the_next_ensure(
     tmp_path, monkeypatch
 ):
     """The real installer and verifier run against a local guest directory."""
@@ -166,11 +170,10 @@ async def test_a_flipped_bit_in_an_installed_binary_is_repaired_on_the_next_ensu
         )
 
     assert hashlib.sha256(final.read_bytes()).hexdigest() == digest
-    (aside,) = installed.glob(".claude-corrupt-*")
-    assert aside.read_bytes() == bytes(damaged)
-    (repaired,) = [entry for entry in logs if entry["log_level"] == "warning"]
-    assert repaired["event"] == "runtime_artifact_repaired"
-    assert repaired["expected_sha256"] == digest
-    assert repaired["found_sha256"] == hashlib.sha256(damaged).hexdigest()
+    assert [p.name for p in installed.iterdir()] == ["claude"]
+    (replaced,) = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert replaced["event"] == "runtime_artifact_replaced"
+    assert replaced["expected_sha256"] == digest
+    assert replaced["found_sha256"] == hashlib.sha256(damaged).hexdigest()
     assert all(not source.exists() for source in runtime.uploads)
     manager._download.assert_awaited_once()

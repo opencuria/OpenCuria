@@ -14,11 +14,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import structlog
 from typing_extensions import override
 
 from src.runtime.artifacts import computer_use_artifact as package
 from src.runtime.artifacts.manager import RuntimeArtifactManager
-from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
+from src.runtime.artifacts.spec import ArtifactRequestError
 from src.runtime.base import GuestCommand
 from tests.support.runtime import FakeRuntime, running, runtime_of
 
@@ -185,12 +186,24 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
     )
     assert guest.uploads == 1
     server = Path(result["path"]).with_name("server.js")
+    pinned = package.sha_file(server)
     server.chmod(0o644)
     server.write_text("changed")
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(
-            workspace, "computer-use", package.VERSION
+    with structlog.testing.capture_logs() as logs:
+        assert (
+            await manager.ensure_runtime_artifact(
+                workspace, "computer-use", package.VERSION
+            )
+            == result
         )
+    # The tampered runtime was set aside, replaced once and deleted.
+    assert (package.sha_file(server), server.stat().st_mode & 0o777) == (pinned, 0o444)
+    assert not list(server.parent.parent.glob(package.SET_ASIDE_PREFIX + "*"))
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [(entry["event"], entry["reason"]) for entry in warnings] == [
+        ("runtime_artifact_replaced", "wrong_mode")
+    ]
+    assert guest.uploads == 2
     # pytest can remove immutable installed trees after the verification test.
     for path in tmp_path.rglob("*"):
         if path.is_dir():

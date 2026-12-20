@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -59,7 +60,7 @@ FILES = frozenset(
 #: Exit status when a fresh runtime fails verification or an invalid one
 #: cannot be set aside (``spec.GUEST_EXIT_DAMAGED``; this file runs standalone).
 EXIT_DAMAGED = 9
-#: Name prefix of the one invalid runtime kept aside for inspection.
+#: Name prefix of an invalid runtime renamed aside until it is deleted.
 SET_ASIDE_PREFIX = ".cua-corrupt-"
 ASSET = (
     Path(__file__).parents[1] / "assets" / f"computer-use-{VERSION}.tar.gz"
@@ -467,33 +468,55 @@ def _discard(path: Path) -> None:
         path.unlink()
 
 
-def _set_aside(final: Path, problem: InvalidInstallationError) -> None:
-    """Report an invalid runtime, then move it aside under a fresh name.
+def _discard_set_aside(paths: Iterable[Path]) -> None:
+    """Delete set-aside runtimes; one that cannot go yet stays for the next run."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            _discard(path)
 
-    Running programs keep their files; only the latest set-aside copy stays.
+
+@contextlib.contextmanager
+def _set_aside(
+    final: Path, problem: InvalidInstallationError
+) -> Generator[None, None, None]:
+    """Report an invalid runtime, then keep it moved aside for the block.
+
+    Running programs keep their files; the set-aside copy is deleted when the
+    block ends.
     """
     report = (problem.reason, problem.relative, problem.found)
     sys.stdout.write("invalid " + " ".join(report) + "\n")
-    for earlier in final.parent.glob(SET_ASIDE_PREFIX + "*"):
-        with contextlib.suppress(OSError):
-            _discard(earlier)
+    aside = final.with_name(SET_ASIDE_PREFIX + os.urandom(16).hex())
     try:
-        _move(final, final.with_name(SET_ASIDE_PREFIX + os.urandom(16).hex()))
+        _move(final, aside)
     except OSError as exc:
         raise DamagedInstallationError("Invalid runtime cannot be set aside") from exc
+    try:
+        yield
+    finally:
+        _discard_set_aside([aside])
 
 
 def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Keep an intact runtime, else publish one verified fresh copy.
 
-    A fresh copy that fails verification raises :class:`DamagedInstallationError`;
-    there is no second attempt.
+    An invalid runtime is set aside first and deleted once the attempt ends,
+    like any set-aside copy an earlier attempt could not delete. A fresh copy
+    that fails verification raises :class:`DamagedInstallationError`; there is
+    no second attempt.
     """
-    if os.path.lexists(final):
-        problem = _invalid(final, request.hashes)
-        if problem is None:
-            return
-        _set_aside(final, problem)
+    _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
+    if not os.path.lexists(final):
+        _publish_fresh_copy(request, parent, final)
+        return
+    problem = _invalid(final, request.hashes)
+    if problem is not None:
+        with _set_aside(final, problem):
+            _publish_fresh_copy(request, parent, final)
+
+
+def _publish_fresh_copy(request: _GuestRequest, parent: Path, final: Path) -> None:
+    """Publish and reverify one fresh copy where no runtime is."""
     stage = Path(tempfile.mkdtemp(prefix=".cua-stage-", dir=parent))
     try:
         _fill_stage(stage, final, request)

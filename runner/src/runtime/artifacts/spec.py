@@ -104,8 +104,9 @@ INVALID_INSTALLATION_REASONS = frozenset(
 # Fixed shell installer; paths and expected values are manager-generated.
 # It hashes a staged file, validates the real version and publishes through a
 # same-directory hard-link, so it never overwrites a binary. An invalid binary
-# is renamed aside under the guest lock (running programs keep its inode) and
-# replaced once; the previous set-aside copy is dropped.
+# is renamed aside under the guest lock (running programs keep its inode),
+# replaced once and the set-aside copy deleted on exit; a copy still in use
+# (Windows) goes on the next run.
 # The binary name is "claude" or, on Windows guests, "claude.exe": Windows only
 # executes native programs whose name ends in .exe, so the stage keeps it too.
 GUEST_VERIFY = r"""\
@@ -150,8 +151,12 @@ case "$stage_name" in .claude-stage-*) ;; *) exit 2 ;; esac
 token=${stage_name#.claude-stage-}
 case "$token" in *[!0-9a-f]*) exit 2 ;; esac
 [ "${#token}" -eq 32 ] || exit 2
-stage=
-cleanup() { [ -z "$stage" ] || rm -f "$stage"; rm -f "$source"; }
+stage= aside=
+cleanup() {
+    [ -z "$stage" ] || rm -f "$stage"
+    [ -z "$aside" ] || rm -rf -- "$aside" 2>/dev/null || :
+    rm -f "$source"
+}
 trap cleanup EXIT HUP INT TERM
 mkdir -p "$runtime_root"
 path=$runtime_root
@@ -172,6 +177,7 @@ lock=$root/.install-lock
 exec 9>>"$lock"
 [ -f "$lock" ] && [ ! -L "$lock" ] || exit 3
 flock 9 || exit 3
+rm -rf -- "$version_dir"/.claude-corrupt-* 2>/dev/null || :
 final=$version_dir/$binary
 sha() { sha256sum "$1" | cut -d ' ' -f 1; }
 # Returns whether $1 is the pinned binary; else $reason (and $found) say why.
@@ -192,8 +198,8 @@ if [ -e "$final" ] || [ -L "$final" ]; then
         exit 0
     fi
     printf 'invalid %s %s %s\n' "$reason" "$binary" "$found"
-    rm -rf -- "$version_dir"/.claude-corrupt-* 2>/dev/null || :
     mv -f -- "$final" "$version_dir/.claude-corrupt-$token" 2>/dev/null || exit 9
+    aside=$version_dir/.claude-corrupt-$token
 fi
 [ -f "$source" ] && [ ! -L "$source" ] && [ "$(sha "$source")" = "$digest" ] || exit 5
 stage=$version_dir/$stage_name$suffix

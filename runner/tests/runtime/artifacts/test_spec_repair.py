@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -51,16 +52,40 @@ def _flip_bit(path: Path, offset: int = 3) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _refusing_tool(tmp_path: Path, name: str, refused: str) -> Path:
+    """A PATH directory whose *name* fails for arguments matching *refused*."""
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
+    real = shutil.which(name)
+    assert real is not None
+    tool = tools / name
+    tool.write_text(
+        "#!/bin/sh\n"
+        'for argument in "$@"; do\n'
+        f'    case "$argument" in {refused}) exit 1 ;; esac\n'
+        "done\n"
+        f'exec {real} "$@"\n'
+    )
+    tool.chmod(0o755)
+    return tools
+
+
 @pytest.mark.parametrize("binary", ["claude", "claude.exe"])
-def test_a_flipped_bit_is_set_aside_and_replaced_with_a_verified_copy(tmp_path, binary):
+def test_a_flipped_bit_is_set_aside_replaced_and_deleted(tmp_path, binary):
     assert _install(tmp_path, binary) == (0, "2.1.321\n")
     final = _version_dir(tmp_path) / binary
     pinned = hashlib.sha256(final.read_bytes()).hexdigest()
     size, inode = final.stat().st_size, final.stat().st_ino
     damaged = _flip_bit(final)
-    token = uuid.uuid4().hex
+    damaged_bytes = final.read_bytes()
 
-    code, output = _install(tmp_path, binary, token)
+    with final.open("rb") as old:
+        code, output = _install(tmp_path, binary)
+
+        # The old inode was renamed, never written, and its last link is gone.
+        status = os.fstat(old.fileno())
+        assert (status.st_ino, status.st_size, status.st_nlink) == (inode, size, 0)
+        assert old.read() == damaged_bytes
 
     assert (code, output) == (
         0,
@@ -68,11 +93,7 @@ def test_a_flipped_bit_is_set_aside_and_replaced_with_a_verified_copy(tmp_path, 
     )
     assert hashlib.sha256(final.read_bytes()).hexdigest() == pinned
     assert final.stat().st_ino != inode
-    aside = _version_dir(tmp_path) / f".claude-corrupt-{token}"
-    assert (aside.stat().st_ino, aside.stat().st_size) == (inode, size)
-    assert sorted(p.name for p in _version_dir(tmp_path).iterdir()) == sorted(
-        [binary, aside.name]
-    )
+    assert [p.name for p in _version_dir(tmp_path).iterdir()] == [binary]
     assert guest_script(
         artifacts.GUEST_VERIFY,
         str(tmp_path / "guest" / "runtimes"),
@@ -96,33 +117,29 @@ def test_a_valid_binary_stays_untouched_and_nothing_is_reported(tmp_path):
     assert log.read_text().splitlines() == [str(final)]
 
 
-@pytest.mark.parametrize("kind", ["symlink", "directory"])
+@pytest.mark.parametrize("kind", ["file link", "directory link", "directory"])
 def test_a_wrong_type_is_replaced_without_following_a_link(tmp_path, kind):
     assert _install(tmp_path) == (0, "2.1.321\n")
     final = _version_dir(tmp_path) / "claude"
     final.unlink()
     outside = tmp_path / "outside"
-    outside.write_text("keep")
-    if kind == "symlink":
-        final.symlink_to(outside)
+    outside.mkdir()
+    (outside / "inside").write_text("keep")
+    if kind == "file link":
+        final.symlink_to(outside / "inside")
+    elif kind == "directory link":
+        final.symlink_to(outside, target_is_directory=True)
     else:
         final.mkdir()
-        (final / "inside").write_text("keep")
-    token = uuid.uuid4().hex
+        (final / "inside").write_text("damaged")
 
-    assert _install(tmp_path, token=token) == (
-        0,
-        "invalid wrong_type claude -\n2.1.321\n",
-    )
+    assert _install(tmp_path) == (0, "invalid wrong_type claude -\n2.1.321\n")
 
     assert final.is_file()
     assert not final.is_symlink()
-    assert outside.read_text() == "keep"
-    aside = _version_dir(tmp_path) / f".claude-corrupt-{token}"
-    if kind == "symlink":
-        assert aside.readlink() == outside
-    else:
-        assert (aside / "inside").read_text() == "keep"
+    assert [p.name for p in outside.iterdir()] == ["inside"]
+    assert (outside / "inside").read_text() == "keep"
+    assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
 
 
 def test_a_symlink_in_the_directory_path_is_still_refused(tmp_path):
@@ -179,7 +196,8 @@ def test_an_invalid_fresh_copy_fails_without_a_second_attempt(tmp_path):
         f"invalid hash_mismatch claude {damaged}\n",
     )
     assert log.read_text().splitlines() == [str(version_dir / f".claude-stage-{token}")]
-    assert [p.name for p in version_dir.iterdir()] == [f".claude-corrupt-{token}"]
+    # The fresh copy and the set-aside one are both gone.
+    assert not list(version_dir.iterdir())
     assert not source.exists()
 
     source, digest, log = fake_claude_release(tmp_path, version="2.1.999")
@@ -199,11 +217,7 @@ def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
     assert _install(tmp_path) == (0, "2.1.321\n")
     final = _version_dir(tmp_path) / "claude"
     damaged = _flip_bit(final)
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    refusing_mv = tools / "mv"
-    refusing_mv.write_text("#!/bin/sh\nexit 1\n")
-    refusing_mv.chmod(0o755)
+    tools = _refusing_tool(tmp_path, "mv", "*")
     source, digest, _log = fake_claude_release(tmp_path)
 
     result = run_guest_command_sync(
@@ -227,24 +241,65 @@ def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
         f"invalid hash_mismatch claude {damaged}\n",
     )
     assert hashlib.sha256(final.read_bytes()).hexdigest() == damaged
+    assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
     assert not source.exists()
 
 
-def test_only_the_latest_set_aside_copy_is_kept(tmp_path):
+def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_path):
+    """Windows keeps a running program's file; the next start deletes it."""
     assert _install(tmp_path) == (0, "2.1.321\n")
     final = _version_dir(tmp_path) / "claude"
-    _flip_bit(final)
-    first = uuid.uuid4().hex
-    assert _install(tmp_path, token=first)[0] == 0
-    _flip_bit(final, offset=5)
-    second = uuid.uuid4().hex
+    pinned = hashlib.sha256(final.read_bytes()).hexdigest()
+    damaged = _flip_bit(final)
+    tools = _refusing_tool(tmp_path, "rm", "*/.claude-corrupt-*")
+    source, digest, _log = fake_claude_release(tmp_path)
+    token = uuid.uuid4().hex
 
-    assert _install(tmp_path, token=second)[0] == 0
+    result = run_guest_command_sync(
+        [
+            "sh",
+            "-c",
+            artifacts.GUEST_INSTALLER,
+            "opencuria-test",
+            str(source),
+            digest,
+            "2.1.321",
+            ".claude-stage-" + token,
+            str(tmp_path / "guest" / "runtimes"),
+            "claude",
+        ],
+        env={"PATH": f"{tools}:/usr/bin:/bin"},
+    )
 
-    assert sorted(p.name for p in _version_dir(tmp_path).iterdir()) == [
-        f".claude-corrupt-{second}",
-        "claude",
-    ]
+    assert (result.returncode, result.stdout) == (
+        0,
+        f"invalid hash_mismatch claude {damaged}\n2.1.321\n",
+    )
+    assert hashlib.sha256(final.read_bytes()).hexdigest() == pinned
+    aside = _version_dir(tmp_path) / f".claude-corrupt-{token}"
+    assert hashlib.sha256(aside.read_bytes()).hexdigest() == damaged
+    inode = final.stat().st_ino
+
+    assert _install(tmp_path) == (0, "2.1.321\n")
+
+    assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
+    assert final.stat().st_ino == inode
+
+
+def test_a_leftover_set_aside_link_is_deleted_without_following_it(tmp_path):
+    assert _install(tmp_path) == (0, "2.1.321\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep")
+    version_dir = _version_dir(tmp_path)
+    (version_dir / ".claude-corrupt-link").symlink_to(outside)
+    (version_dir / ".claude-corrupt-tree").mkdir()
+    (version_dir / ".claude-corrupt-tree" / "claude").write_text("old")
+
+    assert _install(tmp_path) == (0, "2.1.321\n")
+
+    assert [p.name for p in version_dir.iterdir()] == ["claude"]
+    assert (outside / "keep").read_text() == "keep"
 
 
 @pytest.mark.asyncio
@@ -269,6 +324,7 @@ async def test_a_running_program_keeps_its_replaced_binary(tmp_path):
 
         output, _ = await asyncio.wait_for(running.communicate(), 10)
         assert (running.returncode, output) == (0, b"alive\n")
+        assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
     finally:
         if running.returncode is None:
             running.kill()
@@ -310,7 +366,7 @@ async def test_concurrent_installers_both_end_with_a_valid_binary(tmp_path):
     reports = sorted(result.stdout.count("invalid ") for result in results)
     assert reports == [0, 1]
     assert hashlib.sha256(final.read_bytes()).hexdigest() == pinned
-    assert len(list(_version_dir(tmp_path).glob(".claude-corrupt-*"))) == 1
+    assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
 
 
 def test_every_guest_installer_reports_damage_with_one_exit_status():
