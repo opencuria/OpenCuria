@@ -17,6 +17,7 @@ import {
   baseConfigs,
   formattingOff,
   restrictedGlobals,
+  restrictedImports,
   restrictedSyntax,
   testRules,
 } from '../eslint.shared'
@@ -75,6 +76,13 @@ export default [
       name: 'app/browser-storage-owner',
       files: ['src/lib/browserStorage.ts'],
       rules: restrictedGlobals(['localStorage', 'sessionStorage']),
+    },
+
+    {
+      // The single owner of async components: a failed load shows instead of nothing.
+      name: 'app/lazy-component-owner',
+      files: ['src/components/common/lazyComponent.ts'],
+      rules: restrictedImports([APP_PACKAGES.mobile], { allowAsyncComponents: true }),
     },
 
     {

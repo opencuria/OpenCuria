@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
+import { notifyOpenFailure } from '@/components/common/lazyComponent'
 import { useAuthStore } from '@/stores/auth'
-import { useNotificationStore } from '@/stores/notifications'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -132,9 +132,6 @@ router.beforeEach(async (to) => {
     : '/login'
 })
 
-/** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */
-const MODULE_LOAD_FAILURE = /dynamically imported module|Importing a module script failed/
-
 /** Navigation errors the user was told about. */
 const reportedErrors = new WeakSet<Error>()
 
@@ -145,21 +142,7 @@ const reportedErrors = new WeakSet<Error>()
  */
 router.onError((error: unknown, to: RouteLocationNormalized) => {
   if (error instanceof Error) reportedErrors.add(error)
-  const notifications = useNotificationStore()
-  if (!(error instanceof Error) || !MODULE_LOAD_FAILURE.test(error.message)) {
-    notifications.error('Could not open the page', 'Please try again.')
-    return
-  }
-  notifications.add('error', 'Could not open the page', {
-    message: 'Its code did not load. Check your connection and reload.',
-    duration: 15000,
-    action: {
-      label: 'Reload',
-      onClick: () => {
-        window.location.assign(router.resolve(to).href)
-      },
-    },
-  })
+  notifyOpenFailure('Could not open the page', error, router.resolve(to).href)
 })
 
 /**

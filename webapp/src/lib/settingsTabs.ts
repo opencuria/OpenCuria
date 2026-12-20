@@ -32,3 +32,10 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]
 export function resolveSettingsTab(tab: unknown): SettingsTabId {
   return SETTINGS_TABS.find((id) => id === tab) ?? 'general'
 }
+
+/** The page at `href` with the deep link that opens the sheet on `tab`. */
+export function settingsTabHref(tab: SettingsTabId, href: string): string {
+  const url = new URL(href)
+  url.searchParams.set(SETTINGS_QUERY_PARAM, tab)
+  return url.href
+}

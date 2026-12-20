@@ -526,10 +526,26 @@ const STORAGE_COMPOSABLES = {
 };
 
 /**
- * Bans imports of the given app packages, deep imports into package internals,
- * relative paths into another workspace and VueUse's storage composables.
+ * Vue's async components render nothing when their code does not load (a
+ * dropped connection, an update that replaced the files of an open tab).
+ * webapp/src/components/common/lazyComponent.ts, their single owner, shows it.
  */
-function restrictedImports(foreignApps: readonly string[]): Linter.RulesRecord {
+const ASYNC_COMPONENTS = {
+  name: "vue",
+  importNames: ["defineAsyncComponent"],
+  message:
+    "Load components with lazyComponent or lazyDialog (webapp/src/components/common/lazyComponent.ts), which show a failed load.",
+};
+
+/**
+ * Bans imports of the given app packages, deep imports into package internals,
+ * relative paths into another workspace, VueUse's storage composables and Vue's
+ * async components; their owner passes `allowAsyncComponents`.
+ */
+export function restrictedImports(
+  foreignApps: readonly string[],
+  options: { allowAsyncComponents?: boolean } = {},
+): Linter.RulesRecord {
   const appMessage =
     "Apps never import each other, and packages never import apps.";
   return {
@@ -539,6 +555,7 @@ function restrictedImports(foreignApps: readonly string[]): Linter.RulesRecord {
         paths: [
           ...foreignApps.map((name) => ({ name, message: appMessage })),
           STORAGE_COMPOSABLES,
+          ...(options.allowAsyncComponents ? [] : [ASYNC_COMPONENTS]),
         ],
         patterns: [
           ...(foreignApps.length > 0

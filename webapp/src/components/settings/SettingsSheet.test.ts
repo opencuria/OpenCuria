@@ -142,6 +142,11 @@ vi.mock('@/stores/runners', () => ({
   }),
 }))
 
+// An update replaced the files of the open tab: this tab's code is gone.
+vi.mock('./CredentialServicesTab.vue', () =>
+  Promise.reject(new TypeError('Importing a module script failed.')),
+)
+
 vi.mock('@/services/workspaces.api', () => ({
   listImageDefinitions: vi.fn(() => Promise.resolve([])),
   listRunnerImageBuilds: vi.fn(() => Promise.resolve([])),
@@ -202,6 +207,7 @@ const mountedWrappers: { unmount: () => void }[] = []
 
 afterEach(() => {
   while (mountedWrappers.length) present(mountedWrappers.pop()).unmount()
+  vi.unstubAllGlobals()
 })
 
 describe('SettingsSheet', () => {
@@ -329,5 +335,24 @@ describe('SettingsSheet', () => {
     expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
     expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
     authMock.isAdmin = true
+  })
+
+  it('shows a tab whose code did not load and reloads the page on that tab', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const wrapper = mountSheet()
+    await wrapper.setProps({ open: true, tab: 'credential-services' })
+    await settleAsyncComponents()
+
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Credential Services')
+    expect(wrapper.text()).toContain('Could not load this view')
+    expect(errors).toHaveBeenCalled()
+    expect(warnings).toHaveBeenCalled()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { href: 'https://app.test/workspaces?tab=git', assign })
+    await wrapper.get('[data-testid="lazy-load-reload"]').trigger('click')
+    expect(assign).toHaveBeenCalledWith(
+      'https://app.test/workspaces?tab=git&settings=credential-services',
+    )
   })
 })

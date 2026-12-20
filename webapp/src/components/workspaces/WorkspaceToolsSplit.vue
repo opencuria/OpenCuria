@@ -7,7 +7,6 @@
  */
 import {
   computed,
-  defineAsyncComponent,
   inject,
   onBeforeUnmount,
   onMounted,
@@ -24,12 +23,11 @@ import { useGitStore } from '@/stores/git'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useEditorStore } from '@/stores/editor'
 import EditorTabs from '@/components/editor/EditorTabs.vue'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import { sidebarChatTargetKey, useWorkspaceLayoutStore } from '@/stores/workspaceLayout'
 
-const WorkspaceEditor = defineAsyncComponent(
-  () => import('@/components/editor/WorkspaceEditor.vue'),
-)
-const WorkspaceSidePanel = defineAsyncComponent(
+const WorkspaceEditor = lazyComponent(() => import('@/components/editor/WorkspaceEditor.vue'))
+const WorkspaceSidePanel = lazyComponent(
   () => import('@/components/workspaces/WorkspaceSidePanel.vue'),
 )
 

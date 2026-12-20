@@ -13,7 +13,7 @@
   Focus trap / Esc / backdrop come from Dialog (reka-ui).
 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Bot,
   Building2,
@@ -33,6 +33,7 @@ import {
 } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import { useAuthStore } from '@/stores/auth'
 import { provideAutosaveBoundary } from '@/composables/useAutosave'
 import { cn } from '@/lib/utils'
@@ -41,25 +42,32 @@ import {
   OPEN_SETTINGS_EVENT,
   SETTINGS_CLOSED_EVENT,
   resolveSettingsTab,
+  settingsTabHref,
   type SettingsTabId,
 } from '../../lib/settingsTabs'
 
-const AccountPanel = defineAsyncComponent(() => import('./AccountPanel.vue'))
-const WorkspacePolicyTab = defineAsyncComponent(() => import('./WorkspacePolicyTab.vue'))
-const MembersPanel = defineAsyncComponent(() => import('./MembersPanel.vue'))
-const ProviderConfigTab = defineAsyncComponent(() => import('./ProviderConfigTab.vue'))
-const AgentConfigTab = defineAsyncComponent(() => import('./AgentConfigTab.vue'))
-const CredentialServicesTab = defineAsyncComponent(() => import('./CredentialServicesTab.vue'))
-const CredentialsPanel = defineAsyncComponent(() => import('./CredentialsPanel.vue'))
-const PluginsPanel = defineAsyncComponent(() => import('./PluginsPanel.vue'))
-const ApiKeysPanel = defineAsyncComponent(() => import('./ApiKeysPanel.vue'))
-const ConnectedAppsPanel = defineAsyncComponent(() => import('./ConnectedAppsPanel.vue'))
-const CapturedImagesPanel = defineAsyncComponent(() => import('./CapturedImagesPanel.vue'))
-const RunnersPanel = defineAsyncComponent(() => import('./RunnersPanel.vue'))
-const ImageDefinitionsTab = defineAsyncComponent(
-  () => import('@/components/images/ImageDefinitionsTab.vue'),
+/** A tab whose code did not load reloads the page with Settings open on that tab. */
+const reloadOnTab = (): string => settingsTabHref(shownTab.value, window.location.href)
+const AccountPanel = lazyComponent(() => import('./AccountPanel.vue'), reloadOnTab)
+const WorkspacePolicyTab = lazyComponent(() => import('./WorkspacePolicyTab.vue'), reloadOnTab)
+const MembersPanel = lazyComponent(() => import('./MembersPanel.vue'), reloadOnTab)
+const ProviderConfigTab = lazyComponent(() => import('./ProviderConfigTab.vue'), reloadOnTab)
+const AgentConfigTab = lazyComponent(() => import('./AgentConfigTab.vue'), reloadOnTab)
+const CredentialServicesTab = lazyComponent(
+  () => import('./CredentialServicesTab.vue'),
+  reloadOnTab,
 )
-const WindowsLicensingTab = defineAsyncComponent(() => import('./WindowsLicensingTab.vue'))
+const CredentialsPanel = lazyComponent(() => import('./CredentialsPanel.vue'), reloadOnTab)
+const PluginsPanel = lazyComponent(() => import('./PluginsPanel.vue'), reloadOnTab)
+const ApiKeysPanel = lazyComponent(() => import('./ApiKeysPanel.vue'), reloadOnTab)
+const ConnectedAppsPanel = lazyComponent(() => import('./ConnectedAppsPanel.vue'), reloadOnTab)
+const CapturedImagesPanel = lazyComponent(() => import('./CapturedImagesPanel.vue'), reloadOnTab)
+const RunnersPanel = lazyComponent(() => import('./RunnersPanel.vue'), reloadOnTab)
+const ImageDefinitionsTab = lazyComponent(
+  () => import('@/components/images/ImageDefinitionsTab.vue'),
+  reloadOnTab,
+)
+const WindowsLicensingTab = lazyComponent(() => import('./WindowsLicensingTab.vue'), reloadOnTab)
 
 const authStore = useAuthStore()
 const flushChanges = provideAutosaveBoundary()

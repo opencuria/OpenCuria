@@ -8,9 +8,10 @@
  * No polling: ChatSidebar handles live updates; a single
  * fetchWorkspaces()/fetchSkills() on mount is enough here.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
 import HarnessSheetStack from '@/components/chat/HarnessSheetStack.vue'
 import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
@@ -40,7 +41,7 @@ import { useWorkspaceStore } from '@/stores/workspaces'
 import { subscribeToWorkspace } from '@/services/socket'
 import { newChatDraft, type ComposerDraft } from '@/components/chat/composerDraft'
 
-const WorkspaceToolsSplit = defineAsyncComponent(
+const WorkspaceToolsSplit = lazyComponent(
   () => import('@/components/workspaces/WorkspaceToolsSplit.vue'),
 )
 

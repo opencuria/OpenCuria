@@ -116,6 +116,7 @@ describe('router guard', () => {
     expect(await land('/workspaces')).toBe('/create-organization')
     auth.activeOrganizationId = 'org-1'
     expect(await land('/workspaces')).toBe('/workspaces')
+    expect(await land('/workspaces/ws-1')).toBe('/workspaces/ws-1')
   })
 
   it('keeps users with organizations out of the organization setup', async () => {

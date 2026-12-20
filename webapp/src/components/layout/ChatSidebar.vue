@@ -3,7 +3,7 @@
  * ChatSidebar — chat-first navigation: brand, new chat, command palette,
  * inbox, workspace-grouped conversations, scheduled tasks, account.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CalendarClock as CalendarClockIcon, Layers, Plus, Search } from '@lucide/vue'
 import CommandPalette from './CommandPalette.vue'
@@ -13,6 +13,7 @@ import SidebarBrandHeader from './sidebar/SidebarBrandHeader.vue'
 import SidebarUserFooter from './sidebar/SidebarUserFooter.vue'
 import ScheduledTasksSection from './sidebar/ScheduledTasksSection.vue'
 import { Button } from '@/components/ui/button'
+import { lazyDialog } from '@/components/common/lazyComponent'
 import {
   Dialog,
   DialogContent,
@@ -56,7 +57,7 @@ import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
-const CreateWorkspaceDialog = defineAsyncComponent(
+const CreateWorkspaceDialog = lazyDialog(
   () => import('@/components/workspaces/CreateWorkspaceDialog.vue'),
 )
 

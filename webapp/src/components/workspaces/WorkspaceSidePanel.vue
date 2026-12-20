@@ -15,7 +15,7 @@
  * alive via v-show so the terminal session and desktop stream survive tab
  * switches and panel collapse.
  */
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
 import { usePointerDrag } from '@/composables/usePointerDrag'
 import { useProcessesStore } from '@/stores/processes'
@@ -25,6 +25,7 @@ import { DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
 import type { SidePanelTab } from '@/lib/sidePanel'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import {
   AppWindow,
   ArrowLeft,
@@ -37,13 +38,11 @@ import {
   X,
 } from '@lucide/vue'
 
-const WorkspaceTerminal = defineAsyncComponent(() => import('./WorkspaceTerminal.vue'))
-const SidePanelDesktop = defineAsyncComponent(() => import('./SidePanelDesktop.vue'))
-const SidePanelPreview = defineAsyncComponent(() => import('./SidePanelPreview.vue'))
-const FileExplorerPanel = defineAsyncComponent(
-  () => import('@/components/files/FileExplorerPanel.vue'),
-)
-const GitPanel = defineAsyncComponent(() => import('@/components/git/GitPanel.vue'))
+const WorkspaceTerminal = lazyComponent(() => import('./WorkspaceTerminal.vue'))
+const SidePanelDesktop = lazyComponent(() => import('./SidePanelDesktop.vue'))
+const SidePanelPreview = lazyComponent(() => import('./SidePanelPreview.vue'))
+const FileExplorerPanel = lazyComponent(() => import('@/components/files/FileExplorerPanel.vue'))
+const GitPanel = lazyComponent(() => import('@/components/git/GitPanel.vue'))
 
 const props = withDefaults(
   defineProps<{

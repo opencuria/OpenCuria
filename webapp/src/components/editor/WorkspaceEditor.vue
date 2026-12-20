@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref } from 'vue'
 import { AlertTriangle, Code, Download, Eye } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import HarnessMarkdown from '@/components/chat/HarnessMarkdown.vue'
 import { useEditorStore } from '@/stores/editor'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
@@ -21,7 +22,7 @@ import { formatAttachmentSize } from '@opencuria/chat-core/harnessAttachments'
 import { canTransferFile, fileTransferLimitMessage } from '@opencuria/chat-core/workspaceFiles'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 
-const MonacoEditor = defineAsyncComponent(() => import('./MonacoEditor.vue'))
+const MonacoEditor = lazyComponent(() => import('./MonacoEditor.vue'))
 const store = useEditorStore()
 const files = useFileExplorerStore()
 const git = useGitStore()
