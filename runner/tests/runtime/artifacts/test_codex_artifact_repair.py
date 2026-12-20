@@ -106,7 +106,10 @@ async def test_a_package_of_the_wrong_type_is_replaced_unfollowed(
     installed = await _installed(manager)
     hashes = _hashes(manager)
     elsewhere = tmp_path / "elsewhere"
+    # Moving a directory to another parent needs write access to it (its "..").
+    installed.chmod(0o755)
     installed.rename(elsewhere)
+    elsewhere.chmod(0o555)
     if kind == "symlink":
         installed.symlink_to(elsewhere, target_is_directory=True)
     else:

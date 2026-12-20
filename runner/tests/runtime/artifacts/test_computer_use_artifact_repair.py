@@ -128,7 +128,10 @@ def test_only_the_latest_set_aside_runtime_is_kept(tmp_path, installed):
 def test_a_linked_runtime_is_replaced_without_following_it(tmp_path, installed):
     final, _stages = installed
     elsewhere = tmp_path / "elsewhere"
+    # Moving a directory to another parent needs write access to it (its "..").
+    final.chmod(0o755)
     final.rename(elsewhere)
+    elsewhere.chmod(0o555)
     final.symlink_to(elsewhere, target_is_directory=True)
 
     assert _install(tmp_path, final) == "invalid wrong_type - -\n"
