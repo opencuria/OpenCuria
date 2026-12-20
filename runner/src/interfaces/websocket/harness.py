@@ -12,7 +12,11 @@ import structlog
 
 from src.generated import realtime_runner as protocol
 from src.realtime import conform, json_object
-from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
+from src.runtime.artifacts.spec import (
+    ArtifactDamagedError,
+    ArtifactProvisionError,
+    ArtifactRequestError,
+)
 from src.services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
 from src.services.sessions.background.guest import BackgroundLaunch
 
@@ -176,6 +180,9 @@ class HarnessHandlers(Connection):
             result.update(ok=True)
         except (ArtifactRequestError, ValueError) as exc:
             result["error"] = str(exc)
+        except ArtifactDamagedError as exc:
+            # Its fixed text names no guest output; the code lets clients act.
+            result.update(error=str(exc), code="runtime_damaged")
         except ArtifactProvisionError:
             result["error"] = _PROVISION_FAILED
             logger.warning(
@@ -193,13 +200,14 @@ class HarnessHandlers(Connection):
     ) -> dict[str, Any]:
         """Ensure the artifact; any failure but a validation error is opaque.
 
-        Validation errors (``ValueError``) carry safe caller-facing text. Every
-        other failure becomes an ``ArtifactProvisionError`` with a fixed
-        message, so guest output never reaches the reply or the log.
+        Validation errors (``ValueError``) and a damaged runtime
+        (``ArtifactDamagedError``) carry safe caller-facing text. Every other
+        failure becomes an ``ArtifactProvisionError`` with a fixed message, so
+        guest output never reaches the reply or the log.
         """
         try:
             return await self._ensure_artifact(request)
-        except ValueError:
+        except (ValueError, ArtifactDamagedError):
             raise
         except Exception as exc:
             raise ArtifactProvisionError(_PROVISION_FAILED) from exc

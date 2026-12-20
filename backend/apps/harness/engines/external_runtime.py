@@ -9,6 +9,7 @@ from typing import Any, Protocol, TypedDict, Unpack
 
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.base import RuntimeArtifactDamagedError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
 from apps.harness.redaction import redact_text
@@ -87,7 +88,10 @@ class ExternalRuntime:
     @staticmethod
     def recovery_message(error: object) -> str:
         """Only explicitly public recovery errors may reach the chat client."""
-        if isinstance(error, (ClaudeTranscriptError, CodexRecoveryError)):
+        if isinstance(
+            error,
+            (ClaudeTranscriptError, CodexRecoveryError, RuntimeArtifactDamagedError),
+        ):
             return str(error)
         return ""
 

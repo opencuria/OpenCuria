@@ -16,6 +16,7 @@ from claude_agent_sdk.types import (
 )
 from typing_extensions import override
 
+from apps.harness.access.base import RuntimeArtifactDamagedError
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
@@ -141,6 +142,24 @@ async def test_accessors_without_runtime_artifacts_cannot_provision() -> None:
     )
     with pytest.raises((RuntimeError, NotImplementedError)):
         await engine._ensure_cli()
+
+
+async def test_a_damaged_runtime_reaches_the_run_as_its_public_error(
+    monkeypatch,
+) -> None:
+    damaged = RuntimeArtifactDamagedError("claude-agent")
+
+    async def ensure(_artifact_id: str, _version: str) -> object:
+        raise damaged
+
+    accessor = FakeAccessor(WORKSPACE)
+    monkeypatch.setattr(accessor, "ensure_runtime_artifact", ensure)
+    engine = ClaudeEngine(tools=default_tool_registry(), accessor=accessor)
+
+    with pytest.raises(RuntimeArtifactDamagedError) as raised:
+        await engine._ensure_cli()
+
+    assert raised.value is damaged
 
 
 class SubkeyStore(FixtureSessionStore):

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
 import io
-import json
 import os
 import shutil
 import tarfile
@@ -19,104 +17,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from typing_extensions import override
 
 from src.config import RunnerSettings
-from src.models import WorkspaceInfo
-from src.runtime.artifacts import manager as artifact_manager
 from src.runtime.artifacts import spec as artifacts
-from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
-from src.runtime.base import GuestCommand
 from src.runtime.guest_paths import guest_temp_path
+from tests.runtime.artifacts.claude_fixtures import (
+    FakeArtifactRuntime,
+    fake_claude_release,
+    guest_script,
+)
 from tests.support.interface import make_interface
 from tests.support.local_runtime import run_guest_command_sync
-from tests.support.runtime import (
-    FakeRuntime,
-    running,
-    runtime_of,
-)
-
-
-class FakeArtifactRuntime(FakeRuntime):
-    """Runtime fake for fast unit coverage; guest commands are canned."""
-
-    def __init__(self, platform: str = "linux-x64") -> None:
-        self.platform = platform
-        #: Awaited with ``(instance_id, argv)`` for every guest command.
-        self.commands = AsyncMock(side_effect=self._exec)
-        #: Awaited with ``(instance_id, path, data)`` for every upload.
-        self.archives = AsyncMock()
-        self.install_rc = 0
-        self.output = "2.1.321\n"
-        self.platform_probe_failure = False
-
-    async def _exec(self, instance_id: str, command: list[str]) -> tuple[int, str]:
-        if command[0] == "sh" and command[1] == "-c":
-            if "uname" in command[2]:
-                if self.platform_probe_failure:
-                    return (0, "")
-                return (0, self.platform + "\n")
-            return (self.install_rc, self.output)
-        raise AssertionError(command)
-
-    @override
-    async def _run_command(
-        self, instance_id: str, command: GuestCommand
-    ) -> tuple[int, str]:
-        assert command.workdir is None
-        return await self.commands(instance_id, command.argv)
-
-    @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
-        await self.archives(instance_id, path, data)
-
-
-def _fixture_manifest(tmp_path, payload: bytes, monkeypatch):
-    digest = hashlib.sha256(payload).hexdigest()
-    pins = {**artifacts.CLAUDE_PLATFORM_PINS, "linux-x64": (digest, len(payload))}
-    for module in (artifacts, artifact_transfer, artifact_manager):
-        monkeypatch.setattr(module, "CLAUDE_PLATFORM_PINS", pins)
-    manifest = json.loads(artifacts.ARTIFACT_MANIFEST_PATH.read_text("utf-8"))
-    manifest["artifacts"]["claude-agent"]["platforms"]["linux-x64"].update(
-        sha256=digest,
-        size=len(payload),
-    )
-    entry = manifest["artifacts"]["claude-agent"]
-    entry["manifest_sha256"] = "x"
-    canonical = (json.dumps(manifest, indent=2) + "\n").encode()
-    spec_digest = hashlib.sha256(canonical).hexdigest()
-    for module in (artifacts, artifact_transfer):
-        monkeypatch.setattr(module, "CLAUDE_ARTIFACT_SPEC_SHA256", spec_digest)
-    entry["manifest_sha256"] = spec_digest
-    manifest_path = tmp_path / "artifact_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    return manifest_path, digest
-
-
-@pytest.fixture
-def setup_manager(tmp_path, monkeypatch):
-    payload = b"small verified fixture binary"
-    manifest_path, digest = _fixture_manifest(tmp_path, payload, monkeypatch)
-    runtime = FakeArtifactRuntime()
-    info = WorkspaceInfo(uuid.uuid4(), "container-1", "running")
-    manager = RuntimeArtifactManager(
-        lambda _: info,
-        runtime_of(runtime),
-        tmp_path / "runner-state",
-        manifest_path=manifest_path,
-        guest_runtime_root=str(tmp_path / "guest" / "runtimes"),
-    )
-
-    async def write_download(url, size, expected_digest, destination):
-        assert url.endswith("/linux-x64/claude")
-        assert size == len(payload)
-        assert expected_digest == digest
-        destination.write_bytes(payload)
-
-    manager._download = AsyncMock(side_effect=write_download)
-    return manager, runtime, info, payload, digest
+from tests.support.runtime import running, runtime_of
 
 
 @pytest.mark.asyncio
@@ -277,33 +191,15 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     assert runtime.archives.await_count == 1
 
 
-def _fake_claude_release(tmp_path) -> tuple[Path, str, Path]:
-    """A tiny executable that answers --version like the release and logs $0."""
-    log = tmp_path / "invocations.log"
-    source = tmp_path / "upload" / "opencuria-claude-agent-fixture"
-    source.parent.mkdir()
-    source.write_text(
-        "#!/bin/sh\n"
-        f'printf "%s\\n" "$0" >> "{log}"\n'
-        "printf '2.1.321 (Claude Code)\\n'\n"
-    )
-    return source, hashlib.sha256(source.read_bytes()).hexdigest(), log
-
-
-def _guest_script(script: str, *args: str) -> tuple[int, str]:
-    result = run_guest_command_sync(["sh", "-c", script, "opencuria-test", *args])
-    return result.returncode, result.stdout
-
-
 @pytest.mark.parametrize("binary", ["claude", "claude.exe"])
 def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     tmp_path, binary
 ):
-    source, digest, log = _fake_claude_release(tmp_path)
+    source, digest, log = fake_claude_release(tmp_path)
     root = tmp_path / "guest" / "runtimes"
     stage_name = ".claude-stage-" + uuid.uuid4().hex
 
-    code, output = _guest_script(
+    code, output = guest_script(
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
@@ -322,12 +218,12 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     suffix = ".exe" if binary == "claude.exe" else ""
     # The stage was executed under its .exe name before the hard-link publish.
     assert log.read_text().splitlines()[0] == str(version_dir / (stage_name + suffix))
-    assert _guest_script(
+    assert guest_script(
         artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (0, "2.1.321\n")
     other = "claude" if binary == "claude.exe" else "claude.exe"
     assert (
-        _guest_script(artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other)[0]
+        guest_script(artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other)[0]
         == 4
     )
 
@@ -337,11 +233,11 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     ["", "claude.EXE", "claude.sh", "../claude", "bin/claude", "claude.exe.exe"],
 )
 def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
-    source, digest, log = _fake_claude_release(tmp_path)
+    source, digest, log = fake_claude_release(tmp_path)
     root = tmp_path / "guest" / "runtimes"
     stage_name = ".claude-stage-" + uuid.uuid4().hex
 
-    code, output = _guest_script(
+    code, output = guest_script(
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
@@ -355,7 +251,7 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     assert not root.exists()
     assert not log.exists()
     root.mkdir(parents=True)
-    assert _guest_script(
+    assert guest_script(
         artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (4, "")
 

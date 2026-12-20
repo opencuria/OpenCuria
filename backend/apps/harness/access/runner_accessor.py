@@ -64,6 +64,7 @@ from .base import (
     EmitFn,
     ExecResult,
     RunnerAccessorError,
+    RuntimeArtifactDamagedError,
     WorkspaceByteStream,
     sanitize_exec_workdir,
     sanitize_harness_path,
@@ -399,7 +400,11 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
     async def ensure_runtime_artifact(
         self, artifact_id: str, version: str
     ) -> dict[str, Any]:
-        """Provision an allowlisted runner artifact, with correlated ownership."""
+        """Provision an allowlisted runner artifact, with correlated ownership.
+
+        A damaged runtime the runner could not replace raises
+        :class:`RuntimeArtifactDamagedError`, whose text users may see.
+        """
         if not artifact_id or not version or len(artifact_id) > 64 or len(version) > 64:
             raise ValueError("Invalid runtime artifact identity")
         request_id = uuid.uuid4().hex
@@ -414,6 +419,8 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
             },
             600.0,
         )
+        if result.get("code") == "runtime_damaged":
+            raise RuntimeArtifactDamagedError(artifact_id)
         raise_for_error(result, runner_events.WORKSPACE_ARTIFACT_ENSURE)
         if result.get("ok") is not True or result.get("version") != version:
             raise RunnerAccessorError("Runtime artifact provisioning was not confirmed")

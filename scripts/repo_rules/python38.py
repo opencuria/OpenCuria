@@ -102,7 +102,8 @@ PY38_STDLIB = {
         "O_CREAT O_DIRECTORY O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR O_WRONLY "
         "chmod close dup dup2 environ fchmod fdopen fsencode fstat fsync getcwd "
         "geteuid getpid getsid getuid killpg listdir lstat makedirs mkdir open read "
-        "rename replace rmdir scandir sep setsid stat symlink umask unlink walk write"
+        "rename replace rmdir scandir sep setsid stat strerror symlink umask unlink "
+        "urandom walk write"
     ),
     "os.path": _names(
         "abspath basename commonpath dirname exists expanduser isdir islink join "
@@ -120,7 +121,9 @@ PY38_STDLIB = {
     "sqlite3": _names("connect"),
     "ssl": _names("create_default_context"),
     "stat": _names("S_IMODE S_ISDIR S_ISLNK S_ISREG"),
-    "subprocess": _names("DEVNULL PIPE Popen TimeoutExpired check_output run"),
+    "subprocess": _names(
+        "DEVNULL PIPE Popen SubprocessError TimeoutExpired check_output run"
+    ),
     "sys": _names("argv exit platform stderr stdin stdout"),
     "tarfile": _names("open"),
     "tempfile": _names("TemporaryDirectory TemporaryFile gettempdir mkdtemp mkstemp"),

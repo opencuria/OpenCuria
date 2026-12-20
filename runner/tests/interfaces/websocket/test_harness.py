@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
 import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config import RunnerSettings
+from src.runtime.artifacts.spec import ArtifactDamagedError
 from tests.support.harness import (
     FakeHarnessService,
     harness_interface,
     harness_payload,
     replace_attribute,
 )
+from tests.support.interface import make_interface
 
 
 class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
@@ -186,3 +192,35 @@ async def test_an_off_contract_cancel_is_dropped() -> None:
     interface, emit = harness_interface(FakeHarnessService())
     await interface._sio.handlers["/"]["harness:cancel"]({"request_id": 7})
     emit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_runtime_reply_carries_its_code_but_no_guest_output():
+    ensure = AsyncMock(side_effect=ArtifactDamagedError)
+    service = SimpleNamespace(
+        runtime_artifacts=SimpleNamespace(ensure_runtime_artifact=ensure)
+    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface._sio.emit = AsyncMock()
+    handler = interface._sio.handlers["/"]["workspace:artifact_ensure"]
+    workspace_id = str(uuid.uuid4())
+
+    reply = await handler(
+        {
+            "workspace_id": workspace_id,
+            "request_id": "damaged-1",
+            "artifact_id": "claude-agent",
+            "version": "2.1.321",
+        }
+    )
+
+    assert reply == {
+        "workspace_id": workspace_id,
+        "request_id": "damaged-1",
+        "ok": False,
+        "error": "Installed runtime is damaged and could not be replaced",
+        "code": "runtime_damaged",
+    }
+    interface._sio.emit.assert_awaited_once_with(
+        "workspace:artifact_ensure_result", reply
+    )

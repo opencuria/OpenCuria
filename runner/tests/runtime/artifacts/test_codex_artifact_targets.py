@@ -255,28 +255,33 @@ def test_ntfs_verification_accepts_synthesized_modes_but_not_changes(
     tmp_path, monkeypatch
 ):
     root, hashes = _ntfs_like_install(tmp_path)
-    with pytest.raises(ValueError, match="Unsafe installed Codex directory"):
+    with pytest.raises(codex.InvalidInstallationError, match="wrong_mode"):
         codex.verify_tree(root, hashes)  # Strict POSIX modes on Linux.
     monkeypatch.setattr(codex, "cygwin_runtime", lambda: True)
     codex.verify_tree(root, hashes)
     helper = root / "codex-path/rg.exe"
     helper.chmod(0o644)
-    with pytest.raises(ValueError, match="Changed"):
+    with pytest.raises(codex.InvalidInstallationError, match="wrong_mode"):
         codex.verify_tree(root, hashes)
     helper.chmod(0o444)
     os.link(helper, tmp_path / "second-link")
-    with pytest.raises(ValueError, match="Changed"):
+    with pytest.raises(codex.InvalidInstallationError, match="wrong_type"):
         codex.verify_tree(root, hashes)
     (tmp_path / "second-link").unlink()
     (root / "bin" / "extra.exe").write_bytes(b"x")
-    with pytest.raises(ValueError, match="Changed installed Codex package"):
+    with pytest.raises(codex.InvalidInstallationError, match="extra_file"):
         codex.verify_tree(root, hashes)
     (root / "bin" / "extra.exe").unlink()
     helper.chmod(0o644)
     helper.write_bytes(b"poisoned")
     helper.chmod(0o444)
-    with pytest.raises(ValueError, match="Changed"):
+    with pytest.raises(codex.InvalidInstallationError) as changed:
         codex.verify_tree(root, hashes)
+    assert (changed.value.reason, changed.value.relative, changed.value.found) == (
+        "hash_mismatch",
+        "codex-path/rg.exe",
+        hashlib.sha256(b"poisoned").hexdigest(),
+    )
 
 
 def test_verify_tree_requires_hashes_of_a_complete_target_layout(tmp_path, monkeypatch):

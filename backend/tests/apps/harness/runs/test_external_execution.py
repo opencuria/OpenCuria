@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from structlog.testing import capture_logs
 
+from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
 from apps.harness.engines.connections import AuthConfiguration
@@ -173,6 +174,56 @@ async def test_public_recovery_errors_are_kept_for_the_chat(
     [(public, recovery)] = seen
     assert public == recovery
     assert "Fork the conversation" in public
+
+
+@pytest.mark.parametrize(
+    ("engine_id", "error", "visible"),
+    [
+        (
+            "claude",
+            RuntimeArtifactDamagedError("claude-agent"),
+            (
+                "Claude Code could not be set up in this workspace: its installed "
+                "runtime is damaged and could not be replaced. Restart the "
+                "workspace and try again."
+            ),
+        ),
+        (
+            "codex",
+            RuntimeArtifactDamagedError("codex-agent"),
+            (
+                "Codex could not be set up in this workspace: its installed "
+                "runtime is damaged and could not be replaced. Restart the "
+                "workspace and try again."
+            ),
+        ),
+        (
+            "claude",
+            RunnerAccessorError(
+                "workspace:artifact_ensure failed: Runtime artifact provisioning failed"
+            ),
+            "Claude run failed.",
+        ),
+        ("codex", RuntimeError("internal detail"), "Codex run failed."),
+    ],
+)
+async def test_a_damaged_runtime_is_named_in_the_chat_instead_of_run_failed(
+    monkeypatch: pytest.MonkeyPatch, engine_id: str, error: Exception, visible: str
+) -> None:
+    seen: list[str] = []
+    original = external_execution._ExternalRun.record_failure
+
+    async def record(self: Any, exc: Exception) -> None:
+        await original(self, exc)
+        seen.append(self.public_error)
+
+    monkeypatch.setattr(external_execution._ExternalRun, "record_failure", record)
+    monkeypatch.setattr(external_execution._ExternalRun, "run", _failing_engine(error))
+
+    with capture_logs():
+        await _execute(_ports(), engine_id)
+
+    assert seen == [visible]
 
 
 class _UnprintableError(Exception):

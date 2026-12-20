@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import pytest
 
+from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.engines import external_runtime
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
@@ -252,7 +253,10 @@ def test_diagnostics_are_bounded_and_recovery_errors_public_only() -> None:
     )
     transcript = ClaudeTranscriptError("transcript missing")
     assert runtime.recovery_message(transcript) == str(transcript)
+    damaged = RuntimeArtifactDamagedError("claude-agent")
+    assert runtime.recovery_message(damaged) == str(damaged)
     assert runtime.recovery_message(RuntimeError("internal detail")) == ""
+    assert runtime.recovery_message(RunnerAccessorError("runner detail")) == ""
 
 
 async def test_codex_runs_need_the_initiating_user() -> None:

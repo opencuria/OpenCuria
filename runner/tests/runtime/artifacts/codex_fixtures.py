@@ -56,11 +56,13 @@ def expected_metadata(target):
     }
 
 
-def package_bytes(*, target=TARGET, extra=None, omit=None, layout=None):
+def package_bytes(
+    *, target=TARGET, extra=None, omit=None, layout=None, version="0.166.0"
+):
     metadata = expected_metadata(target)
     files = dict.fromkeys(
         codex.TARGETS[layout or target].files,
-        b"#!/bin/sh\nprintf 'codex-app-server 0.166.0\\n'\n",
+        f"#!/bin/sh\nprintf 'codex-app-server {version}\\n'\n".encode(),
     )
     files["codex-package.json"] = json.dumps(metadata).encode()
     output = io.BytesIO()
@@ -135,9 +137,15 @@ class LocalPackageRuntime(FakeRuntime):
                 shutil.copyfileobj(member, output)
 
 
-def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64"):
+def set_aside(installed: Path) -> list[Path]:
+    """Return the invalid installations renamed aside next to *installed*."""
+    return sorted(installed.parent.glob(codex.SET_ASIDE_PREFIX + "*"))
+
+
+def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64", version="0.166.0"):
+    """A manager whose local guest installs a fixture package of *version*."""
     target = codex.target_for_platform(platform)
-    payload = package_bytes(target=target)
+    payload = package_bytes(target=target, version=version)
     digest = hashlib.sha256(payload).hexdigest()
     monkeypatch.setitem(
         codex.TARGETS,

@@ -42,6 +42,10 @@ class ArtifactEnsureResult(TypedDict, extra_items=JsonValue):
     request_id: str
     ok: bool
     error: NotRequired[str]
+    code: NotRequired[Literal['runtime_damaged']]
+    """
+    Why provisioning failed, when clients act on it: runtime_damaged means the workspace holds a damaged runtime that a fresh copy could not replace.
+    """
     path: NotRequired[str]
     version: NotRequired[str]
     platform: NotRequired[str]

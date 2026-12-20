@@ -75,8 +75,10 @@ the runner host at the provider where possible.
 - `src/runtime/`: runtime contract (`base.py`), the QEMU runtime (`qemu/`) and
   pinned runtime artifacts (`artifact_manifest.json`, `artifacts/`: Codex
   app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/)).
-  Failures publish a stable `diagnostic_code` (`diagnostics.py`), never exception
-  text.
+  A guest installation that fails verification is renamed aside
+  (`.<name>-corrupt-*` next to it, only the latest kept) and replaced once per
+  start, logged as `runtime_artifact_repaired`. Failures publish a stable
+  `diagnostic_code` (`diagnostics.py`), never exception text.
 - `src/services/`: workspace services composed by `src/service.py`: lifecycle,
   files, Git (`git/`), terminals, streams, background processes and desktops
   (`sessions/`).

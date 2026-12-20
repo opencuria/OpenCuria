@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import errno
 import fcntl
 import hashlib
 import json
@@ -57,11 +56,29 @@ FILES = frozenset(
         "opencuria-cua",
     }
 )
+#: Exit status when a fresh runtime fails verification or an invalid one
+#: cannot be set aside (``spec.GUEST_EXIT_DAMAGED``; this file runs standalone).
+EXIT_DAMAGED = 9
+#: Name prefix of the one invalid runtime kept aside for inspection.
+SET_ASIDE_PREFIX = ".cua-corrupt-"
 ASSET = (
     Path(__file__).parents[1] / "assets" / f"computer-use-{VERSION}.tar.gz"
     if "__file__" in globals()
     else Path("/nonexistent")
 )
+
+
+class InvalidInstallationError(ValueError):
+    """How an installed runtime differs: reason, file and the file's hash."""
+
+    def __init__(self, reason: str, name: str = "-", found: str = "-") -> None:
+        """Report *reason*; *name* and *found* stay ``-`` when unknown."""
+        super().__init__(f"Changed runtime installation ({reason})")
+        self.reason, self.relative, self.found = reason, name, found
+
+
+class DamagedInstallationError(RuntimeError):
+    """Raised when the runtime cannot be replaced by an intact fresh copy."""
 
 
 class PlatformPackage(TypedDict):
@@ -123,24 +140,40 @@ def safe_directory(path: Path, *, create: bool = False) -> None:
             raise ValueError("Unsafe runtime directory")
 
 
+def _changed_file(path: Path, digest: str) -> InvalidInstallationError | None:
+    """Return how one installed file differs from its single-link copy."""
+    status = path.lstat()
+    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
+        return InvalidInstallationError("wrong_type", path.name)
+    if status.st_mode & 0o222:
+        return InvalidInstallationError("wrong_mode", path.name)
+    found = sha_file(path)
+    if found == digest:
+        return None
+    return InvalidInstallationError("hash_mismatch", path.name, found)
+
+
 def verify(root: Path, hashes: dict[str, str]) -> None:
-    """Verify the complete immutable installed runtime before starting it."""
-    safe_directory(root)
-    if (
-        frozenset(p.name for p in root.iterdir()) != FILES
-        or root.stat().st_mode & 0o222
-    ):
-        raise ValueError("Changed runtime installation")
-    for name, digest in hashes.items():
-        path = root / name
-        status = path.lstat()
-        if (
-            not stat.S_ISREG(status.st_mode)
-            or status.st_mode & 0o222
-            or status.st_nlink != 1
-            or sha_file(path) != digest
-        ):
-            raise ValueError("Changed runtime bytes")
+    """Verify the complete immutable installed runtime before starting it.
+
+    Differences of *root* itself raise :class:`InvalidInstallationError`; unsafe
+    parent directories raise a plain ``ValueError``.
+    """
+    safe_directory(root.parent)
+    mode = root.lstat().st_mode
+    if not stat.S_ISDIR(mode):
+        raise InvalidInstallationError("wrong_type")
+    names = frozenset(p.name for p in root.iterdir())
+    if FILES - names:
+        raise InvalidInstallationError("missing_file", min(FILES - names))
+    if names - FILES:
+        raise InvalidInstallationError("extra_file")
+    if mode & 0o222:
+        raise InvalidInstallationError("wrong_mode")
+    for name in sorted(hashes):
+        changed = _changed_file(root / name, hashes[name])
+        if changed is not None:
+            raise changed
 
 
 def _plain_file(member: tarfile.TarInfo) -> bool:
@@ -292,14 +325,8 @@ def _fill_stage(stage: Path, final: Path, request: _GuestRequest) -> None:
     verify(stage, request.hashes)
 
 
-def _publish(stage: Path, final: Path) -> None:
-    """Rename the stage into place without replacing an existing tree.
-
-    Publication is serialized by the guest lock; renameat2(RENAME_NOREPLACE)
-    also refuses a tree that appeared meanwhile.
-    """
-    if os.path.lexists(final):
-        raise ValueError("Runtime installation already exists")
+def _move(source: Path, destination: Path) -> None:
+    """Rename with renameat2(RENAME_NOREPLACE): never replace *destination*."""
     rename = ctypes.CDLL(None, use_errno=True).renameat2
     rename.argtypes = [
         ctypes.c_int,
@@ -309,11 +336,23 @@ def _publish(stage: Path, final: Path) -> None:
         ctypes.c_uint,
     ]
     rename.restype = ctypes.c_int
-    if rename(-100, os.fsencode(stage), -100, os.fsencode(final), 1) != 0:
+    if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1) != 0:
         error = ctypes.get_errno()
-        if error == errno.EEXIST:
-            raise ValueError("Runtime installation already exists")
-        raise OSError(error, "Runtime publication failed")
+        raise OSError(error, os.strerror(error))
+
+
+def _publish(stage: Path, final: Path) -> None:
+    """Rename the stage into place without replacing an existing tree.
+
+    Publication is serialized by the guest lock; renameat2(RENAME_NOREPLACE)
+    also refuses a tree that appeared meanwhile.
+    """
+    if os.path.lexists(final):
+        raise ValueError("Runtime installation already exists")
+    try:
+        _move(stage, final)
+    except FileExistsError:
+        raise ValueError("Runtime installation already exists") from None
     parent_fd = os.open(final.parent, os.O_DIRECTORY)
     try:
         os.fsync(parent_fd)
@@ -375,9 +414,11 @@ def _install_desktop_packages() -> None:
     )
 
 
-def _check_runtime(final: Path, *, install: bool) -> None:
-    """Run the installed Node and require the desktop bridges and clipboard."""
-    # Run from the verified runtime root, so argv holds no runtime path.
+def _run_node(final: Path) -> None:
+    """Run the installed Node from the verified runtime root.
+
+    The working directory names the runtime, so argv holds no runtime path.
+    """
     subprocess.run(
         ["./node", "--version"],
         cwd=final,
@@ -386,6 +427,10 @@ def _check_runtime(final: Path, *, install: bool) -> None:
         stderr=subprocess.DEVNULL,
         timeout=10,
     )
+
+
+def _check_runtime(*, install: bool) -> None:
+    """Require the desktop bridges and clipboard of the verified runtime."""
     importable = _bridges_importable()
     if install and (not importable or not desktop_bridges_available()):
         _install_desktop_packages()
@@ -398,8 +443,73 @@ def _check_runtime(final: Path, *, install: bool) -> None:
         raise ValueError("Missing clipboard helper")
 
 
+def _invalid(final: Path, hashes: dict[str, str]) -> InvalidInstallationError | None:
+    """Return why the published runtime is unusable, or None when it is intact."""
+    try:
+        verify(final, hashes)
+    except InvalidInstallationError as problem:
+        return problem
+    try:
+        _run_node(final)
+    except (OSError, subprocess.SubprocessError):
+        return InvalidInstallationError("version_mismatch", "node")
+    return None
+
+
+def _discard(path: Path) -> None:
+    """Delete a runtime tree with read-only directories; links stay unfollowed."""
+    if stat.S_ISDIR(path.lstat().st_mode):
+        # os.walk never yields a directory reached through a symbolic link.
+        for directory, _dirs, _files in os.walk(path):
+            os.chmod(directory, 0o700)
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def _set_aside(final: Path, problem: InvalidInstallationError) -> None:
+    """Report an invalid runtime, then move it aside under a fresh name.
+
+    Running programs keep their files; only the latest set-aside copy stays.
+    """
+    report = (problem.reason, problem.relative, problem.found)
+    sys.stdout.write("invalid " + " ".join(report) + "\n")
+    for earlier in final.parent.glob(SET_ASIDE_PREFIX + "*"):
+        with contextlib.suppress(OSError):
+            _discard(earlier)
+    try:
+        _move(final, final.with_name(SET_ASIDE_PREFIX + os.urandom(16).hex()))
+    except OSError as exc:
+        raise DamagedInstallationError("Invalid runtime cannot be set aside") from exc
+
+
+def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
+    """Keep an intact runtime, else publish one verified fresh copy.
+
+    A fresh copy that fails verification raises :class:`DamagedInstallationError`;
+    there is no second attempt.
+    """
+    if os.path.lexists(final):
+        problem = _invalid(final, request.hashes)
+        if problem is None:
+            return
+        _set_aside(final, problem)
+    stage = Path(tempfile.mkdtemp(prefix=".cua-stage-", dir=parent))
+    try:
+        _fill_stage(stage, final, request)
+        _publish(stage, final)
+    except InvalidInstallationError as exc:
+        _discard(stage)
+        raise DamagedInstallationError("Fresh runtime failed verification") from exc
+    except BaseException:
+        _discard(stage)
+        raise
+    if _invalid(final, request.hashes) is not None:
+        raise DamagedInstallationError("Fresh runtime failed verification")
+
+
 def guest_main() -> None:
-    """Install under a guest lock, atomically publish, and reverify."""
+    """Install or replace under a guest lock, atomically publish, and reverify."""
     request = _guest_request(sys.argv[1:])
     install = request.action == "install"
     safe_directory(request.root, create=install)
@@ -409,24 +519,19 @@ def guest_main() -> None:
     fd = os.open(
         parent / ".install-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )
-    stage = None
     try:
         lock = os.fstat(fd)
         if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1:
             raise ValueError("Unsafe runtime lock")
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if install and not os.path.lexists(final):
-            stage = Path(tempfile.mkdtemp(prefix=".cua-stage-", dir=parent))
-            _fill_stage(stage, final, request)
-            _publish(stage, final)
-            stage = None
-        verify(final, request.hashes)
-        _check_runtime(final, install=install)
+        if install:
+            _install(request, parent, final)
+        else:
+            verify(final, request.hashes)
+            _run_node(final)
+        _check_runtime(install=install)
         sys.stdout.write(VERSION + "\n")
     finally:
-        if stage is not None:
-            stage.chmod(0o755)
-            shutil.rmtree(stage)
         if install:
             request.node_source.unlink(missing_ok=True)
             request.bundle_source.unlink(missing_ok=True)
@@ -436,6 +541,8 @@ def guest_main() -> None:
 if __name__ == "__main__":
     try:
         guest_main()
+    except DamagedInstallationError as exc:
+        raise SystemExit(EXIT_DAMAGED) from exc
     except Exception as exc:
         # Exit status only: guest failures must not expose environment data.
         raise SystemExit(4) from exc

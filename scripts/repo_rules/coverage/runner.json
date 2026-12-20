@@ -8,16 +8,16 @@
     "src/services/sessions"
   ],
   "floors": {
-    "src": 88,
+    "src": 89,
     "src/*": 88,
     "src/generated": 100,
     "src/interfaces": 94,
     "src/interfaces/*": 97,
     "src/interfaces/websocket": 93,
     "src/operations": 88,
-    "src/runtime": 83,
+    "src/runtime": 84,
     "src/runtime/*": 94,
-    "src/runtime/artifacts": 66,
+    "src/runtime/artifacts": 74,
     "src/runtime/qemu": 86,
     "src/services": 90,
     "src/services/*": 96,
@@ -27,6 +27,6 @@
     "src/services/sessions/background": 94,
     "src/services/sessions/desktop": 83,
     "src/services/sessions/streams": 94,
-    "total": 88
+    "total": 89
   }
 }

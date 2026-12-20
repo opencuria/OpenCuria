@@ -912,6 +912,12 @@
         "error": {
           "type": "string"
         },
+        "code": {
+          "description": "Why provisioning failed, when clients act on it: runtime_damaged means the workspace holds a damaged runtime that a fresh copy could not replace.",
+          "enum": [
+            "runtime_damaged"
+          ]
+        },
         "path": {
           "type": "string"
         },

@@ -26,7 +26,27 @@ VERSION = "0.166.0"
 RELEASE_URL = f"https://github.com/openai/codex/releases/download/rust-v{VERSION}/"
 DIRECTORIES = frozenset({"bin", "codex-path", "codex-resources"})
 RENAME_NOREPLACE = 1
+#: Exit status when a fresh package fails verification or an invalid one
+#: cannot be set aside (``spec.GUEST_EXIT_DAMAGED``; this file runs standalone).
+EXIT_DAMAGED = 9
+#: Name prefix of the one invalid installation kept aside for inspection.
+SET_ASIDE_PREFIX = ".codex-corrupt-"
 _MIB = 1024 * 1024
+
+
+class InvalidInstallationError(ValueError):
+    """An installed tree that differs from the pinned package, and why."""
+
+    def __init__(self, reason: str, relative: str = "-", found: str = "-") -> None:
+        """Keep the reason, the package file it concerns and that file's hash."""
+        super().__init__("Invalid installed Codex package: " + reason)
+        self.reason = reason
+        self.relative = relative
+        self.found = found
+
+
+class DamagedInstallationError(RuntimeError):
+    """A fresh copy failed verification, or an invalid one could not move."""
 
 
 class PlatformPackage(TypedDict):
@@ -300,23 +320,37 @@ def safe_directory(path: Path, *, create: bool = False) -> None:
             raise ValueError("Unsafe Codex directory")
 
 
-def _installed_file_intact(
+def _file_problem(
     path: Path, relative: str, hashes: dict[str, str], *, posix_modes: bool
-) -> bool:
-    """Whether an installed file is a single-link, read-only copy of its hash."""
+) -> InvalidInstallationError | None:
+    """Return why an entry is not a single-link, read-only copy of its hash."""
+    if relative not in hashes:
+        return InvalidInstallationError("extra_file")
     status = path.lstat()
     mode = status.st_mode
-    if (
-        relative not in hashes
-        or not stat.S_ISREG(mode)
-        or status.st_nlink != 1
-        or mode & 0o222
-    ):
-        return False
+    if not stat.S_ISREG(mode) or status.st_nlink != 1:
+        return InvalidInstallationError("wrong_type", relative)
     expected_mode = 0o444 if relative.endswith(".json") else 0o555
-    if posix_modes and stat.S_IMODE(mode) != expected_mode:
-        return False
-    return sha_file(path) == hashes[relative]
+    if mode & 0o222 or (posix_modes and stat.S_IMODE(mode) != expected_mode):
+        return InvalidInstallationError("wrong_mode", relative)
+    found = sha_file(path)
+    if found != hashes[relative]:
+        return InvalidInstallationError("hash_mismatch", relative, found)
+    return None
+
+
+def _entry_problem(
+    path: Path, relative: str, hashes: dict[str, str], *, posix_modes: bool
+) -> InvalidInstallationError | None:
+    """Return why one installed entry differs from the package, if it does."""
+    if relative not in DIRECTORIES:
+        return _file_problem(path, relative, hashes, posix_modes=posix_modes)
+    mode = path.lstat().st_mode
+    if not stat.S_ISDIR(mode):
+        return InvalidInstallationError("wrong_type")
+    if posix_modes and mode & 0o222:
+        return InvalidInstallationError("wrong_mode")
+    return None
 
 
 def verify_tree(root: Path, hashes: dict[str, str]) -> None:
@@ -325,30 +359,33 @@ def verify_tree(root: Path, hashes: dict[str, str]) -> None:
     ``hashes`` holds every package file. On NTFS the Cygwin runtime synthesizes
     modes: directories always report owner-write and execute bits follow file
     names, so there only the read-only state of files is checked. Entry set,
-    types, link counts and bytes stay exact everywhere.
+    types, link counts and bytes stay exact everywhere. Every difference of
+    the tree itself raises :class:`InvalidInstallationError`; unsafe parent
+    directories and incomplete hashes raise a plain ``ValueError``.
     """
     if not any(frozenset(hashes) == spec.files for spec in TARGETS.values()):
         raise ValueError("Incomplete Codex package hashes")
     posix_modes = not cygwin_runtime()
-    safe_directory(root)
+    safe_directory(root.parent)
+    mode = root.lstat().st_mode
+    if not stat.S_ISDIR(mode):
+        raise InvalidInstallationError("wrong_type")
     seen: set[str] = set()
     for directory, dirs, files in os.walk(root, followlinks=False):
         for name in dirs + files:
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
-            mode = path.lstat().st_mode
             seen.add(relative)
-            if relative in DIRECTORIES:
-                if not stat.S_ISDIR(mode) or (posix_modes and mode & 0o222):
-                    raise ValueError("Unsafe installed Codex directory")
-            elif not _installed_file_intact(
-                path, relative, hashes, posix_modes=posix_modes
-            ):
-                raise ValueError("Changed installed Codex package")
-    if frozenset(seen) != frozenset(hashes) | DIRECTORIES or (
-        posix_modes and root.stat().st_mode & 0o222
-    ):
-        raise ValueError("Incomplete installed Codex package")
+            problem = _entry_problem(path, relative, hashes, posix_modes=posix_modes)
+            if problem is not None:
+                raise problem
+    missing = sorted((frozenset(hashes) | DIRECTORIES) - seen)
+    if missing:
+        raise InvalidInstallationError(
+            "missing_file", missing[0] if missing[0] in hashes else "-"
+        )
+    if posix_modes and mode & 0o222:
+        raise InvalidInstallationError("wrong_mode")
 
 
 def _renameat2() -> tuple[Any, int]:
@@ -363,6 +400,23 @@ def _renameat2() -> tuple[Any, int]:
     raise OSError(errno.ENOSYS, "renameat2 is unavailable")
 
 
+def _rename_noreplace(source: Path, destination: Path) -> None:
+    """Rename one entry; ``FileExistsError`` when *destination* exists."""
+    rename, at_fdcwd = _renameat2()
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    rename.restype = ctypes.c_int
+    old, new = os.fsencode(source), os.fsencode(destination)
+    if rename(at_fdcwd, old, at_fdcwd, new, RENAME_NOREPLACE) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def publish_directory(stage: Path, final: Path) -> None:
     """Atomically publish without replacing even an empty concurrent directory.
 
@@ -373,21 +427,38 @@ def publish_directory(stage: Path, final: Path) -> None:
     implements it as an NTFS rename without ReplaceIfExists (EEXIST on
     collision). The guest lock only serializes cooperating installers.
     """
-    rename, at_fdcwd = _renameat2()
-    rename.argtypes = [
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_uint,
-    ]
-    rename.restype = ctypes.c_int
-    source, destination = os.fsencode(stage), os.fsencode(final)
-    if rename(at_fdcwd, source, at_fdcwd, destination, RENAME_NOREPLACE) != 0:
-        error = ctypes.get_errno()
-        if error == errno.EEXIST:
-            raise ValueError("Codex installation already exists")
-        raise OSError(error, "Codex atomic publication failed")
+    try:
+        _rename_noreplace(stage, final)
+    except FileExistsError:
+        raise ValueError("Codex installation already exists") from None
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete a tree whose directories may be read-only; links stay unfollowed."""
+    if not stat.S_ISDIR(path.lstat().st_mode):
+        path.unlink()
+        return
+    # os.walk never yields a directory reached through a symbolic link.
+    for directory, _dirs, _files in os.walk(path):
+        os.chmod(directory, 0o700)
+    shutil.rmtree(path)
+
+
+def _set_aside(final: Path, problem: InvalidInstallationError) -> None:
+    """Report an invalid installation and rename it aside, never overwriting.
+
+    Running programs keep their files. Only the latest set-aside copy stays;
+    one still in use (Windows) is left for a later attempt.
+    """
+    sys.stdout.write(f"invalid {problem.reason} {problem.relative} {problem.found}\n")
+    for previous in final.parent.glob(SET_ASIDE_PREFIX + "*"):
+        with contextlib.suppress(OSError):
+            _remove_tree(previous)
+    aside = final.parent / (SET_ASIDE_PREFIX + os.urandom(16).hex())
+    try:
+        _rename_noreplace(final, aside)
+    except OSError as exc:
+        raise DamagedInstallationError("Invalid Codex package cannot move") from exc
 
 
 @dataclass(frozen=True)
@@ -456,14 +527,6 @@ def _fill_stage(stage: Path, request: _GuestRequest) -> None:
     verify_tree(stage, request.hashes)
 
 
-def _remove_stage(stage: Path) -> None:
-    """Delete an unpublished stage (its directories are read-only)."""
-    for directory in [stage, *(stage / d for d in DIRECTORIES)]:
-        if directory.exists():
-            directory.chmod(0o755)
-    shutil.rmtree(stage)
-
-
 def _fsync_directory(path: Path) -> None:
     """Persist the entries of directory *path*."""
     fd = os.open(path, os.O_DIRECTORY)
@@ -505,8 +568,52 @@ def _check_version(final: Path, target: str) -> None:
         raise ValueError("Invalid Codex executable version")
 
 
+def _installation_problem(
+    final: Path, request: _GuestRequest
+) -> InvalidInstallationError | None:
+    """Return why the published package is unusable, or None when it is intact."""
+    try:
+        verify_tree(final, request.hashes)
+    except InvalidInstallationError as problem:
+        return problem
+    try:
+        _check_version(final, request.target)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return InvalidInstallationError("version_mismatch", request.spec.entrypoint)
+    return None
+
+
+def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
+    """Keep an intact package, else publish one verified fresh copy.
+
+    An invalid package is set aside first; a fresh copy that fails
+    verification raises :class:`DamagedInstallationError` without a second try.
+    """
+    if os.path.lexists(final):
+        problem = _installation_problem(final, request)
+        if problem is None:
+            return
+        _set_aside(final, problem)
+    _check_archive(request)
+    stage = Path(tempfile.mkdtemp(prefix=".codex-stage-", dir=parent))
+    try:
+        _fill_stage(stage, request)
+        publish_directory(stage, final)
+    except InvalidInstallationError as exc:
+        _remove_tree(stage)
+        raise DamagedInstallationError(
+            "Fresh Codex package failed verification"
+        ) from exc
+    except BaseException:
+        _remove_tree(stage)
+        raise
+    _fsync_directory(parent)
+    if _installation_problem(final, request) is not None:
+        raise DamagedInstallationError("Fresh Codex package failed verification")
+
+
 def guest_main() -> None:
-    """Install with no-replace publication under a guest lock, or reverify."""
+    """Install or replace under a guest lock with no-replace renames, or reverify."""
     request = _guest_request(sys.argv[1:])
     install = request.action == "install"
     safe_directory(request.root, create=install)
@@ -516,25 +623,18 @@ def guest_main() -> None:
     lock_fd = os.open(
         parent / ".install-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )
-    stage = None
     try:
         lock = os.fstat(lock_fd)
         if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1:
             raise ValueError("Unsafe Codex installation lock")
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        if install and not os.path.lexists(final):
-            _check_archive(request)
-            stage = Path(tempfile.mkdtemp(prefix=".codex-stage-", dir=parent))
-            _fill_stage(stage, request)
-            publish_directory(stage, final)
-            stage = None
-            _fsync_directory(parent)
-        verify_tree(final, request.hashes)
-        _check_version(final, request.target)
+        if install:
+            _install(request, parent, final)
+        else:
+            verify_tree(final, request.hashes)
+            _check_version(final, request.target)
         sys.stdout.write(VERSION + "\n")
     finally:
-        if stage is not None:
-            _remove_stage(stage)
         if install:
             request.source.unlink(missing_ok=True)
         os.close(lock_fd)
@@ -543,6 +643,8 @@ def guest_main() -> None:
 if __name__ == "__main__":
     try:
         guest_main()
+    except DamagedInstallationError as exc:
+        raise SystemExit(EXIT_DAMAGED) from exc
     except Exception as exc:
         # Exit status only: never expose guest output, paths or environment.
         raise SystemExit(4) from exc

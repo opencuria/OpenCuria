@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from apps.harness.access.base import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.access.runner_accessor import (
     _ACCESSORS_BY_REQUEST,
     RunnerWorkspaceAccessor,
@@ -103,6 +103,41 @@ async def test_ensure_runtime_artifact_rejects_unconfirmed_reply(
     request_id = transport.emitted[0][1]["request_id"]
     assert request_id not in accessor._pending
     assert request_id not in _ACCESSORS_BY_REQUEST
+
+
+@pytest.mark.parametrize(
+    ("artifact_id", "label"),
+    [
+        ("claude-agent", "Claude Code"),
+        ("codex-agent", "Codex"),
+        ("computer-use", "Computer Use"),
+    ],
+)
+async def test_a_damaged_runtime_raises_its_public_recovery_error(
+    artifact_id: str, label: str
+) -> None:
+    transport = _ArtifactTransport()
+    accessor = RunnerWorkspaceAccessor("workspace-owned", emit=transport)
+
+    async def answer(_event: str, payload: dict[str, Any]) -> None:
+        assert route_harness_result(
+            {
+                **payload,
+                "ok": False,
+                "error": "Installed runtime is damaged and could not be replaced",
+                "code": "runtime_damaged",
+            }
+        )
+
+    transport.on_emit = answer
+    with pytest.raises(RuntimeArtifactDamagedError) as damaged:
+        await accessor.ensure_runtime_artifact(artifact_id, "1.0.0")
+
+    assert str(damaged.value) == (
+        f"{label} could not be set up in this workspace: its installed runtime "
+        "is damaged and could not be replaced. Restart the workspace and try again."
+    )
+    assert isinstance(damaged.value, RunnerAccessorError)
 
 
 @pytest.mark.parametrize(

@@ -83,9 +83,29 @@ fi
 printf 'linux-%s%s\\n' "$arch" "$libc"
 """
 
+#: Exit status of every guest installer when a fresh copy of the pinned runtime
+#: fails verification or an invalid installation cannot be set aside.
+GUEST_EXIT_DAMAGED = 9
+
+#: Why a guest installer set an existing installation aside. It reports
+#: ``invalid <reason> <file> <found sha256>`` before its version line; ``-``
+#: stands for a file or hash it does not name.
+INVALID_INSTALLATION_REASONS = frozenset(
+    {
+        "hash_mismatch",
+        "version_mismatch",
+        "missing_file",
+        "extra_file",
+        "wrong_type",
+        "wrong_mode",
+    }
+)
+
 # Fixed shell installer; paths and expected values are manager-generated.
 # It hashes a staged file, validates the real version and publishes through a
-# same-directory hard-link so a concurrent/active binary is never replaced.
+# same-directory hard-link, so it never overwrites a binary. An invalid binary
+# is renamed aside under the guest lock (running programs keep its inode) and
+# replaced once; the previous set-aside copy is dropped.
 # The binary name is "claude" or, on Windows guests, "claude.exe": Windows only
 # executes native programs whose name ends in .exe, so the stage keeps it too.
 GUEST_VERIFY = r"""\
@@ -126,8 +146,10 @@ case "$version" in """
     + r""") ;; *) exit 2 ;; esac
 case "$digest" in *[!0-9a-f]*|'') exit 2 ;; esac
 [ "${#digest}" -eq 64 ] || exit 2
-case "$stage_name" in .claude-stage-[0-9a-f]*) ;; *) exit 2 ;; esac
-[ "${#stage_name}" -eq 46 ] || exit 2
+case "$stage_name" in .claude-stage-*) ;; *) exit 2 ;; esac
+token=${stage_name#.claude-stage-}
+case "$token" in *[!0-9a-f]*) exit 2 ;; esac
+[ "${#token}" -eq 32 ] || exit 2
 stage=
 cleanup() { [ -z "$stage" ] || rm -f "$stage"; rm -f "$source"; }
 trap cleanup EXIT HUP INT TERM
@@ -145,26 +167,42 @@ for directory in "$root" "$version_dir"; do
     if [ ! -e "$directory" ]; then mkdir "$directory"; chmod 755 "$directory"; fi
     [ -d "$directory" ] && [ ! -L "$directory" ] || exit 3
 done
+lock=$root/.install-lock
+[ ! -L "$lock" ] || exit 3
+exec 9>>"$lock"
+[ -f "$lock" ] && [ ! -L "$lock" ] || exit 3
+flock 9 || exit 3
 final=$version_dir/$binary
 sha() { sha256sum "$1" | cut -d ' ' -f 1; }
-valid() {
-    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha "$1")" = "$digest" ] || return 1
+# Returns whether $1 is the pinned binary; else $reason (and $found) say why.
+check() {
+    reason=wrong_type
+    found=-
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    reason=hash_mismatch
+    found=$(sha "$1")
+    [ "$found" = "$digest" ] || return 1
+    reason=version_mismatch
     output=$("$1" --version 2>/dev/null) || return 1
     [ "${output%% *}" = "$version" ]
 }
 if [ -e "$final" ] || [ -L "$final" ]; then
-    valid "$final" || exit 4
-    printf '%s\n' "$version"
-    exit 0
+    if check "$final"; then
+        printf '%s\n' "$version"
+        exit 0
+    fi
+    printf 'invalid %s %s %s\n' "$reason" "$binary" "$found"
+    rm -rf -- "$version_dir"/.claude-corrupt-* 2>/dev/null || :
+    mv -f -- "$final" "$version_dir/.claude-corrupt-$token" 2>/dev/null || exit 9
 fi
 [ -f "$source" ] && [ ! -L "$source" ] && [ "$(sha "$source")" = "$digest" ] || exit 5
 stage=$version_dir/$stage_name$suffix
 ( set -C; : > "$stage" ) || exit 6
 cat "$source" > "$stage"
 chmod 555 "$stage"
-valid "$stage" || exit 7
+check "$stage" || exit 9
 if ! ln "$stage" "$final" 2>/dev/null; then
-    valid "$final" || exit 8
+    check "$final" || exit 8
 fi
 printf '%s\n' "$version"
 """
@@ -173,6 +211,14 @@ printf '%s\n' "$version"
 
 class ArtifactProvisionError(RuntimeError):
     """Raised when a pinned runtime artifact cannot be provisioned safely."""
+
+
+class ArtifactDamagedError(ArtifactProvisionError):
+    """The guest holds a damaged runtime that a fresh copy could not replace."""
+
+    def __init__(self) -> None:
+        """Use the one fixed, guest-output-free text callers may show."""
+        super().__init__("Installed runtime is damaged and could not be replaced")
 
 
 class ArtifactRequestError(ValueError):

@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import tarfile
 import uuid
 from collections.abc import Mapping
@@ -27,8 +28,11 @@ from .spec import (
     CLAUDE_PLATFORM_PINS,
     CLAUDE_RELEASES,
     CLAUDE_VERSION,
+    GUEST_EXIT_DAMAGED,
     GUEST_INSTALLER,
     GUEST_VERIFY,
+    INVALID_INSTALLATION_REASONS,
+    ArtifactDamagedError,
     ArtifactProvisionError,
     ArtifactRequestError,
     claude_binary_name,
@@ -70,6 +74,17 @@ class _Pin:
 
 
 @dataclass(frozen=True)
+class _GuestInstall:
+    """An uploaded package's installer command and the files it may report."""
+
+    #: Guest path of the uploaded package.
+    source: str
+    command: list[str]
+    #: Package files the installer may name, mapped to their pinned hashes.
+    expected: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class _ComputerUsePackage:
     """What the Computer Use guest installer verifies and installs."""
 
@@ -92,6 +107,46 @@ class _ComputerUsePackage:
             self.bundle_digest,
             json.dumps(self.hashes, sort_keys=True),
         ]
+
+
+#: ``invalid <reason> <file> <found sha256>``; ``-`` names no file or hash.
+_INVALID_REPORT = re.compile(r"invalid ([a-z_]+) ([A-Za-z0-9._/-]+) (-|[0-9a-f]{64})")
+
+
+@dataclass(frozen=True)
+class _SetAside:
+    """An invalid installation a guest installer renamed aside."""
+
+    reason: str
+    #: The package file the reason concerns, if the installer named one.
+    file: str | None
+    expected_sha256: str | None
+    found_sha256: str | None
+
+
+def _installer_output(
+    output: str, expected: Mapping[str, str]
+) -> tuple[_SetAside | None, str]:
+    """Split an installer's ``invalid`` report from the rest of its output.
+
+    The report names a fixed reason, a package file of *expected* (file to
+    pinned hash) or ``-``, and a SHA-256 or ``-``. Anything else is no report,
+    so guest text never reaches a log field.
+    """
+    first, _, rest = output.partition("\n")
+    report = _INVALID_REPORT.fullmatch(first)
+    if report is None:
+        return None, output.strip()
+    reason, file, found = report.groups()
+    if reason not in INVALID_INSTALLATION_REASONS or file not in {"-", *expected}:
+        return None, output.strip()
+    set_aside = _SetAside(
+        reason,
+        None if file == "-" else file,
+        expected.get(file),
+        None if found == "-" else found,
+    )
+    return set_aside, rest.strip()
 
 
 def _is_sha256(value: object) -> TypeGuard[str]:
@@ -163,6 +218,41 @@ def _node_hash(node: Path, platform: str) -> str:
 
 class RuntimeArtifactManager(ArtifactTransfers):
     """Ensure manifest-whitelisted native tools inside a guest workspace."""
+
+    @staticmethod
+    def _installed(
+        target: _Target,
+        artifact: tuple[str, str],
+        result: tuple[int, str],
+        expected: Mapping[str, str],
+    ) -> bool:
+        """Log what the installer replaced; return whether it confirmed *artifact*.
+
+        A damaged runtime the installer could not replace raises
+        :class:`ArtifactDamagedError`.
+        """
+        (artifact_id, version), (code, output) = artifact, result
+        set_aside, rest = _installer_output(output, expected)
+        fields: dict[str, str | None] = {
+            "workspace_id": str(target.workspace_id),
+            "artifact_id": artifact_id,
+            "version": version,
+            "platform": target.platform,
+        }
+        if set_aside is not None:
+            fields.update(
+                reason=set_aside.reason,
+                file=set_aside.file,
+                expected_sha256=set_aside.expected_sha256,
+                found_sha256=set_aside.found_sha256,
+            )
+        if code == GUEST_EXIT_DAMAGED:
+            logger.warning("runtime_artifact_repair_failed", **fields)
+            raise ArtifactDamagedError
+        installed = code == 0 and rest == version
+        if installed and set_aside is not None:
+            logger.warning("runtime_artifact_repaired", **fields)
+        return installed
 
     async def _target(self, workspace_id: uuid.UUID) -> _Target:
         """Return the workspace's active guest and its platform."""
@@ -273,10 +363,11 @@ class RuntimeArtifactManager(ArtifactTransfers):
         )
         try:
             await asyncio.shield(upload)
-            code, output = await self._settled_guest_command(
+            result = await self._settled_guest_command(
                 target, package.argv("install", self._guest_runtime_root), 660
             )
-            if code != 0 or output.strip() != computer_use_artifact.VERSION:
+            artifact = ("computer-use", computer_use_artifact.VERSION)
+            if not self._installed(target, artifact, result, package.hashes):
                 raise ArtifactProvisionError("Computer Use provisioning failed")
         finally:
 
@@ -453,23 +544,25 @@ class RuntimeArtifactManager(ArtifactTransfers):
         ]
 
     async def _install_native(
-        self, target: _Target, pin: _Pin, source: str, command: list[str]
+        self, target: _Target, pin: _Pin, install: _GuestInstall
     ) -> None:
         """Run the installer; remove the upload when it fails."""
         try:
             # A first launch of a large native binary can wait for an
             # antivirus scan (Windows guests), so both share one bound.
-            code, output = await self._settled_guest_command(target, command, 180)
-            if code != 0 or output.strip() != pin.version:
+            result = await self._settled_guest_command(target, install.command, 180)
+            if not self._installed(
+                target, (pin.artifact_id, pin.version), result, install.expected
+            ):
                 raise ArtifactProvisionError("Runtime artifact provisioning failed")
         except ArtifactProvisionError:
             await self._cleanup_guest_archive(
-                target.runtime, target.instance_id, source
+                target.runtime, target.instance_id, install.source
             )
             raise
         except Exception as exc:
             await self._cleanup_guest_archive(
-                target.runtime, target.instance_id, source
+                target.runtime, target.instance_id, install.source
             )
             raise ArtifactProvisionError(
                 "Runtime artifact provisioning failed"
@@ -492,7 +585,10 @@ class RuntimeArtifactManager(ArtifactTransfers):
                 )
             return self._native_command(action, target, pin, source)
 
-        await self._install_native(target, pin, source, command("install"))
+        expected = hashes or {claude_binary_name(target.platform): pin.sha256}
+        await self._install_native(
+            target, pin, _GuestInstall(source, command("install"), expected)
+        )
         self._check_unchanged(target)
         try:
             # Verification is deliberately rerun after the install command and
