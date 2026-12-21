@@ -52,14 +52,14 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
             {
                 **payload,
                 "ok": True,
-                "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
-                "version": "2.1.321",
+                "path": "/opt/opencuria/runtimes/claude-agent/2.1.354/claude",
+                "version": "2.1.354",
                 "platform": "linux-x64",
             }
         )
 
     transport.on_emit = reply
-    result = await accessor.ensure_runtime_artifact("claude-agent", "2.1.321")
+    result = await accessor.ensure_runtime_artifact("claude-agent", "2.1.354")
 
     event, payload = transport.emitted[0]
     assert event == "workspace:artifact_ensure"
@@ -67,13 +67,13 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
         "workspace_id": "workspace-owned",
         "request_id": payload["request_id"],
         "artifact_id": "claude-agent",
-        "version": "2.1.321",
+        "version": "2.1.354",
     }
     assert re.fullmatch(r"[0-9a-f]{32}", payload["request_id"])
     assert waits == [("workspace:artifact_ensure", 600.0)]
     assert result["ok"] is True
-    assert result["version"] == "2.1.321"
-    assert result["path"] == ("/opt/opencuria/runtimes/claude-agent/2.1.321/claude")
+    assert result["version"] == "2.1.354"
+    assert result["path"] == ("/opt/opencuria/runtimes/claude-agent/2.1.354/claude")
     assert payload["request_id"] not in accessor._pending
     assert payload["request_id"] not in _ACCESSORS_BY_REQUEST
 
@@ -82,9 +82,9 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
     ("reply", "message"),
     [
         ({"ok": False, "error": "runtime denied"}, "runtime denied"),
-        ({"ok": False, "version": "2.1.321"}, "not confirmed"),
+        ({"ok": False, "version": "2.1.354"}, "not confirmed"),
         ({"ok": True, "version": "wrong-version"}, "not confirmed"),
-        ({"version": "2.1.321"}, "not confirmed"),
+        ({"version": "2.1.354"}, "not confirmed"),
     ],
 )
 async def test_ensure_runtime_artifact_rejects_unconfirmed_reply(
@@ -98,7 +98,7 @@ async def test_ensure_runtime_artifact_rejects_unconfirmed_reply(
 
     transport.on_emit = answer
     with pytest.raises(RunnerAccessorError, match=message):
-        await accessor.ensure_runtime_artifact("claude-agent", "2.1.321")
+        await accessor.ensure_runtime_artifact("claude-agent", "2.1.354")
 
     request_id = transport.emitted[0][1]["request_id"]
     assert request_id not in accessor._pending
@@ -143,9 +143,9 @@ async def test_a_damaged_runtime_raises_its_public_recovery_error(
 @pytest.mark.parametrize(
     ("artifact_id", "version"),
     [
-        ("", "2.1.321"),
+        ("", "2.1.354"),
         ("claude-agent", ""),
-        ("a" * 65, "2.1.321"),
+        ("a" * 65, "2.1.354"),
         ("claude-agent", "v" * 65),
     ],
 )
@@ -164,7 +164,7 @@ async def test_cancelling_artifact_request_emits_cancel_and_unregisters() -> Non
     transport = _ArtifactTransport()
     accessor = RunnerWorkspaceAccessor("workspace-owned", emit=transport)
     task = asyncio.create_task(
-        accessor.ensure_runtime_artifact("claude-agent", "2.1.321")
+        accessor.ensure_runtime_artifact("claude-agent", "2.1.354")
     )
 
     await transport.emitted_event.wait()

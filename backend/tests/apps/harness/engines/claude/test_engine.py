@@ -128,7 +128,7 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     sid = str(uuid.uuid4())
     argv = engine._runtime_state.build_command(
         CliLaunch(
-            binary="/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
+            binary="/opt/opencuria/runtimes/claude-agent/2.1.354/claude",
             prompt_path="/workspace/.opencuria/harness/claude/abc/prompt.md",
             model="claude-sonnet-4-5",
             effort="high",
@@ -233,9 +233,11 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
         tools=default_tool_registry(),
     )
     assert result.output == "fixture answer"
-    assert len(requests) == 3
-    assert not requests[0].get("tools")
-    assert any(tool["name"].endswith("question") for tool in requests[1]["tools"])
+    # The CLI also names the session, in requests that offer no tools.
+    agent_requests = [request for request in requests if request.get("tools")]
+    assert len(agent_requests) == 2
+    assert len(requests) > len(agent_requests)
+    assert any(tool["name"].endswith("question") for tool in agent_requests[0]["tools"])
     assert len(questions) == 1
     assert questions[0]
     finishes = [event for event in events if event["type"] == "step_finish"]
@@ -561,7 +563,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
     )
     assert result.output == "fixture answer"
     assert note.writes == ["approved fixture"]
-    assert len(requests) == 3
+    assert len([request for request in requests if request.get("tools")]) == 2
     queued = next(event for event in events if event["type"] == "tool_queued")
     assert queued["tool"] == note.name
     assert queued["arguments"] == '{"text": "approved fixture"}'

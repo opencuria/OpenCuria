@@ -17,38 +17,38 @@ ARTIFACT_MAX_DOWNLOAD_SIZE = 352 * 1024 * 1024
 ARTIFACT_GUEST_ROOT = "/opt/opencuria/runtimes"
 
 #: The Claude Code release the runner provisions; its signed release folder.
-CLAUDE_VERSION = "2.1.321"
+CLAUDE_VERSION = "2.1.354"
 CLAUDE_RELEASES = f"https://downloads.claude.ai/claude-code-releases/{CLAUDE_VERSION}/"
 
 CLAUDE_RELEASE_MANIFEST_SHA256 = (
-    "d073d63928081951b871b35780d7abc83c26fa9b8b97f1ace64fc90d4591d325"
+    "d3f9e62a8111b4a09fb9187d877523ab1f199b374ab15c4a23e1ce13ca1d343b"
 )
 
 # Canonical hash of artifact_manifest.json with this field replaced by "x".
 CLAUDE_ARTIFACT_SPEC_SHA256 = (
-    "1bd56c51074c9a2a3d62ef82a7f072b0db8c74bb521f2732178118fe09ec74b0"
+    "618e44e566f890f87c2d0eb13f76a5d22362b24213a75f6701287c1754b66c0d"
 )
 
 CLAUDE_PLATFORM_PINS = {
     "linux-x64": (
-        "426c33815ca6645a772f722fbff10dbf2cbdb124a8aeab733c1365dbf8bbf61f",
-        341910032,
+        "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+        326361776,
     ),
     "linux-arm64": (
-        "6bea0633074627ba79328e00115ed0588c3acf906a8463612b25db696dbfd3f0",
-        341501368,
+        "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef",
+        350545480,
     ),
     "linux-x64-musl": (
-        "efc4a3d94daf10c550cde589a4add37f67519be54252ba88f27e9627f7ad62b4",
-        328366664,
+        "2bc73f664d12b392fbe6d492e6b947734dc0b23d8b957749bef34c728a02b092",
+        317002960,
     ),
     "linux-arm64-musl": (
-        "d223ea603b4fe8521d35a47f1972fbb36f1028a40927f16160e6258e0b92d597",
-        325808392,
+        "d2d5cae70e2ccbcf85a6fa04b40b302c92d4aa22b26926f2162a3ddf9a72bc93",
+        341865496,
     ),
     "win32-x64": (
-        "e6dae5fc45902b15751f2591a02f51760351c4788c5fd8291b3f1443d40c13a4",
-        346487456,
+        "93abcc68fac0d2ae8fd38ad83a4e87318b899e441faf9ab1403632f380bd874f",
+        328441504,
     ),
 }
 

@@ -319,7 +319,7 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
         argv = list(launch.command)
         if argv[:2] == ["python3", "-c"] or argv[:3] == ["python3", "-u", "-c"]:
             return await self._open_helper(argv, workdir, env)
-        assert argv[0] == "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
+        assert argv[0] == "/opt/opencuria/runtimes/claude-agent/2.1.354/claude"
         return await self._open_cli(argv, workdir, env, launch.owner)
 
     async def _open_helper(

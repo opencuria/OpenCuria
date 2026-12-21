@@ -173,7 +173,7 @@ def test_platform_key_rejects_unpinned_values(output):
         lambda platforms: platforms.pop("win32-x64"),
         lambda platforms: platforms["win32-x64"].update(sha256="0" * 64),
         lambda platforms: platforms["win32-x64"].update(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.321/win32-x64/claude"
+            url="https://downloads.claude.ai/claude-code-releases/2.1.354/win32-x64/claude"
         ),
         lambda platforms: platforms.update(
             {"win32-arm64": dict(platforms["win32-x64"])}
@@ -208,7 +208,7 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
         ArtifactProvisionError, match="size is outside the allowed limit"
     ):
         await manager._download(
-            "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude",
+            "https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude",
             artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE + 1,
             "0" * 64,
             tmp_path / "uncreated" / "download",
@@ -216,7 +216,7 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
 
 
 _CLAUDE_URL = (
-    "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+    "https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude"
 )
 
 
@@ -377,7 +377,7 @@ def test_the_cache_is_private_and_refuses_redirection(tmp_path) -> None:
     try:
         transfers = _transfers(tmp_path)
         cache = transfers._safe_cache_dirs("linux-x64", "a" * 64)
-        assert cache == tmp_path / "state/artifacts/claude-agent/2.1.321/linux-x64" / (
+        assert cache == tmp_path / "state/artifacts/claude-agent/2.1.354/linux-x64" / (
             "a" * 64
         )
         for directory in (cache, *list(cache.parents)[:4]):

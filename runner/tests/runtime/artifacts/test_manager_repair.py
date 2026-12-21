@@ -33,7 +33,7 @@ def _canned_installer(runtime, code: int, output: str) -> list[list[str]]:
             return 0, "linux-x64\n"
         if command[3] == "opencuria-artifact-installer":
             return code, output
-        return 0, "2.1.321\n"
+        return 0, "2.1.354\n"
 
     runtime.commands.side_effect = run
     return commands
@@ -42,12 +42,12 @@ def _canned_installer(runtime, code: int, output: str) -> list[list[str]]:
 @pytest.mark.asyncio
 async def test_a_replaced_binary_is_logged_with_both_hashes(setup_manager):
     manager, runtime, _info, _payload, digest = setup_manager
-    _canned_installer(runtime, 0, f"invalid hash_mismatch claude {_FOUND}\n2.1.321\n")
+    _canned_installer(runtime, 0, f"invalid hash_mismatch claude {_FOUND}\n2.1.354\n")
     workspace_id = uuid.uuid4()
 
     with structlog.testing.capture_logs() as logs:
         result = await manager.ensure_runtime_artifact(
-            workspace_id, "claude-agent", "2.1.321"
+            workspace_id, "claude-agent", "2.1.354"
         )
 
     assert result["ok"] is True
@@ -57,7 +57,7 @@ async def test_a_replaced_binary_is_logged_with_both_hashes(setup_manager):
             "log_level": "warning",
             "workspace_id": str(workspace_id),
             "artifact_id": "claude-agent",
-            "version": "2.1.321",
+            "version": "2.1.354",
             "platform": "linux-x64",
             "reason": "hash_mismatch",
             "file": "claude",
@@ -85,7 +85,7 @@ async def test_an_unreplaceable_binary_raises_the_damaged_error(
         structlog.testing.capture_logs() as logs,
         pytest.raises(ArtifactDamagedError, match="damaged"),
     ):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
     (failed,) = [entry for entry in logs if entry["log_level"] == "warning"]
     assert failed["event"] == "runtime_artifact_replace_failed"
@@ -110,13 +110,13 @@ async def test_an_unexpected_report_is_a_plain_provisioning_failure(
     setup_manager, report
 ):
     manager, runtime, _info, _payload, _digest = setup_manager
-    _canned_installer(runtime, 0, report + "\n2.1.321\n")
+    _canned_installer(runtime, 0, report + "\n2.1.354\n")
 
     with (
         structlog.testing.capture_logs() as logs,
         pytest.raises(ArtifactProvisionError) as failure,
     ):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
     assert not isinstance(failure.value, ArtifactDamagedError)
     assert "SECRET" not in str(logs)
@@ -150,9 +150,9 @@ async def test_a_flipped_bit_in_an_installed_binary_is_replaced_on_the_next_ensu
     manager._download = AsyncMock(side_effect=download)
     workspace_id = uuid.uuid4()
     result = await manager.ensure_runtime_artifact(
-        workspace_id, "claude-agent", "2.1.321"
+        workspace_id, "claude-agent", "2.1.354"
     )
-    installed = tmp_path / "guest" / "runtimes" / "claude-agent" / "2.1.321"
+    installed = tmp_path / "guest" / "runtimes" / "claude-agent" / "2.1.354"
     final = installed / "claude"
     assert result["path"] == str(final)
     final.chmod(0o755)
@@ -164,7 +164,7 @@ async def test_a_flipped_bit_in_an_installed_binary_is_replaced_on_the_next_ensu
     with structlog.testing.capture_logs() as logs:
         assert (
             await manager.ensure_runtime_artifact(
-                workspace_id, "claude-agent", "2.1.321"
+                workspace_id, "claude-agent", "2.1.354"
             )
             == result
         )

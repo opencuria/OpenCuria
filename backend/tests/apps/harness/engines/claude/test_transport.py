@@ -149,6 +149,16 @@ def test_transport_parses_crlf_json_line() -> None:
     assert ClaudeWorkspaceTransport._parse_line('{"type":"x"}\r') == {"type": "x"}
 
 
+async def test_transport_drops_cli_keep_alive_lines() -> None:
+    stream = FakeStream([b'{"type":"keep_alive"}\n{"type":"one"}\n'])
+    transport = ClaudeWorkspaceTransport(
+        FakeAccessor(stream), ["/claude"], cwd="/workspace", env={}
+    )
+    await transport.connect()
+    assert [item async for item in transport.read_messages()] == [{"type": "one"}]
+    await transport.close()
+
+
 async def test_transport_preserves_cli_escaped_control_and_format_characters() -> None:
     """CLI 2.1.311+ JSON escaping changes wire bytes, not decoded string values."""
     wire = b'{"type":"assistant","text":"a\\u007fb\\u0085c\\u200dd"}\n'

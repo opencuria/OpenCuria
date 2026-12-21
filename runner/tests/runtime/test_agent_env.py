@@ -92,7 +92,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
             "ANTHROPIC_API_KEY": "subscription-key",
             "CLAUDE_CONFIG_DIR": f"{runtime.config_root}/{workspace}/config",
             "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-            "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
+            "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
             "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
             "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
             "DISABLE_UPDATES": "1",
@@ -126,7 +126,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
     assert values["env"]["ANTHROPIC_API_KEY"] == "subscription-key"
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in values["env"]
     assert values["env"]["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"
-    assert values["env"]["CLAUDE_AGENT_SDK_VERSION"] == "0.2.180"
+    assert values["env"]["CLAUDE_AGENT_SDK_VERSION"] == "0.2.201"
     assert values["env"]["CLAUDE_CONFIG_DIR"] == (
         f"{runtime.config_root}/{workspace}/config"
     )
@@ -150,7 +150,7 @@ def test_isolated_agent_env_rejects_runner_owned_environment(key):
         "ANTHROPIC_API_KEY": "private-key",
         "CLAUDE_CONFIG_DIR": f"{ISOLATED_AGENT_CONFIG_ROOT}/{uuid.uuid4()}/config",
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-        "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
+        "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
         "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
@@ -169,7 +169,7 @@ def test_isolated_agent_env_rejects_unmanaged_config_dir():
         "ANTHROPIC_API_KEY": "private-key",
         "CLAUDE_CONFIG_DIR": guest_temp_path("claude-config"),
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-        "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
+        "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
         "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
@@ -188,7 +188,7 @@ def test_isolated_agent_env_requires_exactly_one_authentication_value():
         "CLAUDE_CODE_OAUTH_TOKEN": "oauth",
         "CLAUDE_CONFIG_DIR": f"{ISOLATED_AGENT_CONFIG_ROOT}/{uuid.uuid4()}/config",
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-        "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
+        "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
         "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
@@ -207,7 +207,7 @@ def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
         "ANTHROPIC_API_KEY": "private-key",
         "CLAUDE_CONFIG_DIR": config_dir,
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-        "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
+        "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
         "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
         "DISABLE_UPDATES": "1",
@@ -322,7 +322,7 @@ async def test_guest_supervisor_forwards_fixed_settings(tmp_path):
     child_env = json.loads(marker.read_text())
     assert child_env["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
     assert child_env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
-    assert child_env["CLAUDE_AGENT_SDK_VERSION"] == "0.2.180"
+    assert child_env["CLAUDE_AGENT_SDK_VERSION"] == "0.2.201"
 
 
 @pytest.mark.asyncio

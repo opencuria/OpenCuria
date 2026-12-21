@@ -51,7 +51,7 @@ _Result = TypeVar("_Result")
 _CLAUDE_SIGNING_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 #: The release signature's digest.
 _CLAUDE_SIGNATURE_SHA256 = (
-    "0270d98c48cb12c9f956e55d3b0cbae10d7e239f1362bf0ccfaf16c59b20e8a6"
+    "39463a0bea4cb06866ccecae8df2f5cda04477b3ba7d66454edfc80bf44e68e9"
 )
 
 

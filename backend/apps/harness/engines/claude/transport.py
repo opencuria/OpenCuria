@@ -163,7 +163,7 @@ class ClaudeWorkspaceTransport(Transport):
 
     @staticmethod
     def _parse_line(line: str) -> dict[str, Any] | None:
-        """Parse one JSON record, ignoring blank and non-JSON diagnostics."""
+        """Parse one JSON record, ignoring blank lines, diagnostics and keep-alives."""
         stripped = line.strip()
         if not stripped:
             return None
@@ -178,6 +178,11 @@ class ClaudeWorkspaceTransport(Transport):
             value = json.loads(stripped)
         if not isinstance(value, dict):
             raise TypeError("Claude SDK stream record must be a JSON object")
+        if value.get("type") == "keep_alive":
+            # Liveness lines for the host, not SDK messages. Passed on, one
+            # after an error result would make the SDK report the CLI's
+            # deliberate nonzero exit as a crash instead of that result.
+            return None
         return value
 
     @override

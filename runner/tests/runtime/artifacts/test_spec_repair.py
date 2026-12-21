@@ -29,7 +29,7 @@ def _install(
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
-        "2.1.321",
+        "2.1.354",
         ".claude-stage-" + (token or uuid.uuid4().hex),
         str(tmp_path / "guest" / "runtimes"),
         binary,
@@ -37,7 +37,7 @@ def _install(
 
 
 def _version_dir(tmp_path: Path) -> Path:
-    return tmp_path / "guest" / "runtimes" / "claude-agent" / "2.1.321"
+    return tmp_path / "guest" / "runtimes" / "claude-agent" / "2.1.354"
 
 
 def _flip_bit(path: Path, offset: int = 3) -> str:
@@ -72,7 +72,7 @@ def _refusing_tool(tmp_path: Path, name: str, refused: str) -> Path:
 
 @pytest.mark.parametrize("binary", ["claude", "claude.exe"])
 def test_a_flipped_bit_is_set_aside_replaced_and_deleted(tmp_path, binary):
-    assert _install(tmp_path, binary) == (0, "2.1.321\n")
+    assert _install(tmp_path, binary) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / binary
     pinned = hashlib.sha256(final.read_bytes()).hexdigest()
     size, inode = final.stat().st_size, final.stat().st_ino
@@ -89,7 +89,7 @@ def test_a_flipped_bit_is_set_aside_replaced_and_deleted(tmp_path, binary):
 
     assert (code, output) == (
         0,
-        f"invalid hash_mismatch {binary} {damaged}\n2.1.321\n",
+        f"invalid hash_mismatch {binary} {damaged}\n2.1.354\n",
     )
     assert hashlib.sha256(final.read_bytes()).hexdigest() == pinned
     assert final.stat().st_ino != inode
@@ -98,19 +98,19 @@ def test_a_flipped_bit_is_set_aside_replaced_and_deleted(tmp_path, binary):
         artifacts.GUEST_VERIFY,
         str(tmp_path / "guest" / "runtimes"),
         pinned,
-        "2.1.321",
+        "2.1.354",
         binary,
-    ) == (0, "2.1.321\n")
+    ) == (0, "2.1.354\n")
 
 
 def test_a_valid_binary_stays_untouched_and_nothing_is_reported(tmp_path):
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     inode = final.stat().st_ino
     log = tmp_path / "invocations.log"
     log.unlink()
 
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
 
     assert final.stat().st_ino == inode
     assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
@@ -119,7 +119,7 @@ def test_a_valid_binary_stays_untouched_and_nothing_is_reported(tmp_path):
 
 @pytest.mark.parametrize("kind", ["file link", "directory link", "directory"])
 def test_a_wrong_type_is_replaced_without_following_a_link(tmp_path, kind):
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     final.unlink()
     outside = tmp_path / "outside"
@@ -133,7 +133,7 @@ def test_a_wrong_type_is_replaced_without_following_a_link(tmp_path, kind):
         final.mkdir()
         (final / "inside").write_text("damaged")
 
-    assert _install(tmp_path) == (0, "invalid wrong_type claude -\n2.1.321\n")
+    assert _install(tmp_path) == (0, "invalid wrong_type claude -\n2.1.354\n")
 
     assert final.is_file()
     assert not final.is_symlink()
@@ -143,7 +143,7 @@ def test_a_wrong_type_is_replaced_without_following_a_link(tmp_path, kind):
 
 
 def test_a_symlink_in_the_directory_path_is_still_refused(tmp_path):
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     version_dir = _version_dir(tmp_path)
     elsewhere = tmp_path / "elsewhere"
     version_dir.rename(elsewhere)
@@ -158,7 +158,7 @@ def test_a_symlink_in_the_directory_path_is_still_refused(tmp_path):
 
 
 def test_a_linked_install_lock_is_refused(tmp_path):
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     lock = _version_dir(tmp_path).parent / ".install-lock"
     lock.unlink()
     target = tmp_path / "lock-target"
@@ -184,7 +184,7 @@ def test_an_invalid_fresh_copy_fails_without_a_second_attempt(tmp_path):
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
-        "2.1.321",
+        "2.1.354",
         ".claude-stage-" + token,
         str(root),
         "claude",
@@ -205,7 +205,7 @@ def test_an_invalid_fresh_copy_fails_without_a_second_attempt(tmp_path):
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
-        "2.1.321",
+        "2.1.354",
         ".claude-stage-" + uuid.uuid4().hex,
         str(root),
         "claude",
@@ -214,7 +214,7 @@ def test_an_invalid_fresh_copy_fails_without_a_second_attempt(tmp_path):
 
 def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
     """Windows refuses to rename a running program; nothing is deleted then."""
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     damaged = _flip_bit(final)
     tools = _refusing_tool(tmp_path, "mv", "*")
@@ -228,7 +228,7 @@ def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
             "opencuria-test",
             str(source),
             digest,
-            "2.1.321",
+            "2.1.354",
             ".claude-stage-" + uuid.uuid4().hex,
             str(tmp_path / "guest" / "runtimes"),
             "claude",
@@ -247,7 +247,7 @@ def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
 
 def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_path):
     """Windows keeps a running program's file; the next start deletes it."""
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     pinned = hashlib.sha256(final.read_bytes()).hexdigest()
     damaged = _flip_bit(final)
@@ -263,7 +263,7 @@ def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_pa
             "opencuria-test",
             str(source),
             digest,
-            "2.1.321",
+            "2.1.354",
             ".claude-stage-" + token,
             str(tmp_path / "guest" / "runtimes"),
             "claude",
@@ -273,21 +273,21 @@ def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_pa
 
     assert (result.returncode, result.stdout) == (
         0,
-        f"invalid hash_mismatch claude {damaged}\n2.1.321\n",
+        f"invalid hash_mismatch claude {damaged}\n2.1.354\n",
     )
     assert hashlib.sha256(final.read_bytes()).hexdigest() == pinned
     aside = _version_dir(tmp_path) / f".claude-corrupt-{token}"
     assert hashlib.sha256(aside.read_bytes()).hexdigest() == damaged
     inode = final.stat().st_ino
 
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
 
     assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
     assert final.stat().st_ino == inode
 
 
 def test_a_leftover_set_aside_link_is_deleted_without_following_it(tmp_path):
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep").write_text("keep")
@@ -296,7 +296,7 @@ def test_a_leftover_set_aside_link_is_deleted_without_following_it(tmp_path):
     (version_dir / ".claude-corrupt-tree").mkdir()
     (version_dir / ".claude-corrupt-tree" / "claude").write_text("old")
 
-    assert _install(tmp_path) == (0, "2.1.321\n")
+    assert _install(tmp_path) == (0, "2.1.354\n")
 
     assert [p.name for p in version_dir.iterdir()] == ["claude"]
     assert (outside / "keep").read_text() == "keep"
@@ -304,7 +304,7 @@ def test_a_leftover_set_aside_link_is_deleted_without_following_it(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_running_program_keeps_its_replaced_binary(tmp_path):
-    assert await asyncio.to_thread(_install, tmp_path) == (0, "2.1.321\n")
+    assert await asyncio.to_thread(_install, tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     started = tmp_path / "started"
     final.chmod(0o755)
@@ -333,7 +333,7 @@ async def test_a_running_program_keeps_its_replaced_binary(tmp_path):
 
 @pytest.mark.asyncio
 async def test_concurrent_installers_both_end_with_a_valid_binary(tmp_path):
-    assert await asyncio.to_thread(_install, tmp_path) == (0, "2.1.321\n")
+    assert await asyncio.to_thread(_install, tmp_path) == (0, "2.1.354\n")
     final = _version_dir(tmp_path) / "claude"
     pinned = hashlib.sha256(final.read_bytes()).hexdigest()
     _flip_bit(final)
@@ -352,7 +352,7 @@ async def test_concurrent_installers_both_end_with_a_valid_binary(tmp_path):
                     "opencuria-test",
                     str(source),
                     digest,
-                    "2.1.321",
+                    "2.1.354",
                     ".claude-stage-" + uuid.uuid4().hex,
                     str(tmp_path / "guest" / "runtimes"),
                     "claude",

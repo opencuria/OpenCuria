@@ -210,7 +210,7 @@ async def test_a_damaged_runtime_reply_carries_its_code_but_no_guest_output():
             "workspace_id": workspace_id,
             "request_id": "damaged-1",
             "artifact_id": "claude-agent",
-            "version": "2.1.321",
+            "version": "2.1.354",
         }
     )
 

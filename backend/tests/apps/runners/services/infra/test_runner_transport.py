@@ -19,7 +19,7 @@ from apps.runners.services.infra.runner_transport import RunnerTransportService
 from common.generated import realtime_runner
 
 pytestmark = pytest.mark.django_db
-ARTIFACT_PATH = "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
+ARTIFACT_PATH = "/opt/opencuria/runtimes/claude-agent/2.1.354/claude"
 
 
 @pytest.fixture
@@ -131,11 +131,11 @@ async def test_artifact_rpc_round_trips_through_the_backend_reply_handler(
     )
     accessor = await create_harness_accessor(artifact_reply.service, str(workspace.id))
 
-    result = await accessor.ensure_runtime_artifact("claude-agent", "2.1.321")
+    result = await accessor.ensure_runtime_artifact("claude-agent", "2.1.354")
 
     assert (result["ok"], result["version"], result["path"]) == (
         True,
-        "2.1.321",
+        "2.1.354",
         ARTIFACT_PATH,
     )
     assert result["workspace_id"] == str(workspace.id)
@@ -153,14 +153,14 @@ async def test_artifact_replies_of_a_foreign_runner_never_settle_the_waiter(
 
     accessor = RunnerWorkspaceAccessor(str(workspace.id), emit=emit)
     task = asyncio.create_task(
-        accessor.ensure_runtime_artifact("claude-agent", "2.1.321")
+        accessor.ensure_runtime_artifact("claude-agent", "2.1.354")
     )
     await asyncio.sleep(0)
     reply = {
         "request_id": sent[0]["request_id"],
         "workspace_id": str(workspace.id),
         "ok": True,
-        "version": "2.1.321",
+        "version": "2.1.354",
         "path": ARTIFACT_PATH,
     }
     transport: RunnerTransportService = artifact_reply.service.runner_transport

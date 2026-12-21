@@ -247,7 +247,7 @@ class _CliObservers:
 
 
 async def _pinned_cli_artifact(*_args: object) -> dict[str, Any]:
-    return {"ok": True, "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"}
+    return {"ok": True, "path": "/opt/opencuria/runtimes/claude-agent/2.1.354/claude"}
 
 
 def _cli_workspace(

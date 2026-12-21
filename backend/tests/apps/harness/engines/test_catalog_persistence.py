@@ -26,8 +26,8 @@ def test_claude_catalog_is_separate_and_constrained() -> None:
     assert all(model.supports_tools for model in models)
     assert all(model.context_length == 1_000_000 for model in models)
     assert all(model.max_output_tokens == 128_000 for model in models)
-    assert CLAUDE_AGENT_SDK_VERSION == "0.2.180"
-    assert CLAUDE_CODE_CLI_VERSION == "2.1.321"
+    assert CLAUDE_AGENT_SDK_VERSION == "0.2.201"
+    assert CLAUDE_CODE_CLI_VERSION == "2.1.354"
     assert normalize_claude_model(" Opus ") == "opus"
     assert normalize_claude_model(" Fable ") == "fable"
     assert resolve_claude_sdk_model("sonnet") == "sonnet"

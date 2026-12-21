@@ -30,7 +30,7 @@ class FakeArtifactRuntime(FakeRuntime):
         #: Awaited with ``(instance_id, path, data)`` for every upload.
         self.archives = AsyncMock()
         self.install_rc = 0
-        self.output = "2.1.321\n"
+        self.output = "2.1.354\n"
         self.platform_probe_failure = False
 
     async def _exec(self, instance_id: str, command: list[str]) -> tuple[int, str]:
@@ -101,7 +101,7 @@ def make_claude_setup(tmp_path, monkeypatch):
     return manager, runtime, info, payload, digest
 
 
-def fake_claude_bytes(log: Path, version: str = "2.1.321") -> bytes:
+def fake_claude_bytes(log: Path, version: str = "2.1.354") -> bytes:
     """A tiny executable that answers --version like the release and logs $0."""
     return (
         "#!/bin/sh\n"
@@ -110,7 +110,7 @@ def fake_claude_bytes(log: Path, version: str = "2.1.321") -> bytes:
     ).encode()
 
 
-def fake_claude_release(tmp_path, version: str = "2.1.321") -> tuple[Path, str, Path]:
+def fake_claude_release(tmp_path, version: str = "2.1.354") -> tuple[Path, str, Path]:
     """Upload a fake release; return its guest path, digest and invocation log."""
     log = tmp_path / "invocations.log"
     source = tmp_path / "upload" / "opencuria-claude-agent-fixture"

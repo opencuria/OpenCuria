@@ -15,7 +15,7 @@ anyio>=4.5,<5.0
 mcp>=1.30,<2.0
 
 # Complete Claude Agent harness; remote Transport/CLI compatibility is pinned.
-claude-agent-sdk==0.2.180
+claude-agent-sdk==0.2.201
 uvicorn>=0.35,<1.0
 websockets>=13.0,<18.0
 

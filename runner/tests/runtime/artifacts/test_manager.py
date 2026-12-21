@@ -39,16 +39,16 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
     workspace_id = uuid.uuid4()
 
     first = await manager.ensure_runtime_artifact(
-        workspace_id, "claude-agent", "2.1.321"
+        workspace_id, "claude-agent", "2.1.354"
     )
     second = await manager.ensure_runtime_artifact(
-        workspace_id, "claude-agent", "2.1.321"
+        workspace_id, "claude-agent", "2.1.354"
     )
 
     assert first == {
         "ok": True,
-        "path": f"{manager._guest_runtime_root}/claude-agent/2.1.321/claude",
-        "version": "2.1.321",
+        "path": f"{manager._guest_runtime_root}/claude-agent/2.1.354/claude",
+        "version": "2.1.354",
         "platform": "linux-x64",
     }
     assert second == first
@@ -63,11 +63,11 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
 @pytest.mark.asyncio
 async def test_cache_hash_mismatch_triggers_a_verified_redownload(setup_manager):
     manager, _runtime, _info, _payload, digest = setup_manager
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
     cache = next((manager._state_dir / "artifacts").rglob("claude"))
     cache.write_bytes(b"corrupt")
 
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
     assert manager._download.await_count == 2
     assert manager._hash_file(cache) == digest
@@ -80,9 +80,9 @@ async def test_rejects_unsupported_guest_platform_and_unapproved_artifact(
     manager, runtime, _info, _payload, _digest = setup_manager
     runtime.platform = "linux-riscv64"
     with pytest.raises(ValueError, match="Unsupported workspace platform"):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
     with pytest.raises(ValueError, match="Unapproved"):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "anything", "2.1.321")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "anything", "2.1.354")
     manager._download.assert_not_awaited()
 
 
@@ -172,15 +172,15 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     manager._download = download
 
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "claude-agent", "2.1.321"
+        uuid.uuid4(), "claude-agent", "2.1.354"
     )
 
     assert result["ok"] is True
     assert result["platform"] == platform
-    assert result["version"] == "2.1.321"
+    assert result["version"] == "2.1.354"
     binary = "claude.exe" if platform == "win32-x64" else "claude"
     assert result["path"] == (
-        f"{manager._guest_runtime_root}/claude-agent/2.1.321/{binary}"
+        f"{manager._guest_runtime_root}/claude-agent/2.1.354/{binary}"
     )
     install, verify = (call.args[1] for call in runtime.commands.await_args_list[1:])
     assert install[3] == "opencuria-artifact-installer"
@@ -203,14 +203,14 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
-        "2.1.321",
+        "2.1.354",
         stage_name,
         str(root),
         binary,
     )
 
-    assert (code, output) == (0, "2.1.321\n")
-    version_dir = root / "claude-agent" / "2.1.321"
+    assert (code, output) == (0, "2.1.354\n")
+    version_dir = root / "claude-agent" / "2.1.354"
     assert sorted(p.name for p in version_dir.iterdir()) == [binary]
     final = version_dir / binary
     assert final.stat().st_mode & 0o777 == 0o555
@@ -219,11 +219,11 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     # The stage was executed under its .exe name before the hard-link publish.
     assert log.read_text().splitlines()[0] == str(version_dir / (stage_name + suffix))
     assert guest_script(
-        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
-    ) == (0, "2.1.321\n")
+        artifacts.GUEST_VERIFY, str(root), digest, "2.1.354", binary
+    ) == (0, "2.1.354\n")
     other = "claude" if binary == "claude.exe" else "claude.exe"
     assert (
-        guest_script(artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other)[0]
+        guest_script(artifacts.GUEST_VERIFY, str(root), digest, "2.1.354", other)[0]
         == 4
     )
 
@@ -241,7 +241,7 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
         artifacts.GUEST_INSTALLER,
         str(source),
         digest,
-        "2.1.321",
+        "2.1.354",
         stage_name,
         str(root),
         binary,
@@ -252,7 +252,7 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     assert not log.exists()
     root.mkdir(parents=True)
     assert guest_script(
-        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
+        artifacts.GUEST_VERIFY, str(root), digest, "2.1.354", binary
     ) == (4, "")
 
 
@@ -264,7 +264,7 @@ async def test_provision_failure_is_sanitized(setup_manager):
     with pytest.raises(
         ArtifactProvisionError, match="Runtime artifact provisioning failed"
     ) as exc:
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
     assert "secret" not in str(exc.value)
 
@@ -298,7 +298,7 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
 
     runtime.commands.side_effect = platform_exec
     request = asyncio.create_task(
-        manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
+        manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
     )
     await asyncio.wait_for(entered.wait(), 2)
     request.cancel()
@@ -315,7 +315,7 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
 
 
 _CLAUDE_RELEASE_URL = (
-    "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+    "https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude"
 )
 
 
@@ -480,7 +480,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     runtime.commands.side_effect = guest.exec
     workspace_id = uuid.uuid4()
     result = await manager.ensure_runtime_artifact(
-        workspace_id, "claude-agent", "2.1.321"
+        workspace_id, "claude-agent", "2.1.354"
     )
     installed = root / result["path"].lstrip("/")
     _assert_pinned_install(manager, installed, expected, size)
@@ -489,12 +489,12 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     )
     output, _ = await version.communicate()
     assert version.returncode == 0
-    assert output.decode().startswith("2.1.321 ")
+    assert output.decode().startswith("2.1.354 ")
     inode = installed.stat().st_ino
 
     # Idempotent ensure keeps the same pinned executable inode.
     assert (
-        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.354")
         == result
     )
     assert installed.stat().st_ino == inode
@@ -503,7 +503,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     installed.write_bytes(b"tampered")
     runtime.commands.side_effect = RuntimeError("corrupt guest executable")
     with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.321")
+        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.354")
 
 
 class DummyService:
@@ -512,8 +512,8 @@ class DummyService:
             ensure_runtime_artifact=AsyncMock(
                 return_value={
                     "ok": True,
-                    "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
-                    "version": "2.1.321",
+                    "path": "/opt/opencuria/runtimes/claude-agent/2.1.354/claude",
+                    "version": "2.1.354",
                     "platform": "linux-x64",
                 }
             )
@@ -536,7 +536,7 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
             "workspace_id": self.workspace_id,
             "request_id": "agent-1",
             "artifact_id": "claude-agent",
-            "version": "2.1.321",
+            "version": "2.1.354",
         }
 
         result = await self.handler(request)
@@ -557,7 +557,7 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "workspace_id": self.workspace_id,
                 "request_id": "agent-failed",
                 "artifact_id": "claude-agent",
-                "version": "2.1.321",
+                "version": "2.1.354",
             }
         )
 
@@ -570,7 +570,7 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         request = {
             "workspace_id": self.workspace_id,
             "artifact_id": "claude-agent",
-            "version": "2.1.321",
+            "version": "2.1.354",
         }
 
         async def idle() -> None:
