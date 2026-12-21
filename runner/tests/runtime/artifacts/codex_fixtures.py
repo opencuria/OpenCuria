@@ -57,7 +57,7 @@ def expected_metadata(target):
 
 
 def package_bytes(
-    *, target=TARGET, extra=None, omit=None, layout=None, version="0.166.0"
+    *, target=TARGET, extra=None, omit=None, layout=None, version="0.179.0"
 ):
     metadata = expected_metadata(target)
     files = dict.fromkeys(
@@ -142,7 +142,7 @@ def set_aside(installed: Path) -> list[Path]:
     return sorted(installed.parent.glob(codex.SET_ASIDE_PREFIX + "*"))
 
 
-def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64", version="0.166.0"):
+def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64", version="0.179.0"):
     """A manager whose local guest installs a fixture package of *version*."""
     target = codex.target_for_platform(platform)
     payload = package_bytes(target=target, version=version)

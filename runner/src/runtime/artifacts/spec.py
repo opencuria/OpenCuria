@@ -26,7 +26,7 @@ CLAUDE_RELEASE_MANIFEST_SHA256 = (
 
 # Canonical hash of artifact_manifest.json with this field replaced by "x".
 CLAUDE_ARTIFACT_SPEC_SHA256 = (
-    "618e44e566f890f87c2d0eb13f76a5d22362b24213a75f6701287c1754b66c0d"
+    "1d50bb90214824cc513f18fdb85b3863b72e47ce990ab7bdf05faaa3c9926ee9"
 )
 
 CLAUDE_PLATFORM_PINS = {

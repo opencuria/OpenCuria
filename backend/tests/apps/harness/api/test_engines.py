@@ -83,7 +83,7 @@ def test_engine_availability_follows_provider_account_selection(
             "name": "Codex",
             "modes": ["build", "plan"],
             "connected": False,
-            "default_model": "chatgpt/gpt-6.1-sol",
+            "default_model": "chatgpt/gpt-6.3-astra",
             "default_effort": "high",
         },
     ]

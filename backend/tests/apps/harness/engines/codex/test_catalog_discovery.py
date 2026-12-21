@@ -36,8 +36,12 @@ from tests.apps.harness.engines.codex.codex_fixtures import create_codex_session
 
 def test_pinned_default_and_per_model_ultra_allowlist():
     specs = {m.id: m for m in chatgpt_models()}
-    assert DEFAULT_CODEX_MODEL == "chatgpt/gpt-6.1-sol"
+    assert DEFAULT_CODEX_MODEL == "chatgpt/gpt-6.3-astra"
     assert normalize_codex_effort("ultra", specs[DEFAULT_CODEX_MODEL]) == "ultra"
+    # The runtime offers persistent on the default model; OpenCuria does not.
+    assert "persistent" not in specs[DEFAULT_CODEX_MODEL].reasoning_efforts
+    with pytest.raises(ValueError, match="Invalid Codex reasoning effort"):
+        normalize_codex_effort("persistent", specs[DEFAULT_CODEX_MODEL])
     assert normalize_codex_effort("", specs[DEFAULT_CODEX_MODEL]) == "high"
     assert normalize_codex_effort("low", specs[DEFAULT_CODEX_MODEL]) == "low"
     assert normalize_codex_model("chatgpt/gpt-6.1-terra") == "chatgpt/gpt-6.1-terra"

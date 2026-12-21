@@ -321,7 +321,7 @@ async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
     monkeypatch.setattr(HarnessService, "start_run", start_run)
     ctx = world.ctx()
     models = await ok(ctx, "model_list", engine="codex")
-    model = next(m for m in models["models"] if m["model"] == "chatgpt/gpt-6.1-sol")
+    model = next(m for m in models["models"] if m["model"] == "chatgpt/gpt-6.3-astra")
     assert "ultra" in model["reasoning_efforts"]
     assert model["default_effort"] == "high"
     created = await ok(

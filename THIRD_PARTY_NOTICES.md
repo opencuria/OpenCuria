@@ -360,13 +360,13 @@ inlined by `mobile/scripts/generate-file-icons.mjs` into
 
 ## OpenAI Codex
 
-OpenCuria integrates the unmodified official **Codex 0.166.0** standalone
+OpenCuria integrates the unmodified official **Codex 0.179.0** standalone
 app-server package, released by **OpenAI**, **Copyright 2025 OpenAI**, under the
 **Apache License, Version 2.0**. Source and release:
-https://github.com/openai/codex/releases/tag/rust-v0.166.0.
+https://github.com/openai/codex/releases/tag/rust-v0.179.0.
 
-- Full upstream license: [codex-0.166.0-LICENSE.txt](licenses/codex-0.166.0-LICENSE.txt).
-- Upstream attribution notice: [codex-0.166.0-NOTICE.txt](licenses/codex-0.166.0-NOTICE.txt).
+- Full upstream license: [codex-0.179.0-LICENSE.txt](licenses/codex-0.179.0-LICENSE.txt).
+- Upstream attribution notice: [codex-0.179.0-NOTICE.txt](licenses/codex-0.179.0-NOTICE.txt).
 - The notice identifies code derived from **Ratatui** (MIT): Copyright (c)
   2016–2022 Florian Dehau; Copyright (c) 2023–2025 The Ratatui Developers.
 

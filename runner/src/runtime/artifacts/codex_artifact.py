@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, TypedDict
 
-VERSION = "0.166.0"
+VERSION = "0.179.0"
 RELEASE_URL = f"https://github.com/openai/codex/releases/download/rust-v{VERSION}/"
 DIRECTORIES = frozenset({"bin", "codex-path", "codex-resources"})
 RENAME_NOREPLACE = 1
@@ -103,25 +103,25 @@ class CodexTarget:
 
 
 # Official release assets. Limits sit just above the measured sizes (Windows:
-# 165,654,104 B archive, 479,695,627 B of files; its sandbox helpers replace bwrap).
+# 165,673,616 B archive, 478,407,435 B of files; its sandbox helpers replace bwrap).
 TARGETS = {
     "x86_64-unknown-linux-musl": CodexTarget(
-        sha256="e69a1b62488288f702186b9c216a8e3930e45475f70124381d4e1c633f2e0c76",
-        size=155332411,
+        sha256="eb6161821238c5ca8f70887c413956303a52f711fb2fb2751b4d6af684a25c88",
+        size=149908332,
         max_archive_size=150 * _MIB,
         max_package_size=400 * _MIB,
         resources=frozenset({"bwrap"}),
     ),
     "aarch64-unknown-linux-musl": CodexTarget(
-        sha256="50bb0d5ce10faa13eb6e7b0b25e1fe9712d686c41b3c3fdff587512064630d5d",
-        size=145150661,
+        sha256="c63a80d00ff7705cbda229c9859544c0b0635ab7c25f09c70c0161989f76c4d7",
+        size=151541589,
         max_archive_size=150 * _MIB,
         max_package_size=400 * _MIB,
         resources=frozenset({"bwrap"}),
     ),
     "x86_64-pc-windows-msvc": CodexTarget(
-        sha256="2476ec968c64e9ae47f449446320e47a54d16f5436ce6eb95eec758584f12eb6",
-        size=165654104,
+        sha256="8894c99c9868dc92f0d4e2420381958a33a8bc06ff3e1a1449e54f24dfab483d",
+        size=165673616,
         max_archive_size=168 * _MIB,
         max_package_size=480 * _MIB,
         resources=frozenset(

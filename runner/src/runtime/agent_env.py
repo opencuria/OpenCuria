@@ -18,7 +18,7 @@ ISOLATED_AGENT_CONFIG_ROOT = "/workspace/.opencuria/harness/claude"
 ISOLATED_CODEX_CONFIG_ROOT = "/workspace/.opencuria/harness/codex"
 #: Mirrors ``artifacts.codex_artifact.VERSION``, which this lower layer cannot
 #: import (and which runs standalone); a project test keeps the two equal.
-CODEX_VERSION = "0.166.0"
+CODEX_VERSION = "0.179.0"
 ISOLATED_CODEX_PATH = (
     f"/opt/opencuria/runtimes/codex-agent/{CODEX_VERSION}/codex-path:"
     + ISOLATED_AGENT_PATH

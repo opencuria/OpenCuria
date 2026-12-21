@@ -164,7 +164,7 @@ async def test_codex_api_key_runs_resolve_the_snapshot(monkeypatch) -> None:
         Ownership.run_id,
         Ownership.owner_token,
     )
-    assert runtime.default_model == "chatgpt/gpt-6.1-sol"
+    assert runtime.default_model == "chatgpt/gpt-6.3-astra"
     assert runtime.engine_options["auth"] is runtime.auth
     assert callable(runtime.engine_options["refresh_auth"])
     assert runtime.redact_error("echo router-secret") == "echo [redacted]"

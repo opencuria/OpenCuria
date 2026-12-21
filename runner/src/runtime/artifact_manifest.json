@@ -6,7 +6,7 @@
       "manifest_url": "https://downloads.claude.ai/claude-code-releases/2.1.354/manifest.json",
       "signature_url": "https://downloads.claude.ai/claude-code-releases/2.1.354/manifest.json.sig",
       "signature_sha256": "39463a0bea4cb06866ccecae8df2f5cda04477b3ba7d66454edfc80bf44e68e9",
-      "manifest_sha256": "618e44e566f890f87c2d0eb13f76a5d22362b24213a75f6701287c1754b66c0d",
+      "manifest_sha256": "1d50bb90214824cc513f18fdb85b3863b72e47ce990ab7bdf05faaa3c9926ee9",
       "release_manifest_sha256": "d3f9e62a8111b4a09fb9187d877523ab1f199b374ab15c4a23e1ce13ca1d343b",
       "signing_fingerprint": "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE",
       "platforms": {
@@ -38,32 +38,32 @@
       }
     },
     "codex-agent": {
-      "version": "0.166.0",
+      "version": "0.179.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-app-server-package-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "e69a1b62488288f702186b9c216a8e3930e45475f70124381d4e1c633f2e0c76",
-          "size": 155332411
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-app-server-package-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "eb6161821238c5ca8f70887c413956303a52f711fb2fb2751b4d6af684a25c88",
+          "size": 149908332
         },
         "linux-x64-musl": {
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-app-server-package-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "e69a1b62488288f702186b9c216a8e3930e45475f70124381d4e1c633f2e0c76",
-          "size": 155332411
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-app-server-package-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "eb6161821238c5ca8f70887c413956303a52f711fb2fb2751b4d6af684a25c88",
+          "size": 149908332
         },
         "linux-arm64": {
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-app-server-package-aarch64-unknown-linux-musl.tar.gz",
-          "sha256": "50bb0d5ce10faa13eb6e7b0b25e1fe9712d686c41b3c3fdff587512064630d5d",
-          "size": 145150661
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-app-server-package-aarch64-unknown-linux-musl.tar.gz",
+          "sha256": "c63a80d00ff7705cbda229c9859544c0b0635ab7c25f09c70c0161989f76c4d7",
+          "size": 151541589
         },
         "linux-arm64-musl": {
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-app-server-package-aarch64-unknown-linux-musl.tar.gz",
-          "sha256": "50bb0d5ce10faa13eb6e7b0b25e1fe9712d686c41b3c3fdff587512064630d5d",
-          "size": 145150661
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-app-server-package-aarch64-unknown-linux-musl.tar.gz",
+          "sha256": "c63a80d00ff7705cbda229c9859544c0b0635ab7c25f09c70c0161989f76c4d7",
+          "size": 151541589
         },
         "win32-x64": {
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-app-server-package-x86_64-pc-windows-msvc.tar.gz",
-          "sha256": "2476ec968c64e9ae47f449446320e47a54d16f5436ce6eb95eec758584f12eb6",
-          "size": 165654104
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-app-server-package-x86_64-pc-windows-msvc.tar.gz",
+          "sha256": "8894c99c9868dc92f0d4e2420381958a33a8bc06ff3e1a1449e54f24dfab483d",
+          "size": 165673616
         }
       }
     }

@@ -27,7 +27,7 @@ from apps.harness.tools import default_tool_registry
 from tests.apps.harness.engines.codex.codex_fixtures import auth, codex_engine
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
 
-CODEX_DIR = "/opt/opencuria/runtimes/codex-agent/0.166.0/bin"
+CODEX_DIR = "/opt/opencuria/runtimes/codex-agent/0.179.0/bin"
 
 
 class _StopError(Exception):

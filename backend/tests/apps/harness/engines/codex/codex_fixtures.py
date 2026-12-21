@@ -266,7 +266,7 @@ class LocalAccessor(FakeAccessor):
     async def ensure_runtime_artifact(
         self, artifact_id: str, version: str
     ) -> dict[str, Any]:
-        assert (artifact_id, version) == ("codex-agent", "0.166.0")
+        assert (artifact_id, version) == ("codex-agent", "0.179.0")
         return {"path": str(PINNED)}
 
     @override

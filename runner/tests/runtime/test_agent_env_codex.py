@@ -328,7 +328,7 @@ async def test_qemu_selects_profile_and_transmits_only_private_preamble(
         "guest",
         ProcessLaunch(
             command=[
-                "/opt/opencuria/runtimes/codex-agent/0.166.0/bin/codex-app-server"
+                "/opt/opencuria/runtimes/codex-agent/0.179.0/bin/codex-app-server"
             ],
             workdir="/workspace",
             env=env,
@@ -385,7 +385,7 @@ def test_actual_backend_codex_argv_passes_production_stream_boundary(
         auth, f"{provider}/test-model", readonly=readonly
     )
     settings["projects"] = {"/workspace": {"trust_level": "untrusted"}}
-    binary = "/opt/opencuria/runtimes/codex-agent/0.166.0/bin/codex-app-server"
+    binary = "/opt/opencuria/runtimes/codex-agent/0.179.0/bin/codex-app-server"
     argv = configuration["runtime_argv"](binary, settings)
     assert len(argv) <= 64
     assert StreamManager._sanitize_stream_command(argv) == argv

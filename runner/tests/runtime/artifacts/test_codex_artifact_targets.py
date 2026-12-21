@@ -143,13 +143,13 @@ async def test_codex_windows_package_installs_with_exe_entrypoint(
 ):
     manager, runtime, _ = make_codex_setup(tmp_path, monkeypatch, "win32-x64")
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "codex-agent", "0.166.0"
+        uuid.uuid4(), "codex-agent", "0.179.0"
     )
     assert result == {
         "ok": True,
-        "path": f"{manager._guest_runtime_root}/codex-agent/0.166.0/"
+        "path": f"{manager._guest_runtime_root}/codex-agent/0.179.0/"
         "bin/codex-app-server.exe",
-        "version": "0.166.0",
+        "version": "0.179.0",
         "platform": "win32-x64",
     }
     installed = Path(result["path"]).parent.parent

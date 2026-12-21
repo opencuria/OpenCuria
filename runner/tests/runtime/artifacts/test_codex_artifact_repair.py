@@ -29,7 +29,7 @@ from tests.support.local_runtime import run_guest_command
 
 async def _installed(manager) -> Path:
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "codex-agent", "0.166.0"
+        uuid.uuid4(), "codex-agent", "0.179.0"
     )
     return Path(result["path"]).parent.parent
 
@@ -68,7 +68,7 @@ async def test_a_flipped_bit_is_replaced_deleted_and_logged_with_both_hashes(
         (installed / "bin/codex-exec-server").open("rb") as old,
         structlog.testing.capture_logs() as logs,
     ):
-        await manager.ensure_runtime_artifact(workspace_id, "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(workspace_id, "codex-agent", "0.179.0")
 
         # The damaged file was moved with its tree, never written, then deleted.
         assert os.fstat(old.fileno()).st_nlink == 0
@@ -82,7 +82,7 @@ async def test_a_flipped_bit_is_replaced_deleted_and_logged_with_both_hashes(
             "log_level": "warning",
             "workspace_id": str(workspace_id),
             "artifact_id": "codex-agent",
-            "version": "0.166.0",
+            "version": "0.179.0",
             "platform": "linux-x64",
             "reason": "hash_mismatch",
             "file": "bin/codex-exec-server",
@@ -99,7 +99,7 @@ async def test_a_valid_package_stays_untouched_without_a_report(setup_codex):
     inode = installed.stat().st_ino
 
     with structlog.testing.capture_logs() as logs:
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
     assert installed.stat().st_ino == inode
     assert not set_aside(installed)
@@ -124,7 +124,7 @@ async def test_a_package_of_the_wrong_type_is_replaced_unfollowed(
     else:
         installed.write_text("not a package")
 
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
     codex.verify_tree(installed, hashes)
     if kind == "symlink":
@@ -140,20 +140,20 @@ async def test_a_linked_runtime_directory_is_still_refused(setup_codex, tmp_path
     moved = tmp_path / "moved-codex-agent"
     parent.rename(moved)
     parent.symlink_to(moved, target_is_directory=True)
-    _flip_bit(moved / "0.166.0" / "codex-path/rg")
+    _flip_bit(moved / "0.179.0" / "codex-path/rg")
 
     with pytest.raises(ArtifactProvisionError) as failure:
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
     assert not isinstance(failure.value, ArtifactDamagedError)
-    assert not set_aside(moved / "0.166.0")
+    assert not set_aside(moved / "0.179.0")
 
 
 @pytest.mark.asyncio
 async def test_an_invalid_fresh_package_fails_once_as_damaged(tmp_path, monkeypatch):
     # Pinned, intact bytes whose app-server still answers another version.
     manager, runtime, _info = make_codex_setup(tmp_path, monkeypatch, version="9.9.9")
-    final = Path(manager._guest_runtime_root) / "codex-agent" / "0.166.0"
+    final = Path(manager._guest_runtime_root) / "codex-agent" / "0.179.0"
     final.mkdir(parents=True)
     (final / "leftover").write_text("old")
 
@@ -161,7 +161,7 @@ async def test_an_invalid_fresh_package_fails_once_as_damaged(tmp_path, monkeypa
         structlog.testing.capture_logs() as logs,
         pytest.raises(ArtifactDamagedError),
     ):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
     (failed,) = _warnings(logs)
     assert (failed["event"], failed["reason"]) == (
@@ -174,7 +174,7 @@ async def test_an_invalid_fresh_package_fails_once_as_damaged(tmp_path, monkeypa
     # published copy whose app-server answered another version.
     assert sorted(p.name for p in final.parent.iterdir()) == [
         ".install-lock",
-        "0.166.0",
+        "0.179.0",
     ]
     assert not (final / "leftover").exists()
     assert all(not source.exists() for source in runtime.uploads)
@@ -201,7 +201,7 @@ async def test_a_running_program_keeps_its_replaced_package(setup_codex, tmp_pat
             await asyncio.sleep(0.01)
         assert started.exists()
 
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
         output, _ = await asyncio.wait_for(running.communicate(), 10)
         assert (running.returncode, output) == (0, b"alive\n")
@@ -246,7 +246,7 @@ async def test_concurrent_guest_installers_both_end_with_a_valid_package(
 
 def test_a_package_that_cannot_be_renamed_aside_is_damaged(tmp_path, monkeypatch):
     """Windows refuses to rename a directory whose program still runs."""
-    final = tmp_path / "codex-agent" / "0.166.0"
+    final = tmp_path / "codex-agent" / "0.179.0"
     final.mkdir(parents=True)
 
     def refuse(_source: Path, _destination: Path) -> None:
@@ -302,7 +302,7 @@ async def test_leftover_set_aside_trees_go_on_the_next_run_unfollowed(
     earlier.chmod(0o555)
 
     with structlog.testing.capture_logs() as logs:
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
     assert not set_aside(installed)
     assert installed.stat().st_ino == inode
