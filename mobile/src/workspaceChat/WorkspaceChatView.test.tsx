@@ -11,6 +11,7 @@ import type { ChatComposerProps } from "../components/composer/ChatComposer.type
 import type { ChatMessagesProps } from "../components/messages/ChatMessages";
 import type { ModelSheetProps } from "../components/ModelSheet";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import { chatSource } from "../state/chat/chatSource.fixtures";
 import type { FileViewerSheetProps } from "../tools/files/FileViewerSheet";
 import type { NativeModalProps } from "../ui/NativeModal";
 import { prop } from "../ui/testing.fixtures";
@@ -134,6 +135,7 @@ function state(
     model: "smart",
     effort: "high",
     chat: { ...EMPTY_CHAT, activeSessionId: "s1", busy: true },
+    transcript: chatSource(),
     navigation: null,
     voice: undefined,
     workspaceId: "w1",
@@ -463,7 +465,8 @@ describe("WorkspaceChatView: transcript", () => {
     view(
       state({
         navigationReady: false,
-        chat: { ...EMPTY_CHAT, busy: true, messages: [stale] },
+        chat: { ...EMPTY_CHAT, busy: true },
+        transcript: chatSource({ messages: [stale] }),
       }),
     );
     expect(transcript()).toMatchObject({

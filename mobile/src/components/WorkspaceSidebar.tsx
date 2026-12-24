@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { memo, useMemo } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -88,6 +88,8 @@ export interface WorkspaceSidebarProps {
   onProfile: () => void;
   error?: string | null | undefined;
   onDismissError?: (() => void) | undefined;
+  /** The current minute; the rows' relative times are read again with it. */
+  minute?: number | undefined;
 }
 
 type Group = WorkspaceConversationGroup<Workspace>;
@@ -476,8 +478,12 @@ function rowRenderer(
  * Sidebar in the style of the Claude app: brand and search on top, compact
  * icon rows, chats grouped by workspace as in the webapp, and floating account
  * and New chat controls. Long-press a chat for its native context menu.
+ *
+ * It stays mounted while its drawer is closed and is the largest part of the
+ * screen, so it renders only when what it shows changes: pass it stable
+ * handlers (`useStableHandlers`).
  */
-export function WorkspaceSidebar(
+export const WorkspaceSidebar = memo(function WorkspaceSidebar(
   props: WorkspaceSidebarProps,
 ): React.JSX.Element {
   const { workspaces, conversations, activeSessionId } = props;
@@ -547,7 +553,7 @@ export function WorkspaceSidebar(
       <SidebarFooter {...props} />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: { flex: 1 },

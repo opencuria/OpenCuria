@@ -93,6 +93,14 @@ function source(initialProps: Partial<Props> = {}) {
   return { hook, disposers };
 }
 
+function publish(controller: MockController | undefined, snapshot: object) {
+  act(() => {
+    if (!controller) return;
+    controller.snapshot = snapshot;
+    for (const listener of controller.listeners) listener();
+  });
+}
+
 beforeEach(() => {
   mockControllers.length = 0;
   mockAccounts.length = 0;
@@ -103,13 +111,21 @@ describe("useChatSource", () => {
     const { hook } = source();
     const [controller] = mockControllers;
     expect(controller?.client).toBe(first);
-    expect(hook.result.current.chat).toBe(controller?.snapshot);
-    act(() => {
-      if (!controller) return;
-      controller.snapshot = { live: "updated" };
-      for (const listener of controller.listeners) listener();
-    });
+    expect(hook.result.current.chat).toEqual({ live: true });
+    publish(controller, { live: "updated" });
     expect(hook.result.current.chat).toEqual({ live: "updated" });
+  });
+
+  it("leaves the messages to the transcript, so a token renders nothing here", () => {
+    const { hook } = source();
+    const [controller] = mockControllers;
+    publish(controller, { busy: true, messages: ["Hel"] });
+    const { chat, transcript } = hook.result.current;
+    expect(chat).toEqual({ busy: true });
+    publish(controller, { busy: true, messages: ["Hello"] });
+    expect(hook.result.current.chat).toBe(chat);
+    expect(hook.result.current.transcript).toBe(transcript);
+    expect(transcript.getSnapshot()).toBe(controller?.snapshot);
   });
 
   it("counts the chat as visible only while the app is active", () => {
@@ -145,8 +161,10 @@ describe("useChatSource", () => {
   it("shows the copy saved on this device for the account while offline", () => {
     const { hook } = source({ offline: true });
     const { savedView } = hook.result.current;
-    expect(hook.result.current.chat).toBe(savedView.getSnapshot());
-    expect(hook.result.current.chat).not.toBe(mockControllers[0]?.snapshot);
+    expect(hook.result.current.transcript).toBe(savedView);
+    expect({ ...hook.result.current.chat, messages: [] }).toEqual(
+      savedView.getSnapshot(),
+    );
     expect(hook.result.current.accountScope).toBe(
       "https://a.test/api/v1|org|7",
     );
@@ -164,7 +182,8 @@ describe("useChatSource", () => {
   it("has no controller and an empty chat without a client", () => {
     const { hook } = source({ client: null });
     expect(hook.result.current.controller).toBeNull();
-    expect(hook.result.current.chat).toBe(EMPTY_CHAT);
+    expect(hook.result.current.transcript.getSnapshot()).toBe(EMPTY_CHAT);
+    expect(hook.result.current.chat).toMatchObject({ activeSessionId: null });
   });
 
   it("disposes the controller with its client, the session or an unmount", () => {

@@ -192,6 +192,7 @@ function workspaceChatState(
     ...{ client: base.client, session: base.session.session },
     ...{ user: base.session.user, offline: base.offline },
     ...{ controller: source.controller, chat, saved: source.saved },
+    transcript: source.transcript,
     accountScope: source.accountScope,
     ...overview,
     ...base.catalogs,
@@ -226,7 +227,8 @@ function useComposerPart(
   return useChatComposer({
     ...flags,
     ...{ client: base.client, controller: source.controller },
-    ...{ chat: source.chat, offline: base.offline, navigator: base.navigator },
+    ...{ chat: source.chat, transcript: source.transcript },
+    ...{ offline: base.offline, navigator: base.navigator },
     ...{ harness: selection.harness, mode: selection.mode },
     ...{ model: selection.model, effort: selection.effort },
     ...{ setMode: selection.setMode, setSkillIds: selection.setSkillIds },

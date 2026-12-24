@@ -21,6 +21,7 @@ import type {
   HarnessConversation,
   HarnessSession,
 } from "@opencuria/chat-core/harness";
+import * as conversationGroups from "@opencuria/chat-core/conversationGroups";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
@@ -116,6 +117,29 @@ describe("drafts", () => {
       mockComposer.onDraftChange?.(text);
     });
   };
+
+  it("leaves the sidebar as it is while the user types", async () => {
+    const tree = await renderWithChats();
+    fireEvent.press(screen.getByTestId("main-menu"));
+    await screen.findByTestId(idleChat.id);
+    const time = jest.spyOn(conversationGroups, "formatTimeAgo");
+    const now = jest.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      type("A");
+      time.mockClear();
+      type("Answer");
+      expect(shownDraft()).toHaveTextContent("Answer");
+      expect(time).not.toHaveBeenCalled();
+      // A minute later, the next change also updates the relative times.
+      now.mockReturnValue(Date.now() + 60_000);
+      type("Answer it");
+      expect(time).toHaveBeenCalled();
+    } finally {
+      time.mockRestore();
+      now.mockRestore();
+    }
+    tree.unmount();
+  });
 
   it("keeps a draft per chat and brings it back, as in the webapp", async () => {
     const tree = await renderWithChats();

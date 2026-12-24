@@ -1,17 +1,32 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo } from "react";
 import { AppState } from "react-native";
 
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { offlineStore } from "../offline/offlineStore";
 import { SavedChatView } from "../offline/savedChats";
 import { ChatController } from "../state/chat/chatController";
-import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import {
+  EMPTY_CHAT,
+  type ChatControllerSnapshot,
+  type ChatShell,
+  type ChatSource,
+} from "../state/chat/chatSnapshot";
 import type { ChatControllerOptions } from "../state/chat/chatStore";
+import { useChatPart } from "../state/chat/useChatPart";
+import { sameFields } from "../state/same";
 import { appScope } from "../state/session/accountScope";
 import { useLatest } from "../ui/useLatest";
 
-const noSubscription = () => () => undefined;
-const emptySnapshot = () => EMPTY_CHAT;
+const NO_CHAT: ChatSource = {
+  subscribe: () => () => undefined,
+  getSnapshot: () => EMPTY_CHAT,
+};
+
+function shellOf(chat: ChatControllerSnapshot): ChatShell {
+  const shell: ChatShell & Partial<ChatControllerSnapshot> = { ...chat };
+  delete shell.messages;
+  return shell;
+}
 
 interface SourceInput {
   client: OpenCuriaClient | null;
@@ -67,11 +82,6 @@ export function useChatSource({
   onRunSent,
 }: SourceInput) {
   const controller = useController(client, registerResource, onRunSent);
-  const liveChat = useSyncExternalStore(
-    controller?.subscribe ?? noSubscription,
-    controller?.getSnapshot ?? emptySnapshot,
-    controller?.getSnapshot ?? emptySnapshot,
-  );
   // The account's chats, lists and pictures saved for offline use.
   const accountScope = appScope(
     client?.api.baseUrl ?? "",
@@ -84,18 +94,17 @@ export function useChatSource({
     [hasUser, accountScope],
   );
   const savedView = useMemo(() => new SavedChatView(saved), [saved]);
-  const savedChat = useSyncExternalStore(
-    savedView.subscribe,
-    savedView.getSnapshot,
-    savedView.getSnapshot,
-  );
+  // Offline, the chat on screen is the copy saved on this device.
+  const transcript: ChatSource = offline ? savedView : (controller ?? NO_CHAT);
   return {
     controller,
     accountScope,
     hasUser,
     saved,
     savedView,
-    // Offline, the chat on screen is the copy saved on this device.
-    chat: offline ? savedChat : liveChat,
+    // Tokens of a streaming reply change only the transcript, which reads it
+    // itself: the screen around it does not render for each of them.
+    chat: useChatPart(transcript, shellOf, sameFields),
+    transcript,
   };
 }

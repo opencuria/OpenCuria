@@ -13,7 +13,11 @@ import { definedProps } from "../ui/definedProps";
 import { Banner } from "../ui/primitives";
 import { NativeModal } from "../ui/NativeModal";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
-import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import {
+  EMPTY_CHAT,
+  type ChatControllerSnapshot,
+} from "../state/chat/chatSnapshot";
+import { useChatPart } from "../state/chat/useChatPart";
 import type { ChatController } from "../state/chat/chatController";
 import { ChatComposer } from "../components/composer/ChatComposer";
 import type {
@@ -43,6 +47,7 @@ type WorkspaceChatViewState = Pick<
   | "navigationReady"
   | "resolving"
   | "chat"
+  | "transcript"
   | "gateAction"
   | "activeEdit"
   | "offline"
@@ -395,7 +400,12 @@ function transcriptHandlers(chat: WorkspaceChatViewState) {
   };
 }
 
-/** The chat's transcript; offline it shows the copy saved on this device. */
+const messagesOf = ({ messages }: ChatControllerSnapshot) => messages;
+
+/**
+ * The chat's transcript; offline it shows the copy saved on this device. It
+ * reads the messages itself, so a streaming reply renders nothing else.
+ */
 function WorkspaceTranscript({
   chat,
   scopeKey,
@@ -403,11 +413,12 @@ function WorkspaceTranscript({
 }: TranscriptProps): React.JSX.Element {
   const { navigationReady } = chat;
   const snapshot = chat.chat;
+  const messages = useChatPart(chat.transcript, messagesOf);
   return (
     <ChatMessages
       key={`${scopeKey}:${String(chat.navigation?.revision ?? 0)}`}
       loading={transcriptLoading(chat)}
-      messages={navigationReady ? snapshot.messages : EMPTY_CHAT.messages}
+      messages={navigationReady ? messages : EMPTY_CHAT.messages}
       sessions={snapshot.sessions}
       todos={snapshot.todos}
       busy={navigationReady && snapshot.busy}

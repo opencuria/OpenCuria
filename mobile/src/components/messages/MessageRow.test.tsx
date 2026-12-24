@@ -109,6 +109,37 @@ describe("MessageRow answers", () => {
     expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
   });
 
+  it("renders only the growing text of a streaming answer again", () => {
+    const step = (id: string, position: number): HarnessPart => ({
+      ...text(id, "", position),
+      type: "tool",
+      tool: "bash",
+    });
+    const parts = [text("a", "First", 1), step("b", 2), step("c", 3)];
+    const streamed = (output: string) => (
+      <ThemeProvider>
+        <MessageRow
+          message={answer({ parts: [...parts, text("d", output, 4)] })}
+          streaming
+          mediaVisible
+          editing={false}
+        />
+      </ThemeProvider>
+    );
+    const view = render(streamed("Sec"));
+    mockMarkdown.length = 0;
+    view.rerender(streamed("Second"));
+    expect(mockMarkdown).toMatchObject([{ markdown: "Second" }]);
+    expect(screen.getByTestId("chat-activity-b")).toHaveTextContent(
+      "Ran 2 commands",
+    );
+    parts.push(step("e", 3.5));
+    view.rerender(streamed("Second"));
+    expect(screen.getByTestId("chat-activity-b")).toHaveTextContent(
+      "Ran 3 commands",
+    );
+  });
+
   it("copies the answer's text", async () => {
     const onCopy = jest.fn();
     // Snapshots deliver parts in their order; the final text is copied.

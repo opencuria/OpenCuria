@@ -2,6 +2,7 @@ import {
   mockNotificationState,
   mockConsumeTarget,
   mockTranscript,
+  mockComposer,
   mockController,
   mockUseSession,
   runningWorkspace,
@@ -398,6 +399,28 @@ it("hides the previous chat during navigation and preserves the new transcript w
   expect(screen.getByTestId("transcript-state")).toBe(transcript);
   expect(transcript).toHaveTextContent("Next reply");
   tree.unmount();
+});
+
+it("renders only the transcript for the tokens of a streaming reply", async () => {
+  mockUseSession.mockReturnValue(sessionValue(mockClient()));
+  render(
+    <ThemeProvider>
+      <MainScreen />
+    </ThemeProvider>,
+  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
+  await actAsync(() => {
+    publishSnapshot({ busy: true, messages: [reply("Hel")] });
+  });
+  const composerProps = mockComposer.onDraftChange;
+  act(() => {
+    publishSnapshot({ messages: [reply("Hello")] });
+  });
+  expect(screen.getByTestId("transcript-state")).toHaveTextContent("Hello");
+  // The composer's handlers are new for every render of the screen.
+  expect(mockComposer.onDraftChange).toBe(composerProps);
 });
 
 it("opens chat file links in the explorer viewer and closes back to chat", async () => {

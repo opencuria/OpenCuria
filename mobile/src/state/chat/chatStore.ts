@@ -35,9 +35,9 @@ import {
   cloneSession,
   cloneTodo,
   freezeMessages,
-  freezeTree,
   type ChatControllerSnapshot,
 } from "./chatSnapshot";
+import { SnapshotList } from "./snapshotList";
 import { nonEmpty } from "@opencuria/chat-core/text";
 import { errorMessage } from "../errors";
 
@@ -127,6 +127,21 @@ function syncTimelineGates<T extends Gate>(
   }
 }
 
+/** The lists of a snapshot; each keeps its copies until its items change. */
+class SnapshotLists {
+  readonly sessions = new SnapshotList(cloneSession);
+  readonly lineage = new SnapshotList<HarnessSession>((session) =>
+    this.sessions.copy(session),
+  );
+  readonly todos = new SnapshotList(cloneTodo);
+  readonly steers = new SnapshotList<HarnessSteer>((steer) => ({ ...steer }));
+  readonly scheduled = new SnapshotList(cloneScheduledMessage);
+  readonly permissions = new SnapshotList<HarnessPermissionRequest>(
+    (request) => ({ ...request }),
+  );
+  readonly questions = new SnapshotList(cloneQuestionRequest);
+}
+
 /** Shared state and bookkeeping of `ChatController`; see `chatController.ts`. */
 export abstract class ChatStore {
   protected readonly listeners = new Set<() => void>();
@@ -199,6 +214,7 @@ export abstract class ChatStore {
     workspaceGeneration: number;
     promise: Promise<void>;
   } | null = null;
+  private readonly copies = new SnapshotLists();
   protected snapshot: ChatControllerSnapshot;
 
   constructor(
@@ -246,31 +262,25 @@ export abstract class ChatStore {
         ? collectDescendantSessionIds(activeSession.id, this.sessions)
         : [],
     );
+    const inChat = (request: Gate) => descendantIds.has(request.session_id);
+    const { copies } = this;
     return Object.freeze({
-      sessions: freezeTree(this.sessions.map(cloneSession)),
+      sessions: copies.sessions.of(this.sessions),
       messages: this.snapshotMessages(),
       ...this.activeQueues(),
-      permissions: freezeTree(
-        [...this.permissionsById.values()]
-          .filter((request) => descendantIds.has(request.session_id))
-          .map((request) => ({ ...request })),
+      permissions: copies.permissions.of(
+        [...this.permissionsById.values()].filter(inChat),
       ),
-      questions: freezeTree(
-        [...this.questionsById.values()]
-          .filter((request) => descendantIds.has(request.session_id))
-          .map(cloneQuestionRequest),
+      questions: copies.questions.of(
+        [...this.questionsById.values()].filter(inChat),
       ),
       activeSessionId: this.activeSessionId,
-      activeSession: activeSession
-        ? freezeTree(cloneSession(activeSession))
-        : null,
-      activeSessionLineage: activeSession
-        ? freezeTree(
-            collectAncestorSessions(activeSession.id, this.sessions).map(
-              cloneSession,
-            ),
-          )
-        : [],
+      activeSession: activeSession && copies.sessions.copy(activeSession),
+      activeSessionLineage: copies.lineage.of(
+        activeSession
+          ? collectAncestorSessions(activeSession.id, this.sessions)
+          : [],
+      ),
       workspaceId: this.workspaceId,
       loading: this.loading,
       partial: Boolean(
@@ -284,10 +294,9 @@ export abstract class ChatStore {
 
   /** The open chat's messages, or the first prompt of a chat being created. */
   private snapshotMessages(): HarnessMessage[] {
+    // Stored lists are frozen; an event of another session keeps this one.
     if (this.activeSessionId)
-      return freezeMessages([
-        ...(this.messagesBySession.get(this.activeSessionId) ?? EMPTY_MESSAGES),
-      ]);
+      return this.messagesBySession.get(this.activeSessionId) ?? EMPTY_MESSAGES;
     return this.pendingPrompt?.workspaceId === this.workspaceId
       ? freezeMessages([this.pendingPrompt.message])
       : EMPTY_MESSAGES;
@@ -305,19 +314,14 @@ export abstract class ChatStore {
         steers: EMPTY_STEERS,
         scheduled: EMPTY_SCHEDULED,
       };
+    const { copies } = this;
     return {
-      todos: freezeTree(
-        (this.todosBySession.get(sessionId) ?? EMPTY_TODOS).map(cloneTodo),
+      todos: copies.todos.of(this.todosBySession.get(sessionId) ?? EMPTY_TODOS),
+      steers: copies.steers.of(
+        this.steersBySession.get(sessionId) ?? EMPTY_STEERS,
       ),
-      steers: freezeTree(
-        (this.steersBySession.get(sessionId) ?? []).map((steer) => ({
-          ...steer,
-        })),
-      ),
-      scheduled: freezeTree(
-        (this.scheduledBySession.get(sessionId) ?? []).map(
-          cloneScheduledMessage,
-        ),
+      scheduled: copies.scheduled.of(
+        this.scheduledBySession.get(sessionId) ?? EMPTY_SCHEDULED,
       ),
     };
   }

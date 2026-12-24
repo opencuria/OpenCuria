@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { isModelProviderConnected } from "@opencuria/chat-core/workspaceSetup";
@@ -32,6 +32,7 @@ import {
   type WorkspaceChat,
 } from "../workspaceChat/useWorkspaceChat";
 import { definedProps } from "../ui/definedProps";
+import { useStableHandlers } from "../ui/useStableHandlers";
 import {
   chatMenuActions,
   conversationRowAction,
@@ -157,6 +158,8 @@ interface MainView {
   desktop: ReturnType<typeof useDesktopRequest>;
 }
 
+const currentMinute = () => Math.floor(Date.now() / 60_000);
+
 /** Workspaces, scheduled tasks, apps and chats; online-only rows go offline. */
 function MainSidebar({
   view,
@@ -172,6 +175,36 @@ function MainSidebar({
   const { chat, apps, schedules } = view;
   const { offline, setSheet, user } = chat;
   const online = (run: () => void) => (offline ? undefined : run);
+  const { tasks } = schedules;
+  const scheduledTasks = useMemo(
+    () => ({
+      count: activeTaskCount(tasks),
+      running: tasks.some((task) => task.is_running),
+    }),
+    [tasks],
+  );
+  const handlers = useStableHandlers({
+    onCreate: chat.newChat,
+    onWorkspace: chat.chooseWorkspace,
+    onConversation: actions.openConversation,
+    onMarkAllRead: online(() => void actions.markAllRead()),
+    onAllWorkspaces: online(() => {
+      setSheet("workspaces");
+    }),
+    onScheduledTasks: online(() => {
+      setSheet("schedules");
+    }),
+    onApps: () => {
+      setSheet("apps");
+    },
+    onConversationAction: conversationRowAction(chat),
+    onProfile: () => {
+      setSheet("profile");
+    },
+    onDismissError: () => {
+      setDrawerError(null);
+    },
+  });
   return (
     <WorkspaceSidebar
       workspaces={chat.workspaces}
@@ -181,34 +214,13 @@ function MainSidebar({
       scopeKey={view.scopeKey}
       canCreate={chat.ready}
       offline={offline}
-      onCreate={chat.newChat}
-      onWorkspace={chat.chooseWorkspace}
-      onConversation={actions.openConversation}
-      onMarkAllRead={online(() => void actions.markAllRead())}
-      onAllWorkspaces={online(() => {
-        setSheet("workspaces");
-      })}
-      scheduledTasks={{
-        count: activeTaskCount(schedules.tasks),
-        running: schedules.tasks.some((task) => task.is_running),
-      }}
-      onScheduledTasks={online(() => {
-        setSheet("schedules");
-      })}
+      scheduledTasks={scheduledTasks}
       pendingApps={pendingAppCount(apps.rows)}
-      onApps={() => {
-        setSheet("apps");
-      }}
-      onConversationAction={conversationRowAction(chat)}
       profileTitle={user ? profileName(user) : "Account"}
       profileInitials={user ? profileInitials(user) : "?"}
-      onProfile={() => {
-        setSheet("profile");
-      }}
       error={drawerError}
-      onDismissError={() => {
-        setDrawerError(null);
-      }}
+      minute={currentMinute()}
+      {...handlers}
     />
   );
 }

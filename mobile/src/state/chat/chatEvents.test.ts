@@ -10,6 +10,7 @@ import {
   makeClient,
   openRoot,
 } from "./chatController.fixtures";
+import { sameFields } from "../same";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
 
 describe("ChatEvents", () => {
@@ -54,6 +55,66 @@ describe("ChatEvents", () => {
     ]);
     expect(afterText.messages[0]?.parts).toHaveLength(1);
     expect(controller.getSnapshot()).toBe(afterTool);
+    controller.dispose();
+  });
+
+  it("changes only the messages for a token of a streaming reply", async () => {
+    const root = session("root", { status: "busy" });
+    const child = session("child", { parent_id: "root", status: "busy" });
+    const { client, realtime } = makeClient([root, child, session("other")]);
+    const permission = {
+      request_id: "gate-1",
+      session_id: "child",
+      workspace_id: "workspace-a",
+      tool: "shell",
+      pattern: "ls",
+      title: "List files",
+    };
+    const todo = {
+      id: "t1",
+      content: "Test",
+      status: "pending" as const,
+      priority: "medium" as const,
+      order: 0,
+    };
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        id === "root"
+          ? {
+              ...timeline(root, [message("a1", "assistant", "")], [permission]),
+              todos: [todo],
+            }
+          : timeline(child, [], [permission]),
+      ),
+    );
+    const controller = new ChatController(client);
+    await openRoot(controller);
+    const { messages: before, ...shell } = controller.getSnapshot();
+    expect(shell).toMatchObject({ permissions: [permission], busy: true });
+    const token = (sessionId: string, messageId: string) => {
+      realtime.emit("harness.part_updated", {
+        workspace_id: "workspace-a",
+        session_id: sessionId,
+        message_id: messageId,
+        part_id: `${sessionId}-text`,
+        part_position: 1,
+        delta: { text: "Hello" },
+      });
+    };
+
+    token("root", "a1");
+    const { messages: after, ...shellAfter } = controller.getSnapshot();
+    expect(after[0]?.content).toBe("Hello");
+    expect(after).not.toBe(before);
+    expect(sameFields(shell, shellAfter)).toBe(true);
+    // A subtask's reply changes nothing of the chat on screen.
+    token("child", "c1");
+    expect(
+      sameFields(controller.getSnapshot(), {
+        ...shellAfter,
+        messages: after,
+      }),
+    ).toBe(true);
     controller.dispose();
   });
 

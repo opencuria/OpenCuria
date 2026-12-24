@@ -15,7 +15,9 @@ import {
 import {
   freezeTree,
   type ChatControllerSnapshot,
+  type ChatSource,
 } from "../state/chat/chatSnapshot";
+import { sameItems } from "../state/same";
 import type {
   OfflineAccount,
   SavedChat,
@@ -233,11 +235,6 @@ export class SavedChatView {
   }
 }
 
-interface ChatSource {
-  subscribe(listener: () => void): () => void;
-  getSnapshot(): ChatControllerSnapshot;
-}
-
 interface Pending {
   transcript: SavedTranscript;
   conversation: HarnessConversation | null;
@@ -259,17 +256,6 @@ function familyOf(
   return family.some((item) => item.id === session.id)
     ? family
     : [session, ...family];
-}
-
-/** Whether two transcripts differ; unchanged messages keep their identity. */
-function sameMessages(
-  left: readonly HarnessMessage[],
-  right: readonly HarnessMessage[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((message, index) => message === right[index])
-  );
 }
 
 function sameValue(
@@ -336,7 +322,7 @@ export class SavedChatWriter {
     const saved = this.saved;
     return (
       saved?.sessionId === session.id &&
-      sameMessages(saved.messages, chat.messages) &&
+      sameItems(saved.messages, chat.messages) &&
       sameValue(saved.todos, chat.todos) &&
       sameValue(saved.session, session)
     );

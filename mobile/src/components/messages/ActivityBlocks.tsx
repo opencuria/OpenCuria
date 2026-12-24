@@ -1,5 +1,5 @@
 /** Agent work between texts: grouped steps, subtasks and expandable details. */
-import React, { useState } from "react";
+import React, { memo, useState } from "react";
 import { Text, View } from "react-native";
 import { ChevronRight } from "lucide-react-native";
 import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
@@ -10,6 +10,7 @@ import {
 import { HARNESS_PAGE_SIZE } from "@opencuria/chat-core/harnessPagination";
 import { toolAttachments } from "@opencuria/chat-core/harnessAttachments";
 import { resolveChildSessionId } from "@opencuria/chat-core/harnessSubtaskActivity";
+import { sameFields, sameItems } from "../../state/same";
 import { useTheme } from "../../ui/theme";
 import { Banner } from "../../ui/primitives";
 import { NativeAction } from "../../ui/controls";
@@ -45,7 +46,35 @@ interface BlockProps {
   todos?: HarnessTodo[] | undefined;
 }
 
-export function BlockView({
+/** Whether two blocks show the same parts; a part that changes is replaced. */
+function sameBlock(
+  left: ActivityMessageBlock,
+  right: ActivityMessageBlock,
+): boolean {
+  if (left.kind === "workedFor")
+    return (
+      right.kind === "workedFor" &&
+      sameItems(left.blocks, right.blocks, sameBlock)
+    );
+  if (left.kind === "activity")
+    return right.kind === "activity" && sameItems(left.parts, right.parts);
+  return (
+    left.kind === right.kind && "part" in right && left.part === right.part
+  );
+}
+
+function sameBlockProps(
+  { block: previousBlock, ...previous }: BlockProps,
+  { block, ...next }: BlockProps,
+): boolean {
+  return sameBlock(previousBlock, block) && sameFields(previous, next);
+}
+
+/**
+ * One block of an answer. Every token rebuilds the answer's blocks, so a
+ * block renders again only when its own parts or what it shows changed.
+ */
+export const BlockView = memo(function BlockView({
   block,
   elapsedLabel,
   streaming,
@@ -115,7 +144,7 @@ export function BlockView({
       mediaScopeKey={mediaScopeKey}
     />
   );
-}
+}, sameBlockProps);
 
 /** The next page of steps, while some are hidden. */
 function ShowMore({

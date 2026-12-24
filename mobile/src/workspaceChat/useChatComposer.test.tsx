@@ -13,6 +13,7 @@ import {
   EMPTY_CHAT,
   type ChatControllerSnapshot,
 } from "../state/chat/chatSnapshot";
+import { chatSource } from "../state/chat/chatSource.fixtures";
 import { showToast } from "../ui/toast";
 import { ChatNavigator } from "./chatNavigator";
 import {
@@ -85,10 +86,10 @@ function client(
   };
 }
 
-function chat(
-  change: Partial<ChatControllerSnapshot> = {},
-): ChatControllerSnapshot {
-  return { ...EMPTY_CHAT, activeSessionId: "s1", ...change };
+/** The chat on screen and where its messages come from. */
+function open(change: Partial<ChatControllerSnapshot> = {}) {
+  const transcript = chatSource({ activeSessionId: "s1", ...change });
+  return { chat: transcript.getSnapshot(), transcript };
 }
 
 /** The composer of a chat, with its draft and skills kept in plain state. */
@@ -99,7 +100,7 @@ function composer(change: Partial<ComposerInput> = {}) {
   const input: ComposerInput = {
     client: client(),
     controller: controller(),
-    chat: chat(),
+    ...open(),
     offline: false,
     workspace: buildWorkspace({ id: "w1" }),
     navigationReady: true,
@@ -127,11 +128,17 @@ function composer(change: Partial<ComposerInput> = {}) {
     }),
     ...change,
   };
-  const hook = renderHook((props: ComposerInput) => useChatComposer(props), {
-    initialProps: input,
-  });
+  let rendered = 0;
+  const hook = renderHook(
+    (props: ComposerInput) => {
+      rendered += 1;
+      return useChatComposer(props);
+    },
+    { initialProps: input },
+  );
   return {
     hook,
+    renders: () => rendered,
     input,
     state,
     rerender: (next: Partial<ComposerInput>) => {
@@ -226,7 +233,7 @@ describe("useChatComposer: editing a sent prompt", () => {
   it("moves the prompt into the composer and types into it instead of the draft", () => {
     const sent = prompt("m1", "fix it", "local-1");
     const { hook, input, rerender } = composer({
-      chat: chat({ messages: [sent] }),
+      ...open({ messages: [sent] }),
     });
     act(() => {
       hook.result.current.startEdit(sent);
@@ -253,7 +260,7 @@ describe("useChatComposer: editing a sent prompt", () => {
     });
     expect(input.setDraft).not.toHaveBeenCalled();
     expect(input.setAttachments).not.toHaveBeenCalled();
-    rerender({ chat: chat({ messages: [sent] }) });
+    rerender(open({ messages: [sent] }));
     expect(hook.result.current.activeEdit).not.toBeNull();
   });
 
@@ -272,7 +279,7 @@ describe("useChatComposer: editing a sent prompt", () => {
   it("starts no edit without a chat on screen", () => {
     const sent = prompt("m1", "x");
     const { hook } = composer({
-      chat: chat({ activeSessionId: null, messages: [sent] }),
+      ...open({ activeSessionId: null, messages: [sent] }),
     });
     act(() => {
       hook.result.current.startEdit(sent);
@@ -282,49 +289,49 @@ describe("useChatComposer: editing a sent prompt", () => {
 
   it("ends the edit in another chat, offline or once its bubble is gone", () => {
     const sent = prompt("m1", "fix it");
-    const other = composer({ chat: chat({ messages: [sent] }) });
+    const other = composer(open({ messages: [sent] }));
     act(() => {
       other.hook.result.current.startEdit(sent);
     });
-    other.rerender({ chat: chat({ activeSessionId: "s2", messages: [sent] }) });
+    other.rerender(open({ activeSessionId: "s2", messages: [sent] }));
     expect(other.hook.result.current.activeEdit).toBeNull();
-    other.rerender({ chat: chat({ messages: [sent] }) });
+    other.rerender(open({ messages: [sent] }));
     expect(other.hook.result.current.activeEdit).toBeNull();
 
-    const offline = composer({ chat: chat({ messages: [sent] }) });
+    const offline = composer(open({ messages: [sent] }));
     act(() => {
       offline.hook.result.current.startEdit(sent);
     });
-    offline.rerender({ chat: chat({ messages: [sent] }), offline: true });
+    offline.rerender({ ...open({ messages: [sent] }), offline: true });
     expect(offline.hook.result.current.activeEdit).toBeNull();
 
-    const gone = composer({ chat: chat({ messages: [sent] }) });
+    const gone = composer(open({ messages: [sent] }));
     act(() => {
       gone.hook.result.current.startEdit(sent);
     });
-    gone.rerender({ chat: chat({ messages: [] }) });
+    gone.rerender(open({ messages: [] }));
     expect(gone.hook.result.current.activeEdit).toBeNull();
   });
 
   it("ends the edit when its bubble's key changes", () => {
     const sent = prompt("m1", "fix it", "local-1");
-    const { hook, rerender } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook, rerender } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
     rerender({
-      chat: chat({ messages: [{ ...sent, client_key: "local-2" }] }),
+      ...open({ messages: [{ ...sent, client_key: "local-2" }] }),
     });
     expect(hook.result.current.activeEdit).toBeNull();
   });
 
   it("keeps the edit while the chat is still loading its messages", () => {
     const sent = prompt("m1", "fix it");
-    const { hook, rerender } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook, rerender } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
-    rerender({ chat: chat({ messages: [] }), navigationReady: false });
+    rerender({ ...open({ messages: [] }), navigationReady: false });
     expect(hook.result.current.activeEdit).toMatchObject({ messageId: "m1" });
   });
 
@@ -339,7 +346,7 @@ describe("useChatComposer: editing a sent prompt", () => {
           };
         }),
     );
-    const { hook } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
@@ -364,7 +371,7 @@ describe("useChatComposer: editing a sent prompt", () => {
   it("gives a failed edit back for editing and passes the error on", async () => {
     const sent = prompt("m1", "fix it");
     jest.mocked(submitPromptEdit).mockRejectedValueOnce(new Error("conflict"));
-    const { hook } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
@@ -468,7 +475,7 @@ describe("useChatComposer: queue and notice", () => {
       error: "model overloaded",
     };
     const { hook, input } = composer({
-      chat: chat({
+      ...open({
         messages: [failed],
         steers: [steer],
       }),
@@ -487,6 +494,31 @@ describe("useChatComposer: queue and notice", () => {
       void dismiss?.("a1");
     });
     expect(input.controller?.dismissNotice).toHaveBeenCalledWith("a1");
+  });
+
+  it("follows the run notice and stays as it is while a reply streams", () => {
+    const reply = message("a1", "assistant", "On it");
+    const chat = open({ messages: [reply] });
+    const { hook, renders } = composer(chat);
+    const before = renders();
+    act(() => {
+      chat.transcript.publish({ messages: [{ ...reply, content: "On it." }] });
+    });
+    expect(renders()).toBe(before);
+    const failed = { ...reply, error: "model overloaded" };
+    act(() => {
+      chat.transcript.publish({ messages: [failed] });
+    });
+    const shown = hook.result.current.notice?.notice;
+    expect(shown).toMatchObject({ messageId: "a1", text: "model overloaded" });
+    act(() => {
+      chat.transcript.publish({ messages: [{ ...failed, content: "" }] });
+    });
+    expect(hook.result.current.notice?.notice).toBe(shown);
+    act(() => {
+      chat.transcript.publish({ messages: [prompt("m2", "again")] });
+    });
+    expect(hook.result.current.notice?.notice).toBeNull();
   });
 
   it("offers no queue or notice offline, before the chat is shown or without a controller", () => {

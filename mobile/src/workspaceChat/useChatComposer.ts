@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -22,8 +21,14 @@ import type {
 } from "../components/composer/ComposerSheets.types";
 import type { ComposerAttachment } from "../platform/pickers";
 import type { ChatController } from "../state/chat/chatController";
-import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import type {
+  ChatControllerSnapshot,
+  ChatShell,
+  ChatSource,
+} from "../state/chat/chatSnapshot";
+import { useChatPart } from "../state/chat/useChatPart";
 import { errorMessage } from "../state/errors";
+import { sameFields } from "../state/same";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import type { ChatNavigator } from "./chatNavigator";
@@ -76,7 +81,9 @@ export interface ComposerInput extends Omit<
 > {
   client: ComposerInputClient | null;
   controller: ComposerInputController | null;
-  chat: ChatControllerSnapshot;
+  chat: ChatShell;
+  /** The chat with its messages. */
+  transcript: ChatSource;
   offline: boolean;
   setSkillIds: Dispatch<SetStateAction<string[]>>;
 }
@@ -85,24 +92,27 @@ export interface ComposerInput extends Omit<
  * The edit on screen ends with its chat, offline, or once its bubble is gone,
  * e.g. edited elsewhere; sent from here, it keeps the bubble.
  */
-function shownEdit(
+function useShownEdit(
   editing: PromptEdit | null,
-  { chat, offline, navigationReady }: ComposerInput,
+  { chat, transcript, offline, navigationReady }: ComposerInput,
 ): PromptEdit | null {
+  const bubbleKey = editing?.bubbleKey;
+  const hasBubble = useCallback(
+    ({ messages }: ChatControllerSnapshot) =>
+      bubbleKey !== undefined &&
+      messages.some((message) => messageRenderKey(message) === bubbleKey),
+    [bubbleKey],
+  );
+  const bubbleShown = useChatPart(transcript, hasBubble);
   if (!editing || offline || editing.sessionId !== chat.activeSessionId)
     return null;
-  const bubbleShown =
-    !navigationReady ||
-    chat.messages.some(
-      (message) => messageRenderKey(message) === editing.bubbleKey,
-    );
-  return bubbleShown ? editing : null;
+  return bubbleShown || !navigationReady ? editing : null;
 }
 
 /** Editing a sent prompt in the composer instead of the chat's draft. */
 function usePromptEdit(input: ComposerInput) {
   const [editing, setEditing] = useState<PromptEdit | null>(null);
-  const activeEdit = shownEdit(editing, input);
+  const activeEdit = useShownEdit(editing, input);
   if (editing && !activeEdit) setEditing(null);
   /** Text typed into the composer: the edit on screen or the chat's draft. */
   const setComposerText = (update: TextUpdate) => {
@@ -259,6 +269,15 @@ function outgoingQueue(
   };
 }
 
+const noticeOf = ({ messages }: ChatControllerSnapshot) => runNotice(messages);
+
+function sameNotice(
+  left: ReturnType<typeof runNotice>,
+  right: ReturnType<typeof runNotice>,
+): boolean {
+  return left && right ? sameFields(left, right) : left === right;
+}
+
 /** The queue and the run notice above the composer, once the chat is shown. */
 function useQueueAndNotice(
   input: ComposerInput,
@@ -266,8 +285,7 @@ function useQueueAndNotice(
 ): { outgoing?: ComposerQueue; notice?: ComposerNotice } {
   const { controller, navigationReady, offline } = input;
   // Failed and stopped runs show above the composer, as in the webapp.
-  const messages = input.chat.messages;
-  const notice = useMemo(() => runNotice(messages), [messages]);
+  const notice = useChatPart(input.transcript, noticeOf, sameNotice);
   if (!controller || !navigationReady || offline) return {};
   return {
     outgoing: outgoingQueue(controller, input, restoreToDraft),

@@ -1,13 +1,13 @@
 import type { HarnessId } from "@opencuria/chat-core/harness";
 import { isNewChatModelMissing } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import type { ChatShell } from "../state/chat/chatSnapshot";
 import type { NavigationState } from "./chatNavigator";
 import { isChatReady, isListed } from "./workspaceSelection";
 
 /** What the chat screen's flags are derived from. */
 export interface ChatFlagInput {
-  chat: ChatControllerSnapshot;
+  chat: ChatShell;
   navigation: NavigationState;
   offline: boolean;
   workspaces: Workspace[];

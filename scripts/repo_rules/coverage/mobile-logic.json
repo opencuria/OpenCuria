@@ -35,10 +35,10 @@
     "src/settings:functions": 74,
     "src/settings:lines": 76,
     "src/settings:statements": 75,
-    "src/state:branches": 69,
-    "src/state:functions": 84,
-    "src/state:lines": 83,
-    "src/state:statements": 78,
+    "src/state:branches": 70,
+    "src/state:functions": 85,
+    "src/state:lines": 84,
+    "src/state:statements": 79,
     "src/tools:branches": 83,
     "src/tools:functions": 95,
     "src/tools:lines": 94,
@@ -66,6 +66,6 @@
     "total:branches": 78,
     "total:functions": 87,
     "total:lines": 88,
-    "total:statements": 85
+    "total:statements": 86
   }
 }
