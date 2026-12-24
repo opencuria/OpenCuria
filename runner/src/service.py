@@ -506,12 +506,22 @@ class WorkspaceService:
 
         A proof applies only to the exact incarnation it was checkpointed for,
         and only while no lifecycle operation replaced or touched the entry.
+        This runs with every heartbeat, so only workspaces that can still adopt
+        a proof are inspected: that spawns ``qemu-img`` for each of their disks.
         """
         journal = self.journal
         if journal is None:
             return
         for workspace_id, info in self.registry.cached_workspaces().items():
             mark = self.registry.lifecycle_mark(workspace_id)
+            if info.credentials_present is not None:
+                # Lifecycle operations keep a known presence up to date; only a
+                # boot they did not cause still revokes stopped evidence.
+                if info.status == "running":
+                    await self._observe_workspace_state(workspace_id, info.status, mark)
+                continue
+            if not await journal.call(journal.has_checkpoint, str(workspace_id)):
+                continue
             observed = await self.workspace_incarnation(str(workspace_id))
             if not observed or self.registry.find_cached(workspace_id) is not info:
                 continue
@@ -524,10 +534,13 @@ class WorkspaceService:
                 info.credentials_present = proof.get("credentials_present")
 
     async def recover_desktop_sessions_from_runtime(self) -> None:
-        """Reconcile desktops from live runtime state with bounded workers."""
-        await self.run_desktop_workers(
-            list(self.registry.cached_workspaces()), self.desktop.maintain_workspace
-        )
+        """Reconcile unfinished desktop owners with bounded workers."""
+        workspace_ids = [
+            workspace_id
+            for workspace_id in await self.desktop.maintenance_workspace_ids()
+            if self.registry.workspace_exists(workspace_id)
+        ]
+        await self.run_desktop_workers(workspace_ids, self.desktop.maintain_workspace)
 
     async def run_desktop_workers(
         self,

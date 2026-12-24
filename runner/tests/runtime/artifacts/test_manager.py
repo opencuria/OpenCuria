@@ -53,8 +53,9 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
     }
     assert second == first
     manager._download.assert_awaited_once()
-    assert runtime.archives.await_count == 2
-    archive = runtime.archives.await_args_list[-1].args[2]
+    # An intact installation is only verified, never uploaded again.
+    runtime.archives.assert_awaited_once()
+    archive = runtime.archives.await_args.args[2]
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         assert len(tar.getnames()) == 1
         assert tar.getnames()[0].startswith(f"opencuria-claude-agent-{digest}-")
@@ -62,15 +63,62 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
 
 @pytest.mark.asyncio
 async def test_cache_hash_mismatch_triggers_a_verified_redownload(setup_manager):
-    manager, _runtime, _info, _payload, digest = setup_manager
+    manager, runtime, _info, _payload, digest = setup_manager
     await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
     cache = next((manager._state_dir / "artifacts").rglob("claude"))
     cache.write_bytes(b"corrupt")
+    runtime.installed = False  # Another guest without the runtime.
 
     await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
     assert manager._download.await_count == 2
     assert manager._hash_file(cache) == digest
+
+
+@pytest.mark.asyncio
+async def test_a_verification_that_takes_too_long_falls_back_to_the_installer(
+    setup_manager, monkeypatch
+):
+    """An antivirus scan can delay the first launch beyond the verify limit."""
+    manager, runtime, _info, _payload, _digest = setup_manager
+    runtime.installed = True
+    guest_command = manager._guest_command
+    limits: list[float] = []
+
+    async def slow_once(target, command, timeout):
+        limits.append(timeout)
+        if len(limits) == 1:
+            raise asyncio.TimeoutError
+        return await guest_command(target, command, timeout)
+
+    monkeypatch.setattr(manager, "_guest_command", slow_once)
+
+    result = await manager.ensure_runtime_artifact(
+        uuid.uuid4(), "claude-agent", "2.1.354"
+    )
+
+    assert result["ok"] is True
+    assert limits == [30, 30]
+    runtime.archives.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_intact_runtime_of_a_replaced_workspace_is_refused(setup_manager):
+    manager, runtime, info, _payload, _digest = setup_manager
+    runtime.installed = True
+
+    async def replaced_meanwhile(instance: str, command: list[str]) -> tuple[int, str]:
+        result = await runtime._exec(instance, command)
+        if "opencuria-artifact-verify" in command:
+            info.instance_id = "container-2"
+        return result
+
+    runtime.commands.side_effect = replaced_meanwhile
+
+    with pytest.raises(ArtifactProvisionError, match="Workspace changed"):
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
+
+    runtime.archives.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -167,7 +215,8 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     with cache.open("wb") as cached_binary:
         cached_binary.truncate(size)
     monkeypatch.setattr(manager, "_hash_file", lambda _path: digest)
-    monkeypatch.setattr(manager, "_make_archive", lambda *_args: b"local archive")
+    put_files = AsyncMock()
+    monkeypatch.setattr(manager, "_put_files", put_files)
     download = AsyncMock(side_effect=AssertionError("unexpected download"))
     manager._download = download
 
@@ -182,13 +231,17 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     assert result["path"] == (
         f"{manager._guest_runtime_root}/claude-agent/2.1.354/{binary}"
     )
-    install, verify = (call.args[1] for call in runtime.commands.await_args_list[1:])
+    _missing, install, verify = (
+        call.args[1] for call in runtime.commands.await_args_list[1:]
+    )
     assert install[3] == "opencuria-artifact-installer"
     assert install[-1] == binary
     assert verify[3] == "opencuria-artifact-verify"
     assert verify[-1] == binary
     download.assert_not_awaited()
-    assert runtime.archives.await_count == 1
+    put_files.assert_awaited_once()
+    assert put_files.await_args is not None
+    assert list(put_files.await_args.args[2].values()) == [cache]
 
 
 @pytest.mark.parametrize("binary", ["claude", "claude.exe"])
@@ -285,6 +338,8 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
         assert command[0:2] == ["sh", "-c"]
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
+        if command[3] == "opencuria-artifact-verify":
+            return 4, ""
         cleaned.set()
         return 0, ""
 
@@ -405,6 +460,8 @@ class _LocalClaudeGuest:
     async def exec(self, _instance: str, command: list[str]) -> tuple[int, str]:
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
+        if command[3] == "opencuria-artifact-verify" and not self.uploaded_names:
+            return 4, ""
         archive_source = guest_temp_path(self.uploaded_names[-1])
         local_source = str(self.root / "tmp" / archive_source.rsplit("/", 1)[1])
         script = self._local(command[2], archive_source, local_source)

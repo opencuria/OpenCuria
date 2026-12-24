@@ -119,7 +119,7 @@ class LocalPackageRuntime(FakeRuntime):
         return proc.returncode, output.decode()
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
         assert path == GUEST_TMP
         self.upload_entered.set()
         if self.upload_gate:

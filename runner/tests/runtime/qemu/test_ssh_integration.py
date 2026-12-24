@@ -49,6 +49,9 @@ class _ServerControl:
             "stream-alpha": asyncio.Event(),
             "stream-beta": asyncio.Event(),
         }
+        # Commands reading stdin wait for this before they take the first byte.
+        self.stdin_wanted = asyncio.Event()
+        self.stdin_bytes = 0
         self.changed = asyncio.Event()
         self.tasks: set[asyncio.Task[Any]] = set()
         self.task_errors: list[BaseException] = []
@@ -217,6 +220,7 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
         self._channel: asyncssh.SSHServerChannel[str] | None = None
         self._command = ""
         self._closed = asyncio.Event()
+        self._stdin_ended = asyncio.Event()
         self._counted = True
 
     @override
@@ -245,6 +249,13 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
                         channel.exit(0)
                     return
 
+            if "slow-reader" in self._command or self._command.startswith("tar xf"):
+                channel.pause_reading()
+                await self._control.stdin_wanted.wait()
+                channel.resume_reading()
+                await self._stdin_ended.wait()
+                channel.exit(0)
+                return
             if "endless-output" in self._command:
                 datatype = EXTENDED_DATA_STDERR if "stderr" in self._command else None
                 while not self._closed.is_set():
@@ -274,12 +285,13 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
             self._control.notify()
 
     def eof_received(self) -> bool:
+        self._stdin_ended.set()
         # Keep stdout open when a client half-closes stdin.
         return True
 
     def data_received(self, data, datatype) -> None:
-        # The test commands do not consume stdin.
-        del data, datatype
+        del datatype
+        self._control.stdin_bytes += len(data)
 
 
 @pytest.fixture
@@ -546,6 +558,70 @@ async def test_endless_guest_output_closes_the_channel_at_the_limit(
         "vm", ["once-token"], max_output=4096
     )
     assert (exit_code, output) == (0, "once-token-ran\n")
+
+
+_MIB = 1024 * 1024
+
+
+async def test_a_large_upload_is_read_only_as_fast_as_the_guest_takes_it(
+    ssh_harness,
+) -> None:
+    runtime, control = ssh_harness
+    read = 0
+
+    async def blocks():
+        nonlocal read
+        for _ in range(32):
+            read += _MIB // 2
+            yield b"a" * (_MIB // 2)
+
+    upload = asyncio.create_task(runtime.put_archive("vm", "/workspace", blocks()))
+    await _wait_until(lambda: read >= _MIB)
+    await asyncio.sleep(0.1)
+    # Only the SSH receive window (2 MiB) and one block are on their way.
+    assert read <= 4 * _MIB
+    assert not upload.done()
+
+    control.stdin_wanted.set()
+    await asyncio.wait_for(upload, 10)
+    assert control.stdin_bytes == read == 16 * _MIB
+
+
+async def test_stream_input_waits_for_a_slow_guest_process(ssh_harness) -> None:
+    runtime, control = ssh_harness
+    handle = await runtime.spawn_process("vm", ProcessLaunch(command=["slow-reader"]))
+    written = 0
+
+    async def write() -> None:
+        nonlocal written
+        for _ in range(16):
+            await runtime.process_write(handle, b"a" * _MIB)
+            written += 1
+        await runtime.process_write_eof(handle)
+
+    writer = asyncio.create_task(write())
+    await _wait_until(lambda: written >= 1)
+    await asyncio.sleep(0.1)
+    assert written <= 4
+    control.stdin_wanted.set()
+    await asyncio.wait_for(writer, 10)
+    assert await asyncio.wait_for(runtime.process_wait(handle), 5) == 0
+    assert control.stdin_bytes == 16 * _MIB
+
+
+async def test_a_paused_guest_process_keeps_its_stream(
+    ssh_harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait stays below the backend's acknowledgement timeout."""
+    monkeypatch.setattr(qemu_guest_exec, "_STDIN_DRAIN_TIMEOUT", 0.02)
+    runtime, control = ssh_harness
+    handle = await runtime.spawn_process("vm", ProcessLaunch(command=["slow-reader"]))
+    for _ in range(4):
+        await asyncio.wait_for(runtime.process_write(handle, b"a" * _MIB), 5)
+    await runtime.process_write_eof(handle)
+    control.stdin_wanted.set()
+    assert await asyncio.wait_for(runtime.process_wait(handle), 5) == 0
+    assert control.stdin_bytes == 4 * _MIB
 
 
 async def _warmed_up(runtime: QemuRuntime, control: _ServerControl) -> int:

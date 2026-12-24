@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import io
 import json
 import re
 import tarfile
@@ -19,7 +18,7 @@ import structlog
 
 from src.runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
-from src.runtime.guest_paths import GUEST_TMP, guest_temp_path
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.json_values import is_dict
 
 from . import codex_artifact, computer_use_artifact
@@ -189,19 +188,6 @@ def _native_pin(
     return pin
 
 
-def _upload_archive(entries: list[tuple[str, Path]]) -> bytes:
-    """Build a TAR of owner-only files named by their guest upload names."""
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        for name, path in entries:
-            entry = tarfile.TarInfo(name)
-            entry.size = path.stat().st_size
-            entry.mode = 0o600
-            with path.open("rb") as stream:
-                archive.addfile(entry, stream)
-    return buffer.getvalue()
-
-
 def _node_hash(node: Path, platform: str) -> str:
     """Hash the Node interpreter inside its official archive."""
     with tarfile.open(node, "r:xz") as archive:
@@ -322,14 +308,28 @@ class RuntimeArtifactManager(ArtifactTransfers):
             raise ArtifactProvisionError("Computer Use bundle integrity check failed")
         return bundle_spec["sha256"]
 
+    async def _node_digest(
+        self, platform: str, spec: computer_use_artifact.PlatformPackage
+    ) -> str:
+        """Return the interpreter's hash; its pinned archive is unpacked once."""
+        hashes = self._package_hashes.get(spec["sha256"])
+        if hashes is None:
+            node = await self._cached_node(platform, spec)
+            hashes = {"node": await asyncio.to_thread(_node_hash, node, platform)}
+            self._package_hashes[spec["sha256"]] = hashes
+        return hashes["node"]
+
     async def _computer_use_package(
-        self, platform: str, node: Path, final: Path
+        self,
+        platform: str,
+        spec: computer_use_artifact.PlatformPackage,
+        final: Path,
     ) -> _ComputerUsePackage:
         """Hash every file the guest must end up with; name unique uploads."""
         package = computer_use_artifact
         bundle_digest = await self._bundle_digest()
         hashes = await asyncio.to_thread(package.inspect_bundle, package.ASSET)
-        hashes["node"] = await asyncio.to_thread(_node_hash, node, platform)
+        hashes["node"] = await self._node_digest(platform, spec)
         hashes["opencuria-cua"] = hashlib.sha256(package.launcher(final)).hexdigest()
         token = uuid.uuid4().hex
         sources = (
@@ -351,15 +351,12 @@ class RuntimeArtifactManager(ArtifactTransfers):
         self, target: _Target, node: Path, package: _ComputerUsePackage
     ) -> None:
         """Upload Node and the bundle, run the installer, then drop the uploads."""
-        entries = [
-            (Path(package.sources[0]).name, node),
-            (Path(package.sources[1]).name, computer_use_artifact.ASSET),
-        ]
-        payload = await asyncio.to_thread(_upload_archive, entries)
+        files = {
+            Path(package.sources[0]).name: node,
+            Path(package.sources[1]).name: computer_use_artifact.ASSET,
+        }
         upload = asyncio.create_task(
-            asyncio.wait_for(
-                target.runtime.put_archive(target.instance_id, GUEST_TMP, payload), 600
-            )
+            self._put_files(target.runtime, target.instance_id, files)
         )
         try:
             await asyncio.shield(upload)
@@ -395,16 +392,20 @@ class RuntimeArtifactManager(ArtifactTransfers):
         if spec is None:
             raise ArtifactRequestError("Computer Use requires Linux glibc x64 or arm64")
         async with self._locked(("computer-use", version, target.platform)):
-            node = await self._cached_node(target.platform, spec)
             final = Path(self._guest_runtime_root) / "computer-use" / version
-            package = await self._computer_use_package(target.platform, node, final)
+            package = await self._computer_use_package(target.platform, spec, final)
             # A complete verified installation needs no guest upload or
             # package-manager work.
-            if not await self._computer_use_verified(target, package):
+            if await self._computer_use_verified(target, package):
+                self._check_unchanged(target)
+            else:
+                node = await self._cached_node(target.platform, spec)
                 await self._install_computer_use(target, node, package)
-            self._check_unchanged(target)
-            if not await self._computer_use_verified(target, package):
-                raise ArtifactProvisionError("Computer Use runtime verification failed")
+                self._check_unchanged(target)
+                if not await self._computer_use_verified(target, package):
+                    raise ArtifactProvisionError(
+                        "Computer Use runtime verification failed"
+                    )
             return {
                 "ok": True,
                 "path": str(final / "opencuria-cua"),
@@ -479,28 +480,28 @@ class RuntimeArtifactManager(ArtifactTransfers):
             raise ArtifactProvisionError("Artifact cache size mismatch")
         return binary
 
-    async def _codex_hashes(
-        self, binary: Path, pin: _Pin, platform: str
-    ) -> dict[str, str]:
-        """Rehash the Codex package and inspect every file it carries."""
-        if await asyncio.to_thread(self._hash_file, binary) != pin.sha256:
-            raise ArtifactProvisionError("Artifact checksum mismatch")
-        return await asyncio.to_thread(
-            codex_artifact.inspect_package,
-            binary,
-            codex_artifact.target_for_platform(platform),
-        )
+    async def _codex_hashes(self, target: _Target, pin: _Pin) -> dict[str, str]:
+        """Return the hash of every file in the pinned Codex package.
+
+        The package is unpacked once; its digest fixes the result.
+        """
+        hashes = self._package_hashes.get(pin.sha256)
+        if hashes is None:
+            package = await self._cached_native(target, pin)
+            hashes = await asyncio.to_thread(
+                codex_artifact.inspect_package,
+                package,
+                codex_artifact.target_for_platform(target.platform),
+            )
+            self._package_hashes[pin.sha256] = hashes
+        return hashes
 
     async def _upload_native(self, target: _Target, pin: _Pin, binary: Path) -> str:
         """Upload the cached download under a unique guest name; return it."""
         archive_name = f"opencuria-{pin.artifact_id}-{pin.sha256}-{uuid.uuid4().hex}"
-        archive = await asyncio.to_thread(self._make_archive, binary, archive_name)
         source = guest_temp_path(archive_name)
         upload = asyncio.create_task(
-            asyncio.wait_for(
-                target.runtime.put_archive(target.instance_id, GUEST_TMP, archive),
-                timeout=600,
-            )
+            self._put_files(target.runtime, target.instance_id, {archive_name: binary})
         )
         try:
             await asyncio.shield(upload)
@@ -569,37 +570,44 @@ class RuntimeArtifactManager(ArtifactTransfers):
             ) from exc
 
     async def _provision_native(self, target: _Target, pin: _Pin) -> dict[str, Any]:
-        """Cache, upload, install, fence and reverify one native artifact."""
-        binary = await self._cached_native(target, pin)
-        hashes = (
-            await self._codex_hashes(binary, pin, target.platform)
-            if pin.is_codex
-            else {}
-        )
-        source = await self._upload_native(target, pin, binary)
+        """Keep a verified installation, else cache, upload, install and reverify."""
+        hashes = await self._codex_hashes(target, pin) if pin.is_codex else {}
 
-        def command(action: str) -> list[str]:
+        def command(action: str, source: str) -> list[str]:
             if pin.is_codex:
                 return self._codex_guest_command(
                     action, source, pin.sha256, target.platform, hashes
                 )
             return self._native_command(action, target, pin, source)
 
+        async def verified() -> bool:
+            result = await self._guest_command(target, command("verify", "-"), 30)
+            return result[0] == 0 and result[1].strip() == pin.version
+
+        try:
+            installed = await verified()
+        except asyncio.TimeoutError:
+            # A first launch can wait for an antivirus scan (Windows guests);
+            # the installer allows for it.
+            installed = False
+        if installed:
+            self._check_unchanged(target)
+            return self._native_result(target, pin)
+        binary = await self._cached_native(target, pin)
+        source = await self._upload_native(target, pin, binary)
         expected = hashes or {claude_binary_name(target.platform): pin.sha256}
         await self._install_native(
-            target, pin, _GuestInstall(source, command("install"), expected)
+            target, pin, _GuestInstall(source, command("install", source), expected)
         )
         self._check_unchanged(target)
-        try:
-            # Verification is deliberately rerun after the install command and
-            # the workspace-identity fence.
-            code, output = await self._guest_command(target, command("verify"), 30)
-        except Exception as exc:
-            raise ArtifactProvisionError(
-                "Runtime artifact provisioning failed"
-            ) from exc
-        if code != 0 or output.strip() != pin.version:
+        # Verification is deliberately rerun after the install command and
+        # the workspace-identity fence.
+        if not await verified():
             raise ArtifactProvisionError("Runtime artifact provisioning failed")
+        return self._native_result(target, pin)
+
+    def _native_result(self, target: _Target, pin: _Pin) -> dict[str, Any]:
+        """Describe the installed native artifact to the backend."""
         entrypoint = (
             codex_artifact.target_spec(
                 codex_artifact.target_for_platform(target.platform)

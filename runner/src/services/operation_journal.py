@@ -360,6 +360,14 @@ class Journal:
             self.invalidate_checkpoint(workspace_id)
 
     @serialized
+    def has_checkpoint(self, workspace_id: str) -> bool:
+        """Whether any evidence is kept for the workspace, whatever it proves."""
+        row = self.db.execute(
+            "SELECT 1 FROM checkpoints WHERE workspace_id=?", (workspace_id,)
+        ).fetchone()
+        return row is not None
+
+    @serialized
     def proof(self, workspace_id: str, incarnation: JsonObject) -> JsonObject | None:
         """Trust a checkpoint only for an exact unchanged runtime incarnation."""
         row = self.db.execute(

@@ -46,7 +46,7 @@ class EditorRuntime(FakeGitRuntime):
             instance_id, command, workdir, env, max_output=max_output
         )
 
-    async def put_archive(self, instance_id, path, data):
+    async def _extract_archive(self, instance_id, path, data):
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             archive.extractall(self.host_path(path), filter="data")
 

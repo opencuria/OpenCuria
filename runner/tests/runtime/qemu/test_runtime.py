@@ -336,6 +336,7 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         mkdir, extract = MagicMock(), MagicMock()
         mkdir.wait = AsyncMock()
         extract.wait = AsyncMock()
+        extract.stdin.drain = AsyncMock()
         ssh.create_process = AsyncMock(side_effect=[mkdir, extract])
         runtime._get_ssh = AsyncMock(return_value=ssh)
         path = guest_temp_path("with'quote")

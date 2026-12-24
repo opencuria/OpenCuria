@@ -63,6 +63,8 @@ async def test_codex_package_install_cache_verify_and_poison_replacement(setup_c
         == result
     )
     manager._download.assert_awaited_once()
+    # The second start found the package intact: nothing was uploaded again.
+    assert len(runtime.uploads) == 1
     assert len(list(installed.rglob("*"))) == len(LINUX_FILES | codex.DIRECTORIES)
     hashes = codex.inspect_package(
         next((manager._state_dir / "artifacts").rglob("package.tar.gz")), TARGET
@@ -90,16 +92,26 @@ async def test_codex_package_install_cache_verify_and_poison_replacement(setup_c
 async def test_codex_corrupt_cache_redownloaded_and_symlink_not_followed(
     setup_codex, tmp_path
 ):
-    manager, _, _ = setup_codex
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    manager, runtime, _ = setup_codex
+
+    async def ensure_in_a_new_guest() -> None:
+        guest = Path(manager._guest_runtime_root)
+        if await asyncio.to_thread(guest.exists):
+            await asyncio.to_thread(guest.rename, tmp_path / uuid.uuid4().hex)
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+
+    await ensure_in_a_new_guest()
     cached = next((manager._state_dir / "artifacts").rglob("package.tar.gz"))
     cached.write_bytes(b"corrupt")
+    # A guest that holds the verified package needs no cache at all.
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    assert (manager._download.await_count, len(runtime.uploads)) == (1, 1)
+    await ensure_in_a_new_guest()
     target = tmp_path / "untouched"
     target.write_bytes(b"keep")
     cached.unlink()
     cached.symlink_to(target)
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    await ensure_in_a_new_guest()
     assert not cached.is_symlink()
     assert target.read_bytes() == b"keep"
     assert manager._download.await_count == 3

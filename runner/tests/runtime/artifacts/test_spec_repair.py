@@ -280,8 +280,16 @@ def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_pa
     assert hashlib.sha256(aside.read_bytes()).hexdigest() == damaged
     inode = final.stat().st_ino
 
-    assert _install(tmp_path) == (0, "2.1.354\n")
+    # The next start only verifies an intact binary.
+    verified = guest_script(
+        artifacts.GUEST_VERIFY,
+        str(tmp_path / "guest" / "runtimes"),
+        digest,
+        "2.1.354",
+        "claude",
+    )
 
+    assert verified == (0, "2.1.354\n")
     assert [p.name for p in _version_dir(tmp_path).iterdir()] == ["claude"]
     assert final.stat().st_ino == inode
 

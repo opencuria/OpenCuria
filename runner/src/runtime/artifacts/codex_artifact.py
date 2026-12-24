@@ -652,6 +652,7 @@ def guest_main() -> None:
         if install:
             _install(request, parent, final)
         else:
+            _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
             verify_tree(final, request.hashes)
             _check_version(final, request.target)
         sys.stdout.write(VERSION + "\n")

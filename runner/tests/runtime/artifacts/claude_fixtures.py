@@ -30,6 +30,8 @@ class FakeArtifactRuntime(FakeRuntime):
         #: Awaited with ``(instance_id, path, data)`` for every upload.
         self.archives = AsyncMock()
         self.install_rc = 0
+        #: Whether the guest holds the runtime (an installer sets it).
+        self.installed = False
         self.output = "2.1.354\n"
         self.platform_probe_failure = False
 
@@ -39,6 +41,10 @@ class FakeArtifactRuntime(FakeRuntime):
                 if self.platform_probe_failure:
                     return (0, "")
                 return (0, self.platform + "\n")
+            if command[3] == "opencuria-artifact-installer":
+                self.installed = self.install_rc == 0
+            elif command[3] == "opencuria-artifact-verify" and not self.installed:
+                return (4, "")
             return (self.install_rc, self.output)
         raise AssertionError(command)
 
@@ -50,7 +56,7 @@ class FakeArtifactRuntime(FakeRuntime):
         return await self.commands(instance_id, command.argv)
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
         await self.archives(instance_id, path, data)
 
 

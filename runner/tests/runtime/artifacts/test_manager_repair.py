@@ -24,7 +24,10 @@ _FOUND = "ab" * 32
 
 
 def _canned_installer(runtime, code: int, output: str) -> list[list[str]]:
-    """Answer the installer with *code* and *output*; return every command."""
+    """Answer the installer with *code* and *output*; return every command.
+
+    The guest starts without a valid runtime, so verification fails before it.
+    """
     commands: list[list[str]] = []
 
     async def run(_instance: str, command: list[str]) -> tuple[int, str]:
@@ -33,7 +36,8 @@ def _canned_installer(runtime, code: int, output: str) -> list[list[str]]:
             return 0, "linux-x64\n"
         if command[3] == "opencuria-artifact-installer":
             return code, output
-        return 0, "2.1.354\n"
+        installed = any(c[3:4] == ["opencuria-artifact-installer"] for c in commands)
+        return (0, "2.1.354\n") if installed else (4, "")
 
     runtime.commands.side_effect = run
     return commands
@@ -92,8 +96,11 @@ async def test_an_unreplaceable_binary_raises_the_damaged_error(
     assert failed.items() >= reported.items()
     assert ("reason" in failed) == bool(reported)
     # The upload is removed and verification never runs after the failure.
-    assert commands[-1][3] == "opencuria-artifact-cleanup"
-    assert not any(c[3] == "opencuria-artifact-verify" for c in commands[1:])
+    assert [c[3].removeprefix("opencuria-artifact-") for c in commands[1:]] == [
+        "verify",
+        "installer",
+        "cleanup",
+    ]
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,10 @@ logger = structlog.get_logger(__name__)
 _SSH_KEEPALIVE_INTERVAL = 30
 _SSH_KEEPALIVE_COUNT_MAX = 5
 _SSH_CLOSE_TIMEOUT = 2.0
+#: Everything a guest streams passes through this cipher. With the AES
+#: instructions of the runner's CPU it costs about a third less CPU time than
+#: AsyncSSH's first choice, ChaCha20-Poly1305; the defaults stay as fallback.
+_SSH_CIPHERS = "^aes256-gcm@openssh.com"
 #: Transport failures after which a guest may still become reachable.
 _TRANSPORT_ERRORS = (OSError, asyncssh.Error, asyncio.TimeoutError)
 
@@ -225,6 +229,7 @@ class QemuSSH(QemuNetwork):
                 username=self._ssh_user,
                 client_keys=[str(self._ssh_key_path)],
                 known_hosts=known_hosts,
+                encryption_algs=_SSH_CIPHERS,
                 connect_timeout=timeout,
                 keepalive_interval=_SSH_KEEPALIVE_INTERVAL,
                 keepalive_count_max=_SSH_KEEPALIVE_COUNT_MAX,

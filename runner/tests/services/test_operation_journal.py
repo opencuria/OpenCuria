@@ -134,6 +134,17 @@ def test_a_refused_journal_keeps_no_file_open(tmp_path):
     journal.close()
 
 
+def test_kept_evidence_is_known_without_an_incarnation(tmp_path):
+    journal = Journal(str(tmp_path))
+    assert not journal.has_checkpoint("workspace")
+    journal.checkpoint("workspace", {"id": "a"}, {"credentials_present": False})
+    assert journal.has_checkpoint("workspace")
+    assert not journal.has_checkpoint("other")
+    journal.invalidate_checkpoint("workspace")
+    assert not journal.has_checkpoint("workspace")
+    journal.close()
+
+
 def test_checkpoint_survives_restart_only_exact_incarnation(tmp_path):
     journal = Journal(str(tmp_path))
     incarnation = {"domain_uuid": "domain", "disk": {"inode": 1, "device": 2}}

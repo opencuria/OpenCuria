@@ -131,6 +131,7 @@ final=$version_dir/$binary
 [ "$(sha256sum "$final" | cut -d ' ' -f 1)" = "$digest" ] || exit 4
 output=$("$final" --version 2>/dev/null) || exit 4
 [ "${output%% *}" = "$version" ] || exit 4
+rm -rf -- "$version_dir"/.claude-corrupt-* 2>/dev/null || :
 printf '%s\n' "$version"
 """
 

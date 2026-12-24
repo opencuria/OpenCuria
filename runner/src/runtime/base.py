@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import abc
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -361,9 +361,13 @@ class RuntimeBackend(abc.ABC):
         self,
         instance_id: str,
         path: str,
-        data: bytes,
+        data: bytes | AsyncIterable[bytes],
     ) -> None:
-        """Extract a tar archive stream into *path* inside the workspace."""
+        """Extract a tar archive stream into *path* inside the workspace.
+
+        Blocks of an iterable are read as fast as the guest takes them, so a
+        large archive never has to be in memory.
+        """
 
     # --- Generic non-TTY bidirectional process streams ---------------------
 

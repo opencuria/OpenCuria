@@ -187,7 +187,7 @@ class _ComposedRuntime(FakeRuntime):
         return "cloned-instance"
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
         self.archives.append((instance_id, path, data))
 
 
@@ -285,7 +285,9 @@ async def test_create_workspace_persists_credentials_and_clones_nothing() -> Non
             return 0, ""
 
         @override
-        async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        async def _extract_archive(
+            self, instance_id: str, path: str, data: bytes
+        ) -> None:
             await self.archives(instance_id, path, data)
 
         @override
@@ -333,7 +335,9 @@ async def test_inject_workspace_credentials_materializes_file_credentials() -> N
             self.commands: list[list[str]] = []
 
         @override
-        async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        async def _extract_archive(
+            self, instance_id: str, path: str, data: bytes
+        ) -> None:
             self.archives.append((instance_id, path, data))
 
         @override

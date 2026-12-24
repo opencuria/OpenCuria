@@ -13,8 +13,8 @@ import stat
 import tarfile
 import tempfile
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlparse
@@ -25,6 +25,7 @@ import structlog
 from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import InteractionFence
+from src.runtime.guest_paths import GUEST_TMP
 
 from . import codex_artifact, computer_use_artifact
 from .spec import (
@@ -46,6 +47,9 @@ from .spec import (
 logger = structlog.get_logger(__name__)
 
 _Result = TypeVar("_Result")
+
+#: Bytes of a cached artifact read into memory at a time while uploading it.
+_UPLOAD_BLOCK_SIZE = 1024 * 1024
 
 #: Fingerprint of the key that signs Claude Code release manifests.
 _CLAUDE_SIGNING_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
@@ -158,6 +162,26 @@ def _try_lock(lock_path: Path) -> int | None:
     return fd
 
 
+async def _archive_blocks(files: Mapping[str, Path]) -> AsyncGenerator[bytes, None]:
+    """Yield a TAR of owner-only files, holding one block of them at a time."""
+    for name, path in files.items():
+        entry = tarfile.TarInfo(name)
+        entry.mode = 0o600
+        with path.open("rb") as source:
+            entry.size = remaining = os.fstat(source.fileno()).st_size
+            yield entry.tobuf()
+            while remaining:
+                block = await asyncio.to_thread(
+                    source.read, min(remaining, _UPLOAD_BLOCK_SIZE)
+                )
+                if not block:
+                    raise ArtifactProvisionError("Artifact cache size mismatch")
+                remaining -= len(block)
+                yield block
+        yield bytes(-entry.size % tarfile.BLOCKSIZE)
+    yield bytes(2 * tarfile.BLOCKSIZE)
+
+
 class ArtifactTransfers:
     """Download pinned artifacts once and stage them in guests safely."""
 
@@ -181,6 +205,8 @@ class ArtifactTransfers:
         self._locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
         self._background_guest_tasks: set[asyncio.Task[Any]] = set()
+        #: Hashes of the files in inspected packages, by pinned archive digest.
+        self._package_hashes: dict[str, dict[str, str]] = {}
         self._manifest = _load_manifest(self._manifest_path)
         self._manifest["artifacts"]["computer-use"] = (
             computer_use_artifact.manifest_entry()
@@ -265,7 +291,7 @@ class ArtifactTransfers:
                 ):
                     digest = await self._receive(response, output, expected_size)
                 output.flush()
-                os.fsync(output.fileno())
+                await asyncio.to_thread(os.fsync, output.fileno())
             if digest != expected_digest:
                 raise ArtifactProvisionError("Artifact checksum mismatch")
             os.chmod(temp_path, 0o600)
@@ -341,15 +367,14 @@ class ArtifactTransfers:
             return None
 
     @staticmethod
-    def _make_archive(path: Path, archive_name: str) -> bytes:
-        """Build a TAR archive without separately loading the source binary."""
-        archive = io.BytesIO()
-        with path.open("rb") as source, tarfile.open(fileobj=archive, mode="w") as tar:
-            info = tarfile.TarInfo(archive_name)
-            info.mode = 0o600
-            info.size = path.stat().st_size
-            tar.addfile(info, source)
-        return archive.getvalue()
+    async def _put_files(
+        runtime: RuntimeBackend, instance_id: str, files: Mapping[str, Path]
+    ) -> None:
+        """Stream *files* into the guest's temporary directory by upload name."""
+        async with aclosing(_archive_blocks(files)) as blocks:
+            await asyncio.wait_for(
+                runtime.put_archive(instance_id, GUEST_TMP, blocks), timeout=600
+            )
 
     async def _complete_guest_operation(
         self, awaitable: Awaitable[_Result], timeout: float

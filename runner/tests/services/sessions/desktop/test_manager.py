@@ -312,6 +312,32 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         assert self.desktop.get_desktop_generation(self.workspace_id) == 5
         self.runtime.commands.assert_not_awaited()
 
+    async def test_recovery_maintains_only_cached_unfinished_workspaces(self) -> None:
+        maintain = AsyncMock()
+        self.desktop.maintain_workspace = maintain
+
+        await self.service.recover_desktop_sessions_from_runtime()
+        maintain.assert_not_awaited()
+
+        for lease_id, workspace_id in (
+            ("ours", self.workspace_id),
+            ("evicted", uuid.uuid4()),
+        ):
+            await self.lease_store.reserve(
+                LeaseIntent(
+                    workspace_id=str(workspace_id),
+                    instance_id="instance-1",
+                    lease_id=lease_id,
+                    kind="viewer",
+                    owner_id=lease_id,
+                    epoch=self.epoch,
+                    revision=1,
+                ),
+                60,
+            )
+        await self.service.recover_desktop_sessions_from_runtime()
+        maintain.assert_awaited_once_with(self.workspace_id)
+
     async def test_stale_session_restart_increments_generation(self) -> None:
         stale = DesktopSession(
             workspace_id=self.workspace_id,

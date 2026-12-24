@@ -8,6 +8,7 @@ Other modules read the cache and lifecycle fence only through its public API.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -218,6 +219,7 @@ class WorkspaceRegistry:
             marks = self.lifecycle_marks()
             # Collect first: a failed/incomplete enumeration must not delete cache.
             observed = await self._observe_runtime()
+            known = len(self._cache)
 
             for ws_id in self._cache.keys() | observed.keys():
                 if not self.observation_current(
@@ -238,7 +240,11 @@ class WorkspaceRegistry:
                 else:
                     # Different incarnation: no old credentials/proof can be inherited.
                     self._cache[ws_id] = incoming
-            logger.info("cache_synced_from_runtime", workspace_count=len(self._cache))
+            # This runs with every heartbeat: only a change is worth a log line.
+            level = logging.INFO if len(self._cache) != known else logging.DEBUG
+            logger.log(
+                level, "cache_synced_from_runtime", workspace_count=len(self._cache)
+            )
 
     def get_cached(self, workspace_id: uuid.UUID) -> WorkspaceInfo:
         """Look up a workspace in the cache or raise."""

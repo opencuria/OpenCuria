@@ -157,8 +157,8 @@ async def test_codex_windows_package_installs_with_exe_entrypoint(
         p.relative_to(installed).as_posix() for p in installed.rglob("*") if p.is_file()
     }
     assert files == WINDOWS_FILES
-    install = next(c for c in runtime.commands if c[0] == "python3")
-    assert install[3] == "install"
+    verify, install = [c for c in runtime.commands if c[0] == "python3"][:2]
+    assert (verify[3], install[3]) == ("verify", "install")
     assert install[7] == WINDOWS_TARGET
     assert set(json.loads(install[8])) == WINDOWS_FILES
     assert all(not source.exists() for source in runtime.uploads)

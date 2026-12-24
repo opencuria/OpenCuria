@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import shlex
 import uuid
+from collections.abc import AsyncGenerator, AsyncIterable
 from typing import TypeGuard
 
 import asyncssh
@@ -47,6 +48,11 @@ _TERMINAL_MODES = {PTY_IUTF8: 1}
 
 #: Bytes read per call from a bounded command's stdout or stderr.
 _EXEC_READ_CHUNK = 64 * 1024
+#: Bytes of an in-memory archive handed to the SSH channel at a time.
+_UPLOAD_BLOCK = 1024 * 1024
+#: Longest wait (seconds) for a stream process to take its input, below the 15 s
+#: the backend waits for the acknowledgement of a write.
+_STDIN_DRAIN_TIMEOUT = 5
 
 
 #: SSH processes opened in binary mode (``encoding=None``), as behind every
@@ -93,6 +99,18 @@ async def _read_bounded(process: GuestProcess, max_output: int) -> tuple[bytes, 
             reader.cancel()
         await asyncio.gather(*readers, return_exceptions=True)
     return stdout, stderr
+
+
+async def _archive_blocks(
+    data: bytes | AsyncIterable[bytes],
+) -> AsyncGenerator[bytes, None]:
+    """Yield an archive in blocks, so the SSH send buffer never holds it whole."""
+    if isinstance(data, bytes):
+        for start in range(0, len(data), _UPLOAD_BLOCK):
+            yield data[start : start + _UPLOAD_BLOCK]
+        return
+    async for block in data:
+        yield block
 
 
 #: Longest transport command for Windows guests: Win32-OpenSSH truncates exec
@@ -487,12 +505,19 @@ class QemuGuestExec(QemuSSH):
         return await self._stream_read_split(handle, stream, size)
 
     async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        """Write raw bytes to the process stdin."""
+        """Write raw bytes to the process stdin.
+
+        The write waits while the guest reads slower than the sender writes, so
+        input does not pile up here. The wait is bounded: a process that pauses
+        reading slows its sender down but keeps its stream.
+        """
         if handle.closed or not data:
             return
         process = _guest_process(handle)
         try:
             process.stdin.write(bytes(data))
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(process.stdin.drain(), _STDIN_DRAIN_TIMEOUT)
         except (asyncssh.Error, OSError, ValueError) as exc:
             raise RuntimeError(f"stream write failed: {exc}") from exc
 
@@ -587,7 +612,9 @@ class QemuGuestExec(QemuSSH):
         )
         return True if control_path else None
 
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def put_archive(
+        self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
+    ) -> None:
         """Upload a tar archive to the VM and extract it at the given path."""
         ssh = await self._get_ssh(instance_id)
         quoted_path = shlex.quote(path)
@@ -604,8 +631,13 @@ class QemuGuestExec(QemuSSH):
             ssh.create_process(extract, stdin=asyncssh.PIPE, encoding=None)
         )
         try:
-            process.stdin.write(data)
-            process.stdin.write_eof()
+            # A tar that ended early closes the pipe; as for one that failed on
+            # the last bytes, callers check what they uploaded.
+            with contextlib.suppress(BrokenPipeError):
+                async for block in _archive_blocks(data):
+                    process.stdin.write(block)
+                    await process.stdin.drain()
+                process.stdin.write_eof()
             await process.wait()
         finally:
             process.close()

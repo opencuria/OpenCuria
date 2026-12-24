@@ -280,6 +280,23 @@ async def test_inventory_merges_status_and_replaces_other_incarnations() -> None
     assert registry.get_cached(creating).status == "creating"
 
 
+async def test_only_a_changed_workspace_count_is_logged_as_information() -> None:
+    """The sync runs with every heartbeat and must not fill the log."""
+    listing = _listed((WORKSPACE, "guest", "running"))
+    registry = WorkspaceRegistry(runtime=runtime_with(list_workspaces=listing))
+    with structlog.testing.capture_logs() as logs:
+        for _ in range(3):
+            await registry.sync_from_runtime()
+        listing.return_value = []
+        await registry.sync_from_runtime()
+    assert [(entry["log_level"], entry["workspace_count"]) for entry in logs] == [
+        ("info", 1),
+        ("debug", 1),
+        ("debug", 1),
+        ("info", 0),
+    ]
+
+
 async def test_inventory_never_touches_workspaces_in_a_lifecycle() -> None:
     registry = WorkspaceRegistry()
     owned = WorkspaceInfo(WORKSPACE, "guest", "starting")

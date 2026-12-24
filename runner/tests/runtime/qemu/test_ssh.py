@@ -66,6 +66,8 @@ async def test_parallel_reconnects_publish_one_connection_with_keepalives(
     assert connect.await_args.kwargs["known_hosts"] == "pinned-key"
     assert connect.await_args.kwargs["keepalive_interval"] == 30
     assert connect.await_args.kwargs["keepalive_count_max"] == 5
+    # AES-GCM is preferred, not required: "^" keeps the other ciphers.
+    assert connect.await_args.kwargs["encryption_algs"] == "^aes256-gcm@openssh.com"
 
 
 async def test_readiness_and_reconnect_share_connection_and_verify_host_key(runtime):

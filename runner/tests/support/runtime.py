@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterable, Callable
 from typing import NoReturn
 
 from typing_extensions import override
@@ -62,7 +62,15 @@ class FakeRuntime(RuntimeBackend):
         _unexpected(f"run {command.argv!r}")
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def put_archive(
+        self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
+    ) -> None:
+        if not isinstance(data, bytes):
+            data = b"".join([block async for block in data])
+        await self._extract_archive(instance_id, path, data)
+
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        """Take one complete uploaded archive."""
         _unexpected("put_archive")
 
     @override
