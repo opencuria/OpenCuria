@@ -21,6 +21,9 @@ CONTROL_COMMAND_KINDS = frozenset(
     }
 )
 
+COMMAND_POLL_SECONDS = 1.0
+"""How often a worker or waiter reads the queue without a wake signal."""
+
 EXECUTION_HEARTBEAT_SECONDS = 2.0
 """How often a live execution worker renews its presence."""
 

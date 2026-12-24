@@ -402,7 +402,7 @@ layers = [
   "admission | child_projection | execution | external_execution | finalization | steering",
   "cancellation | preparation | provider_turns | subagent_coordinator | timeline",
   "turn_setup",
-  "background_tasks | events | recovery | settings | settings_snapshot | state | tool_call_parts",
+  "background_tasks | events | recovery | settings | settings_snapshot | state | stream_buffer | tool_call_parts",
 ]
 
 [[tool.importlinter.contracts]]
@@ -1145,6 +1145,7 @@ strict = [
   "apps/harness/runs/settings_snapshot.py",
   "apps/harness/runs/state.py",
   "apps/harness/runs/steering.py",
+  "apps/harness/runs/stream_buffer.py",
   "apps/harness/runs/subagent_coordinator.py",
   "apps/harness/runs/timeline.py",
   "apps/harness/runs/tool_call_parts.py",

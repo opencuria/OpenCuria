@@ -58,6 +58,15 @@ class QuestionRequest(models.Model):
     class Meta:
         db_table = "harness_question_request"
         ordering = ["-created_at"]
+        indexes = [
+            # Every timeline and chat list asks for the few open questions among
+            # all history.
+            models.Index(
+                fields=["session_id"],
+                name="harness_question_pending_idx",
+                condition=models.Q(status="pending"),
+            ),
+        ]
 
     def __str__(self) -> str:
         """Return a short representation of the question request."""

@@ -16,9 +16,7 @@ from common.exceptions import NotFoundError
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize(
-    "action", ["get_session", "list_timeline_messages", "list_todos"]
-)
+@pytest.mark.parametrize("action", ["get_session", "count_messages", "list_todos"])
 def test_saved_read_requires_an_existing_session(action: str) -> None:
     """Missing histories raise the session error instead of returning empties."""
     session_id = uuid.uuid4()
@@ -41,7 +39,7 @@ def test_saved_reads_preserve_empty_sessions_and_workspace_scope(
         session.id
     ]
     assert service.list_sessions(uuid.uuid4()) == []
-    assert service.list_timeline_messages(session.id) == []
+    assert service.count_messages(session.id) == 0
     assert service.list_todos(session.id) == []
 
 

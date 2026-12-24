@@ -552,7 +552,7 @@ def _plan_send(ctx: ToolContext, args: dict[str, Any]) -> _SendPlan:
     return _SendPlan(
         session=session,
         workspace=workspace,
-        message_count=len(ConversationService().list_timeline_messages(session.id)),
+        message_count=ConversationService().count_messages(session.id),
         skill_ids=skill_ids,
     )
 
@@ -667,7 +667,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
             if request.get("subagent_chat_id")
             else session
         )
-        count = len(ConversationService().list_timeline_messages(session.id))
+        count = ConversationService().count_messages(session.id)
         return session, request, target, count
 
     session, request, target, before_count = await sync_to_async(locate)()

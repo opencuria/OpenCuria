@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Unpack
@@ -30,7 +30,7 @@ from apps.harness.mcp_client import runtime as mcp_runtime_module
 from apps.harness.mcp_client.reload import PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.engine_runs import HarnessRunStatus
-from apps.harness.models.sessions import HarnessSessionStatus
+from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.permissions.service import PermissionService
 from apps.harness.plugin_setup import settle_setups
 from apps.harness.providers.base import Usage
@@ -41,7 +41,7 @@ from apps.harness.repositories.engine_transcripts import (
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.runs.state import AdmittedTurn
-from apps.harness.runs.timeline import tail_remainder
+from apps.harness.runs.timeline import streamed_text, tail_remainder
 from apps.harness.runs.turn_setup import (
     TurnSetup,
     base_tools,
@@ -89,6 +89,7 @@ class ExternalExecutionPorts:
     on_external_root_event: Callable[..., Any]
     provider_turn_revocation_message: Callable[..., Any]
     run_subagent_tool: Callable[..., Any]
+    settle_stream: Callable[[HarnessSession], Awaitable[None]]
     user_abort_requested: Callable[..., Any]
     interactions: InteractionService
     messages: type[HarnessMessageRepository]
@@ -221,6 +222,7 @@ class _ExternalRun:
         )
         self.context["cleanup_confirmed"] = True
         await self.ensure_current()
+        self.context["write_guard"] = self.ensure_current
         if self.ports.accessor_factory is None:
             raise RuntimeError(f"{self.label} engine requires a workspace accessor")
         accessor = await self.ports.accessor_factory(str(self.session.workspace_id))
@@ -370,6 +372,9 @@ class _ExternalRun:
                 self.context["provider_revocation_message"] = revocation
                 raise asyncio.CancelledError() from None
             raise
+        finally:
+            await self.ports.settle_stream(session)
+            self.context.pop("write_guard", None)
 
     async def _settle_result(self, result: RunResult) -> None:
         """Record the answer's new tail, metadata, run status and error text."""
@@ -421,6 +426,8 @@ class _ExternalRun:
 
     async def _owner_closing(self, _owner: dict[str, str]) -> None:
         ownership = self._owner()
+        # Streamed text needs an owner that may still write.
+        await self.ports.settle_stream(self.session)
         if self.engine_id == "codex":
             # Checkpoint persistence follows runner-confirmed shutdown.
             # Preserve this owner's finalization authority, not tool use.
@@ -472,7 +479,9 @@ class _ExternalRun:
         }
 
     async def _emit(self, event: dict[str, Any]) -> None:
-        await self.ensure_current()
+        # Text is checked when it is stored: several deltas share one write.
+        if "write_guard" not in self.context or streamed_text(event) is None:
+            await self.ensure_current()
         await self.ports.on_external_root_event(self.session, self.assistant, event)
 
     async def _on_child_event(self, parent_call_id: str, event: dict[str, Any]) -> None:

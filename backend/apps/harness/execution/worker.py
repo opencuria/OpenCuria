@@ -16,11 +16,13 @@ from apps.harness.contracts.commands import CommandFailed, CommandResult, failur
 from apps.harness.execution.commands import HarnessCommandDispatcher
 from apps.harness.models.commands import (
     ADMISSION_COMMAND_KINDS,
+    COMMAND_POLL_SECONDS,
     CONTROL_COMMAND_KINDS,
     EXECUTION_HEARTBEAT_SECONDS,
     HarnessCommand,
 )
 from apps.harness.repositories.commands import (
+    QUEUED_SIGNAL,
     ExecutionHeartbeatRepository,
     HarnessCommandRepository,
     SteeringSnapshotRepository,
@@ -32,6 +34,7 @@ from apps.runners.services.reply_routing import (
 from common.exceptions import NotFoundError, ServiceError
 from common.process_ownership import ExecutionProcessGuard, execution_process_lock_path
 from common.realtime import get_sio_server
+from common.wake_signals import Wake, wake_signals
 
 if TYPE_CHECKING:
     from apps.harness.services import HarnessService
@@ -93,9 +96,13 @@ class SupervisedJobs:
 
 @dataclass(frozen=True)
 class WorkerSettings:
-    """Polling cadence, command capacities and the runner transport hooks."""
+    """Polling cadence, command capacities and the runner transport hooks.
 
-    interval: float = 0.05
+    Wake signals start the worker at once; ``interval`` is how often it looks
+    for commands without one.
+    """
+
+    interval: float = COMMAND_POLL_SECONDS
     heartbeat_interval: float = EXECUTION_HEARTBEAT_SECONDS
     max_admissions: int = 8
     max_controls: int = 32
@@ -156,6 +163,9 @@ class ExecutionWorker:
         self._poller: _CommandTask | None = None
         self._heartbeat: _CommandTask | None = None
         self._commands: dict[_CommandTask, HarnessCommand] = {}
+        #: Set by a queued command and by one that ends: it frees capacity and
+        #: releases the starts queued behind a stop.
+        self._wake = Wake()
         self._started = False
 
     async def start(self) -> None:
@@ -273,24 +283,29 @@ class ExecutionWorker:
             raise
 
     async def _run(self) -> None:
-        while True:
-            try:
-                allowed = self._allowed_kinds()
-                row = await self._claim(allowed) if allowed else None
-                if row is None:
+        with wake_signals().listen(QUEUED_SIGNAL, self._wake):
+            while True:
+                try:
+                    allowed = self._allowed_kinds()
+                    row = await self._claim(allowed) if allowed else None
+                    if row is None:
+                        await self._wake.wait(self.interval)
+                        continue
+                    self._launch_command(row)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("harness_command_poll_failed", secret_safe=True)
                     await asyncio.sleep(self.interval)
-                    continue
-                self._launch_command(row)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("harness_command_poll_failed", secret_safe=True)
-                await asyncio.sleep(self.interval)
 
     def _launch_command(self, row: HarnessCommand) -> None:
         task = asyncio.create_task(self._execute(row), name=f"harness-command:{row.id}")
         self._commands[task] = row
-        task.add_done_callback(self._commands.pop)
+        task.add_done_callback(self._command_ended)
+
+    def _command_ended(self, task: _CommandTask) -> None:
+        self._commands.pop(task)
+        self._wake.set()
 
     async def _cancel_commands(
         self, commands: tuple[tuple[_CommandTask, HarnessCommand], ...]

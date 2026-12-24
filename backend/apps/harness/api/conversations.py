@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from typing import Any
 
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from ninja import Query, Router, Status
 from pydantic import JsonValue
 
@@ -29,13 +28,13 @@ from apps.harness.schemas import (
     TimelineWindowIn,
 )
 from apps.harness.sessions.conversations import ConversationService
-from apps.runners.services.domains.workspace_access import workspace_allows
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
+from common.json_response import trusted_json_response
 from common.workspace_sharing import WorkspaceAccess
 
 from . import common
-from .common import Answer
+from .common import Answer, ErrorBody
 
 conversation_router = Router(tags=["harness"])
 
@@ -46,28 +45,6 @@ _GATES = APIKeyPermission.HARNESS_PERMISSIONS
 _GATE_ERRORS = (AuthenticationError, NotFoundError, ValueError, LookupError)
 
 
-def _conversation_out(row: dict[str, Any]) -> HarnessConversationOut:
-    """Map one conversation-feed row."""
-    return HarnessConversationOut(
-        session_id=uuid.UUID(row["session_id"]),
-        workspace_id=uuid.UUID(row["workspace_id"]),
-        workspace_name=row["workspace_name"],
-        title=row["title"],
-        status=row["status"],
-        mode=row["mode"],
-        agent_name=row["agent_name"],
-        harness_id=row["harness_id"],
-        model=row.get("model") or "",
-        reasoning_effort=row.get("reasoning_effort") or "",
-        unread=row["unread"],
-        manual_unread=bool(row.get("manual_unread")),
-        needs_attention=bool(row.get("needs_attention")),
-        attention_kind=row.get("attention_kind") or "",
-        updated_at=datetime.fromisoformat(row["updated_at"]),
-        last_message_at=datetime.fromisoformat(row["last_message_at"]),
-    )
-
-
 @conversation_router.get(
     "/harness/conversations/",
     response={200: list[HarnessConversationOut], 403: dict},
@@ -75,7 +52,7 @@ def _conversation_out(row: dict[str, Any]) -> HarnessConversationOut:
 )
 def list_harness_conversations(
     request: HttpRequest,
-) -> Answer[list[HarnessConversationOut]]:
+) -> Answer[list[dict[str, Any]]]:
     """Return root sessions across the workspaces the caller may use in the org.
 
     These are the caller's workspaces and those shared with them for use.
@@ -83,18 +60,13 @@ def list_harness_conversations(
     if not check_api_key_permission(request, _READ):
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
-    workspaces = common.runner_service().runner_lifecycle.list_workspaces(
-        organization_id=caller.org_id,
-        visible_to=caller.user,
+    workspace_ids = common.runner_service().workspace_access.reachable_workspace_ids(
+        caller.user.id, organization_id=caller.org_id, access=WorkspaceAccess.USE
     )
-    rows = ConversationService().list_conversations(
-        workspace_ids=[
-            workspace.id
-            for workspace in workspaces
-            if workspace_allows(workspace, caller.user.id, WorkspaceAccess.USE)
-        ]
+    # Ninja validates the rows against the declared schema.
+    return Status(
+        200, ConversationService().list_conversations(workspace_ids=workspace_ids)
     )
-    return Status(200, [_conversation_out(row) for row in rows])
 
 
 def _mark_read(conversations: ConversationService, session_id: uuid.UUID) -> None:
@@ -193,7 +165,7 @@ def get_harness_timeline(
     request: HttpRequest,
     session_id: uuid.UUID,
     window: Query[TimelineWindowIn],
-) -> Answer[dict[str, Any]]:
+) -> HttpResponse | Status[ErrorBody]:
     """Return the session envelope without heavyweight detail fields.
 
     All messages by default. ``limit`` keeps the newest ones of the range
@@ -204,7 +176,7 @@ def get_harness_timeline(
         return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
-        return Status(200, _timeline(request, caller, session_id, window))
+        return trusted_json_response(_timeline(request, caller, session_id, window))
     except NotFoundError as exc:
         return common.error_answer(exc)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from django.utils.module_loading import import_string
 
 from config.settings import base
 from tests.config.interpreter_fixtures import run_python
@@ -16,6 +17,15 @@ def test_private_provider_hosts_are_trimmed_lowercase_and_never_empty() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "['lab.local', '10.0.0.5']"
+
+
+def test_requests_change_to_the_worker_thread_once() -> None:
+    """A sync-only middleware above an async one costs two thread switches each."""
+    async_capable = [
+        getattr(import_string(path), "async_capable", False) for path in base.MIDDLEWARE
+    ]
+
+    assert async_capable == sorted(async_capable, reverse=True)
 
 
 def test_empty_compose_values_keep_the_auth_defaults() -> None:

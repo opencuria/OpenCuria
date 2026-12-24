@@ -4,9 +4,6 @@ set -e
 echo "==> Running database migrations..."
 python manage.py migrate --noinput
 
-echo "==> Collecting static files..."
-python manage.py collectstatic --noinput
-
 echo "==> Starting Uvicorn API server (agent execution runs in the execution service)..."
 # The explicit `websockets` dependency enables this backend without uvicorn[standard].
 # Frame limit: SOCKETIO_MAX_FRAME_BYTES in common/realtime.py (16 MiB).

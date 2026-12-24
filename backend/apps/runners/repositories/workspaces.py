@@ -141,6 +141,17 @@ class WorkspaceRepository:
         )
 
     @staticmethod
+    def list_sharing_facts(
+        organization_id: uuid.UUID,
+    ) -> list[tuple[uuid.UUID, int | None, str]]:
+        """Return the id, owner and sharing level of the organization's workspaces."""
+        return list(
+            Workspace.objects.filter(organization_id=organization_id)
+            .order_by()
+            .values_list("id", "created_by_id", "sharing")
+        )
+
+    @staticmethod
     def set_sharing(workspace: Workspace, sharing: str) -> Workspace:
         """Store how far the owner shares the workspace."""
         workspace.sharing = sharing

@@ -1,5 +1,7 @@
 """Independent durable delivery loop shared by deployment and tests."""
 
+import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -42,6 +44,10 @@ LIFECYCLE_EVENTS = {
 logger = structlog.get_logger(__name__)
 
 T = TypeVar("T")
+
+#: Cadence of the stages no command waits for: retention locks every image
+#: line, licenses of deleted workspaces are freed with them.
+HOUSEKEEPING_SECONDS = 30.0
 
 
 class RunnerEmitter(Protocol):
@@ -209,6 +215,10 @@ async def _deliver_commands(
 class RecoveryService:
     """One bad command must not stop delivery of other durable commands."""
 
+    def __init__(self) -> None:
+        # Monotonic time counts from the host's boot: the first tick is due.
+        self._housekept_at = -math.inf
+
     async def tick(self, transport: RunnerEmitter) -> None:
         """Advance durable coordinators and deliver due commands independently."""
         stages = _Stages()
@@ -217,10 +227,8 @@ class RecoveryService:
         finished += await stages.run("recreate", RecreateService.tick, [])
         if finished:
             await _notify_finished(finished, stages)
-        await stages.run("retention", ImageRetentionService.tick, [])
-        await stages.run(
-            "windows_licenses", WindowsLicenseAdmission().release_deleted, 0
-        )
+        if time.monotonic() - self._housekept_at >= HOUSEKEEPING_SECONDS:
+            await self._keep_house(stages)
         await _request_inventories(
             transport,
             await stages.run("inventory", InventoryRepository.refresh_candidates, []),
@@ -239,3 +247,13 @@ class RecoveryService:
         )
         await _deliver_commands(transport, commands)
         stages.raise_failures()
+
+    async def _keep_house(self, stages: _Stages) -> None:
+        """Run the slow stages; after a failure they are due at the next tick."""
+        failed = len(stages.failures)
+        await stages.run("retention", ImageRetentionService.tick, [])
+        await stages.run(
+            "windows_licenses", WindowsLicenseAdmission().release_deleted, 0
+        )
+        if len(stages.failures) == failed:
+            self._housekept_at = time.monotonic()

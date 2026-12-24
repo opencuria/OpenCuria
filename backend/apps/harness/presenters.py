@@ -173,17 +173,15 @@ def timeline_to_out(
     messages, parts, older_count = conversations.read_timeline(
         session.id, limit=window.limit, before=window.before, since=window.since
     )
-    message_positions = {str(message.id): message.position for message in messages}
-    parts_by_message: dict[str, list[dict[str, Any]]] = {}
+    parts_by_message: dict[uuid.UUID, list[dict[str, Any]]] = {}
     for part in parts:
-        part.message_position = message_positions.get(str(part.message_id), 0)
         payload = timeline_part_payload(
             part,
             text_output=part.timeline_output
             if part.type in TIMELINE_TEXT_PART_TYPES
             else None,
         )
-        parts_by_message.setdefault(str(part.message_id), []).append(payload)
+        parts_by_message.setdefault(part.message_id, []).append(payload)
     pending = sources.interactions.list_pending_interactions(
         session.id, include_descendants=True
     )
@@ -201,7 +199,7 @@ def timeline_to_out(
         "messages": [
             {
                 **_message_out(message),
-                "parts": parts_by_message.get(str(message.id), []),
+                "parts": parts_by_message.get(message.id, []),
             }
             for message in messages
         ],

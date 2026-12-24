@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -64,19 +66,17 @@ def test_pending_session_ids_name_sessions_once(harness_session) -> None:
         organization_id=harness_session.organization_id,
         title="Other",
     )
-    idle = HarnessSessionRepository.create(
-        workspace_id=harness_session.workspace_id,
-        organization_id=harness_session.organization_id,
-        title="Idle",
-    )
     _ask(harness_session)
     _ask(harness_session)
     rejected = _ask(other)
     QuestionRequestRepository.resolve(
         rejected, answers=[], status=QuestionRequestStatus.REJECTED
     )
-    ids = [harness_session.id, other.id, idle.id]
-    assert QuestionRequestRepository.pending_session_ids(ids) == {harness_session.id}
+    organization_ids = {harness_session.organization_id}
+    assert QuestionRequestRepository.pending_session_ids(organization_ids) == {
+        harness_session.id
+    }
+    assert QuestionRequestRepository.pending_session_ids({uuid.uuid4()}) == set()
 
 
 def test_empty_session_lists_need_no_query() -> None:

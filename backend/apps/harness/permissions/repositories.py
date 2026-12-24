@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from typing import NotRequired, TypedDict, Unpack
 
 from django.db.models import Q
@@ -99,13 +100,13 @@ class PermissionRequestRepository:
         return list(query.order_by("created_at"))
 
     @staticmethod
-    def pending_session_ids(session_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-        """Return requested sessions with pending gates, without action payloads."""
-        if not session_ids:
+    def pending_session_ids(organization_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+        """Return the sessions with pending gates, without action payloads."""
+        if not organization_ids:
             return set()
         return set(
             perm_models.PermissionRequest.objects.filter(
-                session_id__in=session_ids,
+                organization_id__in=organization_ids,
                 status=perm_models.PermissionRequestStatus.PENDING,
             )
             .order_by()

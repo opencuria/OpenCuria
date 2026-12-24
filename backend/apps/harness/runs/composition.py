@@ -496,6 +496,7 @@ class HarnessCollaborators:
             on_external_root_event=projection.on_root_event,
             provider_turn_revocation_message=providers.revocation_message,
             run_subagent_tool=s.run_subagent_tool,
+            settle_stream=s.timeline.settle_stream,
             user_abort_requested=s.user_abort_requested,
             interactions=s.interactions,
             messages=s.messages,

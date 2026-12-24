@@ -24,7 +24,7 @@ def postgresql_databases(environ: Mapping[str, str]) -> dict[str, dict[str, str]
     """Return ``DATABASES`` for the PostgreSQL server the ``DB_*`` variables name."""
     return {
         "default": {
-            "ENGINE": "django.db.backends.postgresql",
+            "ENGINE": "common.postgresql",
             "NAME": environ.get("DB_NAME", "opencuria"),
             "USER": environ.get("DB_USER", "opencuria"),
             "PASSWORD": environ.get("DB_PASSWORD", ""),

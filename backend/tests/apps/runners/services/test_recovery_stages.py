@@ -9,6 +9,7 @@ from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.services import recovery
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.infra.frontend_bus import FrontendBusService
@@ -120,3 +121,35 @@ async def test_an_unknown_stored_event_fails_its_task_at_once(stages, monkeypatc
     assert "task:renamed_operation" in reason
     transport.emit.assert_awaited_once()
     assert transport.emit.await_args.args[0] == "task:stop_workspace"
+
+
+async def test_housekeeping_runs_on_the_first_tick_and_then_rarely(stages, monkeypatch):
+    """Retention and licenses keep their own cadence; deliveries keep the tick's."""
+    now = 1000.0
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(recovery, "time", clock)
+    service = RecoveryService()
+    transport = AsyncMock()
+
+    for _ in range(3):
+        await service.tick(transport)
+    for name in ("retention", "windows_licenses"):
+        assert stages[name].call_count == 1
+    assert stages["commands"].call_count == transport.emit.await_count == 3
+
+    now += recovery.HOUSEKEEPING_SECONDS
+    await service.tick(transport)
+    for name in ("retention", "windows_licenses"):
+        assert stages[name].call_count == 2
+
+
+async def test_failed_housekeeping_is_due_again_at_the_next_tick(stages):
+    """A temporary failure does not postpone retention by its whole cadence."""
+    service = RecoveryService()
+    stages["retention"].side_effect = [RuntimeError("temporary"), []]
+
+    with pytest.raises(RuntimeError, match="stages failed: retention"):
+        await service.tick(AsyncMock())
+    await service.tick(AsyncMock())
+
+    assert stages["retention"].call_count == 2

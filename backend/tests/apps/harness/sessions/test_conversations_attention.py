@@ -48,21 +48,22 @@ def gates(request: pytest.FixtureRequest) -> tuple[Any, Any, dict[str, Any]]:
 def test_pending_session_ids_are_scoped_distinct_and_payload_free(
     gates: tuple[Any, Any, dict[str, Any]],
 ) -> None:
-    """Duplicates collapse; resolved and unrequested sessions cannot flag a chat."""
+    """Duplicates collapse; resolved and foreign requests cannot flag a chat."""
     model, repository, fields = gates
+    organization_id, foreign_id = uuid.uuid4(), uuid.uuid4()
     session_id, other_id, resolved_id = (uuid.uuid4() for _ in range(3))
-    for scope, status in [
-        (session_id, "pending"),
-        (session_id, "pending"),
-        (other_id, "pending"),
-        (resolved_id, "rejected"),
+    for owner, scope, status in [
+        (organization_id, session_id, "pending"),
+        (organization_id, session_id, "pending"),
+        (foreign_id, other_id, "pending"),
+        (organization_id, resolved_id, "rejected"),
     ]:
         model.objects.create(
-            organization_id=uuid.uuid4(), session_id=scope, status=status, **fields
+            organization_id=owner, session_id=scope, status=status, **fields
         )
 
     with CaptureQueriesContext(connection) as queries:
-        ids = repository.pending_session_ids([session_id, resolved_id, uuid.uuid4()])
+        ids = repository.pending_session_ids({organization_id})
 
     assert ids == {session_id}
     assert len(queries) == 1
@@ -74,7 +75,7 @@ def test_pending_session_ids_are_scoped_distinct_and_payload_free(
 
     # Re-read after resolution: no retained state or cache may keep the flag.
     model.objects.filter(session_id=session_id).update(status="rejected")
-    assert repository.pending_session_ids([session_id]) == set()
+    assert repository.pending_session_ids({organization_id}) == set()
 
 
 def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
@@ -90,6 +91,9 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
         organization_id=root.organization_id,
         parent_id=root.id,
     )
+    beside = HarnessSessionRepository.create(
+        workspace_id=root.workspace_id, organization_id=root.organization_id
+    )
     question = QuestionRequest.objects.create(
         organization_id=root.organization_id,
         session_id=child.id,
@@ -103,14 +107,10 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
     )
     service = ConversationService()
     with CaptureQueriesContext(connection) as queries:
-        flags = service.attention_for_sessions([root, child])
-    assert flags == {
-        session.id: SessionAttention(needs_attention=True, attention_kind="both")
-        for session in [root, child]
-    }
-    assert len(queries) == 3  # One ancestry read and two ID projections.
-    for query in queries.captured_queries[1:]:
-        assert query["sql"].startswith("SELECT DISTINCT ")
+        flags = service.attention_for_sessions([root, child, beside])
+    waiting = SessionAttention(needs_attention=True, attention_kind="both")
+    assert flags == {root.id: waiting, child.id: waiting, beside.id: NO_ATTENTION}
+    for query in queries.captured_queries:
         assert "questions" not in query["sql"]
         assert "pattern" not in query["sql"]
 
@@ -121,4 +121,7 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
     PermissionRequestRepository.mark_resolved(
         permission, approved=False, remember="once"
     )
-    assert service.attention_for_sessions([root])[root.id] == NO_ATTENTION
+    with CaptureQueriesContext(connection) as queries:
+        assert service.attention_for_sessions([root])[root.id] == NO_ATTENTION
+    # Nothing is pending: two ID projections, no ancestry read.
+    assert len(queries) == 2

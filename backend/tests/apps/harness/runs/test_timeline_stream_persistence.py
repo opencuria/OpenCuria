@@ -10,13 +10,16 @@ from typing import Any
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import connection, connections
+from structlog.testing import capture_logs
 
 from apps.harness.models.sessions import HarnessMessage, HarnessPart
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.runs import stream_buffer
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART, tail_remainder
 from apps.harness.services import HarnessService
+from common.exceptions import ConflictError
 from tests.apps.harness.support.helpers import parts_for_message
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -71,6 +74,7 @@ async def test_stream_is_committed_before_emit_and_preserves_kind_boundaries(
         await service.on_runner_event(
             session, message, {"type": "part_updated", "delta": delta, "step": 3}
         )
+    await service.timeline.settle_stream(session)
     assert observed == [
         ("existing one", "existing one", False),
         ("existing one", "think\n", False),
@@ -176,7 +180,129 @@ async def test_concurrent_text_events_remain_ordered(harness_workspace: Any) -> 
             for delta in deltas
         ]
     )
+    await service.timeline.settle_stream(session)
     await sync_to_async(message.refresh_from_db)()
     await sync_to_async(part.refresh_from_db)()
     assert message.content == part.output == "existing " + "".join(deltas)
-    assert emitted == deltas
+    assert "".join(emitted) == "".join(deltas)
+
+
+async def test_a_burst_of_deltas_costs_two_writes(
+    harness_workspace: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cost of streaming follows time, not the number of tokens."""
+    monkeypatch.setattr(stream_buffer, "WRITE_INTERVAL", 3600.0)
+    session, message, part, service = await sync_to_async(_stream)(harness_workspace)
+    original_save = HarnessMessage.save
+    written: list[str] = []
+    emitted: list[str] = []
+
+    def counted_save(self: HarnessMessage, *args: Any, **kwargs: Any) -> None:
+        written.append(self.content)
+        original_save(self, *args, **kwargs)
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        emitted.append(data["delta"]["text"])
+
+    monkeypatch.setattr(HarnessMessage, "save", counted_save)
+    service._emit = emit
+    deltas = [f"{index}," for index in range(200)]
+    for delta in deltas:
+        await service.on_runner_event(
+            session, message, {"type": "part_updated", "delta": {"text": delta}}
+        )
+    await service.timeline.settle_stream(session)
+
+    assert written == ["existing 0,", "existing " + "".join(deltas)]
+    assert emitted == ["0,", "".join(deltas[1:])]
+    await sync_to_async(part.refresh_from_db)()
+    assert part.output == written[-1]
+
+
+async def test_another_event_first_stores_the_text_before_it(
+    harness_workspace: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool call never appears before the text the model wrote ahead of it."""
+    monkeypatch.setattr(stream_buffer, "WRITE_INTERVAL", 3600.0)
+    session, message, _, service = await sync_to_async(_stream)(harness_workspace)
+    emitted: list[dict[str, Any]] = []
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        emitted.append(data["delta"])
+
+    service._emit = emit
+    for text in ("I ", "look "):
+        await service.on_runner_event(
+            session, message, {"type": "part_updated", "delta": {"text": text}}
+        )
+    await service.on_runner_event(
+        session, message, {"type": "tool_queued", "call_id": "c1", "tool": "read"}
+    )
+
+    assert [next(iter(delta)) for delta in emitted] == ["text", "text", "tool_started"]
+    parts = await sync_to_async(parts_for_message)(message.id)
+    assert [(row.type, row.state, row.output) for row in parts] == [
+        ("text", "completed", "existing I look "),
+        ("tool", "pending", ""),
+    ]
+
+
+async def test_text_no_database_takes_holds_up_nothing(
+    harness_workspace: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Half an emoji or NUL costs that character, not the rest of the run."""
+    monkeypatch.setattr(stream_buffer, "WRITE_INTERVAL", 3600.0)
+    session, message, _, service = await sync_to_async(_stream)(harness_workspace)
+    emitted: list[dict[str, Any]] = []
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        emitted.append(data["delta"])
+
+    service._emit = emit
+    deltas = ["Hi ", "\ud83d", "\ude00", " a\x00b", "\ud83d"]
+    for text in deltas:
+        await service.on_runner_event(
+            session, message, {"type": "part_updated", "delta": {"text": text}}
+        )
+    await service.on_runner_event(
+        session, message, {"type": "tool_queued", "call_id": "c1", "tool": "read"}
+    )
+
+    assert emitted[:2] == [{"text": "Hi "}, {"text": "\U0001f600 a\ufffdb\ufffd"}]
+    assert next(iter(emitted[2])) == "tool_started"
+    await sync_to_async(message.refresh_from_db)()
+    assert message.content == "existing Hi \U0001f600 a\ufffdb\ufffd"
+    # The raw final answer adds nothing that could fail to be stored.
+    assert tail_remainder(message.content, "existing " + "".join(deltas)) == ""
+
+
+async def test_a_superseded_worker_stores_no_buffered_text(
+    harness_workspace: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write guard is asked at the write, and its refusal ends the run's text."""
+    monkeypatch.setattr(stream_buffer, "WRITE_INTERVAL", 3600.0)
+    session, message, _, service = await sync_to_async(_stream)(harness_workspace)
+    refused = False
+
+    async def guard() -> None:
+        if refused:
+            raise ConflictError("run ownership was superseded")
+
+    context = service.run_registry.get_context(str(session.id))
+    context["write_guard"] = guard
+    for text in ("mine ", "too late"):
+        await service.on_runner_event(
+            session, message, {"type": "part_updated", "delta": {"text": text}}
+        )
+    refused = True
+
+    with pytest.raises(ConflictError):
+        await service.on_runner_event(
+            session, message, {"type": "step_start", "step": 4}
+        )
+    with capture_logs() as logs:
+        await service.timeline.settle_stream(session)
+
+    assert [log["event"] for log in logs] == ["harness_stream_not_settled"]
+    await sync_to_async(message.refresh_from_db)()
+    assert message.content == "existing mine "

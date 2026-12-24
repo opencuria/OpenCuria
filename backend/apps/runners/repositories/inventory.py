@@ -146,16 +146,17 @@ class InventoryRepository:
     def refresh_candidates() -> list[InventoryRefresh]:
         """Lease pending requests with bounded polling; reconnect uses current SID."""
         now = timezone.now()
+        due = InventoryRefresh.objects.filter(
+            fulfilled_at__isnull=True,
+            next_delivery_at__lte=now,
+            runner__status="online",
+        ).exclude(runner__sid="")
+        # Idle polling must not acquire SQLite's single writer reservation.
+        if not due.exists():
+            return []
         with transaction.atomic():
             rows = list(
-                InventoryRefresh.objects.select_for_update(of=("self",))
-                .select_related("runner")
-                .filter(
-                    fulfilled_at__isnull=True,
-                    next_delivery_at__lte=now,
-                    runner__status="online",
-                )
-                .exclude(runner__sid="")[:100]
+                due.select_for_update(of=("self",)).select_related("runner")[:100]
             )
             for row in rows:
                 row.next_delivery_at = now + timedelta(seconds=30)

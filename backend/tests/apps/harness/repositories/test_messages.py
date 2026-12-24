@@ -110,7 +110,7 @@ def test_history_starts_at_a_position_or_an_eligible_anchor(harness_session) -> 
 def test_timeline_reads_user_text_only(harness_session) -> None:
     messages = _chat(harness_session, "user", "assistant")
 
-    rows = Messages.list_timeline_for_session(harness_session.id)
+    rows, _older = Messages.timeline_window(harness_session.id)
 
     assert [row.id for row in rows] == [m.id for m in messages]
     assert [row.timeline_content for row in rows] == ["user 0", ""]
@@ -152,6 +152,9 @@ def test_single_message_reads(harness_session) -> None:
     HarnessMessage.objects.filter(id=user.id).update(content="changed")
     assert Messages.refresh(user).content == "changed"
     assert Messages.count_for_session(harness_session.id, role="assistant") == 2
+    assert Messages.count_for_session(harness_session.id) == len(
+        Messages.list_for_session(harness_session.id)
+    )
     assert (
         Messages.get_latest_assistant(harness_session.id, exclude_id=second.id) == first
     )

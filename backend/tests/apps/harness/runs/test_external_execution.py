@@ -253,3 +253,53 @@ async def test_an_unrenderable_failure_propagates_after_teardown(
     finalize = ports.finalize_owned_claude_error
     assert isinstance(finalize, AsyncMock)
     finalize.assert_awaited_once()
+
+
+def _owned_run(ports: ExternalExecutionPorts, ownership: Any) -> Any:
+    session = HarnessSession(id=uuid.uuid4(), workspace_id=uuid.uuid4())
+    return external_execution._ExternalRun(
+        ports,
+        {"ownership": ownership},
+        "claude",
+        {
+            "session": session,
+            "prompt": "hi",
+            "history": [],
+            "assistant": HarnessMessage(id=uuid.uuid4(), session=session),
+            "organization_id": uuid.uuid4(),
+            "depth": 0,
+            "max_depth": 1,
+        },
+    )
+
+
+async def test_streamed_text_is_checked_at_its_write_not_per_token() -> None:
+    """A guarded run asks for ownership per event, but not per text delta."""
+    ownership = AsyncMock()
+    run = _owned_run(_ports(), ownership)
+    text = {"type": "part_updated", "step": 1, "delta": {"text": "a"}}
+    context = {"type": "part_updated", "step": 1, "delta": {"context": {}}}
+
+    await run._emit(text)
+    assert ownership.is_current_owner.await_count == 1
+    run.context["write_guard"] = run.ensure_current
+    await run._emit(text)
+    assert ownership.is_current_owner.await_count == 1
+    await run._emit(context)
+    assert ownership.is_current_owner.await_count == 2
+
+
+async def test_buffered_text_is_stored_before_the_run_gives_up_its_writes() -> None:
+    """Closing fences the run's writes, so its last text must come first."""
+    order: list[str] = []
+    ownership = AsyncMock()
+    ownership.begin_close.side_effect = lambda: order.append("close") or True
+
+    async def settle(_session: HarnessSession) -> None:
+        order.append("text")
+
+    run = _owned_run(_ports(settle_stream=settle), ownership)
+
+    await run._on_owner({}, "closing")
+
+    assert order == ["text", "close"]

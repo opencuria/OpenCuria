@@ -123,21 +123,17 @@ def test_get_pending_returns_the_requested_pending_row_only(
 def test_pending_session_ids_name_sessions_with_open_requests(
     pending_requests: list[PermissionRequest],
 ) -> None:
-    first, _, other, *_ = pending_requests
-    resolved_only = uuid.uuid4()
-    PermissionRequest.objects.create(
-        organization_id=uuid.uuid4(),
-        session_id=resolved_only,
-        tool="bash",
-        pattern="done",
-        status="approved",
-    )
+    first, approved, other, *_ = pending_requests
 
     assert PermissionRequestRepository.pending_session_ids(
-        [first.session_id, resolved_only]
+        [first.organization_id, approved.organization_id]
     ) == {first.session_id}
+    assert (
+        PermissionRequestRepository.pending_session_ids([approved.organization_id])
+        == set()
+    )
     assert PermissionRequestRepository.pending_session_ids(
-        [first.session_id, other.session_id]
+        [first.organization_id, other.organization_id]
     ) == {first.session_id, other.session_id}
     assert PermissionRequestRepository.pending_session_ids([]) == set()
 

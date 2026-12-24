@@ -165,10 +165,10 @@ class ConversationService:
             raise NotFoundError("HarnessPart", str(part_id))
         return part
 
-    def list_timeline_messages(self, session_id: uuid.UUID) -> list[HarnessMessage]:
-        """Return message headers without duplicate assistant text bodies."""
+    def count_messages(self, session_id: uuid.UUID) -> int:
+        """Return how many messages the saved history holds."""
         self.get_session(session_id)
-        return self.messages.list_timeline_for_session(session_id)
+        return self.messages.count_for_session(session_id)
 
     async def discard_empty_chat(self, session: HarnessSession) -> None:
         """Delete a just-created chat whose first run was never admitted.
@@ -392,48 +392,26 @@ class ConversationService:
         """Return pending-gate attention flags keyed by session id.
 
         Child (subagent) gates count toward every ancestor in *sessions*,
-        so a root conversation is marked when a descendant is waiting.
+        so a root conversation is marked when a descendant is waiting. Few
+        gates are ever pending: starting from them keeps the cost independent
+        of how many chats exist.
         """
         if not sessions:
             return {}
-        workspace_ids = list({session.workspace_id for session in sessions})
-        id_parents = self.sessions.list_id_parent_for_workspaces(workspace_ids)
-        children_map: dict[uuid.UUID, list[uuid.UUID]] = {}
-        all_ids: list[uuid.UUID] = []
-        for session_id, parent_id in id_parents:
-            all_ids.append(session_id)
-            if parent_id is None:
-                continue
-            children_map.setdefault(parent_id, []).append(session_id)
-        pending_perm_ids = self.permission_requests.pending_session_ids(all_ids)
-        pending_question_ids = self.questions.pending_session_ids(all_ids)
-        result: dict[uuid.UUID, SessionAttention] = {}
-        for session in sessions:
-            tree = _descendant_ids(session.id, children_map)
-            result[session.id] = _attention(
-                has_permission=any(sid in pending_perm_ids for sid in tree),
-                has_question=any(sid in pending_question_ids for sid in tree),
+        organization_ids = {session.organization_id for session in sessions}
+        permissions = self.sessions.with_ancestors(
+            self.permission_requests.pending_session_ids(organization_ids)
+        )
+        questions = self.sessions.with_ancestors(
+            self.questions.pending_session_ids(organization_ids)
+        )
+        return {
+            session.id: _attention(
+                has_permission=session.id in permissions,
+                has_question=session.id in questions,
             )
-        return result
-
-
-def _descendant_ids(
-    session_id: uuid.UUID,
-    children_map: dict[uuid.UUID, list[uuid.UUID]],
-) -> list[uuid.UUID]:
-    """Return *session_id* followed by descendant ids from *children_map*."""
-    ids: list[uuid.UUID] = [session_id]
-    queue: list[uuid.UUID] = [session_id]
-    seen: set[uuid.UUID] = {session_id}
-    while queue:
-        current = queue.pop(0)
-        for child_id in children_map.get(current, []):
-            if child_id in seen:
-                continue
-            seen.add(child_id)
-            ids.append(child_id)
-            queue.append(child_id)
-    return ids
+            for session in sessions
+        }
 
 
 def _forked_title(title: str) -> str:

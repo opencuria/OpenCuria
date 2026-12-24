@@ -26,6 +26,7 @@ from apps.runners.realtime.sio_server import create_sio_app
 from apps.runners.services import reply_routing
 from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
 from apps.workspace_files.realtime.file_links import workspace_files_app
+from common.wake_signals import wake_signals
 
 log = structlog.get_logger(__name__)
 
@@ -66,6 +67,7 @@ async def _lifespan(receive: ASGIReceiveCallable, send: ASGISendCallable) -> Non
             elif message["type"] == "lifespan.shutdown":
                 await serving.aclose()
                 await reply_routing.stop_runner_reply_relay()
+                await wake_signals().close()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 

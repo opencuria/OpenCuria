@@ -121,6 +121,27 @@ class WorkspaceAccessService:
         level = access_level(sharing=sharing, owner_id=owner_id, user_id=user_id)
         return level is not None and level.allows(access)
 
+    def reachable_workspace_ids(
+        self, user_id: int, *, organization_id: uuid.UUID, access: WorkspaceAccess
+    ) -> list[uuid.UUID]:
+        """Return the workspaces of the org an active member may reach with *access*.
+
+        The caller checks the membership.
+        """
+        return [
+            workspace_id
+            for workspace_id, owner_id, sharing in self.workspaces.list_sharing_facts(
+                organization_id
+            )
+            if (
+                level := access_level(
+                    sharing=sharing, owner_id=owner_id, user_id=user_id
+                )
+            )
+            is not None
+            and level.allows(access)
+        ]
+
     def resolve_desktop_viewer(
         self, user_id: int | str, workspace_id: str
     ) -> tuple[User, uuid.UUID]:

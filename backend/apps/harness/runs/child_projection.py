@@ -194,6 +194,7 @@ class ExternalChildProjection:
         session = child_ctx["session"]
         assistant = child_ctx["assistant"]
         status = str(event.get("status") or "completed")
+        await self.ports.timeline.settle_stream(session)
         await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
             assistant
         )

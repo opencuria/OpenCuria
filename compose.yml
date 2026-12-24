@@ -1,11 +1,20 @@
 # Control plane. install.sh copies this file to /opt/opencuria and writes its .env;
 # required variables fail with a message below.
+# Every health check starts new processes, so they run only every 30 seconds.
+# During start_period Docker 27 and newer check every 5 seconds without
+# start_interval, which Compose refuses on Docker before 25.
 name: opencuria
 services:
   db:
     image: postgres:16-alpine
     container_name: opencuria_db
     restart: unless-stopped
+    logging: &logging
+      # Bounded on disk: Docker's default keeps every line for good.
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
     volumes:
       - pgdata:/var/lib/postgresql/data
     environment:
@@ -18,13 +27,15 @@ services:
       test:
         - CMD-SHELL
         - pg_isready -U ${DB_USER:-opencuria}
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      retries: 12
+      retries: 5
+      start_period: 60s
   redis:
     image: redis:7-alpine
     container_name: opencuria_redis
     restart: unless-stopped
+    logging: *logging
     # Runner commands carry credentials through Redis pub/sub: never without auth.
     command:
       - redis-server
@@ -41,13 +52,15 @@ services:
         - CMD
         - redis-cli
         - ping
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      retries: 12
+      retries: 5
+      start_period: 60s
   backend:
     image: ghcr.io/opencuria/backend:${OPENCURIA_TAG:-latest}
     container_name: opencuria_backend
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
@@ -110,16 +123,22 @@ services:
       - opencuria-net
     healthcheck:
       test:
-        - CMD-SHELL
-        - python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/')"
-      interval: 15s
+        - CMD
+        - bash # starting Python costs many times the CPU
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8000 &&
+          printf 'GET /api/v1/health/ HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
+          read -r answer <&3 && [[ $$answer == *' 200 '* ]]
+      interval: 30s
       timeout: 10s
       retries: 6
-      start_period: 30s
+      start_period: 120s
   execution:
     image: ghcr.io/opencuria/backend:${OPENCURIA_TAG:-latest}
     container_name: opencuria_execution
     restart: unless-stopped
+    logging: *logging
     entrypoint: [python, manage.py, execute_harness]
     environment: *backend_environment
     volumes: *backend_volumes
@@ -133,6 +152,7 @@ services:
     image: ghcr.io/opencuria/webapp:${OPENCURIA_TAG:-latest}
     container_name: opencuria_webapp
     restart: unless-stopped
+    logging: *logging
     depends_on:
       backend:
         condition: service_healthy
@@ -143,6 +163,7 @@ services:
   recovery:
     image: ghcr.io/opencuria/backend:${OPENCURIA_TAG:-latest}
     restart: unless-stopped
+    logging: *logging
     environment: *backend_environment
     volumes: *backend_volumes
     networks: *backend_networks
@@ -158,6 +179,7 @@ services:
     image: caddy:2-alpine
     container_name: opencuria_proxy
     restart: unless-stopped
+    logging: *logging
     profiles:
       - proxy
     depends_on:

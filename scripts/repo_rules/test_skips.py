@@ -53,6 +53,7 @@ POSTGRESQL_FILES = (
     "tests/apps/harness/repositories/test_messages_fork_copy.py",
     "tests/apps/credentials/oauth/test_repositories.py",
     "tests/apps/organizations/services/test_invitations_postgres_concurrency.py",
+    "tests/common/postgresql/test_base.py",
 )
 #: Skips the backend's main test job expects.
 BACKEND_SKIPS = (

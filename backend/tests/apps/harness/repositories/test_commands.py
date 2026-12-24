@@ -5,7 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 
 from apps.harness.contracts.commands import CommandResult
 from apps.harness.models.commands import (
@@ -204,3 +205,36 @@ def test_a_stop_fences_same_instant_starts_by_id_only() -> None:
     assert claim(uuid.uuid4(), allowed_kinds={"abort"}).id == control.id
     assert Commands.get(before.id).state == "completed"
     assert Commands.get(after.id).state == "queued"
+
+
+def _transactions(queries: CaptureQueriesContext) -> int:
+    return sum(query["sql"].startswith("BEGIN") for query in queries.captured_queries)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_looking_for_work_takes_no_write_lock() -> None:
+    """An idle worker looks all the time; SQLite has one writer for everybody."""
+    done = Commands.enqueue("abort", {})
+    owner = uuid.uuid4()
+    claim(owner)
+    Commands.complete(done.id, owner, {"ok": True, "value": None})
+
+    with CaptureQueriesContext(connection) as queries:
+        assert Commands.claim(owner) is None
+
+    assert len(queries) == 1
+    assert _transactions(queries) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_renewed_presence_is_one_statement() -> None:
+    """The heartbeat creates its row once and only updates it from then on."""
+    owner = uuid.uuid4()
+    Heartbeats.beat(owner)
+    first = HarnessExecutionHeartbeat.objects.get(owner_id=owner).beat_at
+
+    with CaptureQueriesContext(connection) as queries:
+        Heartbeats.beat(owner)
+
+    assert len(queries) == 1
+    assert HarnessExecutionHeartbeat.objects.get(owner_id=owner).beat_at > first

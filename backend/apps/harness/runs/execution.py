@@ -199,13 +199,16 @@ class _NativeRun:
         loop_runner = self._loop_runner(models.resolve, bench)
         opts = self._options(models, bench, limits)
         self.phase = "run"
-        result = await loop_runner.run(
-            self.turn["prompt"],
-            self.session.agent_name or "build",
-            model,
-            self.session.mode,
-            opts,
-        )
+        try:
+            result = await loop_runner.run(
+                self.turn["prompt"],
+                self.session.agent_name or "build",
+                model,
+                self.session.mode,
+                opts,
+            )
+        finally:
+            await self.ports.timeline.settle_stream(self.session)
         if self.mcp_runtime is not None:
             for path in await self.mcp_runtime.finish():
                 result.output = append_video_to_output(result.output or "", path)

@@ -6,6 +6,7 @@ import json
 import uuid
 from collections.abc import Collection
 from datetime import timedelta
+from functools import partial
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
@@ -27,13 +28,30 @@ from apps.harness.models.commands import (
     HarnessSteeringSnapshot,
 )
 from common.utils import decrypt_value, encrypt_value
+from common.wake_signals import wake_signals
 
+#: Wake signal of the execution worker: a request was queued.
+QUEUED_SIGNAL = "harness-command-queued"
 #: A steering queue entry as published for reconnecting clients.
 SteerSnapshotEntry = dict[str, str]
 
 
+def completed_signal(command_id: uuid.UUID) -> str:
+    """Name the wake signal of a request's waiter: its reply is there."""
+    return f"harness-command-completed:{command_id}"
+
+
+def _signal(*names: str) -> None:
+    """Wake the waiters of what the current transaction writes, once it commits."""
+    for name in names:
+        transaction.on_commit(partial(wake_signals().notify, name))
+
+
 class HarnessCommandRepository:
-    """Claim once and fence every completion by the execution owner's identity."""
+    """Claim once and fence every completion by the execution owner's identity.
+
+    Queued requests and replies wake their waiter in the other process.
+    """
 
     @staticmethod
     def enqueue(
@@ -49,11 +67,13 @@ class HarnessCommandRepository:
             and uuid.UUID(str(session_id)) != uuid.UUID(str(payload_session))
         ):
             raise ValueError("Command session identity does not match payload")
-        return HarnessCommand.objects.create(
+        command = HarnessCommand.objects.create(
             kind=kind,
             session_id=session_id or payload_session,
             payload_encrypted=encrypt_value(json.dumps(payload)),
         )
+        _signal(QUEUED_SIGNAL)
+        return command
 
     @staticmethod
     def get(command_id: uuid.UUID) -> HarnessCommand:
@@ -86,10 +106,14 @@ class HarnessCommandRepository:
         cls, owner_id: uuid.UUID, *, allowed_kinds: Collection[str] | None = None
     ) -> HarnessCommand | None:
         """Claim the oldest request in a lane with available execution capacity."""
+        waiting = HarnessCommand.objects.filter(state=HarnessCommand.State.QUEUED)
+        if allowed_kinds is not None:
+            waiting = waiting.filter(kind__in=allowed_kinds)
+        # An idle look must not acquire SQLite's single writer reservation.
+        if not waiting.exists():
+            return None
         with transaction.atomic():
-            queued = HarnessCommand.objects.select_for_update().filter(
-                state=HarnessCommand.State.QUEUED
-            )
+            queued = waiting.select_for_update()
             prior_controls = HarnessCommand.objects.filter(
                 session_id=OuterRef("session_id"),
                 kind__in={"abort", "delete"},
@@ -104,8 +128,6 @@ class HarnessCommandRepository:
             queued = queued.alias(prior_control=Exists(prior_controls)).filter(
                 ~Q(kind__in=ADMISSION_COMMAND_KINDS) | Q(prior_control=False)
             )
-            if allowed_kinds is not None:
-                queued = queued.filter(kind__in=allowed_kinds)
             command = queued.order_by("created_at", "id").first()
             if command is None:
                 return None
@@ -132,12 +154,14 @@ class HarnessCommandRepository:
             created_at=control.created_at, id__lt=control.id
         )
         now = timezone.now()
-        HarnessCommand.objects.filter(
+        superseded = HarnessCommand.objects.filter(
             earlier,
             session_id=control.session_id,
             state=HarnessCommand.State.QUEUED,
             kind__in=ADMISSION_COMMAND_KINDS,
-        ).update(
+        )
+        _signal(*map(completed_signal, superseded.values_list("id", flat=True)))
+        superseded.update(
             state=HarnessCommand.State.COMPLETED,
             owner_id=owner_id,
             claimed_at=now,
@@ -158,19 +182,20 @@ class HarnessCommandRepository:
         command_id: uuid.UUID, owner_id: uuid.UUID, result: CommandResult
     ) -> bool:
         """Publish only while the caller still owns this exact claimed request."""
-        return bool(
-            HarnessCommand.objects.filter(
-                pk=command_id,
-                state=HarnessCommand.State.CLAIMED,
-                owner_id=owner_id,
-            ).update(
-                state=HarnessCommand.State.COMPLETED,
-                result_encrypted=encrypt_value(json.dumps(result)),
-                completed_at=timezone.now(),
-                # Once effects finish there is no reason to retain a second prompt copy.
-                payload_encrypted="",
-            )
+        completed = HarnessCommand.objects.filter(
+            pk=command_id,
+            state=HarnessCommand.State.CLAIMED,
+            owner_id=owner_id,
+        ).update(
+            state=HarnessCommand.State.COMPLETED,
+            result_encrypted=encrypt_value(json.dumps(result)),
+            completed_at=timezone.now(),
+            # Once effects finish there is no reason to retain a second prompt copy.
+            payload_encrypted="",
         )
+        if completed:
+            _signal(completed_signal(command_id))
+        return completed > 0
 
     @classmethod
     def interrupt_claimed(cls) -> int:
@@ -201,9 +226,10 @@ class ExecutionHeartbeatRepository:
     @staticmethod
     def beat(owner_id: uuid.UUID) -> None:
         """Renew this lifetime's presence."""
-        HarnessExecutionHeartbeat.objects.update_or_create(
-            owner_id=owner_id, defaults={"beat_at": timezone.now()}
-        )
+        now = timezone.now()
+        presence = HarnessExecutionHeartbeat.objects.filter(owner_id=owner_id)
+        if not presence.update(beat_at=now):
+            HarnessExecutionHeartbeat.objects.create(owner_id=owner_id, beat_at=now)
 
     @staticmethod
     def remove(owner_id: uuid.UUID) -> None:

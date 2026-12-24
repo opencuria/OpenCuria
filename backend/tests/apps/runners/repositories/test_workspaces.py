@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.db import connection, transaction
+from django.utils import timezone
 
 from apps.organizations.models import Membership
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import WorkspaceRepository
+from common.workspace_lifecycle import WorkspaceOperation
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.factories import (
     create_member,
@@ -127,3 +131,35 @@ def test_viewers_list_their_own_and_every_shared_workspace(runner, user):
         organization_id=runner.organization_id
     )
     assert hidden.id in {row.id for row in everything}
+
+
+@pytest.mark.django_db
+def test_an_automatic_stop_is_claimed_only_while_its_reasons_hold(
+    workspace, organization
+):
+    """What changed since the workspace was picked for a stop keeps it running."""
+
+    def claim(workspace_id=workspace.id, *, timeout=30, busy=False):
+        return WorkspaceRepository.claim_auto_stop(
+            workspace_id,
+            idle_before=timezone.now() + timedelta(minutes=1),
+            expected_timeout_minutes=timeout,
+            has_busy_agent=lambda _workspace_id: busy,
+        )
+
+    organization.workspace_auto_stop_timeout_minutes = 30
+    organization.save()
+    assert claim(uuid.uuid4()) is None, "deleted meanwhile"
+    assert claim(timeout=60) is None, "the timeout was changed"
+    assert claim(busy=True) is None, "an agent started"
+    workspace.runner.status = RunnerStatus.OFFLINE
+    workspace.runner.save()
+    assert claim() is None, "the runner left"
+    workspace.runner.status = RunnerStatus.ONLINE
+    workspace.runner.save()
+
+    claimed = claim()
+
+    assert claimed is not None
+    assert claimed.active_operation == WorkspaceOperation.STOPPING
+    assert claim() is None, "claimed once"

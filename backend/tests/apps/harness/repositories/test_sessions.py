@@ -6,6 +6,8 @@ import uuid
 from typing import Any
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
@@ -279,7 +281,7 @@ def test_conversation_lists_show_roots_newest_first_with_workspace_names(
     tree, other_tree
 ) -> None:
     older, newer = tree.session(), other_tree.session()
-    child = tree.child(older)
+    tree.child(older)
     Messages.create(session_id=newer.id, role="user", content="latest")
     workspaces = [tree.workspace.id, other_tree.workspace.id]
 
@@ -290,13 +292,23 @@ def test_conversation_lists_show_roots_newest_first_with_workspace_names(
         "Other workspace",
         "Harness Workspace",
     ]
-    assert set(Sessions.list_id_parent_for_workspaces(workspaces)) == {
-        (older.id, None),
-        (newer.id, None),
-        (child.id, older.id),
-    }
     assert Sessions.list_for_workspaces([]) == []
-    assert Sessions.list_id_parent_for_workspaces([]) == []
+
+
+def test_ancestors_cover_every_level_above_and_nothing_beside(tree) -> None:
+    root = tree.session()
+    child, sibling = tree.child(root), tree.child(root)
+    grandchild = tree.child(child)
+
+    assert Sessions.with_ancestors({grandchild.id}) == {
+        grandchild.id,
+        child.id,
+        root.id,
+    }
+    assert Sessions.with_ancestors({sibling.id, root.id}) == {sibling.id, root.id}
+    with CaptureQueriesContext(connection) as queries:
+        assert Sessions.with_ancestors(set()) == set()
+    assert len(queries) == 0
 
 
 def test_root_lookup_ends_on_cyclic_ancestry(tree) -> None:

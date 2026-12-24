@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from structlog.testing import capture_logs
 
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
@@ -355,3 +356,43 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     notify_account_revoked(account)
     await asyncio.sleep(0)
     assert not revoked.is_set()
+
+
+async def test_an_impatient_caller_never_cuts_the_shutdown_short():
+    """Every cancellation of the caller waits; it learns of it at the end."""
+    supervisor = BackgroundTaskSupervisor()
+    settling, release = asyncio.Event(), asyncio.Event()
+    settled = []
+
+    async def settle() -> None:
+        settling.set()
+        await release.wait()
+        settled.append(True)
+
+    stopping = asyncio.create_task(supervisor.shutdown(settle))
+    await settling.wait()
+    for _ in range(3):
+        stopping.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not stopping.done()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    assert settled == [True]
+
+
+async def test_a_failed_background_task_is_logged_and_forgotten():
+    supervisor = BackgroundTaskSupervisor()
+
+    async def fail() -> None:
+        raise RuntimeError("no persistence")
+
+    with capture_logs() as logs:
+        await asyncio.wait({supervisor.spawn(fail())})
+        await supervisor.shutdown(AsyncMock())
+
+    assert [(log["event"], log["error"]) for log in logs] == [
+        ("harness_supervised_task_failed", "no persistence")
+    ]

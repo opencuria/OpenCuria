@@ -37,12 +37,17 @@ from apps.harness.contracts.runs import (
 )
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.json_types import JsonObject, parse_object
-from apps.harness.models.commands import EXECUTION_HEARTBEAT_SECONDS, HarnessCommand
+from apps.harness.models.commands import (
+    COMMAND_POLL_SECONDS,
+    EXECUTION_HEARTBEAT_SECONDS,
+    HarnessCommand,
+)
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.commands import (
     ExecutionHeartbeatRepository,
     HarnessCommandRepository,
     SteeringSnapshotRepository,
+    completed_signal,
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -54,6 +59,7 @@ from common.exceptions import (
     ServiceError,
     ServiceUnavailableError,
 )
+from common.wake_signals import Wake, wake_signals
 
 if TYPE_CHECKING:
     from apps.harness.interactions.service import (
@@ -88,6 +94,9 @@ def _raise_error(error: CommandError) -> NoReturn:
 class HarnessCommandClient:
     """Wait for a durable reply; request cancellation never cancels committed work.
 
+    The reply's wake signal ends the wait; ``interval`` is how often the waiter
+    looks without one.
+
     A request that is still pending after ``liveness_interval`` seconds is checked
     against the execution heartbeat. Without a live worker it fails with
     ``ServiceUnavailableError`` instead of waiting indefinitely.
@@ -98,7 +107,7 @@ class HarnessCommandClient:
         *,
         repository: type[HarnessCommandRepository] = HarnessCommandRepository,
         heartbeats: type[ExecutionHeartbeatRepository] = ExecutionHeartbeatRepository,
-        interval: float = 0.05,
+        interval: float = COMMAND_POLL_SECONDS,
         liveness_interval: float = EXECUTION_HEARTBEAT_SECONDS,
     ) -> None:
         self.repository = repository
@@ -121,18 +130,20 @@ class HarnessCommandClient:
         row = await asyncio.shield(admission)
         loop = asyncio.get_running_loop()
         liveness_due = loop.time() + self.liveness_interval
-        while True:
-            state = await sync_to_async(self.repository.get)(row.id)
-            if state.state == HarnessCommand.State.COMPLETED:
-                result = self.repository.decode_result(state)
-                ok = result["ok"] is True
-                if ok:
-                    return result["value"]
-                _raise_error(result["error"])
-            if loop.time() >= liveness_due:
-                await self._require_execution(state)
-                liveness_due = loop.time() + self.liveness_interval
-            await asyncio.sleep(self.interval)
+        reply = Wake()
+        with wake_signals().listen(completed_signal(row.id), reply):
+            while True:
+                state = await sync_to_async(self.repository.get)(row.id)
+                if state.state == HarnessCommand.State.COMPLETED:
+                    result = self.repository.decode_result(state)
+                    ok = result["ok"] is True
+                    if ok:
+                        return result["value"]
+                    _raise_error(result["error"])
+                if loop.time() >= liveness_due:
+                    await self._require_execution(state)
+                    liveness_due = loop.time() + self.liveness_interval
+                await reply.wait(self.interval)
 
     async def _require_execution(self, command: HarnessCommand) -> None:
         """Fail when no live worker can complete a pending request.

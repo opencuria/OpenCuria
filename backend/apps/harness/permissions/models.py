@@ -74,6 +74,12 @@ class PermissionRequest(models.Model):
                 fields=["session_id", "status", "created_at"],
                 name="harness_perm_session_state_idx",
             ),
+            # Every chat list asks for the few open requests among all history.
+            models.Index(
+                fields=["session_id"],
+                name="harness_perm_pending_idx",
+                condition=models.Q(status="pending"),
+            ),
         ]
 
     def __str__(self) -> str:

@@ -1,49 +1,36 @@
-# ─────────────────────────────────────────────────────────────────────────────
-# opencuria Backend — Production Docker Image
-# ─────────────────────────────────────────────────────────────────────────────
-# Multi-stage build: install deps in builder stage, copy to slim runtime image.
-# Run it through compose.yml (install.sh writes its .env with the secrets).
-# ─────────────────────────────────────────────────────────────────────────────
-
-FROM python:3.12-slim AS builder
-
-WORKDIR /app
-
-# Install system dependencies needed for psycopg2-binary & cryptography
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt constraints.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Runtime stage
-# ─────────────────────────────────────────────────────────────────────────────
-
+# Backend image: API (entrypoint.sh), execution and recovery processes. compose.yml
+# runs all three from it; install.sh writes its .env with the secrets.
 FROM python:3.12-slim
 
+# Requests run in many short-lived threads. glibc gives each its own arena, which
+# keeps what it freed: a loaded API held twice the memory without the limit.
+ENV DJANGO_ENV=production MALLOC_ARENA_MAX=2
 WORKDIR /app
 
-ENV DJANGO_ENV=production
+# Every dependency ships wheels for amd64 and arm64: no compiler, no libpq. The
+# Claude SDK bundles a CLI of 300 MB that never runs here (agents run in
+# workspaces). Slim images lack the standard library's bytecode; without it every
+# new container compiles what it imports.
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt \
+    && rm -r /usr/local/lib/python3.12/site-packages/claude_agent_sdk/_bundled \
+    && python -m compileall -q -x 'site-packages|ensurepip|idlelib|lib2to3' \
+        /usr/local/lib/python3.12
 
-# Runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq5 \
-    && rm -rf /var/lib/apt/lists/*
+COPY manage.py entrypoint.sh ./
+COPY common ./common
+COPY config ./config
+COPY apps ./apps
 
-# Copy installed Python packages from builder
-COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
-
-# Copy application code
-COPY . .
-
-# Copy and set entrypoint (it migrates and collects static files at startup)
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Production settings refuse to load without these; the placeholders exist only
+# for this command.
+RUN python -m compileall -q common config apps \
+    && DJANGO_SECRET_KEY=placeholder-of-the-image-build-that-never-serves-a-request \
+        CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+        MCP_OAUTH_CALLBACK_URL=http://localhost \
+        MCP_OAUTH_FRONTEND_RETURN_URL=http://localhost \
+        python manage.py collectstatic --noinput
 
 EXPOSE 8000
 
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/bin/bash", "/app/entrypoint.sh"]

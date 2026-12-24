@@ -121,17 +121,14 @@ def usable_workspace_id(
     Chats need the ``use`` access: the owner's, or a workspace shared with
     the member for use or management.
     """
-    service = runner_service()
-    try:
-        workspace = service.workspace_access.get_workspace_for_user(
-            workspace_id,
-            user=authenticated_user(request),
-            organization_id=org_id,
-            access=access,
-        )
-    except NotFoundError as exc:
-        raise NotFoundError("Workspace", str(workspace_id)) from exc
-    return workspace.id
+    if not runner_service().workspace_access.has_active_access(
+        authenticated_user(request).id,
+        workspace_id,
+        organization_id=org_id,
+        access=access,
+    ):
+        raise NotFoundError("Workspace", str(workspace_id))
+    return workspace_id
 
 
 def usable_session(

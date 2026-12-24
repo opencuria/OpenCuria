@@ -69,12 +69,15 @@ NINJA_NUM_PROXIES = 1
 # PostgreSQL for production
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.postgresql",
+        # Django's PostgreSQL backend; requests reuse each other's connections.
+        "ENGINE": "common.postgresql",
         "NAME": os.getenv("DB_NAME", "opencuria"),
         "USER": os.getenv("DB_USER", "opencuria"),
         "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "localhost"),
         "PORT": os.getenv("DB_PORT", "5432"),
+        # The engine bounds how long connections stay open.
+        "CONN_MAX_AGE": None,
     }
 }
 

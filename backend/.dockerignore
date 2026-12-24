@@ -1,6 +1,5 @@
-__pycache__
-*.pyc
-*.pyo
+**/__pycache__
+**/*.py[co]
 .venv
 .env
 .env.*

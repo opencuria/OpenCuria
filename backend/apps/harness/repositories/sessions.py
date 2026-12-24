@@ -347,17 +347,17 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
-    def list_id_parent_for_workspaces(
-        workspace_ids: list[uuid.UUID],
-    ) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
-        """Return ``(id, parent_id)`` for every session in *workspace_ids*."""
-        if not workspace_ids:
-            return []
-        return list(
-            HarnessSession.objects.filter(workspace_id__in=workspace_ids).values_list(
-                "id", "parent_id"
-            )
-        )
+    def with_ancestors(session_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        """Return *session_ids* and every session above them (a query per level)."""
+        found = set(session_ids)
+        level = found
+        while level:
+            parents = HarnessSession.objects.filter(
+                id__in=level, parent__isnull=False
+            ).order_by()
+            level = set(parents.values_list("parent_id", flat=True)) - found
+            found |= level
+        return found
 
     @staticmethod
     def get_root_id(session: HarnessSession) -> uuid.UUID:

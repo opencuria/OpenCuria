@@ -12,6 +12,7 @@ from apps.harness.execution.service import (
     configure_execution_service,
     create_default_harness_service,
 )
+from common.wake_signals import wake_signals
 from config.execution import create_execution_worker
 
 
@@ -38,3 +39,4 @@ class Command(BaseCommand):
             await stopped.wait()
         finally:
             await worker.stop()
+            await wake_signals().close()

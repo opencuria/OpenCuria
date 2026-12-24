@@ -190,8 +190,10 @@ async def test_lifespan_starts_and_stops_the_relay_once(
     """Startup completes after the relay runs; shutdown stops it and returns."""
     start = AsyncMock()
     stop = AsyncMock()
+    signals = AsyncMock()
     monkeypatch.setattr(reply_routing, "start_runner_reply_relay", start)
     monkeypatch.setattr(reply_routing, "stop_runner_reply_relay", stop)
+    monkeypatch.setattr(routing, "wake_signals", lambda: signals)
 
     sent = await _lifespan(
         [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
@@ -203,6 +205,7 @@ async def test_lifespan_starts_and_stops_the_relay_once(
     ]
     start.assert_awaited_once_with()
     stop.assert_awaited_once_with()
+    signals.close.assert_awaited_once_with()
 
 
 async def test_lifespan_serves_the_public_mcp_endpoint_while_up(

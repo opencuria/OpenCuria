@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.runners.models.images import (
     CapturedImage,
@@ -48,6 +50,19 @@ def test_versions_know_their_line(runner, user):
     )
     assert lines.captured(captured.id) == _line(captured)
     assert lines.captured(uuid.uuid4()) is None
+
+
+def test_line_reads_leave_the_build_log_in_the_database(runner, user):
+    built = create_built_image(runner, user)
+    ImageBuildJob.objects.update(build_log="x" * 1000)
+    fresh = ImageInstance.objects.get(id=built.id)
+    with CaptureQueriesContext(connection) as queries:
+        line = lines.lines_for_images([fresh])[fresh.id]
+        assert lines.latest_many([line]) == {line: built}
+        (row,) = lines.version_rows_for_lines([line])
+        assert row.build_job is not None
+        assert row.build_job.image_definition.name == line.name
+    assert not [query for query in queries if "build_log" in query["sql"]]
 
 
 def test_the_latest_captured_version_is_the_newest_usable_ready_one(runner, user):

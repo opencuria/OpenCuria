@@ -192,40 +192,6 @@ class HarnessMessageRepository:
         )
 
     @staticmethod
-    def list_timeline_for_session(session_id: uuid.UUID) -> list[HarnessMessage]:
-        """Load timeline metadata and user text; assistant text lives in parts."""
-        return list(
-            HarnessMessage.objects.filter(session_id=session_id)
-            .annotate(
-                timeline_content=Case(
-                    When(role=HarnessMessageRole.USER, then=F("content")),
-                    default=Value(""),
-                    output_field=TextField(),
-                ),
-            )
-            .defer("content")
-            .only(
-                "id",
-                "session_id",
-                "role",
-                "model",
-                "reasoning_effort",
-                "cost",
-                "tokens",
-                "finish",
-                "error",
-                "skill_ids",
-                "harness_id",
-                "engine_meta",
-                "notice_dismissed_at",
-                "position",
-                "created_at",
-                "completed_at",
-            )
-            .order_by("position", "created_at", "id")
-        )
-
-    @staticmethod
     def timeline_window(
         session_id: uuid.UUID,
         *,
@@ -302,9 +268,10 @@ class HarnessMessageRepository:
         return message
 
     @staticmethod
-    def count_for_session(session_id: uuid.UUID, *, role: str) -> int:
-        """Return how many *role* messages *session_id* holds."""
-        return HarnessMessage.objects.filter(session_id=session_id, role=role).count()
+    def count_for_session(session_id: uuid.UUID, *, role: str | None = None) -> int:
+        """Return how many messages, or *role* messages, *session_id* holds."""
+        rows = HarnessMessage.objects.filter(session_id=session_id)
+        return (rows.filter(role=role) if role else rows).count()
 
     @staticmethod
     def get_latest_assistant(

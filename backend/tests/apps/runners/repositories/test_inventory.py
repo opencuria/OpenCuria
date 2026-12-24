@@ -4,6 +4,8 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.runners.models.inventory import (
@@ -114,6 +116,16 @@ def test_workspace_join_uses_actual_metadata(runner, workspace):
     assert observed.workspace is not None
     assert observed.workspace.id == str(workspace.id)
     assert observed.workspace.status == "running"
+
+
+def test_looking_for_refreshes_takes_no_write_lock(offline_runner):
+    """The delivery loop looks every two seconds, mostly for nothing."""
+    InventoryRepository.request_refresh(offline_runner)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert InventoryRepository.refresh_candidates() == []
+
+    assert len(queries) == 1
 
 
 def test_refresh_offline_durable_and_partial_does_not_fulfill(offline_runner):

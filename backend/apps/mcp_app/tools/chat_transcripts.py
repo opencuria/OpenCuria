@@ -13,7 +13,12 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.presenters import TimelineSources, part_to_out, timeline_to_out
+from apps.harness.presenters import (
+    TimelineBounds,
+    TimelineSources,
+    part_to_out,
+    timeline_to_out,
+)
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
@@ -25,6 +30,8 @@ _POLL_SECONDS = 1.0
 _TEXT_LIMIT = {"concise": 6_000, "full": 30_000}
 _ACTIVITY_LIMIT = 15
 _PART_OUTPUT_LIMIT = 20_000
+#: Messages read at first when looking for the last answer.
+_RECENT_MESSAGES = 10
 #: Finish reasons of a turn that ended normally (others are reported).
 #: The multiplication sign of a folded repeat count, as in "step (<sign>3)".
 _TIMES = "\u00d7"
@@ -244,7 +251,8 @@ def _message(index: int, message: dict[str, Any], detail: str) -> dict[str, Any]
     )
 
 
-def _timeline(session: HarnessSession) -> dict[str, Any]:
+def _timeline(session: HarnessSession, newest: int | None = None) -> dict[str, Any]:
+    """Return the chat's timeline, or only its *newest* messages."""
     service = get_harness_service()
     return timeline_to_out(
         ConversationService(),
@@ -253,6 +261,7 @@ def _timeline(session: HarnessSession) -> dict[str, Any]:
             interactions=service.interactions,
             pending_steers=service.list_pending_steers,
         ),
+        TimelineBounds(limit=newest),
     )
 
 
@@ -272,11 +281,13 @@ def transcript(
     page: TranscriptPage,
 ) -> dict[str, Any]:
     """Return the chat header, state, pending input and one page of messages."""
-    timeline = _timeline(session)
-    messages = timeline["messages"]
+    saved = ConversationService().count_messages(session.id)
     before, detail = page.before, page.detail
-    end = len(messages) if before is None else max(0, min(before, len(messages)))
+    end = saved if before is None else max(0, min(before, saved))
     start = max(0, end - page.limit)
+    timeline = _timeline(session, saved - start)
+    # Messages are numbered from the first one of the chat.
+    messages = dict(enumerate(timeline["messages"], timeline["older_count"]))
     pending = pending_inputs(session)
     data: dict[str, Any] = {
         "chat": chat_header(ctx, session, workspace),
@@ -288,36 +299,44 @@ def transcript(
     if queued:
         data["queued_messages"] = queued
     data["messages"] = [
-        _message(index, messages[index], detail) for index in range(start, end)
+        _message(index, message, detail)
+        for index, message in messages.items()
+        if start <= index < end
     ]
-    data["total_messages"] = len(messages)
+    data["total_messages"] = saved
     if start > 0:
         data["older_messages"] = start
         data["next_before"] = start
     return data
 
 
+def _answers(session: HarnessSession, first_index: int) -> dict[int, dict[str, Any]]:
+    """Return assistant messages by index: from *first_index* on, else the last."""
+    saved = ConversationService().count_messages(session.id)
+    timeline = _timeline(session, max(saved - first_index, _RECENT_MESSAGES))
+    answers = _assistant_messages(timeline)
+    if not answers and timeline["older_count"]:
+        answers = _assistant_messages(_timeline(session))
+    since = {index: row for index, row in answers.items() if index >= first_index}
+    return since or dict(list(answers.items())[-1:])
+
+
+def _assistant_messages(timeline: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """Return the assistant messages by their index in the chat."""
+    messages = enumerate(timeline["messages"], timeline["older_count"])
+    return {
+        index: message for index, message in messages if message["role"] == "assistant"
+    }
+
+
 def reply_since(session_id: uuid.UUID, first_index: int) -> dict[str, Any]:
     """Return the state plus assistant messages from *first_index* on."""
     session = ConversationService().get_session(session_id)
-    messages = _timeline(session)["messages"]
     pending = pending_inputs(session)
     replies = [
-        _message(index, messages[index], "concise")
-        for index in range(len(messages))
-        if index >= first_index and messages[index]["role"] == "assistant"
+        _message(index, message, "concise")
+        for index, message in _answers(session, first_index).items()
     ]
-    if not replies:
-        last = next(
-            (
-                index
-                for index in range(len(messages) - 1, -1, -1)
-                if messages[index]["role"] == "assistant"
-            ),
-            None,
-        )
-        if last is not None:
-            replies = [_message(last, messages[last], "concise")]
     state = chat_state(session, pending)
     data: dict[str, Any] = {"state": state, "reply": replies}
     if pending:

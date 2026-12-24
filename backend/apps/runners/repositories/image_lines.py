@@ -1,4 +1,8 @@
-"""Image lines: one version model for captured images and definition builds."""
+"""Image lines: one version model for captured images and definition builds.
+
+Reads leave out ``build_log`` (up to 200,000 characters per build): workspace and
+image lists ask for lines on every load.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from typing import Literal
 from django.db import transaction
 from django.db.models import (
     OuterRef,
+    Prefetch,
     Q,
     QuerySet,
     Subquery,
@@ -66,7 +71,10 @@ class ImageLineRepository:
     ) -> dict[uuid.UUID, ImageLine]:
         """Resolve version line identities without a query for each image."""
         prefetch_related_objects(
-            images, "captured_image", "build_job__image_definition"
+            images,
+            "captured_image",
+            Prefetch("build_job", ImageBuildJob.objects.defer("build_log")),
+            "build_job__image_definition",
         )
         return {image.id: ImageLineRepository.line_of(image) for image in images}
 
@@ -123,12 +131,16 @@ class ImageLineRepository:
                 if image.captured_image_id is not None:
                     selected_by_key[("captured", image.captured_image_id)] = image
         if definitions:
-            jobs = ImageBuildJob.objects.filter(
-                pk__in=definitions,
-                status__in=ACTIVE_JOB_STATUSES,
-                image_definition__status="active",
-                current_generation__status="ready",
-            ).select_related("current_generation")
+            jobs = (
+                ImageBuildJob.objects.filter(
+                    pk__in=definitions,
+                    status__in=ACTIVE_JOB_STATUSES,
+                    image_definition__status="active",
+                    current_generation__status="ready",
+                )
+                .select_related("current_generation")
+                .defer("build_log")
+            )
             for job in jobs:
                 selected_by_key[("definition", job.id)] = job.current_generation
         return {line: selected_by_key.get((line.kind, line.id)) for line in lines}
@@ -275,6 +287,7 @@ class ImageLineRepository:
                 "build_job__runner",
                 "build_job__image_definition",
             )
+            .defer("build_job__build_log")
         )
 
     @staticmethod

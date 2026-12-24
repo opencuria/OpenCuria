@@ -37,6 +37,8 @@ async def test_native_execution_survives_request_process_exit(
         **os.environ,
         "DJANGO_SETTINGS_MODULE": "config.settings.development",
         "SQLITE_PATH": str(database),
+        # Without Redis the processes find each other's rows by polling.
+        "REDIS_URL": "redis://127.0.0.1:1/0",
         "TEST_SESSION_ID": str(session.id),
         "TEST_STATE_DIR": str(tmp_path),
     }

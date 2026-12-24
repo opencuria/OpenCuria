@@ -147,6 +147,12 @@ def test_members_reach_a_workspace_only_up_to_its_sharing(
         )
         is granted
     )
+    assert (
+        workspace.id
+        in access.reachable_workspace_ids(
+            member.id, organization_id=organization.id, access=required
+        )
+    ) is granted
     if granted:
         found = access.get_workspace_for_user(
             workspace.id, user=member, organization_id=organization.id, access=required
@@ -204,6 +210,9 @@ def test_a_shared_workspace_of_another_organization_reads_as_missing(
         elsewhere.id,
         organization_id=organization.id,
         access=WorkspaceAccess.PREVIEWS,
+    )
+    assert not access.reachable_workspace_ids(
+        member.id, organization_id=organization.id, access=WorkspaceAccess.PREVIEWS
     )
 
 

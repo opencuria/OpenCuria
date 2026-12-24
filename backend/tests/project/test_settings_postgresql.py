@@ -33,7 +33,7 @@ def test_the_database_is_the_server_the_db_variables_name():
 
     assert postgresql_databases(environ) == {
         "default": {
-            "ENGINE": "django.db.backends.postgresql",
+            "ENGINE": "common.postgresql",
             "NAME": "ci",
             "USER": "runner",
             "PASSWORD": "pw",
@@ -45,7 +45,7 @@ def test_the_database_is_the_server_the_db_variables_name():
 
 def test_without_db_variables_the_production_defaults_apply():
     assert postgresql_databases({})["default"] == {
-        "ENGINE": "django.db.backends.postgresql",
+        "ENGINE": "common.postgresql",
         "NAME": "opencuria",
         "USER": "opencuria",
         "PASSWORD": "",

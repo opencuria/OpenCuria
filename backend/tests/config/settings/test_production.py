@@ -97,6 +97,24 @@ def test_production_caches_in_the_shared_redis() -> None:
     assert result.stdout.strip() == "redis://cache:6379/4"
 
 
+def test_production_reuses_postgresql_connections() -> None:
+    """The engine keeps idle connections, so Django must not expire them."""
+    result = run_python(
+        "from django.db import connections; "
+        "connection = connections['default']; "
+        "print(connection.vendor, type(connection).__module__, "
+        "connection.settings_dict['CONN_MAX_AGE'])",
+        DJANGO_SETTINGS_MODULE="config.settings.production",
+        DJANGO_SECRET_KEY=STRONG_SECRET,
+        CREDENTIAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        MCP_OAUTH_CALLBACK_URL="https://cp.example.com/api/v1/mcp-oauth/callback/",
+        MCP_OAUTH_FRONTEND_RETURN_URL="https://cp.example.com/",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["postgresql", "common.postgresql.base", "None"]
+
+
 def _compose_allowed_hosts(env_value: str | None) -> str:
     """Return DJANGO_ALLOWED_HOSTS as compose.yml hands it to the backend."""
     compose = (REPOSITORY / "compose.yml").read_text(encoding="utf-8")

@@ -30,6 +30,8 @@ MAX_RESPONSE_BYTES = 4096
 #: A token is replaced this long before it expires.
 TOKEN_RENEWAL_SECONDS = 60 * 60
 _TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+#: Reuse the connection between pushes; shorter than reverse proxies keep it.
+_LIMITS = httpx.Limits(keepalive_expiry=60.0)
 _CODE = re.compile(r"[^a-z0-9_:]")
 # 502 also comes from a reverse proxy while the push proxy restarts; only the
 # proxy's own provider_rejected answer is final. With 408 the proxy did not get
@@ -145,7 +147,10 @@ class PushProxyClient:
     ) -> None:
         self.settings = settings or get_push_settings()
         self.client = client or httpx.AsyncClient(
-            http2=True, timeout=_TIMEOUT, follow_redirects=False
+            http2=True,
+            timeout=_TIMEOUT,
+            limits=_LIMITS,
+            follow_redirects=False,
         )
         self._authorization: tuple[str, int] | None = None
 
