@@ -11,10 +11,8 @@ import pytest
 from apps.harness.engines.claude import tool_projection
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import QueuedCall, StepState
-from apps.harness.todos.service import TodoService
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
-from tests.support.rendered_logs import SECRET as LOGGED_SECRET
 from tests.support.rendered_logs import rendered_logs
 
 SECRET = "fixture-secret-token"
@@ -147,17 +145,39 @@ async def test_a_failed_workflow_without_agents_is_forgotten() -> None:
     assert "w2" in engine._workflow_runs
 
 
-async def test_todo_snapshots_survive_a_failed_read(monkeypatch) -> None:
+async def test_a_todo_write_publishes_the_list_of_its_call() -> None:
     engine, events = _engine()
+    todos = [
+        {"content": "Read", "status": "completed", "activeForm": "Reading"},
+        {"content": "Edit", "status": "in_progress", "activeForm": "Editing"},
+        "not an entry",
+    ]
+    call = _call(engine, "t1", "todowrite", step=3, event_arguments={"todos": todos})
+    await engine.send_todos(call)
+    await engine.send_todos({**call, "event_arguments": {"todos": []}})
+    assert events == [
+        {
+            "type": "todo_updated",
+            "step": 3,
+            "native": True,
+            "todos": [
+                {"content": "Read", "status": "completed"},
+                {"content": "Edit", "status": "in_progress"},
+                {},
+            ],
+        },
+        {"type": "todo_updated", "step": 3, "native": True, "todos": []},
+    ]
 
-    def broken(self: TodoService, session_id: str) -> object:
-        raise RuntimeError(f"database unavailable: {LOGGED_SECRET}")
 
-    monkeypatch.setattr(TodoService, "list", broken)
+@pytest.mark.parametrize("arguments", [{}, {"todos": None}, {"todos": "Read"}])
+async def test_a_todo_write_without_a_list_publishes_nothing(arguments) -> None:
+    engine, events = _engine()
+    call = _call(engine, "t1", "todowrite", event_arguments=arguments)
     with rendered_logs() as logs:
-        await engine.send_todos()
-    assert events == [{"type": "todo_updated", "todos": []}]
-    logs.assert_secret_safe("claude_todos_snapshot_failed")
+        await engine.send_todos(call)
+    assert events == []
+    assert logs.event("claude_todos_missing")
 
 
 async def test_hooks_wait_for_the_projection_of_streamed_calls(monkeypatch) -> None:

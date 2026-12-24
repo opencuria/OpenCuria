@@ -109,8 +109,8 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
             "build",
             RunOptions(session_id=str(uuid.uuid4())),
         )
-    # todowrite and the process tools are registered now but were not
-    # part of the thread's dynamic tools.
+    # The process tools are registered now but were not part of the thread's
+    # dynamic tools; todowrite is replaced by Codex's own plan.
     assert engine.allowed == {"question"}
 
 

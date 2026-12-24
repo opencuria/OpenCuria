@@ -463,11 +463,38 @@ def test_a_resumed_thread_keeps_the_tool_set_it_started_with() -> None:
     assert resumed.fingerprint == "old-fingerprint"
     # Tools added since are not callable; relay tools follow the registry.
     assert resumed.allowed == {"question", RelayTool.name}
-    unchanged, _ = _plan(engine_state={"codex_tools": fresh.fingerprint}, resumed=True)
+    started = {
+        "codex_tools": fresh.fingerprint,
+        "codex_dynamic_tools": fresh.thread_dynamic,
+    }
+    unchanged, _ = _plan(engine_state=started, resumed=True)
     assert unchanged.fingerprint == fresh.fingerprint
     assert unchanged.thread_dynamic == fresh.thread_dynamic
     ignored, _ = _plan(engine_state=state)
     assert ignored.fingerprint == fresh.fingerprint
+
+
+@pytest.mark.parametrize(
+    ("engine_state", "resumed", "native_plan"),
+    [
+        ({}, False, True),
+        ({"codex_dynamic_tools": ["question", "todowrite"]}, False, True),
+        ({"codex_dynamic_tools": ["question"]}, True, True),
+        ({"codex_dynamic_tools": ["question", "todowrite"]}, True, False),
+        # Threads from before the tool set was recorded had the todo tool.
+        ({"codex_tools": "old-fingerprint"}, True, False),
+    ],
+    ids=["new", "forked", "resumed", "resumed-todowrite", "resumed-unrecorded"],
+)
+def test_a_thread_has_one_todo_tool(engine_state, resumed, native_plan) -> None:
+    plan, _ = _plan(engine_state=engine_state, resumed=resumed)
+    assert plan.native_plan is native_plan
+    offered = [
+        "todowrite" in plan.thread_dynamic,
+        "todowrite" in plan.allowed,
+        "todowrite" in {schema["name"] for schema in plan.dynamic_schemas},
+    ]
+    assert offered == [not native_plan] * 3
 
 
 def test_the_fingerprint_covers_relay_routing(monkeypatch) -> None:

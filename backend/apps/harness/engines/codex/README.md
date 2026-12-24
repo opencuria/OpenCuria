@@ -36,8 +36,12 @@ and transports; it makes no model, prompt, tool or permission decisions.
 - A thread keeps the dynamic tools it started with; tools of plugins enabled
   later arrive with the next chat, removed ones answer with an error. Role, depth
   and policy are checked on every dispatch.
-- Native question/plan tools are replaced by OpenCuria's question/todo tools; no
-  duplicate file/shell tools are advertised. Codex runs subagents natively.
+- Codex's native question tool is replaced by OpenCuria's; no duplicate file/shell
+  tools are advertised. Codex runs subagents natively.
+- The todo list is Codex's own plan (`update_plan`, off by default upstream): each
+  `turn/plan/updated` of the main thread replaces the chat's stored list, plans of
+  subagents are ignored. Threads that started with OpenCuria's `todowrite` keep it
+  with `update_plan` off, so a chat never has both.
 - Steering sends `turn/steer` before acknowledging delivery; uncertain transport
   fails the run instead of replaying an upstream action.
 - Timeline edits come from `fileChange` items only; `turn/diff/updated` is a

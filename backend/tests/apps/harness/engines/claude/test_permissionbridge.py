@@ -81,8 +81,7 @@ async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
         schema["name"] for schema in engine._schemas(get_agent("build"), "build", 0, 2)
     }
     schemas = engine._schemas(get_agent("build"), "build", 0, 2)
-    assert {"question", "todowrite"}.issubset({schema["name"] for schema in schemas})
-    assert not {"read", "edit", "bash", "glob", "grep"} & {
+    assert not {"read", "edit", "bash", "glob", "grep", "todowrite"} & {
         schema["name"] for schema in schemas
     }
 
@@ -232,8 +231,18 @@ async def test_plan_tool_surfaces_by_agent_and_depth(fake_accessor) -> None:
     assert max_depth == 2
     schemas = engine._schemas(get_agent("plan"), "plan", 0, max_depth)
     names = {schema["name"] for schema in schemas}
-    assert {"question", "todowrite"}.issubset(names)
-    assert not {"read", "edit", "bash", "glob", "grep"} & names
+    assert "question" in names
+    assert not {"read", "edit", "bash", "glob", "grep", "todowrite"} & names
+    # Claude's own TodoWrite keeps the list; subagents have none.
+    assert "TodoWrite" in case.native_names("build", 0)
+    assert "TodoWrite" in case.native_names("plan", 0)
+    assert "TodoWrite" not in case.native_names("general", 1)
+    write = {"todos": [{"content": "a", "status": "pending", "activeForm": "a"}]}
+    assert await case.decide("TodoWrite", write, "root-todos") == "ask"
+    assert await case.host_allows("TodoWrite", write, "root-todos")
+    assert case.native_approvals == []
+    for child in ("explore-child", "max-depth-child"):
+        assert await case.decide("TodoWrite", write, child, child) == "deny"
     assert "Task" in case.native_names("plan", 0)
     assert "Task" not in case.native_names("build", max_depth)
     explore_native_names = case.native_names("explore", 1)

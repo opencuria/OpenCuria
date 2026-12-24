@@ -339,6 +339,8 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
     state = _runtime(tmp_path / "managed")
     environment = state.cli_environment(str(tmp_path / "managed/session/config"))
     assert environment["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
+    # TodoWrite instead of the CLI's Task tools.
+    assert environment["CLAUDE_CODE_ENABLE_TASKS"] == "0"
     # The engine follows the CLI's idle/running states (BackgroundTaskGate).
     assert environment["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
     assert environment["ANTHROPIC_API_KEY"] == "not-a-real-secret"

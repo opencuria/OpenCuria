@@ -18,7 +18,7 @@
     "src/runtime": 85,
     "src/runtime/*": 94,
     "src/runtime/artifacts": 79,
-    "src/runtime/qemu": 86,
+    "src/runtime/qemu": 87,
     "src/services": 90,
     "src/services/*": 96,
     "src/services/git": 89,

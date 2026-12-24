@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -308,15 +309,16 @@ async def test_completions_follow_the_tool_result() -> None:
 
 async def test_todo_writes_send_the_todo_list(monkeypatch) -> None:
     engine, hooks, _ = _hooks()
-    sent: list[str | None] = []
+    sent: list[Mapping[str, Any]] = []
 
-    async def send_todos(parent: str | None = None) -> None:
-        sent.append(parent)
+    async def send_todos(call: Mapping[str, Any]) -> None:
+        sent.append(call)
 
     monkeypatch.setattr(engine, "send_todos", send_todos)
-    engine.tool_events["t1"] = {"tool": "todowrite", "step": 1, "started": True}
+    call = {"tool": "todowrite", "step": 1, "started": True}
+    engine.tool_events["t1"] = call
     await hooks.post_tool_use({"tool_use_id": "t1", "tool_response": "ok"}, None, None)
-    assert sent == [None]
+    assert sent == [call]
 
 
 async def test_failures_close_the_call_redacted() -> None:

@@ -176,15 +176,7 @@ async def _todos_payload(ctx: ToolContext) -> list[dict[str, Any]]:
             secret_safe=True,
         )
         return []
-    return [
-        {
-            "content": item.content,
-            "status": item.status,
-            "priority": item.priority,
-            "order": item.order,
-        }
-        for item in stored.items
-    ]
+    return stored.payload()
 
 
 class AuthorizedToolDispatcher:

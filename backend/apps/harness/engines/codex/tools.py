@@ -37,6 +37,10 @@ from .media import dynamic_content
 
 log = structlog.get_logger(__name__)
 
+#: OpenCuria's todo tool. Threads started before Codex's own ``update_plan`` was
+#: offered have it as a dynamic tool and keep it; new threads never get it.
+TODO_TOOL = "todowrite"
+
 
 @runtime_checkable
 class NativeRelayTool(Protocol):
@@ -57,6 +61,7 @@ def is_extension_tool(tool: Tool) -> bool:
     key = (tool.permission_key or name).strip().lower()
     return (
         name in EXTENSION_TOOLS
+        or name == TODO_TOOL
         or name.startswith(("process_", "mcp_"))
         or key.startswith("mcp_")
     )
@@ -338,6 +343,8 @@ class CodexToolPlan:
     fingerprint: str
     thread_dynamic: list[str]
     allowed: set[str]
+    #: Whether Codex offers its own ``update_plan`` (else ``todowrite``).
+    native_plan: bool = True
     dynamic_schemas: list[dict[str, Any]] = field(default_factory=list)
     native_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     native_names: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -379,6 +386,15 @@ def _thread_dynamic(
     return thread_dynamic, fingerprint
 
 
+def _keeps_todo_tool(engine_state: Mapping[str, object], *, resumed: bool) -> bool:
+    """Return whether the thread was started with OpenCuria's todo tool."""
+    if not resumed:
+        return False
+    stored = engine_state.get("codex_dynamic_tools")
+    # Threads without a recorded tool set are older than ``update_plan`` here.
+    return not isinstance(stored, list) or TODO_TOOL in stored
+
+
 def _add_native_tool(
     plan: CodexToolPlan, tool: NativeRelayTool, spec: dict[str, Any]
 ) -> None:
@@ -406,6 +422,9 @@ def plan_tools(
     session_id: str,
 ) -> CodexToolPlan:
     """Split *schemas* into thread-bound dynamic tools and native MCP servers."""
+    native_plan = not _keeps_todo_tool(engine_state, resumed=resumed)
+    if native_plan:
+        schemas = [spec for spec in schemas if spec["name"] != TODO_TOOL]
     signatures = [
         {
             **spec,
@@ -435,6 +454,7 @@ def plan_tools(
             for name, tool in native.items()
             if name in thread_dynamic or tool is not None
         },
+        native_plan=native_plan,
     )
     for spec in schemas:
         tool = native[spec["name"]]

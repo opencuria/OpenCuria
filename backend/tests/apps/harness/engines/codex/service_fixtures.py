@@ -294,7 +294,7 @@ def cold_service(data):
     )
 
 
-def native_delegation(provider, *, block_child=False, child_tool=False):
+def native_delegation(provider, *, block_child=False, child_call=None):
     """Script model responses by native thread input, independent of scheduling."""
     root_calls = 0
 
@@ -306,14 +306,10 @@ def native_delegation(provider, *, block_child=False, child_tool=False):
             for x in inputs
         )
         if is_child:
-            if child_tool and not any(
+            if child_call and not any(
                 x.get("type") == "function_call_output" for x in inputs
             ):
-                return Responses.tool(
-                    "exec_command",
-                    cmd="printf native-child > child-native.txt",
-                    yield_time_ms=1000,
-                )
+                return child_call
             return "block" if block_child else Responses.text("Child-only answer.")
         root_calls += 1
         if root_calls == 1:

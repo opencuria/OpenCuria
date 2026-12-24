@@ -22,6 +22,7 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.state import ActiveRun, RunRegistry
+from apps.harness.todos.models import Todo
 from apps.harness.tools import default_tool_registry
 from common.utils import generate_api_token, hash_token
 from tests.apps.harness.support.fakes import (
@@ -67,6 +68,12 @@ def parts_for_session(session_id: uuid.UUID) -> list[HarnessPart]:
             "id",
         )
     )
+
+
+def stored_todos(session: HarnessSession) -> list[tuple[str, str]]:
+    """Return content and status of the session's stored todo list, in order."""
+    rows = Todo.objects.filter(session=session).order_by("order")
+    return [(row.content, row.status) for row in rows]
 
 
 def parts_for_message(message_id: uuid.UUID) -> list[HarnessPart]:

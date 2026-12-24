@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
-from asgiref.sync import sync_to_async
 from typing_extensions import override
 
 from apps.harness.redaction import redact_text
-from apps.harness.todos.service import TodoService
 
 from .engine_base import ClaudeEngineBase
 from .events import QueuedCall, StepState, WorkflowRun
@@ -158,27 +157,25 @@ class ClaudeToolProjection(ClaudeEngineBase):
             await self.finish_sdk_subtask(task_id, call_id, status, output)
 
     @override
-    async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
-        try:
-            sid = self._options.session_id if self._options else ""
-            todos_service = TodoService()
-            stored = await sync_to_async(todos_service.list)(sid)
-            todos = [
-                {
-                    "content": x.content,
-                    "status": x.status,
-                    "priority": x.priority,
-                    "order": x.order,
-                }
-                for x in stored.items
-            ]
-        except Exception:
-            # The todo snapshot is informational; a failed read sends none.
-            log.warning("claude_todos_snapshot_failed", exc_info=True, secret_safe=True)
-            todos = []
+    async def send_todos(self, call: Mapping[str, Any]) -> None:
+        """Publish the list a finished TodoWrite call wrote (its arguments)."""
+        todos = call["event_arguments"].get("todos")
+        if not isinstance(todos, list):
+            log.warning("claude_todos_missing")
+            return
         await self.publish(
-            {"type": "todo_updated", "todos": todos},
-            parent_tool_use_id=parent_tool_use_id,
+            {
+                "type": "todo_updated",
+                "step": call["step"],
+                "native": True,
+                "todos": [
+                    {"content": todo.get("content"), "status": todo.get("status")}
+                    if isinstance(todo, dict)
+                    else {}
+                    for todo in todos
+                ],
+            },
+            parent_tool_use_id=call.get("parent_tool_use_id"),
         )
 
     @override

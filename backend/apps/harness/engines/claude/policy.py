@@ -92,6 +92,7 @@ _NATIVE_TOOLS: tuple[tuple[str, str], ...] = (
     ("WebFetch", "webfetch"),
     ("WebSearch", "websearch"),
     ("Skill", "skill"),
+    ("TodoWrite", "todowrite"),
 )
 #: Argument fields that carry the permission action, by permission key.
 _PATH_FIELDS = ("file_path", "path", "notebook_path")
@@ -326,7 +327,7 @@ def _call_identity(
 
 
 def _unavailable_reason(
-    raw: str, key: str, arguments: dict[str, Any], scope: ToolScope
+    raw: str, arguments: dict[str, Any], scope: ToolScope
 ) -> str | None:
     """Return why a call is unavailable in its scope, None if it is available."""
     if raw in {"Task", "Agent"}:
@@ -342,8 +343,6 @@ def _unavailable_reason(
     native_name = "Task" if raw == "Agent" else raw
     if raw in NATIVE_TOOL_KEYS and native_name not in native_tools_for_claude(scope):
         return "Native tool is unavailable in this scope"
-    if key == "todowrite" and scope.depth > 0:
-        return "TodoWrite is unavailable to subagents"
     return _HOST_UI_DENIALS.get(raw)
 
 
@@ -355,7 +354,7 @@ def decide_tool(
     event_tool, key, action = _call_identity(raw, arguments, scope)
     if key.startswith("__unknown_"):
         return DENY, event_tool, action, event_tool
-    reason = _unavailable_reason(raw, key, arguments, scope)
+    reason = _unavailable_reason(raw, arguments, scope)
     if reason is not None:
         return DENY, event_tool, action, reason
     try:
@@ -443,8 +442,6 @@ def tool_schemas_for_claude(scope: ToolScope) -> list[dict[str, Any]]:
         name = (registered.name or "").strip().lower()
         if name == "task" and scope.depth >= scope.max_depth:
             continue
-        if name == "todowrite" and scope.depth > 0:
-            continue
         key = registered.permission_key or registered.name
         if scope.agent.name == "explore" and (
             name.startswith("mcp_") or key.startswith("mcp_")
@@ -467,6 +464,9 @@ def _native_offered(cli_name: str, scope: ToolScope) -> bool:
     if cli_name == "Workflow" and not scope.ultracode:
         return False
     if cli_name in {"Task", "Workflow"} and scope.depth >= scope.max_depth:
+        return False
+    if cli_name == "TodoWrite" and scope.depth > 0:
+        # The session's todo list belongs to its main agent.
         return False
     if scope.agent.name == "explore" and cli_name in {
         "Task",

@@ -493,13 +493,16 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
 
     names = [str(item.get("name") or "") for item in _tool_schemas(child_request)]
     assert "Read" in names
+    # The todo list belongs to the main agent.
+    assert not any("todo" in name.lower() for name in names)
+    assert {"TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}.isdisjoint(names)
     if subagent_type == "explore":
         assert "starting development servers" not in system
-        forbidden = {"Write", "Edit", "NotebookEdit", "Task", "Agent", "TodoWrite"}
+        forbidden = {"Write", "Edit", "NotebookEdit", "Task", "Agent"}
         assert forbidden.isdisjoint(names)
         assert not any(name.startswith("mcp__") for name in names)
         assert not any(
-            name.lower() in {"question", "askuserquestion", "todowrite"}
+            name.lower() in {"question", "askuserquestion"}
             or name.lower().startswith("process_")
             for name in names
         )

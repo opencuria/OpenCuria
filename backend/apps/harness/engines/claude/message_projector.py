@@ -294,7 +294,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 ),
             )
             if state.get("tool") == "todowrite":
-                await self.send_todos(state.get("parent_tool_use_id"))
+                await self.send_todos(state)
 
     async def _project_unhooked_refusal(self, call_id: str) -> None:
         """Show a refusal the CLI sent without asking OpenCuria as a system error.

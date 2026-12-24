@@ -8,6 +8,7 @@ composition.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from apps.harness.access.base import WorkspaceAccessor
@@ -114,8 +115,8 @@ class ClaudeEnginePort(SubagentIdentities, Protocol):
         """Drop the pre-edit snapshot of a call."""
         ...
 
-    async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
-        """Publish the session's current todo list."""
+    async def send_todos(self, call: Mapping[str, Any]) -> None:
+        """Publish the todo list a finished TodoWrite call wrote."""
         ...
 
     async def start_subtask(

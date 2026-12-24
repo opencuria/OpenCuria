@@ -446,6 +446,9 @@ class ClaudeRuntimeState:
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             # Forks inherit the parent's tools instead of an OpenCuria child scope.
             "CLAUDE_CODE_FORK_SUBAGENT": "0",
+            # TodoWrite instead of the Task tools: every call carries the whole
+            # list, and the list is restored from the transcript on resume.
+            "CLAUDE_CODE_ENABLE_TASKS": "0",
         }
 
     @staticmethod
@@ -471,7 +474,7 @@ class ClaudeRuntimeState:
         """Configure native features without bypassing permission hooks."""
         del mode
         return {
-            "permissions": {"deny": ["ExitPlanMode", "AskUserQuestion", "TodoWrite"]},
+            "permissions": {"deny": ["ExitPlanMode", "AskUserQuestion"]},
             "autoMemoryEnabled": False,
             "env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
         }
@@ -523,7 +526,7 @@ class ClaudeRuntimeState:
             argv.extend(["--plugin-dir", launch.plugin_dir])
         if launch.settings_path:
             argv.extend(["--settings", launch.settings_path])
-        argv.extend(["--disallowedTools", "AskUserQuestion,ExitPlanMode,TodoWrite"])
+        argv.extend(["--disallowedTools", "AskUserQuestion,ExitPlanMode"])
         if len(argv) > 64 or any(len(item) > 4096 for item in argv):
             raise ValueError("Claude CLI argv exceeds the bounded command limit")
         return argv

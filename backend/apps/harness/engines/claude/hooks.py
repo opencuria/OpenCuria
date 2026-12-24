@@ -361,7 +361,7 @@ class ClaudeToolHooks:
             ),
         )
         if state.get("tool") == "todowrite":
-            await engine.send_todos(parent)
+            await engine.send_todos(state)
         return {}
 
     async def post_tool_failure(

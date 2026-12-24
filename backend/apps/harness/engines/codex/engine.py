@@ -436,7 +436,11 @@ class CodexEngine:
         plan = self._plan_tools()
         readonly = self._readonly()
         settings, provider_name, wire_model = runtime_settings(
-            self.auth, self.model, readonly=readonly, native_shell=guest.native_shell
+            self.auth,
+            self.model,
+            readonly=readonly,
+            native_plan=plan.native_plan,
+            native_shell=guest.native_shell,
         )
         # This is an authorized disposable workspace. Let Codex discover its
         # native project instructions, skills, MCP servers and configuration.

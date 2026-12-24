@@ -476,6 +476,39 @@ async def test_lagging_hooks_are_completed_from_tool_results(engine_events) -> N
     }
 
 
+@pytest.mark.parametrize(
+    ("is_error", "expected"),
+    [
+        (False, [("todo_updated", [{"content": "Read", "status": "pending"}])]),
+        (True, []),
+    ],
+    ids=["written", "refused"],
+)
+async def test_a_lagging_todo_write_publishes_its_list(
+    engine_events, is_error: bool, expected: list[tuple[str, object]]
+) -> None:
+    engine, events = engine_events
+    todos = [{"content": "Read", "status": "pending", "activeForm": "Reading"}]
+    engine.tool_events["t1"] = {
+        "tool": "todowrite",
+        "step": 1,
+        "started": True,
+        "event_arguments": {"todos": todos},
+    }
+    result = {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": "done",
+        "is_error": is_error,
+    }
+    message = parse_message(
+        {"type": "user", "message": {"role": "user", "content": [result]}}
+    )
+    await engine.handle_message(message)
+    updates = [(e["type"], e["todos"]) for e in events if e["type"] == "todo_updated"]
+    assert updates == expected
+
+
 async def test_workflow_agents_join_the_latest_workflow(engine_events) -> None:
     engine, events = engine_events
     await engine.start_workflow_agent("agent-0")

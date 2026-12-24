@@ -21,6 +21,9 @@ _TEXT_DELTAS = {
     "item/reasoning/summaryTextDelta",
 }
 
+#: Codex plan step states whose name differs from the todo status.
+_PLAN_STATUSES = {"inProgress": "in_progress", "completed": "completed"}
+
 
 def token_usage(value: object) -> Usage | None:
     """Read an inclusive token snapshot from the pinned app-server protocol."""
@@ -159,20 +162,25 @@ class CodexTurnStream:
 
     async def plan(self, params: dict[str, Any]) -> None:
         """Project the native plan as the session's todo list."""
+        plan = params.get("plan")
+        if not isinstance(plan, list):
+            # Only a plan without steps clears the list.
+            return
         await self.send(
             {
                 "type": "todo_updated",
+                "step": 1,
+                "native": True,
                 "todos": [
                     {
-                        "content": str(x.get("step", "")),
-                        "status": {
-                            "inProgress": "in_progress",
-                            "completed": "completed",
-                        }.get(x.get("status"), "pending"),
-                        "priority": "medium",
-                        "order": i,
+                        "content": step.get("step"),
+                        "status": _PLAN_STATUSES.get(
+                            str(step.get("status")), "pending"
+                        ),
                     }
-                    for i, x in enumerate(params.get("plan", []))
+                    if isinstance(step, dict)
+                    else {}
+                    for step in plan
                 ],
             }
         )

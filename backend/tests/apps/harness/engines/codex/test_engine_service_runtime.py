@@ -309,7 +309,12 @@ async def test_provider_failure_dirty_recovery_finalizes_cleanup(runtime):
 @pytest.mark.parametrize("child_tool", [False, True])
 async def test_native_codex_child_projection_and_shared_checkpoint(runtime, child_tool):
     data = runtime
-    native_delegation(data.provider, child_tool=child_tool)
+    child_call = Responses.tool(
+        "exec_command",
+        cmd="printf native-child > child-native.txt",
+        yield_time_ms=1000,
+    )
+    native_delegation(data.provider, child_call=child_call if child_tool else None)
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant)

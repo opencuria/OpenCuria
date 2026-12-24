@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from django.db import DatabaseError
 
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.models import Todo
@@ -35,6 +37,8 @@ def test_django_todo_repository_replaces_list(harness_workspace) -> None:
 
     again = repo.list(str(session.id))
     assert [item.status for item in again.items] == ["pending", "completed"]
+    rows = TodoRepository.list_for_session(session.id)
+    assert [item.id for item in again.items] == [str(row.id) for row in rows]
 
     replaced = repo.save(
         str(session.id),
@@ -51,3 +55,23 @@ def test_django_todo_repository_replaces_list(harness_workspace) -> None:
     assert repo.list(str(uuid.uuid4())).items == []
     with pytest.raises(ValueError, match="badly formed"):
         repo.list("not-a-uuid")
+
+
+def test_a_failed_write_keeps_the_previous_list(
+    harness_session: HarnessSession, monkeypatch
+) -> None:
+    repo = TodoRepository()
+    repo.save(str(harness_session.id), [TodoItem(content="keep")])
+    create = Todo.objects.create
+
+    def fail_on_second(**values: object) -> Todo:
+        if values["order"] == 1:
+            raise DatabaseError("connection lost")
+        return create(**values)
+
+    monkeypatch.setattr(Todo.objects, "create", fail_on_second)
+    with pytest.raises(DatabaseError):
+        repo.save(
+            str(harness_session.id), [TodoItem(content="a"), TodoItem(content="b")]
+        )
+    assert [i.content for i in repo.list(str(harness_session.id)).items] == ["keep"]

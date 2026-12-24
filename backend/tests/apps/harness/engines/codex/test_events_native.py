@@ -67,9 +67,20 @@ def test_codex_keeps_native_capabilities_and_small_stable_extension_surface() ->
         assert key not in settings
     invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), drop_event)
     names = {x["name"] for x in invoker.schemas()}
+    # todowrite is only the ceiling of chats that started with it.
     assert names == {"question", "todowrite"} | {
         x.name for x in default_tool_registry().list() if x.name.startswith("process_")
     }
+
+
+@pytest.mark.parametrize("native_plan", [True, False])
+def test_the_native_plan_tool_is_set_explicitly(native_plan: bool) -> None:
+    settings, _, _ = runtime_settings(
+        auth(), "chatgpt/gpt-6.1-sol", readonly=False, native_plan=native_plan
+    )
+    assert settings["tools.update_plan.enabled"] is native_plan
+    # Codex's question tool stays replaced by OpenCuria's.
+    assert settings["tools.experimental_request_user_input.enabled"] is False
 
 
 async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp_path):
@@ -91,9 +102,8 @@ async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp
     names = {x.get("name") for x in request["tools"]}
     assert "multi_agent_v1" in names
     assert "exec_command" in names
-    assert "write" not in names
-    assert "task" not in names
-    assert "bash" not in names
+    assert "update_plan" in names
+    assert {"write", "task", "bash", "todowrite"}.isdisjoint(names)
     assert any(x["type"] == "web_search" for x in request["tools"])
 
 

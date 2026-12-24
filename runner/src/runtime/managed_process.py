@@ -168,7 +168,7 @@ if action == 'start':
             'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'DISABLE_UPDATES',
             'DISABLE_TELEMETRY', 'DISABLE_ERROR_REPORTING',
             'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_FORK_SUBAGENT',
-            'DISABLE_AUTOUPDATER',
+            'CLAUDE_CODE_ENABLE_TASKS', 'DISABLE_AUTOUPDATER',
             'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_MODEL_CALLS',
             'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_TRAFFIC',
             'ENABLE_CLAUDEAI_MCP_SERVERS',
@@ -215,7 +215,7 @@ if action == 'start':
                     'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS': '1',
                     'DISABLE_UPDATES': '1', 'DISABLE_TELEMETRY': '1',
                     'DISABLE_ERROR_REPORTING': '1', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
-                    'CLAUDE_CODE_FORK_SUBAGENT': '0',
+                    'CLAUDE_CODE_FORK_SUBAGENT': '0', 'CLAUDE_CODE_ENABLE_TASKS': '0',
                 }
                 if any(explicit.get(key) != value for key, value in fixed.items()): sys.exit(125)
                 flags = ('DISABLE_AUTOUPDATER', 'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_MODEL_CALLS',

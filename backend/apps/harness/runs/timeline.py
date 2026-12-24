@@ -14,16 +14,22 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import structlog
 from asgiref.sync import sync_to_async
+from django.db import DatabaseError
 
 from apps.harness.media.tool_media import ToolMediaStore
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.providers.base import Usage
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.todos.domain import TodoItem, TodoList
+from apps.harness.todos.service import TodoService
 from common.generated import realtime_frontend as frontend_events
 
 from .tool_call_parts import ToolCallParts
+
+log = structlog.get_logger(__name__)
 
 FRONTEND_EVENT_PART = frontend_events.HARNESS_PART_UPDATED
 FRONTEND_EVENT_TODO = frontend_events.HARNESS_TODO_UPDATED
@@ -296,12 +302,53 @@ class RunTimeline:
     async def _on_todos(
         self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
     ) -> None:
+        """Publish the session's todo list.
+
+        ``native`` marks a list an engine's own todo tool wrote, which nobody
+        stored yet. Other lists are snapshots of the stored one, empty when it
+        could not be read, and are never stored.
+        """
+        todos = event.get("todos", [])
+        if event.get("native"):
+            stored = await self._store_native_todos(str(session.id), todos)
+            if stored is None:
+                return
+            todos = stored.payload()
         await self._publish(
             session,
             assistant,
-            {"todos": event.get("todos", []), "step": event.get("step")},
+            {"todos": todos, "step": event.get("step")},
             event_name=FRONTEND_EVENT_TODO,
         )
+
+    @staticmethod
+    async def _store_native_todos(
+        session_id: str, todos: list[dict[str, Any]]
+    ) -> TodoList | None:
+        """Store an engine's own todo list; None if the previous one stays.
+
+        Clients reload the stored list when the turn ends, so a list that could
+        not be stored is not shown either. The run goes on without it.
+        """
+        entries = [
+            TodoItem(
+                content=str(todo.get("content") or ""),
+                status=str(todo.get("status") or ""),
+            )
+            for todo in todos
+        ]
+        try:
+            return await sync_to_async(TodoService().replace_native)(
+                session_id, entries
+            )
+        except DatabaseError:
+            log.warning(
+                "native_todos_not_stored",
+                session_id=session_id,
+                exc_info=True,
+                secret_safe=True,
+            )
+            return None
 
     async def _on_subtask_finished(
         self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]

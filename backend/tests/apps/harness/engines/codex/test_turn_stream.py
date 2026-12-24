@@ -267,31 +267,32 @@ async def test_the_native_plan_becomes_the_todo_list() -> None:
                 {"step": "Read", "status": "completed"},
                 {"step": "Edit", "status": "inProgress"},
                 {"step": "Test", "status": "unknown"},
+                "not a step",
             ]
         }
     )
     assert recorder.sent == [
         {
             "type": "todo_updated",
+            "step": 1,
+            "native": True,
             "todos": [
-                {
-                    "content": "Read",
-                    "status": "completed",
-                    "priority": "medium",
-                    "order": 0,
-                },
-                {
-                    "content": "Edit",
-                    "status": "in_progress",
-                    "priority": "medium",
-                    "order": 1,
-                },
-                {
-                    "content": "Test",
-                    "status": "pending",
-                    "priority": "medium",
-                    "order": 2,
-                },
+                {"content": "Read", "status": "completed"},
+                {"content": "Edit", "status": "in_progress"},
+                {"content": "Test", "status": "pending"},
+                {},
             ],
         }
+    ]
+
+
+async def test_only_a_plan_without_steps_clears_the_todo_list() -> None:
+    recorder = Recorder()
+    stream = _stream(recorder)
+    await stream.plan({})
+    await stream.plan({"plan": None})
+    assert recorder.sent == []
+    await stream.plan({"plan": []})
+    assert recorder.sent == [
+        {"type": "todo_updated", "step": 1, "native": True, "todos": []}
     ]

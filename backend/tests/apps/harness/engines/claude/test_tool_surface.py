@@ -75,8 +75,8 @@ def _names(schemas: list[dict[str, Any]]) -> set[str]:
 def test_only_registry_executed_tools_are_offered() -> None:
     engine, _ = _engine()
     names = _names(engine._schemas(get_agent("build"), "build", 0, 2))
-    assert {"question", "todowrite", NoteTool.name} <= names
-    assert not {"task", "read", "bash", "edit"} & names
+    assert {"question", NoteTool.name} <= names
+    assert not {"task", "read", "bash", "edit", "todowrite"} & names
     assert any(name.startswith("process_") for name in names)
     explore = _names(engine._schemas(get_agent("explore"), "build", 1, 2))
     assert NoteTool.name not in explore
@@ -131,7 +131,7 @@ def test_prompt_tools_and_claude_names() -> None:
     assert (prompt.name, prompt.description) == ("mcp__opencuria__add", "add")
     engine._sdk_server_tools = {"opencuria-plugins": {NoteTool.name: "add"}}
     assert engine._claude_tool_name(NoteTool.name) == "mcp__opencuria-plugins__add"
-    assert engine._claude_tool_name("todowrite") == "todowrite"
+    assert engine._claude_tool_name("question") == "question"
 
 
 async def test_plugin_changes_need_an_active_client(monkeypatch) -> None:

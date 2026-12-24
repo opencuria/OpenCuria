@@ -382,6 +382,7 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
             "DISABLE_ERROR_REPORTING": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             "CLAUDE_CODE_FORK_SUBAGENT": "0",
+            "CLAUDE_CODE_ENABLE_TASKS": "0",
         }
 
         await runtime.spawn_process(

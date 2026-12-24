@@ -100,6 +100,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
             "DISABLE_ERROR_REPORTING": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             "CLAUDE_CODE_FORK_SUBAGENT": "0",
+            "CLAUDE_CODE_ENABLE_TASKS": "0",
             "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_DISABLE_NON_ESSENTIAL_MODEL_CALLS": "0",
             "CLAUDE_CODE_DISABLE_NON_ESSENTIAL_TRAFFIC": "1",
@@ -158,6 +159,7 @@ def test_isolated_agent_env_rejects_runner_owned_environment(key):
         "DISABLE_ERROR_REPORTING": "1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
+        "CLAUDE_CODE_ENABLE_TASKS": "0",
         key: "/attacker/controlled",
     }
     with pytest.raises(ValueError, match="Unsupported environment variable"):
@@ -177,6 +179,7 @@ def test_isolated_agent_env_rejects_unmanaged_config_dir():
         "DISABLE_ERROR_REPORTING": "1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
+        "CLAUDE_CODE_ENABLE_TASKS": "0",
     }
     with pytest.raises(ValueError, match="Claude config directory"):
         isolated_agent_env(env)
@@ -196,6 +199,7 @@ def test_isolated_agent_env_requires_exactly_one_authentication_value():
         "DISABLE_ERROR_REPORTING": "1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
+        "CLAUDE_CODE_ENABLE_TASKS": "0",
     }
     with pytest.raises(ValueError, match="Exactly one Claude authentication"):
         isolated_agent_env(env)
@@ -215,6 +219,7 @@ def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
         "DISABLE_ERROR_REPORTING": "1",
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
+        "CLAUDE_CODE_ENABLE_TASKS": "0",
         **extra,
     }
 
@@ -222,6 +227,7 @@ def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
 #: Fixed Claude settings with values the runner must refuse (None: missing).
 _FIXED_SETTING_VIOLATIONS = [
     *(("CLAUDE_CODE_FORK_SUBAGENT", value) for value in (None, "1", "true", "2")),
+    *(("CLAUDE_CODE_ENABLE_TASKS", value) for value in (None, "1", "true")),
     *(
         ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", value)
         for value in (None, "0", "true")
@@ -321,6 +327,7 @@ async def test_guest_supervisor_forwards_fixed_settings(tmp_path):
     assert proc.returncode == 0, stderr.decode()
     child_env = json.loads(marker.read_text())
     assert child_env["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
+    assert child_env["CLAUDE_CODE_ENABLE_TASKS"] == "0"
     assert child_env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
     assert child_env["CLAUDE_AGENT_SDK_VERSION"] == "0.2.201"
 
