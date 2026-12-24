@@ -1,6 +1,7 @@
 import type * as Monaco from 'monaco-editor/editor.js'
 import { onEditorModelDisposal } from './editorModelLifecycle'
 import { updateMonacoModel } from './monacoModel'
+import { stopIdleTypeScriptWorkers } from './monacoTypeScript'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?monaco-worker'
 import JsonWorker from 'monaco-editor/languages/features/json/json.worker.js?monaco-worker'
 import CssWorker from 'monaco-editor/languages/features/css/css.worker.js?monaco-worker'
@@ -113,8 +114,14 @@ export function loadMonaco(): Promise<MonacoRuntime> {
       },
     }
     runtime = import('./monacoFeatures')
-      .then(() => import('monaco-editor/editor.js'))
-      .then((monaco) => {
+      .then(() =>
+        Promise.all([
+          import('monaco-editor/editor.js'),
+          import('monaco-editor/languages/features/typescript/register.js'),
+        ]),
+      )
+      .then(([monaco, typescript]) => {
+        stopIdleTypeScriptWorkers(monaco.editor, typescript)
         applyTheme(monaco)
         const observer = new MutationObserver(() => {
           applyTheme(monaco)

@@ -343,6 +343,10 @@ function handleOpenSubtask(childSessionId: string): void {
   }
 }
 
+function loadOlderMessages(): Promise<void> | null {
+  return harness.activeSessionId ? harness.loadOlderMessages(harness.activeSessionId) : null
+}
+
 /** Stop the running session before an edit; false when it still runs afterwards. */
 async function stopForEdit(sessionId: string): Promise<boolean> {
   const restored = await harness.abortSession(sessionId)
@@ -397,6 +401,7 @@ async function handleForkMessage(messageId: string): Promise<void> {
       :summary="activeSession?.status === 'idle' ? activeSession.summary : ''"
       :disabled="messageActionsDisabled"
       :busy="sessionBusy"
+      :load-older="loadOlderMessages"
       class="min-h-0 flex-1"
       :class="entering ? 'chat-content-enter' : ''"
       @open-subtask="handleOpenSubtask"

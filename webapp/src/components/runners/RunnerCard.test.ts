@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Runner } from '@opencuria/client/types/runners'
 import { buildRunner, buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
@@ -46,7 +46,10 @@ beforeEach(() => {
   ])
 })
 
+// A mounted card keeps listening to the page's visibility.
+enableAutoUnmount(afterEach)
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -69,6 +72,19 @@ describe('RunnerCard', () => {
     expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(2)
     wrapper.unmount()
     vi.advanceTimersByTime(120_000)
+    expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads no metrics while the page is hidden', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    mountCard()
+    await flushPromises()
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(300_000)
+    expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
     expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(2)
   })
 

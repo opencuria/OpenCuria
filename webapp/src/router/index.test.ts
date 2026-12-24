@@ -181,3 +181,54 @@ describe('failed navigation', () => {
     expect(rejectionHandled(failure)).toBe(remembered)
   })
 })
+
+describe('preloading the opened page', () => {
+  type Page = typeof page
+
+  /** A fresh router opened at `path`, whose `route` page is `component`. */
+  async function openedAt(
+    path: string,
+    route: string,
+    component: Page['default'] | (() => Promise<Page>),
+  ) {
+    vi.resetModules()
+    window.history.replaceState({}, '', path)
+    const opened = await import('./index')
+    const record = opened.router.getRoutes().find(({ name }) => name === route)
+    if (!record) throw new Error(`No route ${route}`)
+    record.components = { default: component }
+    return opened
+  }
+
+  it("loads the opened page's code without navigating", async () => {
+    const load = vi.fn(() => Promise.resolve(page))
+    const opened = await openedAt('/workspaces/ws-1?session=s-1', 'workspace-detail', load)
+    opened.preloadOpenedPage()
+    expect(load).toHaveBeenCalledOnce()
+    expect(opened.router.currentRoute.value.matched).toEqual([])
+  })
+
+  it('leaves a page alone that is already loaded', async () => {
+    const opened = await openedAt('/workspaces', 'workspaces', page.default)
+    expect(() => {
+      opened.preloadOpenedPage()
+    }).not.toThrow()
+  })
+
+  it('leaves a page that does not load to the navigation', async () => {
+    const load = vi.fn(() => Promise.reject(new Error('Importing a module script failed')))
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const opened = await openedAt('/workspaces', 'workspaces', load)
+      notifications.add.mockClear()
+      opened.preloadOpenedPage()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(load).toHaveBeenCalledOnce()
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(notifications.add).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+})

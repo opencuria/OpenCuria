@@ -387,6 +387,20 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     authStore.isAdmin = false
   })
 
+  it('asks for its lists once the pointer reaches the button, not while the page loads', async () => {
+    const wrapper = mount(CreateWorkspaceDialog, {
+      global: { stubs: { ...stubs, DialogTrigger: false, Dialog: false, DialogContent: true } },
+    })
+    await flushPromises()
+    expect(fetchImageDefinitionsWithBuilds).not.toHaveBeenCalled()
+
+    await wrapper.get('button').trigger('pointerenter')
+    await flushPromises()
+    await wrapper.get('button').trigger('pointerenter')
+    expect(fetchImageDefinitionsWithBuilds).toHaveBeenCalledTimes(1)
+    expect(fetchRunners).toHaveBeenCalledTimes(1)
+  })
+
   it('explains the wait to members instead of showing a form that cannot be sent', async () => {
     const wrapper = await openDialog()
     const notice = wrapper.get('[data-testid="create-workspace-no-image"]')

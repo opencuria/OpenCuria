@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
 import App from './App.vue'
-import { router } from './router'
+import { preloadOpenedPage, router } from './router'
 
 import '@/assets/main.css'
 
@@ -26,7 +26,9 @@ async function start(): Promise<void> {
   // Installing the router starts auth guards, which need the configured API URL.
   app.use(router)
   const authStore = useAuthStore(pinia)
-  await authStore.initialize()
+  const sessionChecked = authStore.initialize()
+  if (authStore.isAuthenticated) preloadOpenedPage()
+  await sessionChecked
   app.mount('#app')
   // Connect Socket.IO only when authenticated
   if (authStore.isAuthenticated) connectSocket()

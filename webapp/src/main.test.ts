@@ -12,6 +12,12 @@ function requestUrl(input: RequestInfo | URL): string {
   return input instanceof URL ? input.href : input.url
 }
 
+/** An access token that is valid for another hour. */
+function signIn(): void {
+  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))
+  writeStored(STORED.accessToken, `header.${payload}.signature`)
+}
+
 afterEach(async () => {
   await flushPromises()
   vi.unstubAllGlobals()
@@ -21,10 +27,7 @@ afterEach(async () => {
 it('restores an existing login through the configured backend after a reload', async () => {
   vi.resetModules()
   document.body.innerHTML = '<div id="app"></div>'
-  writeStored(
-    STORED.accessToken,
-    `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`,
-  )
+  signIn()
   let resolveConfig!: (value: Response) => void
   const configResponse = new Promise<Response>((resolve) => {
     resolveConfig = resolve
@@ -67,6 +70,39 @@ it('restores an existing login through the configured backend after a reload', a
     ])
     expect(readStored(STORED.activeOrganization)).toBe('org-1')
   })
+})
+
+it.each([
+  { visitor: 'signed-in', signedIn: true },
+  { visitor: 'signed-out', signedIn: false },
+])('loads the page during the session check only for a $visitor visitor', async ({ signedIn }) => {
+  vi.resetModules()
+  document.body.innerHTML = '<div id="app"></div>'
+  if (signedIn) signIn()
+  const requests: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL) => {
+      requests.push(requestUrl(input))
+      return requestUrl(input) === '/config.json'
+        ? Promise.resolve(new Response('{"apiBaseUrl":"/api/v1"}'))
+        : new Promise<Response>(() => undefined)
+    }),
+  )
+  const { router } = await import('./router')
+  const loadPage = vi.fn(() => Promise.resolve({ render: () => null }))
+  for (const record of router.getRoutes()) {
+    if (record.path === '/') record.components = { default: loadPage }
+  }
+
+  await import('./main')
+  // The session check of the signed-in visitor starts and never ends here.
+  await vi.waitFor(() => {
+    expect(requests).toEqual(['/config.json', ...(signedIn ? ['/api/v1/auth/me/'] : [])])
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+  await flushPromises()
+  expect(loadPage.mock.calls.length > 0).toBe(signedIn)
 })
 
 it('fences realtime traffic of workspaces the workspace store reports as transitioning', async () => {

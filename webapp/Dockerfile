@@ -20,6 +20,10 @@ COPY tsconfig.strictest.json ./
 COPY packages ./packages
 COPY webapp ./webapp
 RUN npm run build-only --workspace webapp
+# nginx serves these files as they are (gzip_static), so opening the editor does
+# not compress megabytes of code for every visitor.
+RUN find webapp/dist/assets -type f -size +1k \
+    \( -name '*.js' -o -name '*.css' -o -name '*.svg' -o -name '*.ttf' \) -exec gzip -9 -k {} +
 
 FROM nginx:alpine
 

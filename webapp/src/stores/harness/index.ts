@@ -121,6 +121,7 @@ function publicActions(actions: Actions) {
     markViewedSessionRead: actions.markViewedSessionRead,
     markSessionRead: actions.markSessionRead,
     fetchParts: actions.fetchParts,
+    loadOlderMessages: actions.loadOlderMessages,
     fetchPartDetail: actions.fetchPartDetail,
     pinPartDetail: actions.pinPartDetail,
     refreshPartsAfterIdle: actions.refreshPartsAfterIdle,

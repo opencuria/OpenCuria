@@ -26,6 +26,10 @@ import type { HarnessActions, HarnessState } from './state'
 
 type Timeline = ChatTimelineController<HarnessTimeline>
 
+/** Messages a chat opens with; older ones follow when the reader scrolls up. */
+const TAIL_MESSAGES = 20
+const OLDER_PAGE_MESSAGES = 50
+
 /** Keep Vue row references reactive while the shared controller replaces snapshots. */
 function publishTranscript(
   state: HarnessState,
@@ -110,7 +114,9 @@ function createTranscriptCache(state: HarnessState) {
   }
 
   const timeline: Timeline = new ChatTimelineController({
-    load: (sessionId) => listHarnessParts(sessionId),
+    load: (sessionId, range) => listHarnessParts(sessionId, undefined, range),
+    tailLimit: TAIL_MESSAGES,
+    pageLimit: OLDER_PAGE_MESSAGES,
     loadDetail: getHarnessPart,
     read: (sessionId) => messagesBySession.value[sessionId],
     write: (sessionId, messages) => {
@@ -150,6 +156,15 @@ function createTranscriptCache(state: HarnessState) {
     })
   }
 
+  /** Add one page of older messages in front; null when none are missing. */
+  function loadOlderMessages(sessionId: string): Promise<void> | null {
+    if (!timeline.hasOlder(sessionId)) return null
+    return timeline.backfill(sessionId, {
+      pages: 1,
+      isCurrent: () => state.activeSessionId.value === sessionId,
+    })
+  }
+
   /** A turn an edit replaced; its late events must not bring it back. */
   function isDiscardedMessage(sessionId: string, messageId?: string): boolean {
     return timeline.isDiscarded(sessionId, messageId)
@@ -164,6 +179,7 @@ function createTranscriptCache(state: HarnessState) {
     forgetTranscript,
     trimInactiveTranscripts,
     clearTranscriptCaches,
+    loadOlderMessages,
     isDiscardedMessage,
   }
 }

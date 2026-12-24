@@ -20,6 +20,7 @@ import {
   resolveWorkspaceLinkPath,
 } from '@opencuria/chat-core/workspaceFileRefs'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
+import { markdownHtmlBlocks } from '@/lib/markdownBlocks'
 import { sanitizeMarkdownHtml } from '@/lib/markdownHtml'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import {
@@ -107,14 +108,8 @@ function localLinkPath(href: string): string | null {
   return resolveWorkspaceLinkPath(href, props.baseDirectory)
 }
 
-interface MarkdownSegment {
-  kind: 'html'
-  html: string
-  nodes?: Node[]
-}
-
 /** Workspace links open in the file viewer; every other link in a new tab. */
-function markLinks(root: HTMLElement): void {
+function markLinks(root: ParentNode): void {
   for (const link of Array.from(root.querySelectorAll('a[href]'))) {
     if (workspaceId.value && localLinkPath(link.getAttribute('href') ?? '')) {
       link.removeAttribute('target')
@@ -126,7 +121,7 @@ function markLinks(root: HTMLElement): void {
 }
 
 /** Standalone images open the lightbox by click or keyboard. */
-function markPreviewImages(root: HTMLElement): void {
+function markPreviewImages(root: ParentNode): void {
   for (const image of Array.from(root.querySelectorAll('img[src]'))) {
     if (image.closest('a, button') || image.getAttribute('aria-hidden') === 'true') continue
     const alt = image.getAttribute('alt') ?? ''
@@ -143,39 +138,32 @@ function markPreviewImages(root: HTMLElement): void {
   }
 }
 
-/** Parse and sanitize the complete document so reference links remain in scope. */
-function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | null } {
-  if (!text) return { html: '', root: null }
-  const sanitized = sanitizeMarkdownHtml(marked.parse(text, { async: false }))
-  if (typeof DOMParser === 'undefined') return { html: sanitized, root: null }
+/** What decides which links are workspace files; a new object when it changes. */
+const linkScope = computed(() => ({ workspace: workspaceId.value, directory: props.baseDirectory }))
 
-  const parser = new DOMParser()
-  const doc = parser.parseFromString(`<div id="md-root">${sanitized}</div>`, 'text/html')
-  const root = doc.getElementById('md-root')
-  if (!root) return { html: sanitized, root: null }
+/** Sanitized nodes of one self-contained piece of the document. */
+interface MarkdownBlock {
+  html: string
+  scope: object
+  nodes: Node[]
+}
+
+function parseBlock(html: string, scope: object): MarkdownBlock {
+  const root = sanitizeMarkdownHtml(html)
   markLinks(root)
   markPreviewImages(root)
-  return { html: root.innerHTML, root }
+  return { html, scope, nodes: Array.from(root.childNodes) }
 }
 
-/** Render harness markdown as sanitized HTML. */
-function renderMarkdown(text: string): string {
-  return parseMarkdownRoot(text).html
-}
-
-const HtmlSegmentRenderer = defineComponent({
-  name: 'HarnessMarkdownHtml',
+/** Renders without a wrapper element: blocks stay siblings for the prose styles. */
+const MarkdownBlockNodes = defineComponent({
+  name: 'HarnessMarkdownBlock',
   props: {
     nodes: { type: Array as PropType<Node[]>, required: true },
     streaming: { type: Boolean, default: false },
   },
-  setup(segmentProps) {
-    return () =>
-      h(
-        'div',
-        { 'data-md-html': '' },
-        segmentProps.nodes.map((node) => renderMarkdownNode(node, segmentProps.streaming)),
-      )
+  setup(blockProps) {
+    return () => blockProps.nodes.map((node) => renderMarkdownNode(node, blockProps.streaming))
   },
 })
 
@@ -243,15 +231,19 @@ function renderMarkdownNode(node: Node, isStreaming: boolean): VNodeChild {
   return h(tag, safeAttributes(node), children)
 }
 
-function buildSegments(text: string): MarkdownSegment[] {
-  const parsed = parseMarkdownRoot(text)
-  if (!parsed.root) return [{ kind: 'html', html: parsed.html }]
-  return [{ kind: 'html', html: parsed.html, nodes: Array.from(parsed.root.childNodes) }]
-}
-
 const streaming = computed(() => props.streaming)
 const renderedText = ref(props.text)
-const segments = computed(() => buildSegments(renderedText.value))
+// An answer that streamed here keeps its blocks, so finishing it replaces nothing.
+const growing = ref(props.streaming)
+const blocks = computed<MarkdownBlock[]>((previous) => {
+  const scope = linkScope.value
+  const text = renderedText.value
+  const parts = growing.value ? markdownHtmlBlocks(text) : [marked.parse(text, { async: false })]
+  return parts.map((html, index) => {
+    const known = previous?.[index]
+    return known?.html === html && known.scope === scope ? known : parseBlock(html, scope)
+  })
+})
 const markdownRevision = ref(0)
 const STREAM_RENDER_INTERVAL_MS = 50
 let renderTimer: ReturnType<typeof setTimeout> | undefined
@@ -270,13 +262,13 @@ function flushRenderedText(): void {
 watch(
   () => [props.text, streaming.value] as const,
   ([text, isStreaming], [previousText, wasStreaming]) => {
+    if (isStreaming) growing.value = true
     if (!isStreaming) {
       // Complete/non-streaming markdown stays immediate, and the latest
       // stream delta is flushed as soon as the turn ends.
       if (text !== renderedText.value || wasStreaming) flushRenderedText()
     } else if (text !== previousText && text !== renderedText.value && renderTimer === undefined) {
-      // Fixed-window coalescing bounds full-document markdown parsing while
-      // streaming without attempting unsafe incremental markdown parsing.
+      // Fixed-window coalescing bounds how often a streaming document is lexed.
       renderTimer = setTimeout(() => {
         renderTimer = undefined
         renderedText.value = props.text
@@ -331,7 +323,7 @@ function onHtmlImageActivate(event: MouseEvent | KeyboardEvent): void {
 }
 
 // Mention badges (sent-user history only, `mentions === true`): the
-// `data-md-html` containers re-render from `segments` whenever the text
+// `data-md-html` container re-renders from `blocks` whenever the text
 // changes, so one badge pass per render never goes stale.
 // Derive previews from badges actually rendered in prose, not raw prompt text:
 // a mention inside inline/fenced code or a link must not fetch an image.
@@ -374,10 +366,10 @@ function scheduleMentionEnhance(): void {
   })
 }
 
-// The `segments` computed re-renders the `data-md-html` containers on text
-// changes, so one post-render pass is enough (no retry timers).
+// `blocks` re-renders the `data-md-html` container on text changes, so one
+// post-render pass is enough (no retry timers).
 watch(
-  () => [renderedText.value, props.mentions, segments.value] as const,
+  () => [renderedText.value, props.mentions, blocks.value] as const,
   () => {
     scheduleMentionEnhance()
   },
@@ -397,22 +389,18 @@ onMounted(() => {
 })
 
 onUnmounted(clearRenderTimer)
-
-defineExpose({ renderMarkdown })
 </script>
 
 <template>
   <div ref="rootEl" :class="rootClass" @click="onHtmlClick" @keydown="onHtmlImageActivate">
-    <template v-for="(segment, index) in segments" :key="index">
-      <component
-        :is="HtmlSegmentRenderer"
-        v-if="segment.nodes"
-        :key="`${index}-${markdownRevision}`"
-        :nodes="segment.nodes"
+    <div :key="markdownRevision" data-md-html>
+      <MarkdownBlockNodes
+        v-for="(block, index) in blocks"
+        :key="index"
+        :nodes="block.nodes"
         :streaming="streaming"
       />
-      <div v-else data-md-html v-html="segment.html" />
-    </template>
+    </div>
   </div>
   <ImageLightbox v-if="lightbox" :src="lightbox.src" :alt="lightbox.alt" @close="lightbox = null" />
 </template>

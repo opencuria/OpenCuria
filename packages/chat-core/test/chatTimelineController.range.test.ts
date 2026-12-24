@@ -122,6 +122,18 @@ describe("ChatTimelineController ranges", () => {
     });
   });
 
+  it("stops after the requested number of pages", async () => {
+    const h = setup(server(12));
+    await h.controller.fetch(SESSION);
+
+    await h.controller.backfill(SESSION, { pages: 1 });
+    expect(h.positions()).toEqual([5, 6, 7, 8, 9, 10, 11]);
+    expect(h.controller.hasOlder(SESSION)).toBe(true);
+
+    await h.controller.backfill(SESSION, { pages: 1 });
+    expect(h.positions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
   it("asks a reload only for the messages that can have changed", async () => {
     const backend = server(10);
     const h = setup(backend);

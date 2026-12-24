@@ -93,6 +93,20 @@ export const router = createRouter({
   ],
 })
 
+/**
+ * Load the code of the opened page while the session check still runs, so the
+ * page renders as soon as the check lets the user in.
+ */
+export function preloadOpenedPage(): void {
+  for (const record of router.resolve(router.options.history.location).matched) {
+    const page = record.components?.['default']
+    // The navigation loads it again and tells the user when that fails.
+    if (typeof page === 'function') {
+      Promise.resolve((page as () => unknown)()).catch(() => undefined)
+    }
+  }
+}
+
 /** The sign-in state the navigation guard decides on. */
 type AuthView = Pick<
   ReturnType<typeof useAuthStore>,

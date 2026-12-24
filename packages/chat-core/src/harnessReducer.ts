@@ -30,6 +30,7 @@ import type {
   HarnessTodoUpdatedEvent,
 } from "./harness";
 import { sortHarnessParts } from "./harnessSnapshots";
+import { findLastItem } from "./lists";
 
 /** Route a live event to the assistant turn identified by the backend. */
 export function routeAssistantMessage(
@@ -44,11 +45,19 @@ export function routeAssistantMessage(
   return created;
 }
 
+/** Live events concern the latest turns, so the search starts at the end. */
+export function findHarnessMessage(
+  messages: readonly HarnessMessage[],
+  messageId: string,
+): HarnessMessage | undefined {
+  return findLastItem(messages, (message) => message.id === messageId);
+}
+
 function findAssistant(
   messages: HarnessMessage[],
   messageId: string,
 ): HarnessMessage | undefined {
-  const existing = messages.find((message) => message.id === messageId);
+  const existing = findHarnessMessage(messages, messageId);
   return existing?.role === "assistant" ? existing : undefined;
 }
 

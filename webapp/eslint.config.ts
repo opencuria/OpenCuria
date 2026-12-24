@@ -85,13 +85,6 @@ export default [
       rules: restrictedImports([APP_PACKAGES.mobile], { allowAsyncComponents: true }),
     },
 
-    {
-      // The markdown renderer sanitizes with DOMPurify before it binds HTML.
-      name: 'app/markdown-renderer-owner',
-      files: ['src/components/chat/HarnessMarkdown.vue'],
-      rules: { 'vue/no-v-html': 'off' },
-    },
-
     testRules,
     formattingOff,
   ),

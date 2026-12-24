@@ -86,7 +86,7 @@ describe('harness store fork/edit', () => {
     expect(result).toEqual(forked)
     expect(store.sessions.map((row) => row.id)).toContain('session-fork')
     expect(store.activeSessionId).toBe('session-fork')
-    expect(partsMock).toHaveBeenCalledWith('session-fork')
+    expect(partsMock).toHaveBeenCalledWith('session-fork', undefined, { limit: 20 })
   })
 
   it('forkSession notifies on failure and keeps the active session', async () => {

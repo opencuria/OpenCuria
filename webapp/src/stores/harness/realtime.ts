@@ -19,6 +19,7 @@ import {
   applySubtaskStarted,
   applyTodoUpdate,
   ensureBusyAssistant,
+  findHarnessMessage,
   routeAssistantMessage,
 } from '@opencuria/chat-core/harnessReducer'
 import { sortHarnessParts } from '@opencuria/chat-core/harnessSnapshots'
@@ -45,10 +46,8 @@ function runningAssistant(
   sessionId: string,
   messageId?: string,
 ): HarnessMessage | undefined {
-  const messages = state.messagesBySession.value[sessionId]
-  const target = messageId
-    ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
-    : messages?.[messages.length - 1]
+  const messages = state.messagesBySession.value[sessionId] ?? []
+  const target = messageId ? findHarnessMessage(messages, messageId) : messages[messages.length - 1]
   return target?.role === 'assistant' && target.completed_at == null ? target : undefined
 }
 
@@ -74,7 +73,7 @@ function createLiveTurns(state: HarnessState, harness: HarnessActions) {
   ): { messages: HarnessMessage[]; message: HarnessMessage } | null {
     if (harness.isDiscardedMessage(sessionId, messageId)) return null
     const messages = harness.messagesFor(sessionId)
-    const existing = messages.find((m) => m.id === messageId)
+    const existing = findHarnessMessage(messages, messageId)
     if (existing) {
       if (existing.role !== 'assistant') return null
       if (existing.completed_at != null) return null

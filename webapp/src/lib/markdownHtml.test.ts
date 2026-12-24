@@ -6,7 +6,7 @@ import { sanitizeMarkdownHtml } from './markdownHtml'
 
 function render(markdown: string): HTMLElement {
   const root = document.createElement('div')
-  root.innerHTML = sanitizeMarkdownHtml(marked.parse(markdown) as string)
+  root.append(sanitizeMarkdownHtml(marked.parse(markdown, { async: false })))
   return root
 }
 

@@ -204,12 +204,17 @@ watch(
 )
 
 onMounted(async () => {
-  await imageReadiness.check()
+  if (open.value || props.resumeDraftId) await imageReadiness.check()
   if (props.resumeDraftId) {
     await nextTick()
     restorationPending.value = false
   }
 })
+
+/** The pointer reached the button: have the lists ready when it is pressed. */
+function prepare(): void {
+  if (!imageReadiness.checked.value) void imageReadiness.check()
+}
 
 const effectiveQemuRunner = computed(() => {
   if (runnerId.value) {
@@ -355,7 +360,7 @@ const isValid = computed(
 
 <template>
   <Dialog :open="open" @update:open="(v) => (v ? (open = true) : handleClose())">
-    <DialogTrigger v-if="!hideTrigger" as-child>
+    <DialogTrigger v-if="!hideTrigger" as-child @pointerenter="prepare">
       <slot
         ><Button @click="open = true"><Plus />Create workspace</Button></slot
       >

@@ -10,7 +10,7 @@ import {
   type ProviderModel,
 } from "./harnessModels";
 import { isRecord } from "./records";
-import { lastItem } from "./lists";
+import { itemAt } from "./lists";
 
 export interface MessageUsage {
   cost: number;
@@ -81,15 +81,19 @@ function tokensFromStepFinish(part: HarnessPart): {
   return tokensFromRecord(isRecord(tokens) ? tokens : undefined);
 }
 
-/** Current runtime context, falling back to the last completed model step. */
+/**
+ * Current runtime context, falling back to the last completed model step.
+ * Reads the parts once from the end: clients resolve this while a turn runs.
+ */
 function resolveMessageContextTokens(message: HarnessMessage): ContextTokens {
-  for (const part of [...message.parts].reverse()) {
+  let lastFinish: HarnessPart | undefined;
+  for (let index = message.parts.length - 1; index >= 0; index -= 1) {
+    const part = itemAt(message.parts, index);
+    if (part.type !== "step-start" && part.type !== "step-finish") continue;
     const context = stepContextTokens(part);
     if (context) return context;
+    if (part.type === "step-finish") lastFinish ??= part;
   }
-  const lastFinish = lastItem(
-    message.parts.filter((part) => part.type === "step-finish"),
-  );
   const tokens = lastFinish
     ? tokensFromStepFinish(lastFinish)
     : tokensFromRecord(message.tokens);
@@ -109,7 +113,6 @@ interface ContextTokens {
 
 /** The context a step marker reports; null without positive usage. */
 function stepContextTokens(part: HarnessPart): ContextTokens | null {
-  if (part.type !== "step-start" && part.type !== "step-finish") return null;
   const context = part.meta?.["context"] ?? part.display?.["context"];
   if (!isRecord(context)) return null;
   const tokens = tokensFromRecord(context);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { Skeleton } from '@/components/ui/skeleton'
-import { MessageSquare } from '@lucide/vue'
+import { Loader2, MessageSquare } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { isOptimisticPrompt, sortHarnessMessages } from '@opencuria/chat-core/harnessSnapshots'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
@@ -15,6 +15,8 @@ const props = defineProps<
     messages: HarnessMessage[]
     loading?: boolean
     streamingMessageId?: string | null
+    /** Adds a page of older messages in front; null when all are shown. */
+    loadOlder?: () => Promise<void> | null
   }
 >()
 
@@ -31,14 +33,21 @@ interface HeightChange {
   prior: number
 }
 
+/** Shorter transcripts render every row. */
+const VIRTUAL_FROM = 20
+/** Older messages are requested this many viewports before the first one. */
+const LOAD_AHEAD_VIEWPORTS = 2
+
 const scrollEl = ref<HTMLElement | null>(null)
+const loadingOlder = ref(false)
 const stickToBottom = ref(true)
 const observer = ref<ResizeObserver | null>(null)
 const observedNodes = new Set<HTMLElement>()
 const scrollAnchor = ref<{ id: string; top: number } | null>(null)
 let resizeFrame = 0
+let lastScrollTop = 0
 const sortedMessages = computed(() => sortHarnessMessages(props.messages))
-const virtualEnabled = computed(() => sortedMessages.value.length >= 40)
+const virtualEnabled = computed(() => sortedMessages.value.length >= VIRTUAL_FROM)
 // Rows are identified by render key: a sent prompt keeps its row (height,
 // pin, scroll anchor) when the server's copy replaces the optimistic one.
 const rows = useVirtualRows({ estimate: 120, gap: 24 })
@@ -70,12 +79,6 @@ const renderEntries = computed<RenderEntry[]>(() => {
   })
 })
 
-const lastMessageLength = computed(() => {
-  const last = sortedMessages.value[sortedMessages.value.length - 1]
-  if (!last) return 0
-  return last.content.length + last.parts.reduce((total, part) => total + part.output.length, 0)
-})
-
 /** The summary belongs to the final answer of the session, nowhere else. */
 const lastMessageId = computed(() => {
   const last = sortedMessages.value[sortedMessages.value.length - 1]
@@ -100,16 +103,25 @@ function firstVisibleMessage(el: HTMLElement): HTMLElement | undefined {
 function onScroll(): void {
   const el = scrollEl.value
   if (!el) return
-  stickToBottom.value = isNearBottom(el)
+  // Only scrolling up lets go of the tail: a live answer may have grown
+  // between showing its end and this event.
+  const scrolledUp = el.scrollTop < lastScrollTop
+  lastScrollTop = el.scrollTop
+  stickToBottom.value = isNearBottom(el) || (stickToBottom.value && !scrolledUp)
   const first = firstVisibleMessage(el)
   const id = first ? messageIdOf(first) : undefined
   scrollAnchor.value = first && id ? { id, top: first.getBoundingClientRect().top } : null
   scheduleRangeUpdate()
+  void loadOlderNearStart()
+}
+function showEnd(el: HTMLElement): void {
+  el.scrollTop = el.scrollHeight
+  lastScrollTop = el.scrollTop
 }
 async function scrollToBottom(force = false): Promise<void> {
   await nextTick()
   const el = scrollEl.value
-  if (el && (force || stickToBottom.value)) el.scrollTop = el.scrollHeight
+  if (el && (force || stickToBottom.value)) showEnd(el)
 }
 
 function updateRange(): void {
@@ -208,9 +220,10 @@ function onResize(entries: ResizeObserverEntry[]): void {
   const heightDeltaAboveAnchor = heightDeltaAbove(changes, anchorNode)
   rows.setHeights(new Map(changes.map(({ id, height }) => [id, height])))
 
+  // Also what follows a streaming answer: its row grows, never per delta.
   if (stickToBottom.value) {
     void nextTick(() => {
-      if (stickToBottom.value) el.scrollTop = el.scrollHeight
+      if (stickToBottom.value) showEnd(el)
       scheduleRangeUpdate()
     })
     return
@@ -225,6 +238,36 @@ function onResize(entries: ResizeObserverEntry[]): void {
   scheduleRangeUpdate()
 }
 
+function isNearStart(): boolean {
+  const el = scrollEl.value
+  return !!el && el.scrollTop <= el.clientHeight * LOAD_AHEAD_VIEWPORTS
+}
+
+/** Load pages of older messages until enough of them are above the viewport. */
+async function loadOlderNearStart(): Promise<void> {
+  if (loadingOlder.value) return
+  let shown = 0
+  while (sortedMessages.value.length > shown && isNearStart()) {
+    const page = props.loadOlder?.()
+    if (!page) break
+    shown = sortedMessages.value.length
+    loadingOlder.value = true
+    await page
+    await nextTick()
+  }
+  loadingOlder.value = false
+}
+
+/** Messages added in front must not move what the reader is looking at. */
+function keepPlaceOnPrepend(messages: HarnessMessage[], previous: HarnessMessage[]): void {
+  const el = scrollEl.value
+  const [first] = previous
+  if (!el || !first || stickToBottom.value) return
+  if (messages.findIndex((message) => message.id === first.id) <= 0) return
+  const anchorNode = anchorRow(el)
+  if (anchorNode) keepAnchorInPlace(el, anchorNode)
+}
+
 provide(pinHarnessMessageKey, (messageId, pinned) => {
   rows.pin(messageId, pinned)
 })
@@ -237,6 +280,7 @@ onMounted(() => {
     syncObservedMessages()
     await scrollToBottom(true)
     updateRange()
+    await loadOlderNearStart()
   })
 })
 onUnmounted(() => {
@@ -254,7 +298,8 @@ watch(
 )
 watch(
   sortedMessages,
-  (messages) => {
+  (messages, previous) => {
+    keepPlaceOnPrepend(messages, previous)
     syncMessageIndex(messages)
   },
   { flush: 'sync' },
@@ -263,15 +308,13 @@ watch(
   () => sortedMessages.value.length,
   () => {
     if (stickToBottom.value) rows.showTail()
-    void nextTick(() => {
-      if (stickToBottom.value) void scrollToBottom()
+    void nextTick(async () => {
       scheduleRangeUpdate()
+      if (stickToBottom.value) await scrollToBottom()
+      await loadOlderNearStart()
     })
   },
 )
-watch(lastMessageLength, () => {
-  void scrollToBottom()
-})
 watch(
   () => props.summary,
   (summary) => {
@@ -325,7 +368,15 @@ watch(
         class="h-12 w-2/3"
       />
     </div>
-    <div v-else-if="sortedMessages.length" class="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div
+      v-else-if="sortedMessages.length"
+      class="relative mx-auto flex w-full max-w-3xl flex-col gap-6"
+    >
+      <Loader2
+        v-if="loadingOlder"
+        aria-label="Loading older messages"
+        class="absolute inset-x-0 -top-3 mx-auto size-4 animate-spin text-muted-foreground"
+      />
       <template
         v-for="entry in renderEntries"
         :key="entry.kind === 'message' ? messageRenderKey(entry.message) : entry.id"

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import type { Runner, RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Server, Wifi, WifiOff, Clock, Cpu, MemoryStick, HardDrive } from '@lucide/vue'
 import { formatRelativeTime } from '@/lib/utils'
 import { getRunnerMetricsLatest, getRunnerMetricsHistory } from '@/services/runners.api'
+import { usePolling } from '@/composables/usePolling'
 import { useAuthStore } from '@/stores/auth'
 import { canManageRunner, isInstanceRunner } from '@opencuria/chat-core/runnerAccess'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
@@ -19,7 +20,6 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [] }>()
 const metrics = ref<RunnerSystemMetrics | null>(null)
 const metricsHistory = ref<number[]>([])
-let pollInterval: ReturnType<typeof setInterval> | null = null
 const authStore = useAuthStore()
 
 function formatBytes(bytes: number): string {
@@ -61,15 +61,10 @@ async function fetchMetrics() {
   }
 }
 
-onMounted(() => {
-  if (props.runner.status === 'online') {
-    void fetchMetrics()
-    pollInterval = setInterval(fetchMetrics, 60_000)
-  }
-})
+const { start: startPolling } = usePolling(fetchMetrics, 60_000)
 
-onUnmounted(() => {
-  if (pollInterval) clearInterval(pollInterval)
+onMounted(() => {
+  if (props.runner.status === 'online') startPolling()
 })
 </script>
 

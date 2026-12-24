@@ -238,6 +238,31 @@ describe('harness store realtime reliability', () => {
     ).toBe('')
   })
 
+  it('routes subtask events by message_id and drops them once that turn completed', () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession({ status: 'busy' })]
+    store.messagesBySession['session-1'] = [
+      makeMessage({ id: 'assistant-1', role: 'assistant' }),
+      makeMessage({ id: 'user-2', content: 'steer' }),
+    ]
+    const turn = () => present(store.messagesBySession['session-1']?.[0])
+    const subtask = { message_id: 'assistant-1', subtask_id: 'task-1' }
+
+    store.handleSubtaskStarted('session-1', {
+      ...subtask,
+      agent: 'explore',
+      description: 'Look around',
+      part_id: 'part-1',
+    })
+    expect(turn().parts).toMatchObject([{ title: 'Look around', state: 'running' }])
+    store.handleSubtaskFinished('session-1', { ...subtask, status: 'completed', summary: 'Found' })
+    expect(turn().parts).toMatchObject([{ state: 'completed', output: 'Found' }])
+
+    turn().completed_at = '2026-03-29T10:00:00.000Z'
+    store.handleSubtaskFinished('session-1', { ...subtask, status: 'failed', summary: 'Late' })
+    expect(turn().parts).toMatchObject([{ state: 'completed', output: 'Found' }])
+  })
+
   it('preserves streamed data when a busy fetch races ahead (fetch race)', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'busy' })]

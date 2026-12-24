@@ -84,6 +84,12 @@ function withLiveStream(
   return server;
 }
 
+interface BackfillRequest {
+  isCurrent?: () => boolean;
+  /** Pages to load at most; the whole chat by default. */
+  pages?: number;
+}
+
 /** A part of a transcript together with the transcript holding it. */
 interface FoundPart {
   messages: HarnessMessage[];
@@ -243,13 +249,11 @@ export class ChatTimelineController<
 
   /**
    * Load the messages before the oldest one shown, a page at a time, until
-   * the whole chat is there. Pages never touch the newer messages. Never
-   * rejects: a failed page ends the run and `hasOlder` stays true.
+   * the whole chat is there or `pages` were added. Pages never touch the
+   * newer messages. Never rejects: a failed page ends the run and `hasOlder`
+   * stays true.
    */
-  backfill(
-    sessionId: string,
-    request: { isCurrent?: () => boolean } = {},
-  ): Promise<void> {
+  backfill(sessionId: string, request: BackfillRequest = {}): Promise<void> {
     const existing = this.backfills.get(sessionId);
     if (existing) return existing;
     const promise = this.runBackfill(sessionId, request)
@@ -266,10 +270,12 @@ export class ChatTimelineController<
 
   private async runBackfill(
     sessionId: string,
-    request: { isCurrent?: () => boolean },
+    request: BackfillRequest,
   ): Promise<void> {
     const epoch = this.epoch;
+    let remaining = request.pages ?? Number.POSITIVE_INFINITY;
     while (
+      remaining-- > 0 &&
       this.hasOlder(sessionId) &&
       epoch === this.epoch &&
       stillCurrent(request)
