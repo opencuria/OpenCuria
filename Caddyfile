@@ -4,8 +4,9 @@
 # install.sh appends the sites of web previews (--preview-domain, --preview-ports)
 # and of a push proxy on the same host (--proxy).
 {
-	# A web preview's host gets its certificate on its first visit, if the
-	# backend knows the preview: made-up names never trigger a request.
+	# A web preview's host gets its certificate on its first visit (usually the
+	# backend's own), if the backend knows the preview: made-up names never
+	# trigger a request.
 	on_demand_tls {
 		ask http://backend:8000/api/v1/previews/tls/
 	}

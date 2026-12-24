@@ -9,10 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 
-import httpcore
 import pytest
 
-from apps.gateway import proxy
 from apps.gateway.proxy import (
     ASGIMessage,
     GatewayError,
@@ -243,17 +241,6 @@ async def test_errors_are_json_with_retry_hints_and_websocket_denials():
     assert (b"content-type", b"text/html; charset=utf-8") in sent[0]["headers"]
     assert (b"x-robots-tag", b"noindex") in sent[0]["headers"]
     assert sent[1]["body"] == b"<p>Gone</p>"
-
-
-async def test_workspace_backend_refuses_local_sockets():
-    """Workspace connections are TCP streams; a local socket is refused."""
-
-    async def no_stream() -> WorkspaceByteStream:
-        raise AssertionError("a local socket never opens a workspace stream")
-
-    backend = proxy._WorkspaceBackend(no_stream)
-    with pytest.raises(httpcore.ConnectError, match="Local sockets"):
-        await backend.connect_unix_socket("/run/docker.sock")
 
 
 async def test_cookies_keep_their_path_when_the_ingress_says_so(workspace_process):

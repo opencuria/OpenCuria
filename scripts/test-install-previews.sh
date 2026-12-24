@@ -1,6 +1,13 @@
 # Sourced by test-install.sh: web previews on a domain or on ports.
 # shellcheck shell=bash
 
+# What every preview site does, without tabs and newlines: only code that pages
+# load is compressed.
+preview_directives() {
+  printf '%s' '@code header_regexp Sec-Fetch-Dest ^(script|style|worker)$' \
+    'encode @code zstd gzip' 'reverse_proxy backend:8000'
+}
+
 test_previews_on_a_domain_get_certificates_on_demand() {
   run full --domain opencuria.example.com --admin-email admin@example.com \
     --admin-password correct-horse --preview-domain preview.opencuria.example.com -y
@@ -16,7 +23,7 @@ test_previews_on_a_domain_get_certificates_on_demand() {
   grep -qF 'ask http://backend:8000/api/v1/previews/tls/' /opt/opencuria/Caddyfile ||
     fail "Caddy does not ask the backend before it gets a certificate"
   [[ "$(sed -n '/^\*\.preview\.opencuria\.example\.com {$/,/^}$/p' /opt/opencuria/Caddyfile |
-    tr -d '\t\n')" == '*.preview.opencuria.example.com {tls {on_demand}header Strict-Transport-Security "max-age=31536000"reverse_proxy backend:8000}' ]] ||
+    tr -d '\t\n')" == '*.preview.opencuria.example.com {tls {on_demand}header Strict-Transport-Security "max-age=31536000"'"$(preview_directives)"'}' ]] ||
     fail "Caddy does not serve the preview domain with on-demand certificates"
   # Updates keep the previews.
   run update
@@ -59,6 +66,9 @@ test_previews_on_ports_publish_the_range() {
     fail "the ports are not published"
   grep -qxF 'http://:8100, http://:8101, http://:8102 {' /opt/opencuria/Caddyfile ||
     fail "Caddy does not listen on every preview port"
+  [[ "$(sed -n '/^http:\/\/:8100/,/^}$/p' /opt/opencuria/Caddyfile | tail -n +2 |
+    tr -d '\t\n')" == "$(preview_directives)}" ]] ||
+    fail "Caddy does not hand the preview ports to the backend"
   expect_out "Previews:  ports 8100-8102 of this host"
   # --no-previews turns them off again.
   run update --no-previews

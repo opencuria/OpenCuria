@@ -132,6 +132,36 @@ async def test_open_tcp_validates_host_port() -> None:
         await accessor.open_tcp("localhost", 0)
 
 
+async def test_streams_tell_whether_they_are_direct_and_idle() -> None:
+    transport = FakeCallTransport()
+    accessor = _accessor(transport)
+    relayed = await accessor.open_tcp("localhost", 8080)
+    assert not relayed.direct  # Runners from before direct connections say nothing.
+    await relayed.aclose()
+
+    reply = transport.reply
+
+    async def direct_reply(event: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return {**await reply(event, payload), "direct": True}
+
+    transport.reply = direct_reply
+    stream = await accessor.open_tcp("localhost", 8080)
+    route = {"connection_id": stream.connection_id, "workspace_id": "ws-1"}
+    assert stream.direct
+    assert stream.idle
+    route_stream_output({**route, "stream": "stdout", "data": _b64(b"late")})
+    assert not stream.idle
+    assert await stream.receive() == b"late"
+    assert stream.idle
+    route_stream_closed({**route, "exit_code": None})
+    assert not stream.idle
+    await stream.aclose()
+
+    closed = await accessor.open_tcp("localhost", 8080)
+    await closed.aclose()
+    assert not closed.idle
+
+
 async def test_receive_send_roundtrip_with_ack() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)

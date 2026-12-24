@@ -11,7 +11,11 @@ import structlog
 from typing_extensions import Unpack
 
 from src.runtime.agent_env import ProcessProfile
-from src.runtime.base import ProcessHandle, RuntimeBackend
+from src.runtime.base import (
+    ProcessHandle,
+    RuntimeBackend,
+    TcpForwardingRefusedError,
+)
 from src.runtime.fencing import live_interaction
 from src.runtime.managed_process import ProcessLaunch
 from src.services.workspace_helpers import sanitize_exec_workdir
@@ -23,8 +27,13 @@ from .admission import (
     process_profile,
     stream_owner,
 )
-from .session import STREAM_MAX_PER_WORKSPACE, StreamSession, StreamSessions
-from .tcp_relay import TCP_RELAY_ARGV, validate_stream_host, validate_stream_port
+from .session import StreamSession, StreamSessions
+from .tcp_relay import (
+    TCP_RELAY_ARGV,
+    needs_dns,
+    validate_stream_host,
+    validate_stream_port,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -182,10 +191,7 @@ class StreamStarts(StreamSessions):
         async with self._streams_guard:
             if conn_id in self._streams:
                 raise ValueError(f"Duplicate connection_id: {conn_id!r}")
-            if self._stream_count_for_workspace(session.workspace_id) >= (
-                STREAM_MAX_PER_WORKSPACE
-            ):
-                raise ValueError("too many streams for workspace")
+            self._require_capacity(session.workspace_id, direct=session.direct)
             if managed is not None:
                 await self._intents().reserve(
                     managed.binding.intent(), managed.expected_token
@@ -249,30 +255,39 @@ class StreamStarts(StreamSessions):
         port: object,
         **options: Unpack[TcpStreamOptions],
     ) -> StreamSession:
-        """Open a workspace-local TCP stream via the static in-workspace relay.
+        """Open a TCP connection from inside the workspace.
 
+        The guest's SSH server connects; the static in-workspace relay program
+        does for TLS, in guests whose server forwards no connections, and to
+        names: the server would look them up while everything else on the
+        guest's SSH transport waits.
         Slot reservation + spawn-outside-guard mirrors
         :meth:`stream_start_process` (see there for the race protocol).
         """
         conn_id = self._sanitize_stream_connection_id(connection_id)
-        relay_argv = _relay_argv(
-            validate_stream_host(host), validate_stream_port(port), **options
-        )
+        target = (validate_stream_host(host), validate_stream_port(port))
+        relay_argv = _relay_argv(*target, **options)
         info, runtime = self._targets.running(workspace_id)
-        await self._reserve(
+        reserved = await self._reserve(
             StreamSession(
                 connection_id=conn_id,
                 workspace_id=workspace_id,
                 kind="tcp",
                 handle=None,
                 runtime=runtime,
+                direct=not options.get("tls", False) and not needs_dns(target[0]),
             ),
             None,
         )
-        handle = await self._spawn_relay(conn_id, runtime, info.instance_id, relay_argv)
+        try:
+            handle = await self._connect(reserved, info.instance_id, target, relay_argv)
+        except BaseException:
+            async with self._streams_guard:
+                if self._streams.get(conn_id) is reserved:
+                    del self._streams[conn_id]
+            raise
         async with self._streams_guard:
-            reserved = self._streams.get(conn_id)
-            if reserved is not None and reserved.handle is None:
+            if self._streams.get(conn_id) is reserved:
                 reserved.handle = handle
                 return reserved
         try:
@@ -283,24 +298,27 @@ class StreamStarts(StreamSessions):
             )
         raise ValueError(f"Duplicate connection_id: {conn_id!r}")
 
-    async def _spawn_relay(
+    async def _connect(
         self,
-        conn_id: str,
-        runtime: RuntimeBackend,
+        reserved: StreamSession,
         instance_id: str,
+        target: tuple[str, int],
         relay_argv: list[str],
     ) -> ProcessHandle:
-        """Spawn the TCP relay; a failure releases the reservation."""
+        """Connect to *target* directly if the guest allows it, else by relay."""
+        if reserved.direct:
+            try:
+                return await reserved.runtime.open_tcp(instance_id, *target)
+            except TcpForwardingRefusedError:
+                async with self._streams_guard:
+                    self._require_capacity(reserved.workspace_id, direct=False)
+                    reserved.direct = False
         try:
-            return await runtime.spawn_process(
+            return await reserved.runtime.spawn_process(
                 instance_id,
                 ProcessLaunch(command=relay_argv, workdir="/workspace", env={}),
             )
         except Exception as exc:
-            async with self._streams_guard:
-                reserved = self._streams.get(conn_id)
-                if reserved is not None and reserved.handle is None:
-                    del self._streams[conn_id]
             raise RuntimeError(
                 "workspace python3 relay unavailable: "
                 f"{exc}. The workspace image needs python3 for TCP streams."

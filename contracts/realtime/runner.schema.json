@@ -3097,6 +3097,10 @@
         "closed": {
           "type": "boolean"
         },
+        "direct": {
+          "type": "boolean",
+          "description": "Whether a started TCP stream needs no process in the workspace."
+        },
         "error": {
           "type": "string"
         }

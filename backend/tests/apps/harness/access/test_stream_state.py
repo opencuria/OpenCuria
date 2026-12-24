@@ -105,6 +105,10 @@ class Mux:
         self.calls.append(("wait", connection_id))
         return 3
 
+    def idle(self, connection_id: str) -> bool:
+        self.calls.append(("idle", connection_id))
+        return True
+
 
 async def test_the_handle_delegates_to_its_connection() -> None:
     mux = Mux()
@@ -114,12 +118,16 @@ async def test_the_handle_delegates_to_its_connection() -> None:
     await stream.send(b"in")
     await stream.send_eof()
     assert await stream.wait_closed() == 3
+    assert stream.idle
     assert mux.calls == [
         ("receive", "conn-1"),
         ("send", b"in"),
         ("eof", "conn-1"),
         ("wait", "conn-1"),
+        ("idle", "conn-1"),
     ]
+    assert not stream.direct
+    assert RunnerByteStream(mux, "ws-1", "conn-1", direct=True).direct
 
 
 @pytest.mark.parametrize("concurrent", [False, True])

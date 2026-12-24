@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 
 import pytest
 
 from apps.gateway.addresses import ProcessAddress
-from apps.gateway.services import backends
+from apps.gateway.services import backends, connections
 from apps.gateway.services.backends import (
     BackendError,
     BackendGrant,
@@ -201,6 +202,32 @@ async def test_port_that_never_listens_is_retryable(monkeypatch):
     assert "port 5000" in waiting.value.message
 
 
+async def test_every_request_waits_its_own_time_for_the_port(monkeypatch):
+    pause = asyncio.sleep
+    monkeypatch.setattr(backends.asyncio, "sleep", lambda _seconds: pause(0))
+    workspace, now = FakeWorkspace(STARTING), [100.0]
+
+    async def accessor(_workspace_id):
+        return workspace
+
+    service = WorkspaceBackendService(
+        runners=lambda: FakeRunners(process()),
+        accessor_factory=accessor,
+        clock=lambda: now[0],
+    )
+    first = asyncio.create_task(service.resolve(GRANT, API))
+    await pause(0.01)
+    now[0] += backends.PORT_WAIT_SECONDS - 1
+    late = asyncio.create_task(service.resolve(GRANT, API))
+    await pause(0.01)
+    now[0] += 1
+
+    with pytest.raises(BackendError, match="not listening"):
+        await first
+    workspace.outputs = [ALIVE]
+    assert (await late).port == 3000
+
+
 async def test_grants_reach_only_workspaces_their_user_still_may_reach():
     runners = FakeRunners(process(), access=None)
     service = service_for(runners, FakeWorkspace(ALIVE))
@@ -233,20 +260,13 @@ async def test_websocket_budget_refuses_instead_of_queueing(monkeypatch):
     monkeypatch.setattr(backends, "WEBSOCKETS_PER_WORKSPACE", 1)
     workspace = FakeWorkspace(ALIVE)
     service = service_for(FakeRunners(), workspace)
-    target = backends.BackendTarget(
-        workspace_id=uuid.uuid4(),
-        process_id=uuid.uuid4(),
-        process_name="api",
-        pid=1200,
-        port=3000,
-        address=API,
-    )
-    first = await service.open_stream(target, websocket=True)
+    target = _target()
+    first = await service.open_websocket(target)
     with pytest.raises(BackendError) as busy:
-        await service.open_stream(target, websocket=True)
+        await service.open_websocket(target)
     assert busy.value.status == 503
     await first.aclose()
-    await (await service.open_stream(target, websocket=True)).aclose()
+    await (await service.open_websocket(target)).aclose()
 
 
 async def _instant(_seconds):
@@ -380,8 +400,32 @@ async def test_app_ports_need_the_grant_and_a_running_process():
     assert closed.value.code == "backend_port_closed"
 
 
+async def test_app_ports_of_a_restarted_process_are_found_at_once():
+    web = process("web", pid=1200)
+    now = [100.0]
+
+    async def accessor(_workspace_id):
+        return FakeWorkspace(APPS)
+
+    service = WorkspaceBackendService(
+        runners=lambda: FakeRunners(web),
+        accessor_factory=accessor,
+        clock=lambda: now[0],
+    )
+    await service.resolve_port(GRANT, 3001)
+    now[0] += backends.APP_PORTS_REFRESH_SECONDS
+    web.status = "exited"
+    await service.resolve_port(GRANT, 3001)
+    # The renewal in the background saw nothing run ...
+    await asyncio.gather(*service._apps._running.values())
+    web.status = "running"
+    # ... which holds for nobody who asks after the start.
+    assert (await service.resolve_port(GRANT, 3001)).pid == 1200
+
+
 def _target() -> backends.BackendTarget:
     return backends.BackendTarget(
+        user_id=7,
         workspace_id=uuid.uuid4(),
         process_id=uuid.uuid4(),
         process_name="api",
@@ -392,8 +436,8 @@ def _target() -> backends.BackendTarget:
 
 
 async def test_http_connections_wait_for_a_free_slot_then_refuse(monkeypatch):
-    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
-    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(connections, "RELAYED_CONNECTIONS", 1)
+    monkeypatch.setattr(connections, "CONNECTION_WAIT_SECONDS", 0.01)
     service = service_for(FakeRunners(), FakeWorkspace(ALIVE))
     target = _target()
     first = await service.open_stream(target)
@@ -407,8 +451,8 @@ async def test_http_connections_wait_for_a_free_slot_then_refuse(monkeypatch):
 
 
 async def test_a_connection_relays_its_stream_and_returns_its_slot_once(monkeypatch):
-    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
-    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(connections, "RELAYED_CONNECTIONS", 1)
+    monkeypatch.setattr(connections, "CONNECTION_WAIT_SECONDS", 0.01)
     service = service_for(FakeRunners(), FakeWorkspace(ALIVE))
     target = _target()
     stream = await service.open_stream(target)
@@ -428,8 +472,8 @@ async def test_a_connection_relays_its_stream_and_returns_its_slot_once(monkeypa
 
 
 async def test_a_connection_that_cannot_open_returns_its_slot(monkeypatch):
-    monkeypatch.setattr(backends, "HTTP_CONNECTIONS_PER_WORKSPACE", 1)
-    monkeypatch.setattr(backends, "CONNECTION_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(connections, "RELAYED_CONNECTIONS", 1)
+    monkeypatch.setattr(connections, "CONNECTION_WAIT_SECONDS", 0.01)
 
     class Refusing(FakeWorkspace):
         def open_tcp(self, host, port, timeout=None):
@@ -441,3 +485,86 @@ async def test_a_connection_that_cannot_open_returns_its_slot(monkeypatch):
     for _ in range(2):
         with pytest.raises(OSError, match="connection refused"):
             await service.open_stream(target)
+    monkeypatch.setattr(backends, "WEBSOCKETS_PER_WORKSPACE", 1)
+    for _ in range(2):
+        with pytest.raises(OSError, match="connection refused"):
+            await service.open_websocket(target)
+
+
+async def test_reads_share_a_connection_of_their_user_only():
+    workspace = FakeWorkspace(ALIVE)
+    service = service_for(FakeRunners(process()), workspace)
+    target = await service.resolve(GRANT, API)
+    first = await service.reuse_stream(target)
+    first.keep()
+
+    foreign = await service.reuse_stream(dataclasses.replace(target, user_id=8))
+    assert not foreign.reused
+    assert await service.reuse_stream(target) is first
+    assert first.reused
+    await foreign.aclose()
+    await first.aclose()
+    assert len(workspace.opened) == 2
+
+
+async def test_a_burst_of_requests_shares_its_checks():
+    runners = FakeRunners(process())
+    service = service_for(runners, FakeWorkspace(ALIVE))
+    await service.resolve(GRANT, API)
+    runners.access_checks.clear()
+
+    targets = await asyncio.gather(*(service.resolve(GRANT, API) for _ in range(20)))
+
+    assert {target.port for target in targets} == {3000}
+    assert len(runners.access_checks) == 2
+
+
+async def test_ports_are_renewed_without_making_requests_wait():
+    web = process("web", pid=1200)
+    workspace = FakeWorkspace(APPS)
+    now = [100.0]
+
+    async def accessor(_workspace_id):
+        return workspace
+
+    service = WorkspaceBackendService(
+        runners=lambda: FakeRunners(web),
+        accessor_factory=accessor,
+        clock=lambda: now[0],
+    )
+    address = ProcessAddress("web")
+    first = await asyncio.gather(*(service.resolve(GRANT, address) for _ in range(9)))
+    assert {target.port for target in first} == {3001}
+    assert workspace.probes == 1
+
+    # The process now listens elsewhere: known at the latest after a renewal.
+    workspace.outputs = [APPS.replace(":3001 ", ":3002 ")]
+    now[0] += backends.PORT_REFRESH_SECONDS
+    assert (await service.resolve(GRANT, address)).port == 3001
+    await asyncio.gather(*service._ports._running.values())
+    assert workspace.probes == 2
+    assert (await service.resolve(GRANT, address)).port == 3002
+    assert workspace.probes == 2
+
+
+async def test_a_withdrawn_share_counts_for_the_next_request_of_a_burst():
+    runners = FakeRunners(process())
+    service = service_for(runners, FakeWorkspace(ALIVE))
+    burst = [asyncio.create_task(service.resolve(GRANT, API)) for _ in range(5)]
+    await asyncio.gather(*burst)
+    runners.access = None
+
+    with pytest.raises(BackendError) as refused:
+        await service.resolve(GRANT, API)
+    assert refused.value.code == "backend_workspace_not_found"
+
+
+async def test_a_workspace_waiting_for_its_runners_state_is_not_served(monkeypatch):
+    runners = FakeRunners(process())
+    runners.state = runners.state._replace(current_task_id=uuid.uuid4())
+    monkeypatch.setattr(backends, "WORKSPACE_WAIT_SECONDS", 0.0)
+    service = service_for(runners, FakeWorkspace(ALIVE))
+
+    with pytest.raises(BackendError) as busy:
+        await service.resolve(GRANT, API)
+    assert (busy.value.status, busy.value.code) == (503, "backend_unavailable")

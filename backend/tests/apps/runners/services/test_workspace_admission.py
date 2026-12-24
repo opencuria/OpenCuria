@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from unittest.mock import Mock
 
 import pytest
+from asgiref.sync import sync_to_async
 
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.workspace_operations import WorkspaceAdmissionRepository
@@ -59,6 +61,34 @@ def test_the_target_routes_to_the_current_runner_unless_gone(workspace, runner):
     assert target is not None
     assert target.runner.sid == runner.sid
     assert admission.interaction_target(uuid.uuid4()) is None
+
+
+def test_a_target_carries_what_live_calls_need(workspace, django_assert_num_queries):
+    with django_assert_num_queries(1):
+        target = admission.interaction_target(workspace.id)
+        assert target is not None
+        assert target.status == WorkspaceStatus.RUNNING
+        assert target.runner.is_online
+        assert (target.desktop_width, target.desktop_height) == (
+            workspace.desktop_width,
+            workspace.desktop_height,
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_live_calls_share_a_target_but_never_an_older_one(workspace):
+    reads = await asyncio.gather(
+        *(admission.live_target(workspace.id) for _ in range(5))
+    )
+    # The first read runs alone, those that asked meanwhile share the next one.
+    assert len({id(target) for target in reads}) == 2
+    await sync_to_async(_set)(
+        workspace, active_operation=WorkspaceOperation.CAPTURING_IMAGE
+    )
+    with pytest.raises(ConflictError, match="capturing image"):
+        await admission.live_target(workspace.id)
+    assert await admission.live_target(workspace.id, fenced=False) is not None
+    assert await admission.live_target(uuid.uuid4()) is None
 
 
 def test_an_unfenced_target_ignores_lifecycle_operations(workspace):

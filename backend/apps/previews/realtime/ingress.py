@@ -31,6 +31,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlencode
 
 import structlog
@@ -90,11 +91,12 @@ from apps.previews.policy import (
     strip_cookies,
 )
 from apps.previews.services import PreviewService
-from apps.runners.domain.previews import PreviewSettings, preview_settings
+from apps.runners.domain.previews import PreviewRef, PreviewSettings, preview_settings
 from apps.runners.services.previews import PreviewTarget
 from common.exceptions import ServiceError
 from common.origins import header_value, normalize_origin, origin_allowed
 from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
+from common.shared_reads import SharedReads
 from common.tickets import EntryGrant
 
 log = structlog.get_logger(__name__)
@@ -119,6 +121,32 @@ _COOKIE_BLOCKED = (
 )
 #: Preflight answers per workspace port, origin and URL (like a browser's).
 _PREFLIGHTS = PreflightCache()
+
+
+class _Visit(NamedTuple):
+    """What a request's host and cookies name: a preview and its login."""
+
+    target: PreviewTarget
+    entry: EntryGrant | None
+
+
+async def _read_visit(key: tuple[PreviewRef, tuple[bytes, ...]]) -> _Visit | None:
+    ref, cookies = key
+    service = PreviewService()
+
+    def read() -> _Visit | None:
+        target = service.find(ref)
+        if target is None:
+            return None
+        headers = [(b"cookie", value) for value in cookies]
+        return _Visit(target, service.cookie_grant(target, headers))
+
+    return await sync_to_async(read)()
+
+
+#: A page loads many files at once: equal checks share their reads. Every
+#: request is still checked against the state after it arrived.
+_VISITS = SharedReads(_read_visit)
 
 
 def is_preview_request(scope: ASGIMessage) -> bool:
@@ -212,8 +240,9 @@ async def preview_ingress(
     headers: Headers = list(scope.get("headers", []))
     ref = config.match(header_value(headers, b"host") or "")
     service = PreviewService()
-    target = None if ref is None else await sync_to_async(service.find)(ref)
-    if target is None:
+    cookies = tuple(value for name, value in headers if name == b"cookie")
+    visit = None if ref is None else await _VISITS((ref, cookies))
+    if visit is None:
         await _refuse(
             scope,
             send,
@@ -225,7 +254,7 @@ async def preview_ingress(
         scope=scope,
         headers=headers,
         config=config,
-        target=target,
+        target=visit.target,
         path=raw.split(b"?", 1)[0].decode("latin-1") or "/",
         query=scope.get("query_string", b"").decode("latin-1"),
     )
@@ -238,17 +267,20 @@ async def preview_ingress(
             request, send, GatewayError(404, "Not found.", "preview_not_found")
         )
     else:
-        await _forward(request, receive, send, service)
+        await _forward(request, receive, send, service, visit.entry)
 
 
 async def _forward(
-    request: _Request, receive: ASGIReceive, send: ASGISend, service: PreviewService
+    request: _Request,
+    receive: ASGIReceive,
+    send: ASGISend,
+    service: PreviewService,
+    entry: EntryGrant | None,
 ) -> None:
     """Forward an authenticated request of the preview to its workspace.
 
     A WebSocket closes as soon as its login session ends.
     """
-    entry = await sync_to_async(service.cookie_grant)(request.target, request.headers)
     if entry is None:
         if request.navigates:
             await _redirect(
@@ -467,8 +499,9 @@ def _own_upstream(
 
     return Upstream(
         open_stream=functools.partial(
-            core.open_stream, backend, websocket=request.websocket
+            core.open_websocket if request.websocket else core.open_stream, backend
         ),
+        reuse_stream=functools.partial(core.reuse_stream, backend),
         port=backend.port,
         public_host=request.host,
         public_scheme=request.config.scheme,
@@ -559,8 +592,9 @@ def _cross_upstream(
 
     return Upstream(
         open_stream=functools.partial(
-            core.open_stream, backend, websocket=request.websocket
+            core.open_websocket if request.websocket else core.open_stream, backend
         ),
+        reuse_stream=functools.partial(core.reuse_stream, backend),
         port=backend.port,
         public_host=request.host,
         base_path=base,

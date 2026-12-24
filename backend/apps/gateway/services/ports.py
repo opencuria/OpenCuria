@@ -42,14 +42,6 @@ class GatewayShell(GuestCommands, Protocol):
         ...
 
 
-class WorkspaceAvailability(Protocol):
-    """Whether a workspace can serve now (no other operation owns it)."""
-
-    def is_workspace_available(self, workspace_id: uuid.UUID, /) -> bool:
-        """Whether the workspace is free for traffic."""
-        ...
-
-
 @dataclass(frozen=True)
 class ProcessView:
     """A workspace process record as the gateway reads it."""
@@ -112,8 +104,23 @@ class ProcessRunners(Protocol):
         ...
 
 
-class GatewayRunners(ProcessRunners, Protocol):
+class GatewayProcesses(WorkspaceProcesses, Protocol):
+    """The workspace's processes, with the read every request makes."""
+
+    def stored_processes(
+        self, workspace_id: uuid.UUID, /, *, kinds: tuple[str, ...]
+    ) -> Sequence[object]:
+        """Return the workspace's process records of *kinds* as stored (sync)."""
+        ...
+
+
+class GatewayRunners(Protocol):
     """The runner services the gateway calls."""
+
+    @property
+    def process_manager(self) -> GatewayProcesses:
+        """Workspace processes."""
+        ...
 
     @property
     def workspace_access(self) -> WorkspaceAccessChecks:
@@ -123,11 +130,6 @@ class GatewayRunners(ProcessRunners, Protocol):
     @property
     def workspace_lifecycle(self) -> WorkspaceLaunches:
         """Workspace start and activity."""
-        ...
-
-    @property
-    def ownership(self) -> WorkspaceAvailability:
-        """Workspace operation ownership."""
         ...
 
 

@@ -7,13 +7,16 @@ byte stream stands in for the runner's workspace TCP stream.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from aiohttp import WSMsgType, web
+from typing_extensions import override
 
+from apps.gateway.http1 import KeptStream
 from apps.gateway.proxy import Upstream
 from apps.harness.access.base import WorkspaceByteStream
 
@@ -41,12 +44,33 @@ def upstream_for(
     )
 
 
+#: The streams of the running test: a gateway keeps connections for a moment.
+_OPENED: list[SocketStream] = []
+
+
+async def close_streams() -> None:
+    """Close what the test's gateway still keeps, before its loop ends."""
+    while _OPENED:
+        writer = _OPENED.pop().writer
+        writer.close()
+        with contextlib.suppress(ConnectionError):
+            await writer.wait_closed()
+
+
 class SocketStream(WorkspaceByteStream):
     """A workspace byte stream over a real local TCP connection."""
 
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         super().__init__("ws-1", uuid.uuid4().hex)
         self.reader, self.writer = reader, writer
+        _OPENED.append(self)
+
+    @property
+    @override
+    def idle(self) -> bool:
+        # StreamReader has no public way to ask for unread data.
+        unread = bool(vars(self.reader)["_buffer"])
+        return not (unread or self.reader.at_eof() or self.writer.is_closing())
 
     async def receive(self) -> bytes:
         return await self.reader.read(65536)
@@ -63,6 +87,14 @@ class SocketStream(WorkspaceByteStream):
 
     async def wait_closed(self) -> int | None:
         return None
+
+
+class KeptSocketStream(SocketStream, KeptStream):
+    """A new connection of a pool that never keeps any."""
+
+    @override
+    def keep(self) -> None:
+        self.writer.close()
 
 
 class Process:
@@ -178,4 +210,5 @@ async def workspace_process() -> AsyncIterator[Process]:
     await site.start()
     seen.port = runner.addresses[0][1]
     yield seen
+    await close_streams()
     await runner.cleanup()

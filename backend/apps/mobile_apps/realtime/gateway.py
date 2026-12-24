@@ -111,7 +111,10 @@ async def app_backend_gateway(
         await send_error(scope, send, _refusal(exc, app_id, address))
         return
     upstream = Upstream(
-        open_stream=functools.partial(service.open_stream, target, websocket=websocket),
+        open_stream=functools.partial(
+            service.open_websocket if websocket else service.open_stream, target
+        ),
+        reuse_stream=functools.partial(service.reuse_stream, target),
         port=target.port,
         public_host=address.host,
         base_path=backend_path(app_id, address),

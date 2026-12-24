@@ -10,6 +10,7 @@ from apps.runners.services.session_state import InteractiveSessionState
 
 from .frontend_bus import FrontendBusService
 from .ownership import OwnershipService
+from .preview_hosts import PreviewHosts
 from .session_store import SessionStoreService
 
 if TYPE_CHECKING:
@@ -25,5 +26,6 @@ class RunnerInfra:
     #: Domain services reach runners through the transport port.
     runner_transport: RunnerTransport
     session_store: SessionStoreService
+    preview_hosts: PreviewHosts
     state: InteractiveSessionState
     harness: Callable[[], HarnessGateway]

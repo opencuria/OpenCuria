@@ -13,15 +13,24 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import time
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import structlog
 from asgiref.sync import sync_to_async
 
 from apps.gateway.addresses import ProcessAddress
+from apps.gateway.http1 import KeptStream
+from apps.gateway.services.connections import (
+    ConnectionKey,
+    NoFreeConnectionError,
+    WorkspaceConnections,
+)
+from apps.gateway.services.lookups import Lookups
 from apps.gateway.services.ports import (
     GatewayRunners,
     GatewayShellFactory,
@@ -42,7 +51,8 @@ from common.listening_ports import (
     page_score,
     parse_listening,
 )
-from common.workspace_lifecycle import WorkspaceOperation
+from common.shared_reads import SharedReads
+from common.workspace_lifecycle import LaunchFacts, WorkspaceOperation
 from common.workspace_lifecycle import WorkspaceStatus as Status
 from common.workspace_sharing import WorkspaceAccess
 
@@ -56,15 +66,14 @@ PORT_WAIT_SECONDS = 25.0
 #: How long one request waits for another start of the process to confirm.
 PROCESS_START_WAIT_SECONDS = 10.0
 #: Detected ports are reused this long (a failed connection forgets them).
+#: Requests that come after the refresh age renew them in the background.
 PORT_CACHE_SECONDS = 15.0
+PORT_REFRESH_SECONDS = 10.0
 #: Gateway traffic keeps the workspace from stopping for inactivity.
 ACTIVITY_TOUCH_SECONDS = 60.0
-#: Upstream connections per workspace. Each is a runner TCP stream, which
-#: agents' MCP servers share, so the gateway keeps to a bounded share.
-HTTP_CONNECTIONS_PER_WORKSPACE = 6
+#: WebSockets per workspace; HTTP connections have their own limit
+#: (``apps.gateway.services.connections``).
 WEBSOCKETS_PER_WORKSPACE = 4
-#: How long an HTTP request waits for a free upstream connection.
-CONNECTION_WAIT_SECONDS = 30.0
 STREAM_OPEN_TIMEOUT = 20.0
 PROBE_TIMEOUT = 10.0
 #: How long the page probe of one port may take, and how many ports it asks.
@@ -73,6 +82,7 @@ PAGE_PROBE_PORTS = 8
 #: Known app ports are reused this long; an unknown port is looked up again,
 #: at most once per APP_PORTS_RECHECK_SECONDS (a page polling a closed port).
 APP_PORTS_CACHE_SECONDS = 5.0
+APP_PORTS_REFRESH_SECONDS = 3.0
 APP_PORTS_RECHECK_SECONDS = 1.0
 
 
@@ -98,11 +108,21 @@ def _unavailable(message: str, retry_after: int = 5) -> BackendError:
     )
 
 
+def _busy() -> BackendError:
+    return _unavailable(
+        "Too many open connections to the workspace; try again shortly.", 2
+    )
+
+
 def _running_pid(process: ProcessView) -> int:
     """Return the pid of the running process; 503 while it starts."""
     if process.pid is None:
         raise _unavailable(f"Process '{process.name}' is starting.", 2)
     return process.pid
+
+
+class _NotListeningError(Exception):
+    """The process runs, but its port is not open yet."""
 
 
 class _ProcessExitedError(Exception):
@@ -125,6 +145,29 @@ def _exited(process: ProcessView) -> BackendError:
     )
 
 
+def _named(processes: list[ProcessView], label: str) -> ProcessView:
+    """Return the process called *label* (in any case)."""
+    matches = [p for p in processes if (p.name or "").lower() == label]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise BackendError(
+            f"Several processes are named '{label}' (in different case); "
+            "rename all but one.",
+            status=409,
+            code="backend_process_ambiguous",
+        )
+    names = sorted({p.name for p in processes if p.name})
+    available = f" Available: {', '.join(names)}." if names else ""
+    raise BackendError(
+        f"The workspace has no process named '{label}'. Keep the server "
+        f"running with process_start(name='{label}', for_user=true)."
+        f"{available}",
+        status=404,
+        code="backend_process_not_found",
+    )
+
+
 @dataclass(frozen=True)
 class BackendGrant:
     """What an ingress authenticated: a user who may reach a workspace.
@@ -143,6 +186,8 @@ class BackendGrant:
 class BackendTarget:
     """A running workspace process and the port requests go to."""
 
+    #: Whom it was resolved for: kept connections never change hands.
+    user_id: int
     workspace_id: uuid.UUID
     process_id: uuid.UUID
     process_name: str
@@ -151,39 +196,25 @@ class BackendTarget:
     address: ProcessAddress
 
 
+class _PortKey(NamedTuple):
+    """What a detected port belongs to: a process run and what it was asked for."""
+
+    workspace_id: uuid.UUID
+    pid: int
+    port: int | None
+    pages: bool
+
+
+class _WorkspaceFacts(NamedTuple):
+    """What the backend stores about a workspace, read for one request."""
+
+    state: LaunchFacts
+    #: Its persistent processes.
+    processes: list[ProcessView]
+
+
 async def _runner_accessor(workspace_id: str) -> WorkspaceAccessor:
     return await create_harness_accessor(get_runner_service(), workspace_id)
-
-
-class _BudgetedStream(WorkspaceByteStream):
-    """A workspace stream that returns its connection budget when closed."""
-
-    def __init__(
-        self, stream: WorkspaceByteStream, release: Callable[[], None]
-    ) -> None:
-        super().__init__(stream.workspace_id, stream.connection_id)
-        self._stream = stream
-        self._release: Callable[[], None] | None = release
-
-    async def receive(self) -> bytes:
-        return await self._stream.receive()
-
-    async def send(self, data: bytes) -> None:
-        await self._stream.send(data)
-
-    async def send_eof(self) -> None:
-        await self._stream.send_eof()
-
-    async def aclose(self) -> None:
-        try:
-            await self._stream.aclose()
-        finally:
-            release, self._release = self._release, None
-            if release is not None:
-                release()
-
-    async def wait_closed(self) -> int | None:
-        return await self._stream.wait_closed()
 
 
 class WorkspaceBackendService:
@@ -203,13 +234,20 @@ class WorkspaceBackendService:
         self._accessor_factory = accessor_factory or _runner_accessor
         self._clock = clock
         self._locks: dict[tuple[str, ...], asyncio.Lock] = {}
-        self._budgets: dict[tuple[uuid.UUID, bool], asyncio.Semaphore] = {}
-        self._ports: dict[
-            tuple[uuid.UUID, int, int | None, bool], tuple[int, float]
-        ] = {}
-        #: App ports per workspace and when they were looked up.
-        self._apps: dict[uuid.UUID, tuple[dict[int, ProcessView], float]] = {}
+        self._connections: dict[uuid.UUID, WorkspaceConnections] = {}
+        self._websockets: dict[uuid.UUID, asyncio.Semaphore] = {}
+        self._ports: Lookups[_PortKey, int] = Lookups(
+            clock, max_age=PORT_CACHE_SECONDS, refresh_age=PORT_REFRESH_SECONDS
+        )
+        #: App ports per workspace; None when nothing runs in it.
+        self._apps: Lookups[uuid.UUID, dict[int, ProcessView] | None] = Lookups(
+            clock,
+            max_age=APP_PORTS_CACHE_SECONDS,
+            refresh_age=APP_PORTS_REFRESH_SECONDS,
+        )
         self._touched: dict[uuid.UUID, float] = {}
+        # A page loads many files at once: equal checks share their reads.
+        self._facts = SharedReads(self._read_facts)
 
     # -- Resolving a backend ----------------------------------------------
 
@@ -221,9 +259,9 @@ class WorkspaceBackendService:
         Raises:
             BackendError: With the status the gateway answers.
         """
-        workspace_id = await self._authorized_workspace(grant)
-        await self._ensure_workspace_running(workspace_id)
-        process = await self._find_process(workspace_id, address.name.lower())
+        workspace_id = grant.workspace_id
+        processes = await self._running_workspace(grant)
+        process = _named(processes, address.name.lower())
         process = await self._ensure_process_running(workspace_id, process)
         try:
             port = await self._port(workspace_id, process, address)
@@ -236,6 +274,7 @@ class WorkspaceBackendService:
                 raise _exited(again.process) from None
         await self._touch(workspace_id)
         return BackendTarget(
+            user_id=grant.user_id,
             workspace_id=workspace_id,
             process_id=process.id,
             process_name=process.name,
@@ -254,8 +293,8 @@ class WorkspaceBackendService:
         Raises:
             BackendError: 502 when no app listens on *port*.
         """
-        workspace_id = await self._authorized_workspace(grant)
-        await self._ensure_workspace_running(workspace_id)
+        workspace_id = grant.workspace_id
+        await self._running_workspace(grant)
         owner = await self._app_port_owner(workspace_id, port)
         if owner is None:
             raise BackendError(
@@ -266,6 +305,7 @@ class WorkspaceBackendService:
             )
         await self._touch(workspace_id)
         return BackendTarget(
+            user_id=grant.user_id,
             workspace_id=workspace_id,
             process_id=owner.id,
             process_name=owner.name,
@@ -277,10 +317,10 @@ class WorkspaceBackendService:
     def forget(self, target: BackendTarget) -> None:
         """Drop the cached port after a failed connection (re-detect next time)."""
         address = target.address
-        self._ports.pop(
-            (target.workspace_id, target.pid, address.port, address.pages), None
+        self._ports.forget(
+            _PortKey(target.workspace_id, target.pid, address.port, address.pages)
         )
-        self._apps.pop(target.workspace_id, None)
+        self._apps.forget(target.workspace_id)
 
     @contextlib.asynccontextmanager
     async def keep_active(self, workspace_id: uuid.UUID) -> AsyncGenerator[None]:
@@ -298,76 +338,125 @@ class WorkspaceBackendService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def open_stream(
-        self, target: BackendTarget, *, websocket: bool = False
-    ) -> WorkspaceByteStream:
-        """Open a TCP connection to the target port inside the workspace.
+    async def open_stream(self, target: BackendTarget) -> WorkspaceByteStream:
+        """Open a TCP connection to the target port for one HTTP request.
 
-        Connections count against the workspace's gateway budget until the
-        returned stream is closed.
+        Connections count against the workspace's limit until they close.
 
         Raises:
             BackendError: 503 when the workspace has no free connection.
         """
-        budget = self._budgets.setdefault(
-            (target.workspace_id, websocket),
-            asyncio.Semaphore(
-                WEBSOCKETS_PER_WORKSPACE
-                if websocket
-                else HTTP_CONNECTIONS_PER_WORKSPACE
-            ),
+        return await self._http_connection(target, reuse=False)
+
+    async def reuse_stream(self, target: BackendTarget) -> KeptStream:
+        """Return a connection for a request that only reads: a kept one if any.
+
+        It serves only requests of the target's user, process and port.
+
+        Raises:
+            BackendError: 503 when the workspace has no free connection.
+        """
+        return await self._http_connection(target, reuse=True)
+
+    async def open_websocket(self, target: BackendTarget) -> WorkspaceByteStream:
+        """Open a TCP connection to the target port for a WebSocket.
+
+        Raises:
+            BackendError: 503 when the workspace has too many: sockets are
+                long-lived, so nobody waits for one.
+        """
+        limit = self._websockets.setdefault(
+            target.workspace_id, asyncio.Semaphore(WEBSOCKETS_PER_WORKSPACE)
         )
-        busy = _unavailable(
-            "Too many open connections to the workspace; try again shortly.",
-            retry_after=2,
-        )
-        if websocket and budget.locked():
-            raise busy  # Sockets are long-lived: refuse instead of queueing.
+        if limit.locked():
+            raise _busy()
+        await limit.acquire()
         try:
-            await asyncio.wait_for(budget.acquire(), CONNECTION_WAIT_SECONDS)
-        except TimeoutError as exc:
-            raise busy from exc
-        try:
-            accessor = await self._accessor_factory(str(target.workspace_id))
-            stream = await accessor.open_tcp(
-                "localhost", target.port, timeout=STREAM_OPEN_TIMEOUT
-            )
+            stream = await self._dial(target)
         except BaseException:
-            budget.release()
+            limit.release()
             raise
-        return _BudgetedStream(stream, budget.release)
+        return self._connections_to(target.workspace_id).watch(stream, limit.release)
 
     # -- Steps ------------------------------------------------------------
+
+    async def _http_connection(
+        self, target: BackendTarget, *, reuse: bool
+    ) -> KeptStream:
+        try:
+            return await self._connections_to(target.workspace_id).connect(
+                ConnectionKey(target.user_id, target.pid, target.port),
+                functools.partial(self._dial, target),
+                reuse=reuse,
+            )
+        except NoFreeConnectionError as exc:
+            raise _busy() from exc
+
+    def _connections_to(self, workspace_id: uuid.UUID) -> WorkspaceConnections:
+        return self._connections.setdefault(workspace_id, WorkspaceConnections())
+
+    async def _dial(self, target: BackendTarget) -> WorkspaceByteStream:
+        accessor = await self._accessor_factory(str(target.workspace_id))
+        return await accessor.open_tcp(
+            "localhost", target.port, timeout=STREAM_OPEN_TIMEOUT
+        )
 
     def _lock(self, *key: str) -> asyncio.Lock:
         return self._locks.setdefault(key, asyncio.Lock())
 
-    async def _authorized_workspace(self, grant: BackendGrant) -> uuid.UUID:
-        if not await sync_to_async(self._runners().workspace_access.has_active_access)(
-            grant.user_id,
-            grant.workspace_id,
-            organization_id=grant.organization_id,
-            access=WorkspaceAccess.PREVIEWS,
-        ):
+    async def _read_facts(self, grant: BackendGrant) -> _WorkspaceFacts | None:
+        """Read what a request needs to know; None when the grant does not hold."""
+        runners = self._runners()
+        workspace_id = grant.workspace_id
+
+        def read() -> _WorkspaceFacts | None:
+            if not runners.workspace_access.has_active_access(
+                grant.user_id,
+                workspace_id,
+                organization_id=grant.organization_id,
+                access=WorkspaceAccess.PREVIEWS,
+            ):
+                return None
+            state = runners.workspace_lifecycle.get_workspace_launch_state(workspace_id)
+            records = runners.process_manager.stored_processes(
+                workspace_id, kinds=(ProcessKind.PERSISTENT.value,)
+            )
+            return _WorkspaceFacts(state, [process_view(record) for record in records])
+
+        return await sync_to_async(read)()
+
+    async def _authorized(self, grant: BackendGrant) -> _WorkspaceFacts:
+        facts = await self._facts(grant)
+        if facts is None:
             raise BackendError(
                 "The workspace no longer exists or is not shared with you.",
                 status=404,
                 code="backend_workspace_not_found",
             )
-        return grant.workspace_id
+        return facts
 
-    async def _ensure_workspace_running(self, workspace_id: uuid.UUID) -> None:
-        """Wait for a running workspace, resuming it when it is stopped."""
-        runners = self._runners()
+    async def _running_workspace(self, grant: BackendGrant) -> list[ProcessView]:
+        """Return the processes of the grant's workspace once it runs."""
+        facts = await self._authorized(grant)
+        if await self._ensure_workspace_running(grant.workspace_id, facts.state):
+            facts = await self._authorized(grant)
+        return facts.processes
+
+    async def _state(self, workspace_id: uuid.UUID) -> LaunchFacts:
+        return await sync_to_async(
+            self._runners().workspace_lifecycle.get_workspace_launch_state
+        )(workspace_id)
+
+    async def _ensure_workspace_running(
+        self, workspace_id: uuid.UUID, state: LaunchFacts
+    ) -> bool:
+        """Wait for a running workspace, resuming it when it is stopped.
+
+        Returns whether it had to wait (*state* is what the caller just read).
+        """
         deadline = self._clock() + WORKSPACE_WAIT_SECONDS
-        resumed = False
+        resumed = waited = False
         while True:
-            state = await sync_to_async(
-                runners.workspace_lifecycle.get_workspace_launch_state
-            )(workspace_id)
-            available = await sync_to_async(runners.ownership.is_workspace_available)(
-                workspace_id
-            )
             if state.status in (Status.RUNNING.value, Status.STOPPED.value) and (
                 state.runner_status != "online"
             ):
@@ -375,9 +464,9 @@ class WorkspaceBackendService:
             if (
                 state.status == Status.RUNNING.value
                 and not state.active_operation
-                and (available)
+                and state.current_task_id is None
             ):
-                return
+                return waited
             if state.status == Status.STOPPED.value and not state.active_operation:
                 if not resumed:
                     resumed = True
@@ -402,12 +491,12 @@ class WorkspaceBackendService:
                     else "The workspace is busy; try again in a few seconds."
                 )
             await asyncio.sleep(1.0)
+            waited = True
+            state = await self._state(workspace_id)
 
     async def _resume(self, workspace_id: uuid.UUID) -> None:
         async with self._lock("resume", str(workspace_id)):
-            state = await sync_to_async(
-                self._runners().workspace_lifecycle.get_workspace_launch_state
-            )(workspace_id)
+            state = await self._state(workspace_id)
             if state.status != Status.STOPPED.value or state.active_operation:
                 return  # Another request resumed it meanwhile.
             try:
@@ -422,31 +511,6 @@ class WorkspaceBackendService:
                     f"The workspace cannot start: {exc.message}", 30
                 ) from exc
             log.info("gateway_workspace_resumed", workspace_id=str(workspace_id))
-
-    async def _find_process(self, workspace_id: uuid.UUID, label: str) -> ProcessView:
-        records = await self._runners().process_manager.list_processes(
-            workspace_id, kinds=(ProcessKind.PERSISTENT,), live=False
-        )
-        processes = [process_view(record) for record in records]
-        matches = [p for p in processes if (p.name or "").lower() == label]
-        if len(matches) == 1:
-            return matches[0]
-        if matches:
-            raise BackendError(
-                f"Several processes are named '{label}' (in different case); "
-                "rename all but one.",
-                status=409,
-                code="backend_process_ambiguous",
-            )
-        names = sorted({p.name for p in processes if p.name})
-        available = f" Available: {', '.join(names)}." if names else ""
-        raise BackendError(
-            f"The workspace has no process named '{label}'. Keep the server "
-            f"running with process_start(name='{label}', for_user=true)."
-            f"{available}",
-            status=404,
-            code="backend_process_not_found",
-        )
 
     async def _ensure_process_running(
         self, workspace_id: uuid.UUID, process: ProcessView
@@ -513,16 +577,23 @@ class WorkspaceBackendService:
         self, workspace_id: uuid.UUID, port: int
     ) -> ProcessView | None:
         """Return the OpenCuria process listening (itself or a child) on *port*."""
-        cached = self._apps.get(workspace_id)
-        if cached is not None:
-            owners, fetched = cached
-            age = self._clock() - fetched
-            if age < APP_PORTS_CACHE_SECONDS and (
-                port in owners or age < APP_PORTS_RECHECK_SECONDS
-            ):
-                return owners.get(port)
+        look_up = functools.partial(self._app_ports, workspace_id)
+        owners = await self._apps.get(workspace_id, look_up)
+        if owners is None or port not in owners:
+            # When nothing ran, whatever started since is found at once.
+            max_age = 0.0 if owners is None else APP_PORTS_RECHECK_SECONDS
+            owners = await self._apps.get(workspace_id, look_up, max_age=max_age)
+        return None if owners is None else owners.get(port)
+
+    async def _app_ports(
+        self, workspace_id: uuid.UUID
+    ) -> dict[int, ProcessView] | None:
+        """Look up the app ports and the running processes behind them.
+
+        None when nothing runs, which costs no command in the workspace.
+        """
         records = await self._runners().process_manager.list_processes(
-            workspace_id, kinds=None, live=False
+            workspace_id, live=False
         )
         running = {
             view.pid: view
@@ -535,13 +606,11 @@ class WorkspaceBackendService:
             snapshot = await self._snapshot(workspace_id, None, tuple(running))
         except (ServiceError, RuntimeError, TimeoutError) as exc:
             raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
-        owners = {
+        return {
             app_port: running[pid]
             for app_port, pid in snapshot.apps.items()
             if pid in running
         }
-        self._apps[workspace_id] = (owners, self._clock())
-        return owners.get(port)
 
     async def _page_score(self, workspace_id: uuid.UUID, port: int) -> int:
         """Ask *port* for its start page (see ``common.listening_ports.page_score``)."""
@@ -550,8 +619,10 @@ class WorkspaceBackendService:
         try:
             async with asyncio.timeout(PAGE_PROBE_TIMEOUT):
                 accessor = await self._accessor_factory(str(workspace_id))
-                stream = await accessor.open_tcp(
-                    "localhost", port, timeout=PAGE_PROBE_TIMEOUT
+                stream = self._connections_to(workspace_id).watch(
+                    await accessor.open_tcp(
+                        "localhost", port, timeout=PAGE_PROBE_TIMEOUT
+                    )
                 )
                 await stream.send(PAGE_PROBE % port)
                 while b"\r\n\r\n" not in head and len(head) < PAGE_PROBE_LIMIT:
@@ -588,36 +659,44 @@ class WorkspaceBackendService:
         self, workspace_id: uuid.UUID, process: ProcessView, address: ProcessAddress
     ) -> int:
         """Return the port to forward to, waiting while the process listens."""
-        pid = _running_pid(process)
-        requested = address.port
-        key = (workspace_id, pid, requested, address.pages)
-        cached = self._ports.get(key)
-        if cached and cached[1] > self._clock():
-            return cached[0]
+        key = _PortKey(workspace_id, _running_pid(process), address.port, address.pages)
+        detect = functools.partial(self._detect_port, workspace_id, process, address)
         deadline = self._clock() + PORT_WAIT_SECONDS
         delay = 0.25
         while True:
             try:
-                snapshot = await self._snapshot(workspace_id, pid)
-            except (ServiceError, RuntimeError, TimeoutError) as exc:
-                raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
-            port = await self._pick(workspace_id, snapshot, address)
-            if port is not None:
-                self._ports[key] = (port, self._clock() + PORT_CACHE_SECONDS)
-                return port
-            if snapshot.alive is False:
-                current = await self._get_process(workspace_id, process.id)
-                if current.status != ProcessStatus.RUNNING.value:
-                    raise _ProcessExitedError(current)
-            if self._clock() >= deadline:
-                what = f"port {requested}" if requested else "any port"
-                raise _unavailable(
-                    f"Process '{process.name}' is running but not listening on "
-                    f"{what} yet.",
-                    3,
-                )
+                return await self._ports.get(key, detect)
+            except _NotListeningError:
+                if self._clock() >= deadline:
+                    what = f"port {address.port}" if address.port else "any port"
+                    raise _unavailable(
+                        f"Process '{process.name}' is running but not listening on "
+                        f"{what} yet.",
+                        3,
+                    ) from None
             await asyncio.sleep(delay)
             delay = min(delay * 1.5, 1.0)
+
+    async def _detect_port(
+        self, workspace_id: uuid.UUID, process: ProcessView, address: ProcessAddress
+    ) -> int:
+        """Find the port in the workspace.
+
+        Raises:
+            _NotListeningError: When the process does not listen on it yet.
+        """
+        try:
+            snapshot = await self._snapshot(workspace_id, _running_pid(process))
+        except (ServiceError, RuntimeError, TimeoutError) as exc:
+            raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
+        port = await self._pick(workspace_id, snapshot, address)
+        if port is not None:
+            return port
+        if snapshot.alive is False:
+            current = await self._get_process(workspace_id, process.id)
+            if current.status != ProcessStatus.RUNNING.value:
+                raise _ProcessExitedError(current)
+        raise _NotListeningError
 
     async def _touch(self, workspace_id: uuid.UUID) -> None:
         """Count gateway traffic as activity (throttled per workspace)."""

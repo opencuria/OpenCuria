@@ -19,7 +19,8 @@ from wsproto.events import (
     TextMessage,
 )
 
-from apps.gateway.proxy import MAX_CHUNK, ASGIMessage, UpstreamError
+from apps.gateway.http1 import MAX_CHUNK
+from apps.gateway.proxy import ASGIMessage, UpstreamError
 from apps.gateway.websocket_proxy import _UpstreamSocket, forward_websocket
 from apps.harness.access.base import WorkspaceByteStream
 from tests.apps.gateway.upstream_fixtures import upstream_for

@@ -92,6 +92,8 @@ ignore = [
 "backend/apps/accounts/services/sso_transport.py" = ["TID251"]
 # httpx.AsyncClient: the push proxy.
 "backend/apps/notifications/proxy.py" = ["TID251"]
+# httpx.AsyncClient: first visits of this installation's own preview hosts.
+"backend/apps/runners/services/infra/preview_hosts.py" = ["TID251"]
 # httpx.AsyncClient: APNs/FCM delivery.
 "push-proxy/push_proxy/providers.py" = ["TID251"]
 # logging.getLogger: logging setup quiets third-party stdlib loggers.

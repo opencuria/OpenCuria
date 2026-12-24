@@ -56,6 +56,7 @@ def rpc_socket(monkeypatch, runner):
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     consumers = {method: Mock() for _, method, _ in REPLIES}
+    consumers["handle_stream_reply"] = AsyncMock()
     pace = AsyncMock()
     service = SimpleNamespace(
         runner_lifecycle=RunnerService().runner_lifecycle,

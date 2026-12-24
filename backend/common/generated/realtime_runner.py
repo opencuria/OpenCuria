@@ -903,6 +903,10 @@ class StreamControlAck(TypedDict):
     workspace_id: str
     eof: NotRequired[bool]
     closed: NotRequired[bool]
+    direct: NotRequired[bool]
+    """
+    Whether a started TCP stream needs no process in the workspace.
+    """
     error: NotRequired[str]
 
 

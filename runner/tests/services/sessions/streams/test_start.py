@@ -18,6 +18,7 @@ from src.runtime.base import ProcessHandle, RuntimeBackend
 from src.runtime.managed_process import ProcessLaunch
 from src.services.sessions.streams.manager import StreamManager
 from src.services.sessions.streams.session import (
+    STREAM_MAX_CONNECTIONS_PER_WORKSPACE,
     STREAM_MAX_PER_WORKSPACE,
     StreamSession,
 )
@@ -475,3 +476,97 @@ async def test_a_losing_relay_is_closed_and_a_failed_close_is_logged() -> None:
     [failure] = [e for e in logs if e["event"] == "stream_relay_close_failed"]
     assert (failure["log_level"], failure["connection_id"]) == ("warning", "t1")
     assert failure["exc_info"] is True
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "10.0.0.7", "::1"])
+async def test_the_guest_connects_without_a_relay_process(host: str) -> None:
+    service, runtime, workspace_id = stream_service(FakeStreamRuntime(connections=True))
+    session = await service.streams.stream_start_tcp(workspace_id, "t1", host, "5432")
+    assert session.direct
+    assert runtime.connected == [("instance-1", host, 5432)]
+    assert runtime.spawned == []
+    assert (await service.streams.stream_close("t1"))["closed"]
+    assert len(runtime.closed) == 1
+
+
+async def test_guests_without_forwarding_and_tls_use_the_relay() -> None:
+    service, runtime, workspace_id = stream_service()
+    refused = await service.streams.stream_start_tcp(
+        workspace_id, "t1", "localhost", 80
+    )
+    runtime.connections = True
+    tls = await service.streams.stream_start_tcp(
+        workspace_id, "t2", "localhost", 80, tls=True
+    )
+    assert (refused.direct, tls.direct) == (False, False)
+    assert runtime.connected == []
+    assert len(runtime.spawned) == 2
+
+
+async def test_names_are_looked_up_by_a_relay() -> None:
+    """The guest's SSH server would stop everything else while it asks DNS."""
+    service, runtime, workspace_id = stream_service(FakeStreamRuntime(connections=True))
+    session = await service.streams.stream_start_tcp(
+        workspace_id, "t1", "tools.example.com", 80
+    )
+    assert not session.direct
+    assert runtime.connected == []
+    assert runtime.spawned[0].command[-4:-1] == ["tools.example.com", "80", "0"]
+
+
+async def test_a_failed_connection_starts_no_relay_and_releases_its_slot() -> None:
+    service, runtime, workspace_id = stream_service()
+    runtime.open_tcp = AsyncMock(
+        side_effect=RuntimeError("connect to localhost:80 failed")
+    )
+    with pytest.raises(RuntimeError, match="connect to localhost:80 failed"):
+        await service.streams.stream_start_tcp(workspace_id, "t1", "localhost", 80)
+    assert runtime.spawned == []
+    assert service.streams._streams == {}
+
+
+async def test_connections_and_processes_have_limits_of_their_own() -> None:
+    service, runtime, workspace_id = stream_service(FakeStreamRuntime(connections=True))
+    streams = service.streams
+    for i in range(STREAM_MAX_CONNECTIONS_PER_WORKSPACE):
+        await streams.stream_start_tcp(workspace_id, f"t{i}", "localhost", 80)
+    with pytest.raises(ValueError, match="too many streams for workspace"):
+        await streams.stream_start_tcp(workspace_id, "overflow", "localhost", 80)
+    for i in range(STREAM_MAX_PER_WORKSPACE):
+        await streams.stream_start_process(workspace_id, f"p{i}", ["cat"])
+    # A connection that turns out to need a relay counts as a process.
+    await streams.stream_close("t0")
+    runtime.connections = False
+    with pytest.raises(ValueError, match="too many streams for workspace"):
+        await streams.stream_start_tcp(workspace_id, "overflow", "localhost", 80)
+    assert "overflow" not in streams._streams
+    assert len(runtime.spawned) == STREAM_MAX_PER_WORKSPACE
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["closed", "cancelled"])
+async def test_a_connection_nobody_waits_for_is_released(cancel: bool) -> None:
+    service, runtime, workspace_id = stream_service(FakeStreamRuntime(connections=True))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_connect(instance_id: str, host: str, port: int) -> ProcessHandle:
+        entered.set()
+        await release.wait()
+        return ProcessHandle(instance_id, object())
+
+    runtime.open_tcp = slow_connect
+    start = asyncio.ensure_future(
+        service.streams.stream_start_tcp(workspace_id, "t1", "localhost", 80)
+    )
+    await entered.wait()
+    if cancel:
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        assert runtime.closed == []
+    else:
+        assert (await service.streams.stream_close("t1"))["closed"]
+        release.set()
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
+            await start
+        assert len(runtime.closed) == 1
+    assert service.streams._streams == {}

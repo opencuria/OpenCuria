@@ -38,6 +38,7 @@ from apps.runners.services.storage import StorageService
 from common.generated import realtime_runner as protocol
 from common.realtime import get_sio_server
 from common.realtime_contract import parse_payload
+from common.shared_reads import SharedReads
 
 P = TypeVar("P")
 
@@ -65,6 +66,18 @@ def create_sio_app(
     )
 
 
+async def _read_current(key: tuple[str, str, bool]) -> bool:
+    runner_id, sid, require_online = key
+    return await sync_to_async(
+        get_runner_service().runner_lifecycle.is_current_runner_session
+    )(runner_id, sid, require_online=require_online)
+
+
+#: Whether a session is its runner's current one. Streams and terminals send
+#: many events at once; equal checks share their reads.
+_CURRENT_SESSIONS = SharedReads(_read_current)
+
+
 async def _require_runner_id(
     sio: socketio.AsyncServer, sid: str, event: str
 ) -> str | None:
@@ -79,9 +92,9 @@ async def _require_runner_id(
     if not runner_id:
         logger.warning("runner_event_unauthenticated", event_name=event, sid=sid)
         return None
-    current = await sync_to_async(
-        get_runner_service().runner_lifecycle.is_current_runner_session
-    )(runner_id, sid, require_online=event != protocol.RUNNER_HEARTBEAT)
+    current = await _CURRENT_SESSIONS(
+        (str(runner_id), sid, event != protocol.RUNNER_HEARTBEAT)
+    )
     return str(runner_id) if current else None
 
 

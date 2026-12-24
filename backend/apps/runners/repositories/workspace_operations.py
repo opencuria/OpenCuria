@@ -191,9 +191,22 @@ class WorkspaceAdmissionRepository:
         One query serves the fence, the routing target of a live runner call
         and the guest OS of the workspace image. ``fenced=False`` skips only
         the fence. Returns None when the workspace is gone.
+
+        Every live call reads this, so it loads no other fields: they would
+        cost a query of their own, which async callers cannot make.
         """
         workspace = (
             Workspace.objects.select_related("runner", "base_image_instance")
+            .only(
+                "status",
+                "active_operation",
+                "current_task",
+                "desktop_width",
+                "desktop_height",
+                "runner__sid",
+                "runner__status",
+                "base_image_instance__guest_os",
+            )
             .filter(id=workspace_id)
             .first()
         )

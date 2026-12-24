@@ -25,10 +25,13 @@ from .intents import StreamIntentRow, StreamIntentStore
 logger = structlog.get_logger(__name__)
 
 
-#: Max generic stream sessions per workspace (process + TCP relay). Agents'
-#: MCP servers and engines share it with the app gateway's connections
-#: (the backend keeps those to at most 10 per workspace).
+#: Max streams per workspace that run a guest process (stdio processes and TCP
+#: relays): each holds a session of the guest's SSH server. Agents' MCP servers
+#: and engines share them with the app gateway's relayed connections (the
+#: backend keeps those to at most 10 per workspace).
 STREAM_MAX_PER_WORKSPACE = 16
+#: Max TCP connections per workspace that need no guest process.
+STREAM_MAX_CONNECTIONS_PER_WORKSPACE = 64
 #: Most raw bytes per stream read or write (one ACKed backend round trip).
 STREAM_CHUNK_SIZE = 1024 * 1024
 #: Seconds a close waits for an in-flight spawn to settle.
@@ -85,6 +88,8 @@ class StreamSession:
     owner: StreamOwner | None = None
     spawn_settled: asyncio.Event = field(default_factory=asyncio.Event)
     closing: asyncio.Task[bool] | None = None
+    #: A TCP connection the guest's SSH server holds, without a guest process.
+    direct: bool = False
 
 
 def _is_list(value: object) -> TypeGuard[list[object]]:
@@ -201,13 +206,28 @@ class StreamSessions(abc.ABC):
             argv.append(part)
         return argv
 
-    def _stream_count_for_workspace(self, workspace_id: uuid.UUID) -> int:
-        """Return the number of live streams bound to *workspace_id*."""
+    def _stream_count_for_workspace(
+        self, workspace_id: uuid.UUID, *, direct: bool = False
+    ) -> int:
+        """Return the number of live streams bound to *workspace_id*.
+
+        Counts those that run a guest process, or the *direct* connections.
+        """
         return sum(
             1
             for session in self._streams.values()
-            if session.workspace_id == workspace_id and not session.closed
+            if session.workspace_id == workspace_id
+            and session.direct is direct
+            and not session.closed
         )
+
+    def _require_capacity(self, workspace_id: uuid.UUID, *, direct: bool) -> None:
+        """Refuse one more stream of its kind once the workspace has too many."""
+        limit = (
+            STREAM_MAX_CONNECTIONS_PER_WORKSPACE if direct else STREAM_MAX_PER_WORKSPACE
+        )
+        if self._stream_count_for_workspace(workspace_id, direct=direct) >= limit:
+            raise ValueError("too many streams for workspace")
 
     def _live_stream(self, connection_id: str) -> tuple[StreamSession, ProcessHandle]:
         """Return a usable session and its process handle, or raise."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -19,6 +19,29 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
+
+
+class PreviewFacts(NamedTuple):
+    """What a preview's host needs to know of its process."""
+
+    preview_key: str | None
+    preview_port: int | None
+    process_id: uuid.UUID
+    process_name: str
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+
+
+class StoredProcess(NamedTuple):
+    """The stored state of a process, without its relations."""
+
+    id: uuid.UUID
+    name: str
+    kind: str
+    status: str
+    pid: int | None
+    exit_code: int | None
+    log_path: str
 
 
 @dataclass(frozen=True)
@@ -187,20 +210,31 @@ class WorkspaceProcessRepository:
         )
 
     @staticmethod
-    def get_by_preview(
+    def preview_facts(
         *, key: str | None = None, port: int | None = None
-    ) -> WorkspaceProcess | None:
-        """Fetch the persistent process a preview key or preview port names."""
+    ) -> PreviewFacts | None:
+        """Return the persistent process a preview key or preview port names.
+
+        Every request of a preview reads this, so only what it needs.
+        """
         if key is None and port is None:
             return None
         lookup: dict[str, object] = (
             {"preview_key": key} if key is not None else {"preview_port": port}
         )
-        return (
+        row = (
             WorkspaceProcess.objects.filter(kind="persistent", **lookup)
-            .select_related("workspace", "workspace__runner")
+            .values_list(
+                "preview_key",
+                "preview_port",
+                "id",
+                "name",
+                "workspace_id",
+                "workspace__organization_id",
+            )
             .first()
         )
+        return PreviewFacts(*row) if row else None
 
     @staticmethod
     def set_preview_key(process_id: uuid.UUID, key: str) -> bool:
@@ -303,6 +337,16 @@ class WorkspaceProcessRepository:
         if running_only:
             queryset = queryset.filter(status=ProcessStatus.RUNNING)
         return queryset.select_related("created_by")
+
+    @staticmethod
+    def list_stored(
+        workspace_id: uuid.UUID, *, kinds: tuple[str, ...]
+    ) -> list[StoredProcess]:
+        """Return the stored state of a workspace's processes of *kinds*."""
+        rows = WorkspaceProcess.objects.filter(
+            workspace_id=workspace_id, kind__in=list(kinds)
+        ).values_list(*StoredProcess._fields)
+        return [StoredProcess(*row) for row in rows]
 
     @staticmethod
     def list_running_by_workspace(

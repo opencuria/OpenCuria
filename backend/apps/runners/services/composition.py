@@ -36,6 +36,7 @@ from .infra.context import RunnerInfra
 from .infra.frontend_bus import FrontendBusService
 from .infra.harness_gateway import get_harness_gateway
 from .infra.ownership import OwnershipService
+from .infra.preview_hosts import PreviewHosts
 from .infra.rpc_registry import RpcRegistryService
 from .infra.runner_transport import RunnerTransportService
 from .infra.session_store import SessionStoreService
@@ -97,6 +98,7 @@ class RunnerService:
             ownership=self.ownership,
             runner_transport=self.runner_transport,
             session_store=self.session_store,
+            preview_hosts=PreviewHosts(),
             state=state,
             harness=self._harness,
         )

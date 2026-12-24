@@ -7,6 +7,8 @@ from collections.abc import Awaitable
 from types import SimpleNamespace
 from typing import TypeVar
 
+from typing_extensions import override
+
 from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.runners.repositories.workspaces import WorkspaceLaunchState
 from common.workspace_sharing import WorkspaceAccess
@@ -59,19 +61,17 @@ class FakeRunners:
         *processes,
         status="running",
         access: WorkspaceAccess | None = WorkspaceAccess.OWNER,
-        available=True,
     ):
         self.processes = list(processes)
         self.state = WorkspaceLaunchState(status, None, "online", True, None)
         self.access = access
         self.access_checks: list[tuple[int, uuid.UUID, uuid.UUID, WorkspaceAccess]] = []
-        self.available = available
         self.resumed: list[uuid.UUID] = []
         self.restarted: list[uuid.UUID] = []
         self.touched: list[uuid.UUID] = []
         # The backend reaches several runner domain services; one fake serves all.
         self.workspace_access = self.workspace_lifecycle = self
-        self.ownership = self.process_manager = self
+        self.process_manager = self
 
     def has_active_access(
         self,
@@ -88,15 +88,15 @@ class FakeRunners:
     def get_workspace_launch_state(self, workspace_id):
         return self.state
 
-    def is_workspace_available(self, workspace_id):
-        return self.available
-
     async def resume_workspace(self, workspace_id):
         self.resumed.append(workspace_id)
         self.state = self.state._replace(status="running")
 
     async def list_processes(self, workspace_id, *, kinds=None, live=True, **_):
         return [p for p in self.processes if kinds is None or p.kind in kinds]
+
+    def stored_processes(self, workspace_id, *, kinds):
+        return [p for p in self.processes if p.kind in kinds]
 
     async def get_process(self, workspace_id, process_id, **_):
         return next(p for p in self.processes if p.id == process_id)
@@ -132,10 +132,22 @@ class FakeWorkspace:
 
 
 class IdleStream(WorkspaceByteStream):
-    """A stream nobody writes to; the tests only open and close it."""
+    """A stream nobody writes to; *ended* once its peer closed it."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, direct: bool = False) -> None:
         super().__init__("ws", uuid.uuid4().hex)
+        self._direct = direct
+        self.ended = False
+
+    @property
+    @override
+    def direct(self) -> bool:
+        return self._direct
+
+    @property
+    @override
+    def idle(self) -> bool:
+        return not self.ended
 
     async def receive(self) -> bytes:
         return b""

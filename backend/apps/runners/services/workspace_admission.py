@@ -10,7 +10,10 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from asgiref.sync import sync_to_async
+
 from apps.runners.repositories.workspace_operations import WorkspaceAdmissionRepository
+from common.shared_reads import SharedReads
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Workspace
@@ -40,6 +43,16 @@ class WorkspaceAdmissionService:
         """
         return self.repository.interaction_target(workspace_id, fenced=fenced)
 
+    @staticmethod
+    async def live_target(
+        workspace_id: uuid.UUID, *, fenced: bool = True
+    ) -> Workspace | None:
+        """Return :meth:`interaction_target` as of now; read it only.
+
+        Calls that arrive together share the query.
+        """
+        return await _LIVE_TARGETS((workspace_id, fenced))
+
     def admit_run(
         self,
         workspace_id: uuid.UUID,
@@ -63,3 +76,13 @@ class WorkspaceAdmissionService:
         operation. Returns False when the workspace is missing.
         """
         return self.repository.run_locked(workspace_id, action)
+
+
+async def _read_live_target(key: tuple[uuid.UUID, bool]) -> Workspace | None:
+    workspace_id, fenced = key
+    return await sync_to_async(WorkspaceAdmissionService().interaction_target)(
+        workspace_id, fenced=fenced
+    )
+
+
+_LIVE_TARGETS = SharedReads(_read_live_target)

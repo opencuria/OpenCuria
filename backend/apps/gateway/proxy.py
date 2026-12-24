@@ -1,8 +1,8 @@
 """Forward HTTP traffic to a process inside a workspace.
 
 Each upstream connection is a workspace-local TCP stream through the runner
-(:class:`WorkspaceByteStream`); HTTP/1.1 runs over it with httpcore and
-WebSockets with wsproto (:mod:`.websocket_proxy`). The process sees requests
+(``WorkspaceByteStream``); HTTP/1.1 runs over it with httpcore (:mod:`.http1`)
+and WebSockets with wsproto (:mod:`.websocket_proxy`). The process sees requests
 as if a client in the workspace called ``http://localhost:<port>``: ``Host``
 is rewritten (dev servers often only accept localhost) and
 ``X-Forwarded-Host``/``-Proto`` name the host and scheme the client used.
@@ -21,7 +21,6 @@ import asyncio
 import contextlib
 import dataclasses
 import json
-import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -29,10 +28,8 @@ from urllib.parse import urlsplit
 
 import httpcore
 import structlog
-from typing_extensions import override
 
-from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from common.public_egress import TcpOnlyBackend, TcpTarget
+from apps.gateway.http1 import SAFE_METHODS, Exchange, KeptStreamOpener, StreamOpener
 
 log = structlog.get_logger(__name__)
 
@@ -40,7 +37,6 @@ log = structlog.get_logger(__name__)
 ASGIMessage = dict[str, Any]
 ASGIReceive = Callable[[], Awaitable[ASGIMessage]]
 ASGISend = Callable[[ASGIMessage], Awaitable[None]]
-StreamOpener = Callable[[], Awaitable[WorkspaceByteStream]]
 #: HTTP headers as ASGI and httpcore carry them (lowercase names).
 Headers = list[tuple[bytes, bytes]]
 #: Rewrites a response body while it streams.
@@ -89,7 +85,6 @@ LOOPBACK_HOSTS = frozenset(
         "0.0.0.0",  # noqa: S104 -- a redirect host to map, never a bind address
     }
 )
-MAX_CHUNK = WorkspaceByteStream.MAX_CHUNK_SIZE
 #: Read timeout while waiting for the response head or a WebSocket handshake.
 HEAD_TIMEOUT = 300.0
 
@@ -114,6 +109,9 @@ class Upstream:
     #: Path prefix of the process's cookies; None scopes them under
     #: ``base_path`` like redirects.
     cookie_path: str | None = None
+    #: Finds a kept connection for requests that only read (``http1``);
+    #: None gives every request a connection of its own.
+    reuse_stream: KeptStreamOpener | None = None
 
 
 class UpstreamError(Exception):
@@ -283,85 +281,7 @@ async def send_error(
     await send({"type": f"{prefix}.body", "body": body})
 
 
-# -- httpcore over workspace streams --------------------------------------
-
-
-class _StreamConnection(httpcore.AsyncNetworkStream):
-    """An httpcore network stream backed by a workspace byte stream."""
-
-    def __init__(self, stream: WorkspaceByteStream) -> None:
-        self._stream = stream
-        self._pending = b""
-        self._eof = False
-
-    @override
-    async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        if not self._pending and not self._eof:
-            try:
-                chunk = await asyncio.wait_for(self._stream.receive(), timeout)
-            except TimeoutError as exc:
-                raise httpcore.ReadTimeout("The process did not answer.") from exc
-            except StreamClosedError as exc:
-                raise httpcore.ReadError(str(exc)) from exc
-            if not chunk:
-                self._eof = True
-            self._pending = chunk
-        data, self._pending = self._pending[:max_bytes], self._pending[max_bytes:]
-        return data
-
-    @override
-    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
-        for start in range(0, len(buffer), MAX_CHUNK):
-            try:
-                await asyncio.wait_for(
-                    self._stream.send(bytes(buffer[start : start + MAX_CHUNK])),
-                    timeout,
-                )
-            except TimeoutError as exc:
-                raise httpcore.WriteTimeout("The process stopped reading.") from exc
-            except StreamClosedError as exc:
-                raise httpcore.WriteError(str(exc)) from exc
-
-    @override
-    async def aclose(self) -> None:
-        with contextlib.suppress(Exception):
-            await self._stream.aclose()
-
-    @override
-    async def start_tls(
-        self,
-        ssl_context: ssl.SSLContext,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        raise NotImplementedError("Workspace streams carry plain HTTP only.")
-
-    @override
-    def get_extra_info(self, info: str) -> object:
-        return None
-
-
-class _WorkspaceBackend(TcpOnlyBackend):
-    """httpcore network backend whose connections open workspace streams."""
-
-    def __init__(self, open_stream: StreamOpener) -> None:
-        self._open_stream = open_stream
-
-    @override
-    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
-        try:
-            stream = await asyncio.wait_for(self._open_stream(), target.timeout)
-        except TimeoutError as exc:
-            raise httpcore.ConnectTimeout("The workspace did not connect.") from exc
-        except (RuntimeError, OSError) as exc:
-            # Runner stream failures; service errors (e.g. no free
-            # connection) propagate with their own status.
-            raise httpcore.ConnectError(str(exc)) from exc
-        return _StreamConnection(stream)
-
-    @override
-    async def sleep(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
+# -- HTTP forwarding ------------------------------------------------------
 
 
 class _ClientGoneError(Exception):
@@ -423,26 +343,30 @@ async def forward_http(
         await body_done.wait()
         await _await_disconnect(receive)
 
-    pool = httpcore.AsyncConnectionPool(
-        network_backend=_WorkspaceBackend(upstream.open_stream),
-        max_connections=1,
-        keepalive_expiry=0.0,
-    )
-    async with pool:
+    async with contextlib.aclosing(
+        _exchange(request, upstream, has_body=has_body)
+    ) as exchange:
         watching = asyncio.create_task(watch())
         try:
             response = await _response_head(
-                asyncio.create_task(pool.handle_async_request(request)), watching
+                asyncio.create_task(exchange.head()), watching
             )
-            if response is None:
-                return  # The client went away before the process answered.
-            try:
+            if response is not None:
                 await _stream_response(response, send, upstream, watching)
-            finally:
-                await response.aclose()
+            # Otherwise the client went away before the process answered.
         finally:
             watching.cancel()
             await asyncio.gather(watching, return_exceptions=True)
+
+
+def _exchange(
+    request: httpcore.Request, upstream: Upstream, *, has_body: bool
+) -> Exchange:
+    """Return the exchange of *request*; only reads may share a connection."""
+    reads = not has_body and request.method in SAFE_METHODS
+    return Exchange(
+        request, upstream.open_stream, upstream.reuse_stream if reads else None
+    )
 
 
 async def _response_head(
@@ -527,19 +451,13 @@ async def fetch_head(
         headers=forwarded,
         extensions={"timeout": {"connect": None, "read": 60.0, "write": 60.0}},
     )
-    pool = httpcore.AsyncConnectionPool(
-        network_backend=_WorkspaceBackend(upstream.open_stream),
-        max_connections=1,
-        keepalive_expiry=0.0,
-    )
     try:
-        async with pool:
-            response = await pool.handle_async_request(request)
-            try:
-                async for _ in response.aiter_stream():
-                    pass
-            finally:
-                await response.aclose()
+        async with contextlib.aclosing(
+            _exchange(request, upstream, has_body=False)
+        ) as exchange:
+            response = await exchange.head()
+            async for _ in response.aiter_stream():
+                pass
     except (httpcore.TimeoutException, httpcore.NetworkError) as exc:
         raise UpstreamError(str(exc) or type(exc).__name__) from exc
     except httpcore.ProtocolError as exc:

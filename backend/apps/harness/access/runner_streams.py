@@ -644,6 +644,11 @@ class RunnerStreamMux:
             )
         return state.exit_code
 
+    def idle(self, connection_id: str) -> bool:
+        """Whether a stream is open with nothing left to receive."""
+        state = self._byte_streams.get(connection_id)
+        return state is not None and not state.closed and state.queue.empty()
+
     async def _open(
         self, start_payload: runner_events.StreamStart, deadline: float | None
     ) -> RunnerByteStream:
@@ -675,7 +680,12 @@ class RunnerStreamMux:
             self._unregister(connection_id)
             error = result.get("error", "unknown error")
             raise StreamClosedError(f"stream {connection_id!r} open rejected: {error}")
-        return RunnerByteStream(self, self.workspace_id, connection_id)
+        return RunnerByteStream(
+            self,
+            self.workspace_id,
+            connection_id,
+            direct=result.get("direct") is True,
+        )
 
     async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         """Open stdio with independent runner ownership and isolation profile.

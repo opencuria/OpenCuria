@@ -99,6 +99,29 @@ async def test_never_started_definitions_keep_their_row_and_first_log(
     )
 
 
+async def test_only_new_previews_are_warmed_up(service, workspace, user, settings):
+    settings.PUBLIC_URL = "https://oc.test"
+    settings.PREVIEW_DOMAIN = "preview.oc.test"
+    service.process_rpc.call = AsyncMock(return_value={"pid": 2121})
+    manager = service.process_manager
+    manager.preview_hosts = Mock()
+    launch = ProcessLaunch(command="npm run dev", name="web", workdir="/workspace")
+
+    started = await manager.start_process(workspace.id, launch, user=user)
+    manager.preview_hosts.warm_up.assert_called_once_with(started.preview_key)
+
+    # The preview and its certificate stay while the process restarts.
+    again = await manager.start_process(workspace.id, launch, user=user)
+    await manager.restart_process(workspace.id, "web", user=user)
+    assert again.preview_key == started.preview_key
+    manager.preview_hosts.warm_up.assert_called_once()
+
+    # A definition restored from an image gets its preview with its first run.
+    definition = process_definition(workspace)
+    restored = await manager.restart_process(workspace.id, definition.id, user=user)
+    manager.preview_hosts.warm_up.assert_called_with(restored.preview_key)
+
+
 async def test_a_concurrent_create_restarts_the_winner_at_run_one(
     service, workspace, user, pushes
 ):

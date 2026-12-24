@@ -113,18 +113,13 @@ class WorkspaceAccessService:
         step, so revoking a share or a membership takes effect at once.
         """
         facts = self.workspaces.sharing_facts(
-            workspace_id, organization_id=organization_id
+            workspace_id, organization_id=organization_id, member_id=user_id
         )
         if facts is None:
             return False
         owner_id, sharing = facts
         level = access_level(sharing=sharing, owner_id=owner_id, user_id=user_id)
-        return (
-            level is not None
-            and level.allows(access)
-            and OrganizationService().get_active_membership(user_id, organization_id)
-            is not None
-        )
+        return level is not None and level.allows(access)
 
     def resolve_desktop_viewer(
         self, user_id: int | str, workspace_id: str

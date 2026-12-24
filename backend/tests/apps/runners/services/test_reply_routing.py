@@ -102,7 +102,7 @@ async def test_a_locally_accepted_rpc_reply_is_not_relayed(runner_service, relay
 
 
 async def test_accepted_stream_output_waits_for_its_consumer(runner_service):
-    runner_service.stream_transport.handle_stream_reply = Mock(return_value=True)
+    runner_service.stream_transport.handle_stream_reply = AsyncMock(return_value=True)
     pace = AsyncMock()
     runner_service.stream_transport.pace_stream_reply = pace
     data = {"connection_id": "c"}

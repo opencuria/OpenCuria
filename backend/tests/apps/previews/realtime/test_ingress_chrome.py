@@ -24,6 +24,7 @@ from apps.harness.browser.cdp import CdpConnection
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
 from tests.apps.gateway.backend_fixtures import process
+from tests.apps.gateway.upstream_fixtures import close_streams
 from tests.apps.harness.browser.chrome_fixtures import (
     chrome_devtools,
     evaluate,
@@ -91,6 +92,7 @@ async def app() -> AsyncIterator[App]:
     await web.TCPSite(runner, "127.0.0.1", 0).start()
     running.port = runner.addresses[0][1]
     yield running
+    await close_streams()
     await runner.cleanup()
 
 

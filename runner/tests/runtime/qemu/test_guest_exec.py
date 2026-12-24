@@ -7,6 +7,7 @@ import asyncssh
 import pytest
 
 from src.runtime.base import ProcessHandle
+from src.runtime.qemu.guest_exec import QemuGuestExec
 from src.runtime.qemu.runtime import QemuRuntime
 
 
@@ -54,7 +55,7 @@ def _runtime_with_ssh(ssh: SimpleNamespace) -> QemuRuntime:
     return runtime
 
 
-def _ssh_opened(runtime: QemuRuntime) -> AsyncMock:
+def _ssh_opened(runtime: QemuGuestExec) -> AsyncMock:
     """The mocked ``_get_ssh`` of a runtime from :func:`_runtime_with_ssh`."""
     opened = vars(runtime)["_get_ssh"]
     assert isinstance(opened, AsyncMock)

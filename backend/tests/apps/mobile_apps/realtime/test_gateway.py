@@ -20,7 +20,7 @@ from apps.mobile_apps.services.backends import AppBackendService
 from apps.mobile_apps.services.export import backend_labels
 from apps.mobile_apps.services.published_apps import AppService, PublishRequest
 from tests.apps.gateway.backend_fixtures import FakeRunners, process
-from tests.apps.gateway.upstream_fixtures import SocketStream
+from tests.apps.gateway.upstream_fixtures import KeptSocketStream, SocketStream
 from tests.apps.mobile_apps.conftest import FakeReader, build_files
 from tests.apps.mobile_apps.services.test_backends import make_app
 
@@ -74,6 +74,7 @@ class StubService:
         if self.error:
             raise self.error
         return BackendTarget(
+            user_id=grant.user_id,
             workspace_id=uuid.uuid4(),
             process_id=uuid.uuid4(),
             process_name="api",
@@ -82,9 +83,13 @@ class StubService:
             address=address,
         )
 
-    async def open_stream(self, target, *, websocket=False):
+    async def open_stream(self, target):
         reader, writer = await asyncio.open_connection("127.0.0.1", target.port)
         return SocketStream(reader, writer)
+
+    async def reuse_stream(self, target):
+        stream = await self.open_stream(target)
+        return KeptSocketStream(stream.reader, stream.writer)
 
     def forget(self, target):
         self.forgotten.append(target)

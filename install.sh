@@ -154,9 +154,9 @@ Options:
 
 Web previews of apps in workspaces (logged-in owners only; README "Web previews"):
   --preview-domain NAME  Previews on <key>.NAME: point the DNS record *.NAME at
-                         this host. Each preview gets its HTTPS certificate on its
-                         first visit. NAME is the control plane's domain, one
-                         below it or (with HTTPS) a usercontent domain of its own
+                         this host. Each preview gets an HTTPS certificate of its
+                         own. NAME is the control plane's domain, one below it or
+                         (with HTTPS) a usercontent domain of its own
   --preview-ports RANGE  Previews on these ports of the control plane's host
                          instead, e.g. 8100-8199 (installations without a domain)
   --no-previews          Turn web previews off
@@ -847,10 +847,21 @@ apply_preview_settings() {
   set_env_value "${env_file}" COMPOSE_FILE "${files}"
 }
 
+# preview_directives: what every preview site does. All requests go to the
+# backend; the code a page loads, which dev servers send unbundled and
+# uncompressed, is compressed. Browsers name those requests (Sec-Fetch-Dest, on
+# HTTPS). Pages, API answers and streams pass as they are: nothing secret is
+# compressed next to input of others (BREACH) and nothing is held back.
+preview_directives() {
+  printf '\t@code header_regexp Sec-Fetch-Dest ^(script|style|worker)$\n'
+  printf '\tencode @code zstd gzip\n'
+  printf '\treverse_proxy backend:8000\n'
+}
+
 # preview_site: the Caddy site of the web previews in .env, if any. Every preview
 # host reaches the backend, which picks the preview by host. On HTTPS each
-# preview host gets its certificate on its first visit (on_demand_tls in the
-# Caddyfile asks the backend whether the preview exists).
+# preview host gets its certificate on its first visit, usually the backend's own
+# (on_demand_tls in the Caddyfile asks the backend whether the preview exists).
 preview_site() {
   local env_file="${INSTALL_DIR}/.env" domain ports url host first last port
   domain="$(env_value "${env_file}" PREVIEW_DOMAIN)"
@@ -864,7 +875,8 @@ preview_site() {
     else
       printf 'http://*.%s {\n' "${domain}"
     fi
-    printf '\treverse_proxy backend:8000\n}\n'
+    preview_directives
+    printf '}\n'
   elif [[ -n "${ports}" ]]; then
     host="${url#*://}"
     host="${host%%/*}"
@@ -881,7 +893,9 @@ preview_site() {
       fi
     done
     printf '\n# Web previews on ports %s, added by install.sh.\n' "${ports}"
-    (IFS=,; printf '%s {\n\treverse_proxy backend:8000\n}\n' "${addresses[*]}") | sed 's/,/, /g'
+    (IFS=,; printf '%s {\n' "${addresses[*]}") | sed 's/,/, /g'
+    preview_directives
+    printf '}\n'
   fi
 }
 
@@ -1917,7 +1931,7 @@ print_summary() {
   if with_server && [[ -n "${PREVIEW_DOMAIN}" ]]; then
     printf '  - Previews need the DNS record *.%s pointing here; each preview gets\n' \
       "${PREVIEW_DOMAIN}"
-    printf '    its certificate on its first visit.\n'
+    printf '    a certificate of its own.\n'
   elif with_server && [[ -n "${PREVIEW_PORTS}" ]]; then
     printf '  - Previews need ports %s reachable from your browsers.\n' "${PREVIEW_PORTS}"
   fi

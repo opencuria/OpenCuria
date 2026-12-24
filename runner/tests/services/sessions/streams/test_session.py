@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 import unittest
@@ -20,7 +21,10 @@ from src.services.sessions.streams.session import STREAM_CHUNK_SIZE
 from src.services.sessions.streams.tcp_relay import (
     TCP_RELAY_ARGV,
 )
-from tests.services.sessions.streams.stream_fixtures import stream_service
+from tests.services.sessions.streams.stream_fixtures import (
+    FakeStreamRuntime,
+    stream_service,
+)
 from tests.support.local_runtime import run_guest_command_sync
 
 
@@ -98,6 +102,30 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         await service.streams.stream_start_process(ws_id, "a1", ["sleep", "5"])
         closed = await service.streams.close_all_streams(reason="shutdown")
         assert closed == 1
+
+    async def test_slow_direct_connections_close_at_the_same_time(self) -> None:
+        service, runtime, ws_id = stream_service(FakeStreamRuntime(connections=True))
+        for conn_id in ("d1", "d2", "d3"):
+            await service.streams.stream_start_tcp(ws_id, conn_id, "127.0.0.1", 80)
+        await service.streams.stream_start_process(ws_id, "p1", ["sleep", "5"])
+        connections = [s.handle for s in service.streams._streams.values() if s.direct]
+        waiting: list[ProcessHandle] = []
+        together = asyncio.Event()
+
+        async def close(handle: ProcessHandle) -> None:
+            if handle in connections:
+                waiting.append(handle)
+                if len(waiting) == len(connections):
+                    together.set()
+                await together.wait()
+            if handle is connections[1]:
+                raise OSError("transport gone")
+
+        runtime.process_close = AsyncMock(side_effect=close)
+        closing = service.streams.close_all_streams(reason="shutdown")
+        assert await asyncio.wait_for(closing, 5) == 3
+        assert runtime.process_close.await_count == 4
+        assert service.streams._streams == {}
 
     async def test_workspace_mismatch_via_second_workspace(self) -> None:
         service, _rt, ws_id = stream_service()

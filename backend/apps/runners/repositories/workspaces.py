@@ -123,11 +123,19 @@ class WorkspaceRepository:
 
     @staticmethod
     def sharing_facts(
-        workspace_id: uuid.UUID, *, organization_id: uuid.UUID
+        workspace_id: uuid.UUID, *, organization_id: uuid.UUID, member_id: int
     ) -> tuple[int, str] | None:
-        """Return the owner and sharing level of a workspace in the organization."""
+        """Return the owner and sharing level of a workspace in the organization.
+
+        None also when *member_id* is no active member of the organization.
+        """
         return (
-            Workspace.objects.filter(id=workspace_id, organization_id=organization_id)
+            Workspace.objects.filter(
+                id=workspace_id,
+                organization_id=organization_id,
+                organization__memberships__user_id=member_id,
+                organization__memberships__user__is_active=True,
+            )
             .values_list("created_by_id", "sharing")
             .first()
         )

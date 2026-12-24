@@ -244,6 +244,19 @@ class WorkspaceByteStream(abc.ABC):
         self.workspace_id = workspace_id
         self.connection_id = connection_id
 
+    @property
+    def direct(self) -> bool:
+        """Whether the stream needs no process in the workspace."""
+        return False
+
+    @property
+    def idle(self) -> bool:
+        """Whether the stream is open and :meth:`receive` would have to wait.
+
+        False for streams that cannot tell.
+        """
+        return False
+
     @abc.abstractmethod
     async def receive(self) -> bytes:
         """Return the next stdout chunk; ``b""`` marks clean EOF."""

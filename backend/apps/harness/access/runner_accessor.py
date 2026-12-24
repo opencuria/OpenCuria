@@ -50,7 +50,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict, TypeVar, TypeVarTuple, Unpack
 
 import structlog
-from asgiref.sync import sync_to_async
 from typing_extensions import override
 
 from apps.runners.domain.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
@@ -498,7 +497,7 @@ class _RunnerLink:
         self.workspace_id = workspace_id
         self.workspace_uuid = uuid.UUID(workspace_id)
         self.allow_lease_cleanup = allow_lease_cleanup
-        self.target = sync_to_async(WorkspaceAdmissionService().interaction_target)
+        self.target = WorkspaceAdmissionService.live_target
 
     async def emit(
         self,

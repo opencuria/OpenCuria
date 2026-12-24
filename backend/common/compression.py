@@ -1,9 +1,10 @@
 """Gzip for large JSON API responses.
 
 Chat transcripts repeat the same keys thousands of times and shrink about
-twelvefold. The bundled Caddy proxy does not compress, and a custom proxy may
-not either, so the API compresses itself. Only buffered JSON is touched: file
-downloads and app bundles stream through their own transports.
+twelvefold. The bundled Caddy proxy compresses only the code of web previews,
+and a custom proxy may compress nothing, so the API compresses itself. Only
+buffered JSON is touched: file downloads and app bundles stream through their
+own transports.
 """
 
 from __future__ import annotations

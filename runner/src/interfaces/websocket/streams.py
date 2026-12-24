@@ -15,6 +15,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from src.generated import realtime_runner as protocol
 from src.realtime import json_object
+from src.services.sessions.streams.session import StreamSession
 
 from .connection import Connection
 
@@ -434,7 +435,7 @@ class StreamHandlers(Connection):
             existing = self._running_tasks.get(task_key)
             if existing is not None and not existing.done():
                 raise ValueError(f"Duplicate connection_id: {conn_echo!r}")
-            await self._start_stream(workspace_id, conn_echo, data)
+            session = await self._start_stream(workspace_id, conn_echo, data)
             pump = asyncio.create_task(
                 self._pump_stream_to_backend(
                     connection_id=conn_echo,
@@ -450,11 +451,13 @@ class StreamHandlers(Connection):
                 exc_info=True,
             )
             return _stream_refused(ws_echo, conn_echo, exc)
-        return _stream_accepted(workspace_id, conn_echo)
+        ack = _stream_accepted(workspace_id, conn_echo)
+        ack["direct"] = session.direct
+        return ack
 
     async def _start_stream(
         self, workspace_id: uuid.UUID, connection_id: str, start: protocol.StreamStart
-    ) -> None:
+    ) -> StreamSession:
         """Start the process or TCP stream the request names."""
         streams = self._service.streams
         if start["kind"] == "process":
@@ -463,7 +466,7 @@ class StreamHandlers(Connection):
                 options["owner"] = start["owner"]
             if "process_profile" in start:
                 options["process_profile"] = start["process_profile"]
-            await streams.stream_start_process(
+            return await streams.stream_start_process(
                 workspace_id,
                 connection_id,
                 start.get("command", []),
@@ -471,15 +474,14 @@ class StreamHandlers(Connection):
                 env=start.get("env", {}),
                 **options,
             )
-        else:
-            await streams.stream_start_tcp(
-                workspace_id,
-                connection_id,
-                start.get("host", ""),
-                start.get("port", 0),
-                tls=start.get("tls", False),
-                server_hostname=start.get("server_hostname"),
-            )
+        return await streams.stream_start_tcp(
+            workspace_id,
+            connection_id,
+            start.get("host", ""),
+            start.get("port", 0),
+            tls=start.get("tls", False),
+            server_hostname=start.get("server_hostname"),
+        )
 
     async def _on_stream_input(
         self, data: protocol.StreamInput

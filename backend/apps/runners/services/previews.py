@@ -116,16 +116,15 @@ class PreviewRegistry:
         """Return the preview (or port view) a key or port names, else None."""
         if ref.view is not None and not self.configuration().port_views:
             return None
-        process = self.processes.get_by_preview(key=ref.key, port=ref.port)
-        if process is None or not process.preview_key:
+        found = self.processes.preview_facts(key=ref.key, port=ref.port)
+        if found is None or not found.preview_key:
             return None
-        workspace = process.workspace
         return PreviewTarget(
-            key=process.preview_key,
-            port=process.preview_port,
-            process_id=process.id,
-            process_name=process.name,
-            workspace_id=workspace.id,
-            organization_id=workspace.organization_id,
+            key=found.preview_key,
+            port=found.preview_port,
+            process_id=found.process_id,
+            process_name=found.process_name,
+            workspace_id=found.workspace_id,
+            organization_id=found.organization_id,
             view=ref.view,
         )

@@ -7,9 +7,10 @@ Previews are off unless ``PREVIEW_PORTS`` or ``PREVIEW_DOMAIN`` is set:
   ports of the same host are the same site.
 - ``PREVIEW_DOMAIN`` (``preview.example.com``): each preview is the subdomain
   ``<key>.<domain>`` (wildcard DNS; the proxy in front gets each preview
-  host's certificate on its first visit). A domain on the web app's host (the
-  host itself or below it) is the same site as the web app; any other domain
-  is a usercontent site of its own.
+  host's certificate on its first visit, usually the control plane's own: see
+  ``services.infra.preview_hosts``). A domain on the web app's host (the host
+  itself or below it) is the same site as the web app; any other domain is a
+  usercontent site of its own.
 
 Keys are random and never contain workspace or process names. In the domain
 modes a preview also has port views, ``<key>-<port>.<domain>``: pages of
@@ -101,6 +102,11 @@ class PreviewSettings:
     def port_views(self) -> bool:
         """Whether previews have port views (hosts of their own per port)."""
         return self.mode in (PreviewMode.DOMAIN, PreviewMode.USERCONTENT)
+
+    @property
+    def certificate_per_host(self) -> bool:
+        """Whether every preview host gets a certificate of its own."""
+        return self.secure and self.port_views
 
     def host(self, key: str, port: int | None, view: int | None = None) -> str | None:
         """Return ``host[:port]`` of a preview or a port view of it.

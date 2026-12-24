@@ -18,9 +18,15 @@ from tests.support.runtime import FakeRuntime
 
 
 class FakeStreamRuntime(FakeRuntime):
-    """Stream transport double: records launches and closes; streams are empty."""
+    """Stream transport double: records launches and closes; streams are empty.
 
-    def __init__(self) -> None:
+    With *connections* the guest opens TCP connections itself; otherwise its
+    transport refuses them, as :class:`RuntimeBackend` does.
+    """
+
+    def __init__(self, *, connections: bool = False) -> None:
+        self.connections = connections
+        self.connected: list[tuple[str, str, int]] = []
         self.spawned: list[ProcessLaunch] = []
         self.closed: list[ProcessHandle] = []
         self.written: list[bytes] = []
@@ -33,6 +39,13 @@ class FakeStreamRuntime(FakeRuntime):
         if self.fail_spawn:
             raise FileNotFoundError("python3 missing")
         self.spawned.append(launch)
+        return ProcessHandle(instance_id=instance_id, handle=object())
+
+    @override
+    async def open_tcp(self, instance_id: str, host: str, port: int) -> ProcessHandle:
+        if not self.connections:
+            return await super().open_tcp(instance_id, host, port)
+        self.connected.append((instance_id, host, port))
         return ProcessHandle(instance_id=instance_id, handle=object())
 
     @override

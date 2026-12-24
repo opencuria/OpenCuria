@@ -223,8 +223,9 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-# The gateway's services resolve backends; the forwarding modules carry
-# HTTP and WebSockets to them; addresses name processes. No persistence.
+# The gateway's services resolve backends and pool connections to them; the
+# forwarding modules carry HTTP and WebSockets; http1 runs one request over a
+# connection; addresses name processes. No persistence.
 name = "gateway layers"
 type = "layers"
 containers = ["apps.gateway"]
@@ -233,7 +234,7 @@ layers = [
   "apps",
   "services | websocket_proxy",
   "proxy",
-  "addresses",
+  "addresses | http1",
 ]
 
 [[tool.importlinter.contracts]]
@@ -640,7 +641,7 @@ exhaustive = true
 layers = [
   "context",
   "runner_transport | task_dispatch",
-  "desktop_tunnels | frontend_bus | harness_gateway | ownership | rpc_registry | session_store",
+  "desktop_tunnels | frontend_bus | harness_gateway | ownership | preview_hosts | rpc_registry | session_store",
 ]
 
 [[tool.importlinter.contracts]]
@@ -875,11 +876,11 @@ ignore_decorators = [
 # SDK Transport hooks the SDK calls (read_messages, end_input), management
 # commands, the createsuperuser hook of the user manager, the LOGGING_CONFIG
 # callable (configure_logging), the URL root, pydantic model_config, Ninja's
-# APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
-# httpx transports, Django's connection close_at, and the runner result
-# handlers apply_result dispatches by name (operation_results.RESULT_METHODS,
-# held to that table by tests/apps/runners/services/test_operation_results.py;
-# AppConfigs and the middleware are named in their modules' __all__).
+# APIKeyHeader.param_name, httpx.Auth flags, Django's connection close_at, and
+# the runner result handlers apply_result dispatches by name
+# (operation_results.RESULT_METHODS, held to that table by
+# tests/apps/runners/services/test_operation_results.py; AppConfigs and the
+# middleware are named in their modules' __all__).
 # Then data that only reflection reads: model fields written on instances and
 # read through ORM lookups and API schemas, and fields serialized by schema or
 # asdict (license view keys, file link URLs, push message dates, question
@@ -894,7 +895,7 @@ ignore_names = [
   "model_config",
   "param_name",
   "requires_response_body",
-  "_pool", "close_at",
+  "close_at",
   "handle_build_result", "handle_capture_result", "handle_credentials_injected",
   "handle_image_instance_deleted", "handle_workspace_created",
   "handle_workspace_removed", "handle_workspace_resumed",

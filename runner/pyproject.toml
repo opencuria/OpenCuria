@@ -233,6 +233,7 @@ layers = [
   "observation | publication | windows_install",
   "lifecycle",
   "display",
+  "guest_tcp",
   "guest_exec",
   "ssh",
   "disks | inventory | network",

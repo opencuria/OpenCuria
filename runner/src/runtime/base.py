@@ -44,6 +44,10 @@ class CommandOutputLimitError(RuntimeError):
         self.limit = limit
 
 
+class TcpForwardingRefusedError(RuntimeError):
+    """The guest's transport opens no more TCP connections (a relay process must)."""
+
+
 def base64_output_limit(raw_bytes: int) -> int:
     """Bytes ``base64`` prints for *raw_bytes* (76-column lines with newlines)."""
     encoded = (raw_bytes + 2) // 3 * 4
@@ -402,6 +406,22 @@ class RuntimeBackend(abc.ABC):
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support spawn_process"
+        )
+
+    async def open_tcp(self, instance_id: str, host: str, port: int) -> ProcessHandle:
+        """Connect to ``host:port`` from inside the guest without a guest process.
+
+        The handle's stdout and stdin carry the connection's bytes; it has no
+        stderr and no exit code. The guest resolves *host*.
+
+        Raises:
+            TcpForwardingRefusedError: The transport opens no connections in
+                this guest, or none for now.
+            RuntimeError: The connection failed.
+        """
+        raise TcpForwardingRefusedError(
+            f"{self.__class__.__name__} cannot connect to {host}:{port} "
+            f"in {instance_id}"
         )
 
     async def process_read(

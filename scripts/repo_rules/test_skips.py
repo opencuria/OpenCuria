@@ -78,7 +78,7 @@ RUNNER_SKIPS = (
     ),
     Expected(r"^Python tkinter is unavailable$", "the job's Python has no tkinter"),
     Expected(
-        r"^needs (root and unshare|nft)$",
+        r"^needs (root and unshare|nft|CAP_NET_ADMIN and ss)$",
         "the job runs unprivileged, without network namespaces or nftables",
     ),
 )

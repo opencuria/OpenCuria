@@ -13,7 +13,11 @@ from django.db import IntegrityError
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
-from apps.runners.repositories.processes import NewProcess, ProcessRestart
+from apps.runners.repositories.processes import (
+    NewProcess,
+    ProcessRestart,
+    StoredProcess,
+)
 from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from apps.runners.services.previews import PreviewRegistry
 from apps.runners.services.process_lookup import ProcessLookupService
@@ -80,6 +84,7 @@ class ProcessManagerService:
         self.workspaces = repositories.workspaces
         self.frontend_bus = infra.frontend_bus
         self.ownership = infra.ownership
+        self.preview_hosts = infra.preview_hosts
         self.rpc = rpc
         self.state = state
         self.previews = previews or PreviewRegistry(processes=repositories.processes)
@@ -197,7 +202,7 @@ class ProcessManagerService:
         refreshed, log_path = await self._launch_run(workspace_id, runner, run)
         if refreshed is None:
             raise ConflictError(f"Process record {run.process_id} vanished after start")
-        refreshed = await sync_to_async(self.previews.ensure)(refreshed)
+        refreshed = await self._with_preview(refreshed)
         self.frontend_bus.push_process_status(
             ProcessStatusUpdate(
                 workspace_id=str(workspace_id),
@@ -216,6 +221,13 @@ class ProcessManagerService:
             run.run_count,
         )
         return refreshed
+
+    async def _with_preview(self, process: WorkspaceProcess) -> WorkspaceProcess:
+        """Return *process* with its preview; the host of a new one is warmed up."""
+        previewed = await sync_to_async(self.previews.ensure)(process)
+        if previewed.preview_key and previewed.preview_key != process.preview_key:
+            self.preview_hosts.warm_up(previewed.preview_key)
+        return previewed
 
     def _validated_run(self, launch: ProcessLaunch) -> _ProcessRun:
         """Clean and check a launch request before anything is stored."""
@@ -414,7 +426,7 @@ class ProcessManagerService:
         refreshed, log_path = await self._launch_run(
             workspace_id, workspace.runner, run
         )
-        process = await sync_to_async(self.previews.ensure)(refreshed or current)
+        process = await self._with_preview(refreshed or current)
         self.frontend_bus.push_process_status(
             ProcessStatusUpdate(
                 workspace_id=str(workspace_id),
@@ -469,6 +481,18 @@ class ProcessManagerService:
         )
         return process_id
 
+    async def _refresh_live(self, workspace_id: uuid.UUID) -> None:
+        """Reconcile the workspace's process rows with its online runner."""
+        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+        if workspace is None:
+            raise WorkspaceNotFoundError(str(workspace_id))
+        self.ownership.ensure_workspace_available(workspace)
+        if (
+            workspace.status == WorkspaceStatus.RUNNING.value
+            and workspace.runner.is_online
+        ):
+            await self.state.refresh_from_runner(workspace)
+
     async def list_processes(
         self,
         workspace_id: uuid.UUID,
@@ -490,24 +514,19 @@ class ProcessManagerService:
         ProcessControlService applies user visibility separately, keeping all
         persistent rows but hiding finished temps without deleting their history.
         """
-        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
-        if workspace is None:
-            raise WorkspaceNotFoundError(str(workspace_id))
-
         if live:
-            self.ownership.ensure_workspace_available(workspace)
+            await self._refresh_live(workspace_id)
 
-        if (
-            live
-            and workspace.status == WorkspaceStatus.RUNNING.value
-            and workspace.runner.is_online
-        ):
-            await self.state.refresh_from_runner(workspace)
+        def stored() -> list[WorkspaceProcess]:
+            if self.workspaces.get_runner_id(workspace_id) is None:
+                raise WorkspaceNotFoundError(str(workspace_id))
+            return list(
+                self.processes.list_by_workspace(
+                    workspace_id, kinds=kinds, running_only=running_only
+                )
+            )
 
-        queryset = await sync_to_async(self.processes.list_by_workspace)(
-            workspace_id, kinds=kinds, running_only=running_only
-        )
-        rows = await sync_to_async(list)(queryset)
+        rows = await sync_to_async(stored)()
         parsed_session = self._coerce_session_id(session_id)
         if parsed_session is None:
             return rows
@@ -517,6 +536,15 @@ class ProcessManagerService:
             if str(getattr(row, "kind", "") or "") != "temp"
             or row.session_id == parsed_session
         ]
+
+    def stored_processes(
+        self, workspace_id: uuid.UUID, *, kinds: tuple[str, ...]
+    ) -> list[StoredProcess]:
+        """Return the stored state of the workspace's processes of *kinds*.
+
+        Heartbeats refresh it every 15 seconds; an unknown workspace has none.
+        """
+        return self.processes.list_stored(workspace_id, kinds=kinds)
 
     async def get_process(
         self,

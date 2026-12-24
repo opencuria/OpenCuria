@@ -25,7 +25,7 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         "stream": "stdout",
         "data": "aGk=",
     }
-    assert not transport.handle_stream_reply(
+    assert not await transport.handle_stream_reply(
         "workspace:stream_output", good, runner_id=str(runner.id)
     )  # No live accessor owns this connection.
 
@@ -37,8 +37,15 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         runner_streams, "route_stream_closed", lambda data: routed.append(data) or True
     )
     for event in ("workspace:stream_output", "workspace:stream_closed"):
-        assert transport.handle_stream_reply(event, good, runner_id=str(runner.id))
-    assert routed == [good, good]
+        assert await transport.handle_stream_reply(
+            event, good, runner_id=str(runner.id)
+        )
+    # Decoded off the event loop.
+    large = {**good, "data": "AAAA" * (64 * 1024)}
+    assert await transport.handle_stream_reply(
+        "workspace:stream_output", large, runner_id=str(runner.id)
+    )
+    assert routed == [good, good, large]
     routed.clear()
 
     for data, owner in (
@@ -47,10 +54,10 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         (good, str(uuid.uuid4())),
         ({**good, "workspace_id": str(uuid.uuid4())}, str(runner.id)),
     ):
-        assert not transport.handle_stream_reply(
+        assert not await transport.handle_stream_reply(
             "workspace:stream_output", data, runner_id=owner
         )
-    assert not transport.handle_stream_reply(
+    assert not await transport.handle_stream_reply(
         "workspace:stream_bogus", good, runner_id=str(runner.id)
     )
     assert routed == []

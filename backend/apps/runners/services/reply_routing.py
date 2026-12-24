@@ -61,10 +61,15 @@ RUNNER_REPLY_METHODS: dict[str, tuple[str, str]] = {
 }
 
 
-def _reply_handler(service: RunnerService, event: str) -> Callable[..., bool | None]:
-    """Return the owning domain service's reply handler for *event*."""
+async def _handle_reply(
+    service: RunnerService, event: str, data: dict[str, Any], runner_id: str
+) -> bool:
+    """Run the owning domain service's reply handler; return if it took *data*."""
     domain, method = RUNNER_REPLY_METHODS[event]
-    return getattr(getattr(service, domain), method)
+    handler: Callable[..., Any] = getattr(getattr(service, domain), method)
+    if event not in STREAM_REPLY_EVENTS:
+        handler = sync_to_async(handler)
+    return bool(await handler(event, data, runner_id=runner_id))
 
 
 def _owns_local_reply(event: str, data: dict[str, Any]) -> bool:
@@ -85,11 +90,7 @@ async def _dispatch_local(event: str, data: dict[str, Any], runner_id: str) -> b
     """Keep domain checks identical in API and execution worker processes."""
     if event not in RUNNER_REPLY_METHODS:
         return False
-    return bool(
-        await sync_to_async(_reply_handler(get_runner_service(), event))(
-            event, data, runner_id=runner_id
-        )
-    )
+    return await _handle_reply(get_runner_service(), event, data, runner_id)
 
 
 async def _fail_runner_streams(runner_id: str) -> None:
@@ -147,14 +148,8 @@ async def route_runner_reply(
     """Run the local consumer, then forward to the remote correlation owner."""
     if event not in RUNNER_REPLY_METHODS or not runner_id:
         return False
-    accepted = await sync_to_async(_reply_handler(service, event))(
-        event, data, runner_id=runner_id
-    )
-    if accepted:
-        if event in {
-            protocol.WORKSPACE_STREAM_OUTPUT,
-            protocol.WORKSPACE_STREAM_CLOSED,
-        }:
+    if await _handle_reply(service, event, data, runner_id):
+        if event in STREAM_REPLY_EVENTS:
             # The ACK goes out when this returns: pace output to its consumer.
             await service.stream_transport.pace_stream_reply(event, data)
         return True

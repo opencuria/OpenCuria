@@ -236,20 +236,29 @@ class StreamManager(StreamStarts):
     async def _close_unmanaged(
         sessions: list[StreamSession], event: str, reason: str
     ) -> int:
-        """Close untracked sessions; failures are logged as *event*."""
-        closed = 0
-        for session in sessions:
-            session.closed = True
+        """Close untracked sessions; failures are logged as *event*.
+
+        Direct connections close at the same time: there may be many, and one
+        to an app that stopped reading takes seconds.
+        """
+
+        async def close(session: StreamSession) -> bool:
             if session.handle is None:
-                continue
+                return False
             try:
                 await session.runtime.process_close(session.handle)
-                closed += 1
             except Exception:
                 logger.exception(
                     event, connection_id=session.connection_id, reason=reason
                 )
-        return closed
+                return False
+            return True
+
+        for session in sessions:
+            session.closed = True
+        closed = await asyncio.gather(*(close(s) for s in sessions if s.direct))
+        closed += [await close(s) for s in sessions if not s.direct]
+        return sum(closed)
 
     async def close_workspace_streams(
         self, workspace_id: uuid.UUID, *, reason: str = ""

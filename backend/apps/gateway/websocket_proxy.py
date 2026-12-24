@@ -21,9 +21,9 @@ from wsproto.events import (
 )
 from wsproto.utilities import ProtocolError
 
+from apps.gateway.http1 import MAX_CHUNK
 from apps.gateway.proxy import (
     HEAD_TIMEOUT,
-    MAX_CHUNK,
     ASGIMessage,
     ASGIReceive,
     ASGISend,

@@ -169,6 +169,26 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert result["connection_id"] == "c1"
         _emitted(interface).assert_not_awaited()
 
+    async def test_start_tells_which_tcp_streams_need_no_process(self) -> None:
+        _svc, runtime, ws_id, _if, handlers = _setup()
+        start = {
+            "workspace_id": str(ws_id),
+            "kind": "tcp",
+            "host": "localhost",
+            "port": 80,
+        }
+        relayed = await handlers["workspace:stream_start"](
+            {**start, "connection_id": "t1"}
+        )
+        with patch.object(
+            runtime, "open_tcp", AsyncMock(return_value=ProcessHandle("i", object()))
+        ):
+            connected = await handlers["workspace:stream_start"](
+                {**start, "connection_id": "t2"}
+            )
+        assert (relayed["ok"], relayed["direct"]) == (True, False)
+        assert (connected["ok"], connected["direct"]) == (True, True)
+
     async def test_start_duplicate_id_rejected(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
         payload = {

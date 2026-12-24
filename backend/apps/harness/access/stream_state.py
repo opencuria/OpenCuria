@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Literal, Protocol, TypedDict
 
+from typing_extensions import override
+
 from common import stream_diagnostics
 
 from .base import (
@@ -135,6 +137,10 @@ class StreamMux(Protocol):
         """Wait for a connection's remote close; return the exit code if known."""
         ...
 
+    def idle(self, connection_id: str) -> bool:
+        """Whether a connection is open with nothing left to receive."""
+        ...
+
 
 class RunnerByteStream(WorkspaceByteStream):
     """Runner-backed byte stream (one ``workspace:stream_*`` connection)."""
@@ -144,11 +150,24 @@ class RunnerByteStream(WorkspaceByteStream):
         mux: StreamMux,
         workspace_id: str,
         connection_id: str,
+        *,
+        direct: bool = False,
     ) -> None:
         super().__init__(workspace_id, connection_id)
         self._mux = mux
+        self._direct = direct
         self._closed_locally = False
         self._close_lock = asyncio.Lock()
+
+    @property
+    @override
+    def direct(self) -> bool:
+        return self._direct
+
+    @property
+    @override
+    def idle(self) -> bool:
+        return not self._closed_locally and self._mux.idle(self.connection_id)
 
     async def receive(self) -> bytes:
         """Return the next stdout chunk; ``b""`` marks clean EOF."""

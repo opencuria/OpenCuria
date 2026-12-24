@@ -24,7 +24,7 @@ from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from tests.apps.gateway.backend_fixtures import listening, process
-from tests.apps.gateway.upstream_fixtures import SocketStream
+from tests.apps.gateway.upstream_fixtures import SocketStream, close_streams
 from tests.apps.previews.conftest import (
     PREVIEW_DOMAIN,
     PreviewWorld,
@@ -195,6 +195,7 @@ async def servers() -> AsyncIterator[Servers]:
     running = Servers()
     await running.start()
     yield running
+    await close_streams()
     await running.stop()
 
 

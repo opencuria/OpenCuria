@@ -86,7 +86,9 @@ Every preview lives on its own origin; set one of:
   `<key>.<domain>`, pages of other ports on `<key>-<port>.<domain>`; point the
   DNS record `*.<domain>` at the server. Each preview host gets its
   certificate on its first visit, so its random name shows up in public
-  certificate transparency logs. A domain on the web app's host
+  certificate transparency logs. The control plane makes that visit itself for
+  up to 25 new previews a week and leaves the rest of Let's Encrypt's allowance
+  (50 per domain) to the previews people open. A domain on the web app's host
   (`opencuria.example.com` itself or `preview.opencuria.example.com`) shares
   its site; any other domain (HTTPS only) isolates previews completely.
 - `PREVIEW_PORTS` (`install.sh --preview-ports`, e.g. `8100-8199`): previews on
