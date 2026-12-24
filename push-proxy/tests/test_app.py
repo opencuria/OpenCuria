@@ -466,14 +466,24 @@ def test_unregistered_handles_skip_the_provider_until_registered_again(
     assert len(network.deliveries) == 2
 
 
-def test_unreachable_provider_is_retryable(client, backend, network):
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (httpx.ConnectError("down"), "provider_unreachable"),
+        (httpx.ConnectTimeout("down"), "provider_unreachable"),
+        # The provider may have taken the message.
+        (httpx.ReadTimeout("slow"), "provider_no_answer"),
+        (httpx.RemoteProtocolError("gone"), "provider_no_answer"),
+    ],
+)
+def test_unreachable_provider_is_retryable(client, backend, network, error, code):
     def fail(request):
-        raise httpx.ConnectError("down")
+        raise error
 
     network.apns = fail
     response = push(client, backend, handle_for(client, backend))
     assert response.status_code == 503
-    assert response.json()["provider_code"] == "provider_unreachable"
+    assert response.json()["provider_code"] == code
 
 
 def test_pushes_are_rate_limited_per_handle(client, backend, network):

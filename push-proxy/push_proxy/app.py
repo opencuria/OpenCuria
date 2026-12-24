@@ -78,12 +78,14 @@ DELIVERY_TIMEOUT = 15
 UNREGISTERED_SECONDS = 24 * 3600
 # Shown only if the app cannot decrypt in time (for example before first unlock).
 ALERT_FALLBACK = {"title": "OpenCuria", "body": "New agent activity"}
-# The app's Live Activity (expo-widgets) decodes {"name", "props"} content state.
+# The app's Live Activity decodes {"name", "props"} content state
+# (mobile/modules/opencuria-push/ios/Shared/AgentActivityState.swift).
 LIVE_ACTIVITY_NAME = "OpenCuriaAgentActivity"
-# Push-to-start names expo-widgets' attributes type; its one attribute, a deep
-# link, stays unset (the layout links each row itself).
+# Push-to-start names the app's attributes type, declared in the same file; its
+# one attribute stays unset.
 LIVE_ACTIVITY_ATTRIBUTES_TYPE = "LiveActivityAttributes"
-# iOS requires an alert to start a Live Activity; silent, content-free text.
+# iOS requires an alert to start a Live Activity and makes the phone vibrate
+# with it, sound or not; the text is content-free.
 ACTIVITY_START_ALERT = {"title": "OpenCuria", "body": "Agent activity"}
 _ACTIVITY_EVENTS: dict[MessageType, str] = {
     "activity_start": "start",
@@ -265,8 +267,11 @@ class PushProxy:
             result = await asyncio.wait_for(
                 self._send(destination, message), DELIVERY_TIMEOUT
             )
-        except (httpx.TransportError, asyncio.TimeoutError):
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             result = ProviderResult("retry", "provider_unreachable")
+        except (httpx.TransportError, asyncio.TimeoutError):
+            # The provider may have taken the message all the same.
+            result = ProviderResult("retry", "provider_no_answer")
         # Unregistered devices are routine; only other failures need attention.
         log_event = {"sent": log.debug, "unregistered": log.info}.get(
             result.status, log.warning
