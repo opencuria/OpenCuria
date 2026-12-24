@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
+import time
 
 import httpx
 import jwt
@@ -13,7 +15,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from push_proxy.config import Settings
-from push_proxy.providers import APNsClient, ApnsNotification, FCMClient
+from push_proxy.providers import (
+    APNsClient,
+    ApnsNotification,
+    FCMClient,
+    provider_client,
+)
 
 from .conftest import ANDROID_APP
 
@@ -246,3 +253,36 @@ def test_a_late_rejection_does_not_renew_the_token_again(settings):
     assert (late.status, early.status) == ("retry", "retry")
     assert (fresh.status, after.status) == ("sent", "sent")
     assert len(set(seen)) == 2
+
+
+def test_provider_connections_stay_open_between_live_activity_updates(monkeypatch):
+    """Connecting anew costs a push several round trips to the provider."""
+    connections = []
+
+    async def answer(reader, writer):
+        connections.append(writer)
+        with contextlib.suppress(asyncio.IncompleteReadError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+        writer.close()
+
+    async def pushes_after(*pauses: float) -> int:
+        monotonic = time.monotonic
+        async with (
+            await asyncio.start_server(answer, "127.0.0.1", 0) as server,
+            provider_client() as http,
+        ):
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            await http.get(url)
+            passed = 0.0
+            for pause in pauses:
+                passed += pause
+                monkeypatch.setattr(
+                    time, "monotonic", lambda passed=passed: monotonic() + passed
+                )
+                await http.get(url)
+        return len(connections)
+
+    assert run(pushes_after(10, 60)) == 1
+    connections.clear()
+    assert run(pushes_after(100)) == 2

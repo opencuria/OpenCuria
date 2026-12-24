@@ -28,6 +28,20 @@ def test_rate_limiter_refills_and_bounds_memory():
     assert len(limiter._buckets) == 2
 
 
+def test_rate_limiter_tracks_only_keys_that_still_lack_tokens():
+    limiter = RateLimiter(rate=2, burst=4)
+    limiter.acquire("a", now=0)
+    limiter.acquire("b", now=1)
+    limiter.acquire("a", now=1.5)
+    # Four tokens at two per second: a bucket is full again after two seconds.
+    limiter.acquire("c", now=2.5)
+    assert list(limiter._buckets) == ["b", "a", "c"]
+    limiter.acquire("d", now=3)
+    assert list(limiter._buckets) == ["a", "c", "d"]
+    limiter.acquire("d", now=60)
+    assert list(limiter._buckets) == ["d"]
+
+
 def test_rate_limiter_refills_at_its_rate_from_the_last_request():
     limiter = RateLimiter(rate=2, burst=4)
     for _ in range(4):

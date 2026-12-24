@@ -33,6 +33,12 @@ _APNS_UNREGISTERED = {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"
 # Connection setup is bounded tighter than reads: an unreachable provider fails
 # fast, a slow but working one gets its time.
 _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+# An idle connection serves the next push: servers space the updates of a Live
+# Activity 10 to 60 seconds apart, and connecting to Apple takes twice as long as a
+# push. Google and NAT gateways drop connections after about four idle minutes.
+_LIMITS = httpx.Limits(
+    max_connections=100, max_keepalive_connections=20, keepalive_expiry=90.0
+)
 
 
 def provider_client(
@@ -42,7 +48,9 @@ def provider_client(
 
     Tests pass a mock transport; production uses httpx's own.
     """
-    return httpx.AsyncClient(http2=True, timeout=_TIMEOUT, transport=transport)
+    return httpx.AsyncClient(
+        http2=True, timeout=_TIMEOUT, limits=_LIMITS, transport=transport
+    )
 
 
 @dataclass(frozen=True)

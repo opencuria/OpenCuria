@@ -45,13 +45,16 @@ services:
     healthcheck:
       test:
       - CMD
-      - python
+      - bash # starting Python costs many times the CPU
       - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')
-      interval: 15s
+      - >-
+        exec 3<>/dev/tcp/127.0.0.1/8080 &&
+        printf 'GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
+        read -r answer <&3 && [[ $$answer == *' 200 '* ]]
+      interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 30s # Docker 27 and newer check every 5 seconds until then
   caddy:
     image: caddy:2-alpine
     container_name: opencuria_push_caddy

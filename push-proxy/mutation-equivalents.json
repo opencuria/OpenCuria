@@ -188,13 +188,6 @@
     ],
     "reason": "the default only serves keys without requests in flight: a count of 0 or -1 both drop the absent key"
   },
-  "push_proxy.ratelimit.xǁRateLimiterǁacquire__mutmut_39": {
-    "mutation": [
-      "- self._buckets.popitem(last=False)",
-      "+ self._buckets.popitem(last=None)"
-    ],
-    "reason": "popitem tests last for truth; None pops the oldest key like False"
-  },
   "push_proxy.ratelimit.xǁRecentKeysǁadd__mutmut_9": {
     "mutation": [
       "- self._added.popitem(last=False)",
