@@ -481,14 +481,18 @@ def _own_upstream(
 def _browser_headers(
     request: _Request, headers: Headers, addresses: LocalAddresses
 ) -> Headers:
-    """Return an answer's headers with the policy and loopback sources mapped."""
-    out = response_headers(
-        headers, request.web_origin, request.config, *request.framers
-    )
-    return [
+    """Return an answer's headers with the policy and loopback sources mapped.
+
+    Only the app's own sources: the web app the preview's policy names may be
+    on a loopback host too, and is no port of the workspace.
+    """
+    mapped = [
         (name, addresses.rewrite_policy(value) if name in _CSP else value)
-        for name, value in out
+        for name, value in headers
     ]
+    return response_headers(
+        mapped, request.web_origin, request.config, *request.framers
+    )
 
 
 # -- Other ports of the workspace -------------------------------------------

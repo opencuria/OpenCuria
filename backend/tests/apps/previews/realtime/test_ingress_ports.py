@@ -119,10 +119,9 @@ class Servers:
 
     async def redirects(self, request: web.Request) -> web.Response:
         self.seen(request)
-        target = (
-            "/login"
-            if request.query.get("to") == "login"
-            else f"http://localhost:{self.page}/done"
+        targets = {"login": "/login", "github": "https://github.com/login"}
+        target = targets.get(
+            request.query.get("to", ""), f"http://localhost:{self.page}/done"
         )
         raise web.HTTPFound(target, headers=self.allow(request, credentials=False))
 
@@ -338,6 +337,16 @@ async def test_redirects_of_other_ports_stay_in_the_preview(world, servers):
         )
     )
     assert (status, headers[b"location"]) == (302, f"{base}/login".encode())
+
+
+async def test_redirects_to_other_sites_leave_the_preview(world, servers):
+    path = f"/__opencuria/port/{servers.api}/go"
+    status, headers, _ = answer(
+        await call(
+            world.host, path, query=b"to=github", headers=logged_in(world, *CORS)
+        )
+    )
+    assert (status, headers[b"location"]) == (302, b"https://github.com/login")
 
 
 async def test_ports_opencuria_did_not_start_stay_closed(world, servers):

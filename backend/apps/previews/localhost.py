@@ -14,6 +14,8 @@ import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
+from apps.gateway.proxy import LOOPBACK_HOSTS
+
 #: Path prefix of the workspace's other ports on a preview origin.
 PORT_PREFIX = "/__opencuria/port/"
 _PORT_PATH = re.compile(r"^/__opencuria/port/(\d{1,5})(/.*)?$")
@@ -63,6 +65,15 @@ class LocalAddresses:
         """Return the path prefix of workspace port *port* ("" for its own)."""
         return "" if port == self.port else port_base(port)
 
+    def _loopback_base(self, host: str, port: int) -> str:
+        """Return the path prefix of a loopback address on the preview origin.
+
+        A preview on a port of a loopback host (``PUBLIC_URL`` on localhost) has
+        such an address itself; that one is the preview, not a workspace port.
+        """
+        name = f"[{host}]" if ":" in host else host
+        return "" if f"{name}:{port}" == self.host else self.base(port)
+
     def _origin(self, scheme: bytes) -> bytes:
         secure = self.scheme == "https"
         socket = scheme.lower().startswith(b"ws")
@@ -75,7 +86,8 @@ class LocalAddresses:
         port = int(match[3]) if match[3] else default
         if not 0 < port <= 65535:
             return match[0]
-        base = self.base(port).encode() if paths else b""
+        host = match[2].decode().lower().strip("[]")
+        base = self._loopback_base(host, port).encode() if paths else b""
         return self._origin(scheme) + base
 
     def rewrite(self, data: bytes) -> bytes:
@@ -87,9 +99,11 @@ class LocalAddresses:
         return _LOCAL_URL.sub(lambda match: self._mapped(match, paths=False), policy)
 
     def locate(self, host: str, port: int) -> str | None:
-        """Return the path prefix a redirect to loopback *port* maps to."""
-        del host  # Only loopback hosts reach a locator.
-        return self.base(port)
+        """Return the path prefix a redirect to a loopback address maps to.
+
+        None for other hosts: those redirects leave the workspace.
+        """
+        return self._loopback_base(host, port) if host in LOOPBACK_HOSTS else None
 
     def page_filter(self) -> Callable[[AsyncIterator[bytes]], AsyncIterator[bytes]]:
         """Return a body filter that rewrites a streamed document."""

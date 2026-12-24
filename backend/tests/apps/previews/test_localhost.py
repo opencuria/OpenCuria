@@ -7,6 +7,8 @@ import pytest
 from apps.previews.localhost import LocalAddresses, port_base, port_path
 
 PREVIEW = LocalAddresses("https", "k.preview.oc.test", 5173)
+#: Previews on ports of the web app's host, with ``PUBLIC_URL`` on localhost.
+LOOPBACK_HOSTS = ("127.0.0.1:8100", "localhost:8100", "[::1]:8100")
 
 
 @pytest.mark.parametrize(
@@ -31,6 +33,11 @@ def test_each_origin_stands_for_one_local_port():
     assert PREVIEW.base(8000) == port_base(8000) == "/__opencuria/port/8000"
     assert PREVIEW.locate("localhost", 8000) == "/__opencuria/port/8000"
     assert PREVIEW.locate("127.0.0.1", 5173) == ""
+
+
+@pytest.mark.parametrize("host", ["k.preview.oc.test", "github.com", "10.0.0.5"])
+def test_redirects_to_other_hosts_are_not_the_workspaces(host):
+    assert PREVIEW.locate(host, 443) is None
 
 
 @pytest.mark.parametrize(
@@ -73,6 +80,22 @@ def test_plain_http_previews_keep_plain_schemes():
     assert (
         preview.rewrite(b"ws://localhost:3000/hmr") == b"ws://k.oc.localhost:8000/hmr"
     )
+
+
+@pytest.mark.parametrize("host", LOOPBACK_HOSTS)
+def test_a_preview_on_a_loopback_host_is_not_a_workspace_port(host):
+    preview = LocalAddresses("http", host, 5173)
+    own = f'<a href="http://{host}/x"><a href="http://{host}/__opencuria/port/8000/x">'
+    assert preview.rewrite(own.encode()) == own.encode()
+    page = b'<a href="http://localhost:8000/x"><a href="HTTP://127.0.0.1:5173/x">'
+    mapped = (
+        f'<a href="http://{host}/__opencuria/port/8000/x"><a href="http://{host}/x">'
+    ).encode()
+    assert preview.rewrite(page) == mapped
+    assert preview.rewrite(mapped) == mapped
+    name = host.rpartition(":")[0].strip("[]")
+    assert preview.locate(name, 8100) == ""
+    assert preview.locate(name, 8000) == "/__opencuria/port/8000"
 
 
 def test_policies_allow_the_preview_instead_of_localhost():

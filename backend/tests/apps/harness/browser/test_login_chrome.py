@@ -2,8 +2,7 @@
 
 Chrome serves https pages of two hosts (``login.test`` and ``evil.test``,
 both mapped to a local TLS server) and is driven through the same DevTools
-client the backend uses, over a loopback stream standing in for
-``open_tcp``.
+client the backend uses (``chrome_fixtures``).
 """
 
 from __future__ import annotations
@@ -11,32 +10,28 @@ from __future__ import annotations
 import asyncio
 import datetime
 import ipaddress
-import shutil
 import ssl
 import tempfile
 import threading
-import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from typing_extensions import override
 
-from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.browser import login
-from apps.harness.browser.cdp import CdpConnection, CdpObject
+from apps.harness.browser.cdp import CdpConnection
 from apps.previews.realtime import ingress
-from tests.apps.harness.support.fakes import FakeAccessor
-
-_CANDIDATES = ("/opt/google/chrome/google-chrome", "google-chrome", "chromium")
-CHROME = next((path for name in _CANDIDATES if (path := shutil.which(name))), None)
+from tests.apps.harness.browser.chrome_fixtures import (
+    chrome_devtools,
+    evaluate,
+    open_tab,
+)
 
 # A controlled input the way React tracks it: an own `value` property records
 # what scripts set, and `input` events only count values that differ from it.
@@ -203,126 +198,26 @@ def site() -> Iterator[Site]:
             server.server_close()
 
 
-class _Loopback(WorkspaceByteStream):
-    """A TCP connection on this machine in the shape of a workspace stream."""
-
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        super().__init__("ws", "loopback")
-        self.reader, self.writer = reader, writer
-
-    @override
-    async def receive(self) -> bytes:
-        return await self.reader.read(65536)
-
-    @override
-    async def send(self, data: bytes) -> None:
-        self.writer.write(data)
-        await self.writer.drain()
-
-    @override
-    async def send_eof(self) -> None:
-        self.writer.write_eof()
-
-    @override
-    async def aclose(self) -> None:
-        self.writer.close()
-
-    @override
-    async def wait_closed(self) -> int | None:
-        return 0
-
-
-class ChromeAccessor(FakeAccessor):
-    """Tunnels ``open_tcp`` of the DevTools port to the local Chrome."""
-
-    def __init__(self, port: int) -> None:
-        super().__init__()
-        self.port = port
-
-    @override
-    async def open_tcp(
-        self,
-        host: str,
-        port: int,
-        *,
-        tls: bool = False,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-    ) -> WorkspaceByteStream:
-        return _Loopback(*await asyncio.open_connection("127.0.0.1", self.port))
-
-
 @pytest.fixture
-async def chrome_port(site: Site) -> AsyncIterator[int]:
-    if CHROME is None:
-        pytest.skip("Real browser test needs Google Chrome")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-        process = await asyncio.create_subprocess_exec(
-            CHROME,
-            "--headless=new",
-            "--no-sandbox",
-            "--disable-gpu",
-            f"--user-data-dir={profile}",
-            "--remote-debugging-port=0",
-            "--ignore-certificate-errors",
-            "--host-resolver-rules=MAP login.test 127.0.0.1, MAP evil.test 127.0.0.1",
-            "about:blank",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        active = Path(profile) / "DevToolsActivePort"
-        try:
-            deadline = time.monotonic() + 30
-            while not active.exists() or not active.read_text().strip():
-                if process.returncode is not None or time.monotonic() > deadline:
-                    pytest.fail("Chrome did not open DevTools")
-                await asyncio.sleep(0.1)
-            yield int(active.read_text().splitlines()[0])
-        finally:
-            if process.returncode is None:
-                process.terminate()
-                try:
-                    await asyncio.wait_for(process.wait(), 10)
-                except TimeoutError:
-                    process.kill()
-                    await process.wait()
-
-
-@pytest.fixture
-async def cdp(chrome_port: int) -> AsyncIterator[CdpConnection]:
-    connection = await CdpConnection.open(ChromeAccessor(chrome_port))
-    yield connection
-    await connection.aclose()
+async def cdp(site: Site) -> AsyncIterator[CdpConnection]:
+    async with chrome_devtools(
+        "--ignore-certificate-errors",
+        "--host-resolver-rules=MAP login.test 127.0.0.1, MAP evil.test 127.0.0.1",
+    ) as connection:
+        yield connection
 
 
 async def _open(cdp: CdpConnection, url: str) -> login.LoginPage:
     """Show *url* in the only tab and return it as the active page."""
-    targets = await cdp.call("Target.getTargets")
-    for info in targets["targetInfos"]:
-        if info["type"] == "page":
-            await cdp.call("Target.closeTarget", {"targetId": info["targetId"]})
-    created = await cdp.call("Target.createTarget", {"url": url})
-    attached = await cdp.call(
-        "Target.attachToTarget", {"targetId": created["targetId"], "flatten": True}
-    )
-    session = attached["sessionId"]
+    session = await open_tab(cdp, url)
     for _ in range(100):
-        state = await _evaluate(cdp, session, "document.readyState + location.href")
+        state = await evaluate(cdp, session, "document.readyState + location.href")
         if state == f"complete{url}":
             break
         await asyncio.sleep(0.05)
     page = await login.active_page(cdp)
     assert page is not None
     return page
-
-
-async def _evaluate(cdp: CdpConnection, session: str, expression: str) -> Any:
-    result: CdpObject = await cdp.call(
-        "Runtime.evaluate",
-        {"expression": expression, "returnByValue": True},
-        session_id=session,
-    )
-    return result["result"].get("value")
 
 
 async def test_fills_a_tracked_input_like_react_sees_typing_and_submits_with_enter(
@@ -341,18 +236,16 @@ async def test_fills_a_tracked_input_like_react_sees_typing_and_submits_with_ent
     await login.submit(cdp, page, form)
 
     assert filled == ("username", "password")
-    state = await _evaluate(cdp, page.session_id, "window.loginState")
+    state = await evaluate(cdp, page.session_id, "window.loginState")
     assert state == {
         "email": "me@login.test",
         "email:changed": True,
         "pw": "s3cret!",
         "pw:changed": True,
     }
-    assert (await _evaluate(cdp, page.session_id, "document.title")).startswith(
-        "enter:"
-    )
+    assert (await evaluate(cdp, page.session_id, "document.title")).startswith("enter:")
     # The page's own world never sees the detector's element references.
-    assert await _evaluate(cdp, page.session_id, "typeof window.__opencuriaLogin") == (
+    assert await evaluate(cdp, page.session_id, "typeof window.__opencuriaLogin") == (
         "undefined"
     )
 
@@ -366,7 +259,7 @@ async def test_picks_the_login_fields_of_a_form_and_submits_it(
     assert form.action_origin == site.origin("login.test")
 
     await login.fill(cdp, page, form, {"username": "me", "password": "pw"})
-    values = await _evaluate(
+    values = await evaluate(
         cdp,
         page.session_id,
         "[...document.querySelectorAll('input')].map((el) => el.value)",
@@ -374,10 +267,10 @@ async def test_picks_the_login_fields_of_a_form_and_submits_it(
     assert values == ["", "me", "pw", ""]
     await login.submit(cdp, page, form)
     for _ in range(100):
-        if await _evaluate(cdp, page.session_id, "location.pathname") == "/done":
+        if await evaluate(cdp, page.session_id, "location.pathname") == "/done":
             break
         await asyncio.sleep(0.05)
-    assert await _evaluate(cdp, page.session_id, "document.body.innerText") == "posted"
+    assert await evaluate(cdp, page.session_id, "document.body.innerText") == "posted"
 
 
 @pytest.mark.parametrize(
@@ -424,17 +317,17 @@ async def test_the_preview_bridge_fills_a_test_login_for_the_framing_web_app(
 
     title = ""
     for _ in range(100):
-        title = await _evaluate(cdp, page.session_id, "document.title")
+        title = await evaluate(cdp, page.session_id, "document.title")
         if title:
             break
         await asyncio.sleep(0.05)
 
     assert title == "filled:username,password"
-    assert await _evaluate(cdp, page.session_id, "window.reportedPort") == 5173
+    assert await evaluate(cdp, page.session_id, "window.reportedPort") == 5173
     await asyncio.sleep(0.2)
     # The page's own message (not the web app's) filled nothing.
-    assert await _evaluate(cdp, page.session_id, "window.fills") == 1
-    state = await _evaluate(cdp, page.session_id, "frames[0].loginState")
+    assert await evaluate(cdp, page.session_id, "window.fills") == 1
+    state = await evaluate(cdp, page.session_id, "frames[0].loginState")
     assert state == {
         "email": "admin@example.com",
         "email:changed": True,

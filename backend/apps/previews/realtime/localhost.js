@@ -55,24 +55,26 @@
     if (!socket && scheme !== "http:" && scheme !== "https:") {
       return null;
     }
+    // The preview's own origin comes first: it may be a loopback address itself
+    // (PUBLIC_URL on localhost), and what is mapped already must stay as it is.
+    if (url.host === location.host) {
+      var prefixed = /^\/__opencuria\/port\/(\d{1,5})(\/.*)?$/.exec(url.pathname);
+      if (!prefixed || Number(prefixed[1]) === LOCAL_PORT) {
+        return null;
+      }
+      var other = Number(prefixed[1]);
+      var path = (prefixed[2] || "/") + url.search + url.hash;
+      return { href: url.href, port: other, cross: true, local: localOrigin(other) + path };
+    }
+    if (!LOOPBACK[url.hostname]) {
+      return null;
+    }
+    var port = Number(url.port) || (scheme === "https:" || scheme === "wss:" ? 443 : 80);
+    var own = location.protocol + "//" + location.host;
+    var origin = socket ? own.replace(/^http/, "ws") : own;
+    var base = port === LOCAL_PORT ? "" : PORT_PREFIX + port;
     var rest = url.pathname + url.search + url.hash;
-    if (LOOPBACK[url.hostname]) {
-      var port = Number(url.port) || (scheme === "https:" || scheme === "wss:" ? 443 : 80);
-      var own = location.protocol + "//" + location.host;
-      var origin = socket ? own.replace(/^http/, "ws") : own;
-      var base = port === LOCAL_PORT ? "" : PORT_PREFIX + port;
-      return { href: origin + base + rest, port: port, cross: port !== LOCAL_PORT, local: url.href };
-    }
-    if (url.host !== location.host) {
-      return null;
-    }
-    var prefixed = /^\/__opencuria\/port\/(\d{1,5})(\/.*)?$/.exec(url.pathname);
-    if (!prefixed || Number(prefixed[1]) === LOCAL_PORT) {
-      return null;
-    }
-    var other = Number(prefixed[1]);
-    var path = (prefixed[2] || "/") + url.search + url.hash;
-    return { href: url.href, port: other, cross: true, local: localOrigin(other) + path };
+    return { href: origin + base + rest, port: port, cross: port !== LOCAL_PORT, local: url.href };
   };
   var sameOrigin = function (raw) {
     try {

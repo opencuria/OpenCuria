@@ -553,6 +553,27 @@ async def test_port_mode_previews_live_on_their_own_port(settings, world, core):
     assert answer(await call("10.0.0.5:8101", "/echo"))[0] == 404
 
 
+async def test_the_web_app_frames_its_previews_on_a_loopback_host(
+    settings, world, core
+):
+    """The web app's address in the policy is not one of the workspace's ports."""
+    settings.PUBLIC_URL = "http://127.0.0.1:5173"
+    settings.PREVIEW_DOMAIN = ""
+    settings.PREVIEW_PORTS = "8100"
+    opened = await PreviewService().open(
+        world.workspace.id, "web", user=world.owner, organization_id=world.org.id
+    )
+    value = PREVIEW_TICKETS.issue_cookie(opened.key, world.grant())
+    cookie = (b"cookie", f"opencuria_preview_8100={value}".encode())
+    sent = await call("127.0.0.1:8100", "/page", headers=[*NAVIGATE, cookie])
+    assert answer(sent)[0] == 200
+    policies = [v for k, v in sent[0]["headers"] if k == b"content-security-policy"]
+    assert policies == [
+        b"default-src 'self'",
+        b"frame-ancestors 'self' http://127.0.0.1:5173",
+    ]
+
+
 async def test_unreachable_processes_answer_a_retrying_page(world, monkeypatch):
     runners = OwnerRunners(world.owner.id, process("web"))
     closed = LocalWorkspace(_free_port())

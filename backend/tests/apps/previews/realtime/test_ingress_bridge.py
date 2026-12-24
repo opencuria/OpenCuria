@@ -304,7 +304,15 @@ def test_ingress_serves_the_bridge_with_the_web_apps_origin():
     )
 
 
-#: A page of the preview of port 5173: globals as in a browser window.
+#: Where previews live: a host of their own, or a port of the web app's host,
+#: which is a loopback address itself where ``PUBLIC_URL`` is on localhost.
+PREVIEW_ORIGINS = (
+    "https://k.preview.test",
+    "http://127.0.0.1:8100",
+    "http://localhost:8100",
+)
+
+#: A page of the preview (at ``P``) of port 5173: globals as in a browser window.
 LOCALHOST_PAGE = r"""
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -312,6 +320,8 @@ const calls = [];
 const errors = [];
 const beacons = [];
 const docListeners = {};
+const observers = [];
+let changes = 0;
 let opened = null;
 class FakeXHR {
   constructor() { this.listeners = {}; this.headers = {}; this.withCredentials = false; this.dispatched = []; }
@@ -326,8 +336,8 @@ class FakeSocket { constructor(url, protocols) { this.url = url; this.protocols 
 FakeSocket.OPEN = 1;
 class FakeEventSource { constructor(url, init) { this.url = url; this.init = init; } }
 class FakeElement {
-  constructor() { this.attrs = {}; this.nodeType = 1; }
-  setAttribute(name, value) { this.attrs[name] = String(value); }
+  constructor(attrs = {}) { this.attrs = attrs; this.nodeType = 1; }
+  setAttribute(name, value) { changes += 1; this.attrs[name] = String(value); }
   getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
 }
 class FakeImage extends FakeElement {}
@@ -345,18 +355,18 @@ const g = {
   URL, Request, Headers, Response, TypeError,
   console: { error: (text) => errors.push(String(text)), log() {}, info() {}, warn() {}, debug() {} },
   location: {
-    protocol: 'https:', host: 'k.preview.test', origin: 'https://k.preview.test',
-    href: 'https://k.preview.test/todos', assign() {},
+    protocol: new URL(P).protocol, host: new URL(P).host, origin: P,
+    href: P + '/todos', assign() {},
   },
   document: {
     currentScript: { getAttribute: (name) => (name === 'data-port' ? '5173' : null) },
-    baseURI: 'https://k.preview.test/todos',
+    baseURI: P + '/todos',
     documentElement: {},
     addEventListener: (type, handler) => { docListeners[type] = handler; },
   },
   fetch: (url, options) => {
     calls.push({ url: String(url), options });
-    const path = String(url).replace('https://k.preview.test', '');
+    const path = String(url).replace(P, '');
     return Promise.resolve(answers[path] ? answers[path]() : new Response('{}', { status: 200 }));
   },
   XMLHttpRequest: FakeXHR, WebSocket: FakeSocket, EventSource: FakeEventSource,
@@ -364,11 +374,14 @@ const g = {
   navigator: { sendBeacon: (url) => { beacons.push(url); return true; } },
   ProgressEvent: class { constructor(type) { this.type = type; } },
   Element: FakeElement, HTMLImageElement: FakeImage,
+  MutationObserver: class {
+    constructor(callback) { observers.push(callback); }
+    observe() {}
+  },
 };
 g.window = g;
 g.parent = g;
 vm.runInNewContext(SCRIPT, g);
-const P = 'https://k.preview.test';
 """
 
 LOCALHOST_CHECKS = r"""
@@ -445,7 +458,7 @@ return_promise = (async () => {
 
   // Sockets, event streams, windows, beacons and element URLs.
   const socket = new g.WebSocket('ws://localhost:8000/live', ['chat']);
-  assert.equal(socket.url, 'wss://k.preview.test/__opencuria/port/8000/live');
+  assert.equal(socket.url, P.replace(/^http/, 'ws') + '/__opencuria/port/8000/live');
   assert.deepEqual(socket.protocols, ['chat']);
   assert.ok(socket instanceof g.WebSocket);
   assert.equal(g.WebSocket.OPEN, 1);
@@ -473,16 +486,64 @@ return_promise = (async () => {
 """
 
 
-def test_the_preview_points_the_workspaces_localhost_at_itself():
+#: Elements as the page builds them, seen by the bridge's MutationObserver.
+OBSERVER_CHECKS = r"""
+const own = P + '/session';
+const api = P + '/__opencuria/port/8000/x';
+const cases = [
+  // Addresses of the preview itself stay as the page wrote them.
+  ['/session', '/session'], ['session?a=1#b', 'session?a=1#b'], [own, own],
+  // The workspace's localhost: other ports, and the port the preview shows.
+  ['http://localhost:8000/x', api], ['http://127.0.0.1:8000/x', api],
+  ['http://127.0.0.1:5173/session', own],
+  // What is mapped already is not mapped again.
+  [api, api], [P + '/__opencuria/port/5173/x', P + '/__opencuria/port/5173/x'],
+  ['https://example.com/x', 'https://example.com/x'],
+];
+const [observer] = observers;
+for (const name of ['src', 'href', 'action', 'formaction', 'data', 'poster', 'srcset']) {
+  for (const [written, expected] of cases) {
+    const element = new FakeElement({ [name]: written });
+    changes = 0;
+    observer([{ type: 'childList', addedNodes: [element] }]);
+    const label = name + ' ' + written;
+    assert.equal(element.attrs[name], expected, label);
+    assert.equal(changes, written === expected ? 0 : 1, label);
+    // The browser reports the bridge's own change too: it must end there.
+    observer([{ type: 'attributes', target: element }]);
+    assert.equal(element.attrs[name], expected, label);
+    assert.equal(changes, written === expected ? 0 : 1, label);
+    element.setAttribute(name, element.attrs[name]);
+    assert.equal(element.attrs[name], expected, label);
+  }
+}
+const image = new FakeElement({ srcset: '/a.png 1x, http://localhost:8000/x 2x' });
+observer([{ type: 'childList', addedNodes: [image] }]);
+observer([{ type: 'attributes', target: image }]);
+assert.equal(image.attrs.srcset, '/a.png 1x, ' + api + ' 2x');
+"""
+
+
+def _run_page(origin: str, checks: str) -> None:
     run_program(
         [
             _node(),
             "-e",
             (
-                f"const SCRIPT={json.dumps(LOCALHOST)};let return_promise;"
-                f"{LOCALHOST_PAGE};{LOCALHOST_CHECKS};{FAIL_ON_REJECTION}"
+                f"const SCRIPT={json.dumps(LOCALHOST)};const P={json.dumps(origin)};"
+                f"let return_promise;{LOCALHOST_PAGE};{checks};{FAIL_ON_REJECTION}"
             ),
         ],
         check=True,
         timeout=10,
     )
+
+
+@pytest.mark.parametrize("origin", PREVIEW_ORIGINS)
+def test_the_preview_points_the_workspaces_localhost_at_itself(origin: str):
+    _run_page(origin, LOCALHOST_CHECKS)
+
+
+@pytest.mark.parametrize("origin", PREVIEW_ORIGINS)
+def test_urls_on_elements_are_mapped_once(origin: str):
+    _run_page(origin, OBSERVER_CHECKS)
