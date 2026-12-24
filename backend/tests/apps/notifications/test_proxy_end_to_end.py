@@ -23,7 +23,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -31,16 +30,14 @@ from asgiref.sync import sync_to_async
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.events import ConversationEvents
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice
 from apps.notifications.proxy import PushProxyClient
+from apps.notifications.services.activities import ActivityDelivery
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
-from apps.notifications.services.outbox import NotificationOutbox
 
-from .conftest import PROXY_URL, deferred_delay, finish, registration, show_activity
+from .conftest import PROXY_URL, end_run, mark_read, registration, show_activity
 
 PUSH_PROXY_ROOT = Path(__file__).resolve().parents[4] / "push-proxy"
 APP_ID = "com.opencuria.mobile"
@@ -183,23 +180,12 @@ async def proxy_handle(
     return response.json()["handle"]
 
 
-async def drain(delivery: NotificationDelivery) -> None:
-    """Deliver every due job, waiting out pushes put back to the next second."""
-    while True:
-        while await delivery.process_one():
-            pass
-        delay = await sync_to_async(deferred_delay)()
-        if delay is None:
-            return
-        await asyncio.sleep(delay)
-
-
 @pytest.mark.parametrize(
     "backend_url", [PROXY_URL, "HTTPS://Push.Example.Test:443/"], ids=["same", "alias"]
 )
 @pytest.mark.django_db(transaction=True)
 def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
-    setup, device_keys, proxy_env, settings, backend_url
+    clock, setup, device_keys, proxy_env, settings, backend_url
 ):
     """Register, deliver and decrypt end to end; the proxy never sees plaintext."""
     org, user, _, session, message = setup
@@ -211,41 +197,42 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
             alert = await proxy_handle(http)
             start = await proxy_handle(http, kind="activity", token=START_TOKEN)
             activity = await proxy_handle(http, kind="activity", token=ACTIVITY_TOKEN)
-            # A run is going: registering starts its Live Activity.
             device = await sync_to_async(NotificationService().register)(
                 user,
                 org.id,
                 uuid.uuid4(),
-                registration(
-                    device_keys, push_handle=alert, activity_start_handle=start
-                ),
+                registration(device_keys, push_handle=alert, remote_start_handle=start),
             )
-            delivery = NotificationDelivery(PushProxyClient(http))
-            await drain(delivery)
-            # The app's native code reports the started activity's token.
+            proxy = PushProxyClient(http)
+
+            async def deliver_after(**duration: float) -> None:
+                clock.advance(**duration)
+                for service in (NotificationDelivery(proxy), ActivityDelivery(proxy)):
+                    while attempt := await service.next_attempt():
+                        await attempt
+
+            # The app stays closed while a run goes on: the server starts one.
+            await deliver_after(minutes=1)
             await sync_to_async(show_activity)(device, activity)
-            await drain(delivery)
-            session.status = "idle"
-            await sync_to_async(session.save)()
-            await sync_to_async(finish)(message)
-            await sync_to_async(NotificationOutbox().record_finished)(message.id)
-            await drain(delivery)
+            await deliver_after(seconds=1)
+            await sync_to_async(end_run)(message)
+            await deliver_after(seconds=1)
+            await deliver_after(seconds=10)
             # Read on any client: the checked-off run leaves, the activity ends.
-            reader = ConversationService(events=ConversationEvents(emit=AsyncMock()))
-            await sync_to_async(reader.mark_session_read)(session.id)
-            await drain(delivery)
+            await sync_to_async(mark_read)(session)
+            await deliver_after(minutes=3)
             return device
 
     device = asyncio.run(scenario())
-    (started, running, alert, checked_off, end) = network.deliveries()
+    (started, running, checked_off, alert, end) = network.deliveries()
     _assert_started(started, device_keys)
     assert running[2]["apns-push-type"] == "liveactivity"
     assert [push[0] for push in (running, checked_off, end)] == [
         f"/3/device/{ACTIVITY_TOKEN}"
     ] * 3
-    # A finished run reaches the activity as fast as its alert.
+    # What the user waits for reaches the activity as fast as its alert.
     priorities = [push[2]["apns-priority"] for push in (running, checked_off, end)]
-    assert priorities == ["5", "10", "10"]
+    assert priorities == ["10", "10", "10"]
     state = running[1]["aps"]["content-state"]
     assert device_keys.open(state["props"])["activeCount"] == 1
     assert alert[2]["apns-push-type"] == "alert"
@@ -255,7 +242,48 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
         checked_off, device_keys, org=org, device=device, session=session
     )
     _assert_ended(end, device_keys)
+    _assert_nothing_readable(network, session)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_android_gets_the_activity_as_a_silent_encrypted_message(
+    clock, setup, device_keys, proxy_env
+):
+    """No notification block: only the app can decide to show or say something."""
+    org, user, _, session, _ = setup
+    network = Network()
+
+    async def scenario() -> None:
+        async with running_proxy(proxy_env, network) as http:
+            handle = await proxy_handle(http, platform="android", token=FCM_TOKEN)
+            await sync_to_async(NotificationService().register)(
+                user,
+                org.id,
+                uuid.uuid4(),
+                registration(device_keys, platform="android", push_handle=handle),
+            )
+            attempt = await ActivityDelivery(PushProxyClient(http)).next_attempt()
+            assert attempt is not None
+            await attempt
+
+    asyncio.run(scenario())
+    ((_, body, _),) = network.deliveries()
+    message = body["message"]
+    assert message["token"] == FCM_TOKEN
+    assert "notification" not in message
+    assert message["android"]["priority"] == "high"
+    assert "collapse_key" not in message["android"]
+    assert set(message["data"]) == {"enc"}
+    content = device_keys.open(message["data"]["enc"])
+    assert content["type"] == "opencuria.live-activity"
+    assert content["state"]["activities"][0]["title"] == "Build feature"
+    _assert_nothing_readable(network, session)
+
+
+def _assert_nothing_readable(network: Network, session) -> None:
+    """Neither the proxy nor Apple or Google learns what the runs are about."""
     wire = b"".join(r.content for r in network.to_proxy + network.to_providers)
+    assert wire
     for secret in (b"Build feature", b"Push workspace", str(session.id).encode()):
         assert secret not in wire
 
@@ -279,8 +307,8 @@ def _assert_checked_off(push, keys, *, org, device, session) -> None:
     aps = body["aps"]
     assert headers["apns-topic"] == f"{APP_ID}.push-type.liveactivity"
     assert aps["event"] == "update"
-    # The last state shows until the next one: it never turns stale.
-    assert "stale-date" not in aps
+    # The app shows it no longer than the run stays checked off.
+    assert aps["stale-date"] - aps["timestamp"] == 30 * 60 - 1
     assert "dismissal-date" not in aps
     snapshot = keys.open(aps["content-state"]["props"])
     assert snapshot == {
@@ -295,10 +323,15 @@ def _assert_checked_off(push, keys, *, org, device, session) -> None:
                 "title": "Build feature",
                 "workspaceName": "Push workspace",
                 "phase": "completed",
+                "startedAt": snapshot["activities"][0]["startedAt"],
                 "finishedAt": snapshot["activities"][0]["finishedAt"],
+                "stepsDone": None,
+                "stepsTotal": None,
             }
         ],
         "updatedAt": snapshot["updatedAt"],
+        "staleAt": snapshot["staleAt"],
+        "dismissedAt": None,
     }
     assert snapshot["activities"][0]["finishedAt"].endswith("Z")
 

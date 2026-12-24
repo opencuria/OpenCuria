@@ -5,6 +5,7 @@ import {
 } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
 import * as SecureStore from "expo-secure-store";
+import { forgetAccounts } from "../../notifications/forgetAccounts";
 import type { NativeAuthSession } from "../../platform/storage";
 import { clearVoiceClips } from "../../voice/voiceClipStore";
 import { mockClient } from "../../settings/testUtils";
@@ -27,6 +28,9 @@ jest.mock("expo-secure-store", () =>
   jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
 );
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
+jest.mock("../../notifications/forgetAccounts", () => ({
+  forgetAccounts: jest.fn(() => Promise.resolve()),
+}));
 const mockSaved = {
   loadProfile: jest.fn(),
   saveProfile: jest.fn(() => Promise.resolve()),
@@ -98,6 +102,7 @@ beforeEach(() => {
     .mockImplementation(() => profileClient());
   jest.mocked(SecureStore.setItemAsync).mockClear();
   jest.mocked(clearVoiceClips).mockClear();
+  jest.mocked(forgetAccounts).mockClear();
   jest.mocked(SecureStore.deleteItemAsync).mockReset().mockResolvedValue();
   mockSaved.loadProfile.mockReset();
   mockSaved.saveProfile.mockClear();
@@ -328,7 +333,7 @@ describe("openOffline", () => {
 });
 
 describe("signing out", () => {
-  it("resets to signed out and drops what was saved for offline use", () => {
+  it("resets to signed out and drops what was saved and shown", () => {
     const { handles, auth, disposeScope } = setup();
     handles.setCurrentSession(signedIn());
     handles.setUser(profile);
@@ -347,6 +352,7 @@ describe("signing out", () => {
     });
     expect(mockStore.clear).toHaveBeenCalledTimes(1);
     expect(clearVoiceClips).toHaveBeenCalledTimes(1);
+    expect(forgetAccounts).toHaveBeenCalledTimes(1);
   });
 
   it("reports a saved session it could not clear after expiry", async () => {

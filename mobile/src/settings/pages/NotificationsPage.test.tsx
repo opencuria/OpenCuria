@@ -1,6 +1,7 @@
-import { Linking, Platform } from "react-native";
+import { Linking } from "react-native";
 import { fireEvent, screen } from "@testing-library/react-native";
 import type { NotificationState } from "../../notifications/controller";
+import type { LiveActivities } from "../../notifications/liveActivity.types";
 import { mockClient, renderSettingsPage } from "../testUtils";
 import { NotificationsPage } from "./NotificationsPage";
 
@@ -9,7 +10,8 @@ const mockReady: NotificationState = {
   busy: false,
   notifications: false,
   liveActivities: false,
-  permissionGranted: true,
+  liveActivityStarts: false,
+  permission: "granted",
   capabilities: null,
   availability: "available",
   error: null,
@@ -19,7 +21,10 @@ const mockReady: NotificationState = {
 const mockNotifications: {
   state: NotificationState;
   controller: {
-    live: { available: boolean };
+    live: Pick<
+      LiveActivities,
+      "available" | "isNotification" | "startsRemotely"
+    >;
     proxy: { url: string };
     setEnabled: jest.Mock;
     refresh: jest.Mock;
@@ -29,10 +34,16 @@ jest.mock("../../notifications/NotificationContext", () => ({
   useNotifications: () => mockNotifications,
 }));
 
-function show(state: Partial<NotificationState>, liveAvailable = true) {
+const iosLive = {
+  available: true,
+  isNotification: false,
+  startsRemotely: true,
+};
+
+function show(state: Partial<NotificationState>, live = iosLive) {
   mockNotifications.state = { ...mockReady, ...state };
   mockNotifications.controller = {
-    live: { available: liveAvailable },
+    live,
     proxy: { url: "https://push.opencuria.test" },
     setEnabled: jest.fn(() => Promise.resolve()),
     refresh: jest.fn(() => Promise.resolve()),
@@ -53,17 +64,36 @@ describe("NotificationsPage", () => {
     ]);
   });
 
-  it("offers no Live Activities where they are not available", () => {
-    show({}, false);
-    expect(
-      screen.queryByRole("switch", { name: "Live Activities" }),
-    ).toBeNull();
-    jest.replaceProperty(Platform, "OS", "android");
+  it("offers starts while the app is closed once Live Activities are on", () => {
+    const name = "Start while the app is closed";
     show({});
-    expect(
-      screen.queryAllByRole("switch", { name: "Live Activities" }),
-    ).toHaveLength(0);
-    jest.restoreAllMocks();
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    const controller = show({ liveActivities: true });
+    fireEvent.press(toggle(name));
+    expect(controller.setEnabled).toHaveBeenCalledWith(
+      "liveActivityStarts",
+      true,
+    );
+  });
+
+  it("offers no such starts where the server cannot do them", () => {
+    show({ liveActivities: true }, { ...iosLive, startsRemotely: false });
+    expect(screen.queryAllByRole("switch")).toHaveLength(2);
+  });
+
+  it("offers no Live Activities where they are not available", () => {
+    show({}, { ...iosLive, available: false });
+    expect(screen.queryAllByRole("switch")).toHaveLength(1);
+  });
+
+  it("calls them live updates where they are a notification", () => {
+    const controller = show(
+      { liveActivities: true },
+      { available: true, isNotification: true, startsRemotely: false },
+    );
+    fireEvent.press(toggle("Live updates"));
+    expect(controller.setEnabled).toHaveBeenCalledWith("liveActivities", false);
+    expect(screen.queryAllByRole("switch")).toHaveLength(2);
   });
 
   it("can only turn off what a server without notifications left on", () => {
@@ -101,7 +131,7 @@ describe("NotificationsPage", () => {
 
   it("opens the system settings when notifications are off there", () => {
     const open = jest.spyOn(Linking, "openSettings").mockResolvedValue();
-    show({ notifications: true, permissionGranted: false });
+    show({ notifications: true, permission: "denied" });
     expect(
       screen.getByText(
         "Notifications are turned off for OpenCuria on this device.",
@@ -114,11 +144,44 @@ describe("NotificationsPage", () => {
     jest.restoreAllMocks();
   });
 
-  it("asks nothing of the system settings while notifications are off here", () => {
-    show({ notifications: false, permissionGranted: false });
+  it("asks for the permission this installation was never given", () => {
+    // Switched on before OpenCuria was installed again.
+    const name = "Allow notifications";
+    const ios = show({ notifications: true, permission: "askable" });
+    fireEvent.press(screen.getByRole("button", { name }));
+    expect(ios.setEnabled).toHaveBeenCalledWith("notifications", true);
     expect(
       screen.queryByRole("button", { name: "Open notification settings" }),
     ).toBeNull();
+    screen.unmount();
+    const android = show(
+      { liveActivities: true, permission: "askable" },
+      { available: true, isNotification: true, startsRemotely: false },
+    );
+    fireEvent.press(screen.getByRole("button", { name }));
+    expect(android.setEnabled).toHaveBeenCalledWith("liveActivities", true);
+  });
+
+  it("asks nothing of the system settings while notifications are off here", () => {
+    // An iOS Live Activity needs no notification permission.
+    show({
+      notifications: false,
+      liveActivities: true,
+      permission: "denied",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Open notification settings" }),
+    ).toBeNull();
+  });
+
+  it("opens the system settings when live updates are notifications", () => {
+    show(
+      { liveActivities: true, permission: "denied" },
+      { available: true, isNotification: true, startsRemotely: false },
+    );
+    expect(
+      screen.getByRole("button", { name: "Open notification settings" }),
+    ).toBeTruthy();
   });
 
   it("shows an error with a retry", () => {

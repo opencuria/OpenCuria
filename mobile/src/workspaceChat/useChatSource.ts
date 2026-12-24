@@ -6,7 +6,9 @@ import { offlineStore } from "../offline/offlineStore";
 import { SavedChatView } from "../offline/savedChats";
 import { ChatController } from "../state/chat/chatController";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import type { ChatControllerOptions } from "../state/chat/chatStore";
 import { appScope } from "../state/session/accountScope";
+import { useLatest } from "../ui/useLatest";
 
 const noSubscription = () => () => undefined;
 const emptySnapshot = () => EMPTY_CHAT;
@@ -18,21 +20,25 @@ interface SourceInput {
   offline: boolean;
   /** Disposed with the session's resources (sign-out, account switch). */
   registerResource: (dispose: () => void) => () => void;
+  onRunSent?: ChatControllerOptions["onRunSent"];
 }
 
 /** The live chat controller of one client, disposed with it or the session. */
 function useController(
   client: OpenCuriaClient | null,
   registerResource: SourceInput["registerResource"],
+  onRunSent: SourceInput["onRunSent"],
 ): ChatController | null {
+  const latest = useLatest(onRunSent);
   const controller = useMemo(
     () =>
       client
         ? new ChatController(client, {
             isVisible: () => AppState.currentState === "active",
+            onRunSent: (run, request) => latest()?.(run, request),
           })
         : null,
-    [client],
+    [client, latest],
   );
   useEffect(() => {
     if (!controller) return;
@@ -58,8 +64,9 @@ export function useChatSource({
   userId,
   offline,
   registerResource,
+  onRunSent,
 }: SourceInput) {
-  const controller = useController(client, registerResource);
+  const controller = useController(client, registerResource, onRunSent);
   const liveChat = useSyncExternalStore(
     controller?.subscribe ?? noSubscription,
     controller?.getSnapshot ?? emptySnapshot,

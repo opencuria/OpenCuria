@@ -3,6 +3,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { subagentHeader } from "../components/subagentHeader";
+import { runSent } from "../notifications/NotificationContext";
 import type { ComposerAttachment } from "../platform/pickers";
 import { useSession } from "../state/session/SessionContext";
 import { useChatDraft } from "../state/useChatDraft";
@@ -91,6 +92,12 @@ function useChatBase(options: WorkspaceChatOptions) {
     userId: session.user?.id,
     offline,
     registerResource: session.registerResource,
+    onRunSent: (run, request) => {
+      const name = overview.workspaces.find(
+        (item) => item.id === run.workspaceId,
+      )?.name;
+      runSent({ ...run, workspaceName: name ?? "" }, request);
+    },
   });
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useAttachments(client);

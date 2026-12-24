@@ -62,7 +62,7 @@ ALLOWLIST: tuple[AllowEntry, ...] = (
     AllowEntry(
         "mobile/**",
         r"\b(?:AppCompat\w*|BundleCompat|ContextCompat|ViewCompat|WindowCompat"
-        r"|WindowInsetsCompat)\b",
+        r"|WindowInsetsCompat|(?:get)?Notification(?:Channel|Manager)?Compat)\b",
         "AndroidX library names (androidx.appcompat, androidx.core *Compat).",
     ),
     AllowEntry(

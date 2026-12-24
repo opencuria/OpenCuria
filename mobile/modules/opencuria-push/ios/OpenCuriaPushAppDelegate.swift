@@ -7,9 +7,7 @@ public final class OpenCuriaPushAppDelegate: ExpoAppDelegateSubscriber {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    if #available(iOS 16.2, *) {
-      OpenCuriaActivityRelay.shared.start()
-    }
+    LiveActivityCenter.shared.start()
     return true
   }
 }

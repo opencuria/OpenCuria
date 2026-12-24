@@ -4,6 +4,12 @@ import type { SessionHandles } from "./sessionState";
 
 export type RegisterResource = (dispose: () => void) => () => void;
 
+/** Work that must be done before signing out, and undone if that fails. */
+export interface SignOutCleanup {
+  run: () => Promise<void>;
+  undo: () => void;
+}
+
 /**
  * Calls `end` when the provider unmounts for good: a remount right after
  * (React's development double mount) keeps the scope.
@@ -34,7 +40,7 @@ export function useSessionResources({
   setError,
 }: SessionHandles) {
   const resourcesRef = useRef(new Set<() => void>());
-  const signOutCleanupsRef = useRef(new Set<() => Promise<void>>());
+  const signOutCleanupsRef = useRef(new Set<SignOutCleanup>());
   const foregroundRefreshersRef = useRef(new Set<() => void | Promise<void>>());
 
   const disposeScope = useCallback(
@@ -68,7 +74,7 @@ export function useSessionResources({
     [clientRef],
   );
 
-  const registerSignOutCleanup = useCallback((cleanup: () => Promise<void>) => {
+  const registerSignOutCleanup = useCallback((cleanup: SignOutCleanup) => {
     signOutCleanupsRef.current.add(cleanup);
     return () => {
       signOutCleanupsRef.current.delete(cleanup);
@@ -78,7 +84,7 @@ export function useSessionResources({
   /** Runs the sign-out cleanups; false (with an error shown) when one fails. */
   const revokeDevices = useCallback(async (): Promise<boolean> => {
     try {
-      for (const cleanup of [...signOutCleanupsRef.current]) await cleanup();
+      for (const { run } of [...signOutCleanupsRef.current]) await run();
       return true;
     } catch (cause) {
       setError(
@@ -87,6 +93,11 @@ export function useSessionResources({
       return false;
     }
   }, [setError]);
+
+  /** The user stays signed in although `revokeDevices` went through. */
+  const restoreDevices = useCallback(() => {
+    for (const { undo } of signOutCleanupsRef.current) undo();
+  }, []);
 
   const registerForegroundRefresh = useCallback(
     (refresh: () => void | Promise<void>) => {
@@ -110,6 +121,7 @@ export function useSessionResources({
     registerSignOutCleanup,
     registerForegroundRefresh,
     revokeDevices,
+    restoreDevices,
     foregroundRefreshersRef,
   };
 }

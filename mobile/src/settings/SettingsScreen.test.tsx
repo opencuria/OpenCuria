@@ -33,6 +33,12 @@ jest.mock("lucide-react-native", () =>
 jest.mock("react-native-safe-area-context", () =>
   jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
 );
+jest.mock("../notifications/NotificationContext", () => ({
+  useNotifications: () => ({
+    state: { notifications: false },
+    controller: null,
+  }),
+}));
 
 function screenProps(role = "admin", offline = false) {
   const organizations = [

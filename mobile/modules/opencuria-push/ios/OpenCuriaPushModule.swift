@@ -1,22 +1,31 @@
+import ActivityKit
 import ExpoModulesCore
+import UIKit
+import UserNotifications
+
+private let startTokenEvent = "onActivityStartToken"
 
 /// Creates and deletes this installation's push decryption keys. JavaScript
 /// only ever receives the public half, which it registers with the server,
-/// and the activity key derived from it. It also points the Live Activity
-/// relay (OpenCuriaActivityRelay) at the server.
+/// and the activity key derived from it. It also hands the server's states to
+/// the Live Activity (LiveActivityCenter).
 public final class OpenCuriaPushModule: Module {
+  private var startTokens: Task<Void, Never>?
+
   public func definition() -> ModuleDefinition {
     Name("OpenCuriaPush")
+
+    Events(startTokenEvent)
 
     AsyncFunction("getKeys") { (id: String) -> [String: String] in
       let account = try Self.accountId(id)
       let keys = try OpenCuriaPushKeys.publicKeys(for: account)
       var result = [
-        "publicKey": Self.base64url(keys.publicKey),
-        "authSecret": Self.base64url(keys.authSecret),
+        "publicKey": OpenCuriaPushCrypto.base64url(keys.publicKey),
+        "authSecret": OpenCuriaPushCrypto.base64url(keys.authSecret),
       ]
       if let activityKey = OpenCuriaPushKeys.activityKey(for: account) {
-        result["activityKey"] = Self.base64url(activityKey)
+        result["activityKey"] = OpenCuriaPushCrypto.base64url(activityKey)
       }
       return result
     }
@@ -25,41 +34,77 @@ public final class OpenCuriaPushModule: Module {
       try OpenCuriaPushKeys.delete(id: try Self.accountId(id))
     }
 
-    AsyncFunction("setActivityRelay") { (relay: ActivityRelayRecord) in
-      let config = ActivityRelayConfig(
-        deviceId: try Self.accountId(relay.deviceId),
-        apiBaseUrl: relay.apiBaseUrl,
-        proxyUrl: relay.proxyUrl,
-        serverKey: relay.serverKey,
-        environment: relay.environment
-      )
-      if #available(iOS 16.2, *) {
-        await OpenCuriaActivityRelay.shared.configure(config)
-      }
+    /// Signed out, which works without the server: nothing of the account stays
+    /// on screen, and what its server still sends cannot be read.
+    AsyncFunction("forgetAccounts") { () in
+      await LiveActivityCenter.shared.stopAll()
+      UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+      await UIApplication.shared.unregisterForRemoteNotifications()
+      try OpenCuriaPushKeys.delete()
     }
 
-    AsyncFunction("clearActivityRelay") { () in
-      if #available(iOS 16.2, *) {
-        await OpenCuriaActivityRelay.shared.configure(nil)
+    AsyncFunction("configureActivity") { (record: ActivityDestinationRecord) in
+      let destination = ActivityReportDestination(
+        deviceId: try Self.accountId(record.deviceId),
+        apiBaseUrl: record.apiBaseUrl,
+        proxyUrl: record.proxyUrl,
+        serverKey: record.serverKey,
+        environment: record.environment
+      )
+      await LiveActivityCenter.shared.configure(destination)
+    }
+
+    AsyncFunction("showActivity") { (snapshot: String) in
+      await LiveActivityCenter.shared.show(snapshot)
+    }
+
+    AsyncFunction("stopActivity") { (id: String) in
+      await LiveActivityCenter.shared.stop(deviceId: try Self.accountId(id))
+    }
+
+    /// Whether the user allows the app's Live Activities in the system settings.
+    AsyncFunction("isActivityAllowed") { () -> Bool in
+      ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    OnStartObserving(startTokenEvent) {
+      if #available(iOS 17.2, *) { self.observeStartTokens() }
+    }
+
+    OnStopObserving(startTokenEvent) {
+      self.startTokens?.cancel()
+      self.startTokens = nil
+    }
+  }
+
+  /// Sends the push-to-start token, now and whenever iOS replaces it. There
+  /// is none while the user has Live Activities off in the system settings.
+  @available(iOS 17.2, *)
+  private func observeStartTokens() {
+    startTokens?.cancel()
+    startTokens = Task { [weak self] in
+      if let token = Activity<LiveActivityAttributes>.pushToStartToken {
+        self?.send(startToken: token)
+      }
+      for await token in Activity<LiveActivityAttributes>.pushToStartTokenUpdates {
+        self?.send(startToken: token)
       }
     }
+  }
+
+  private func send(startToken: Data) {
+    let token = startToken.map { String(format: "%02x", $0) }.joined()
+    sendEvent(startTokenEvent, ["token": token])
   }
 
   private static func accountId(_ id: String) throws -> String {
     guard UUID(uuidString: id) != nil else { throw InvalidIdException() }
     return id.lowercased()
   }
-
-  static func base64url(_ data: Data) -> String {
-    data.base64EncodedString()
-      .replacingOccurrences(of: "+", with: "-")
-      .replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "=", with: "")
-  }
 }
 
-/// Where the relay reports the shown Live Activity (`ActivityRelay` in native.ts).
-struct ActivityRelayRecord: Record {
+/// Where the app reports its Live Activity (`ActivityDestination` in native.ts).
+struct ActivityDestinationRecord: Record {
   @Field var deviceId: String = ""
   @Field var apiBaseUrl: String = ""
   @Field var proxyUrl: String = ""

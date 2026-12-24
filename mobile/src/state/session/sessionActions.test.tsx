@@ -116,14 +116,15 @@ function setup({ organizations = [orgA, orgB] } = {}) {
   const handles = sessionHandles();
   const disposeScope = jest.fn();
   const revokeDevices = jest.fn(() => Promise.resolve(true));
+  const restoreDevices = jest.fn();
   const auth = new SessionAuth(handles, disposeScope);
   const hook = renderHook(() =>
     useSessionActions(
-      { handles, disposeScope, revokeDevices, auth },
+      { handles, disposeScope, revokeDevices, restoreDevices, auth },
       organizations,
     ),
   );
-  return { handles, disposeScope, revokeDevices, hook };
+  return { handles, disposeScope, revokeDevices, restoreDevices, hook };
 }
 
 /** A setup that restored the saved sign-in and went live. */
@@ -625,7 +626,7 @@ describe("the account", () => {
   });
 
   it("stays signed in when the other devices could not be signed out", async () => {
-    const { handles, hook, revokeDevices } = await restored();
+    const { handles, hook, revokeDevices, restoreDevices } = await restored();
     mockAccount.endAllSessions.mockRejectedValueOnce(new Error("Busy"));
     await act(async () => {
       await expect(
@@ -633,6 +634,7 @@ describe("the account", () => {
       ).rejects.toThrow("Busy");
     });
     expect(handles.values.user).toBe(profile);
+    expect(restoreDevices).toHaveBeenCalledTimes(1);
     revokeDevices.mockResolvedValueOnce(false);
     await act(() => hook.result.current.actions.signOutEverywhere());
     expect(mockAccount.endAllSessions).toHaveBeenCalledTimes(1);

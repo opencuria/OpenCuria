@@ -79,6 +79,7 @@ class HarnessSession(models.Model):
     messages: RelatedManager[HarnessMessage]
     # Set only by the repository reads that annotate them.
     workspace_name: str
+    latest_assistant_created_at: datetime | None
     latest_assistant_completed_at: datetime | None
     latest_assistant_finish: str | None
     latest_assistant_error: str | None

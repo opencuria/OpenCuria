@@ -51,6 +51,14 @@ internal class PushKeyStore(context: Context) {
     synchronized(LOCK) { preferences.edit().remove(id).commit() }
   }
 
+  fun deleteAll() {
+    synchronized(LOCK) { preferences.edit().clear().commit() }
+  }
+
+  /** Whether [all] leaves no account's keys out. */
+  val isReadable: Boolean
+    get() = synchronized(LOCK) { all().size == preferences.all.size }
+
   fun all(): List<Entry> = synchronized(LOCK) { preferences.all.keys.mapNotNull(::read) }
 
   private fun read(id: String): Entry? {
@@ -90,6 +98,7 @@ internal class PushKeyStore(context: Context) {
 
   private fun unwrap(value: String): ByteArray? = try {
     val bytes = Base64.decode(value, Base64.NO_WRAP)
+    require(bytes.size > IV_BYTES)
     val cipher = Cipher.getInstance(TRANSFORMATION)
     cipher.init(
       Cipher.DECRYPT_MODE,

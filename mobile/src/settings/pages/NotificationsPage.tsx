@@ -1,5 +1,5 @@
 import React from "react";
-import { Linking, Platform } from "react-native";
+import { Linking } from "react-native";
 import type {
   NativeFormRow,
   NativeFormSection,
@@ -40,26 +40,67 @@ function switchRows(
     disabled: !controller || !canSwitch(state, configured, state.notifications),
     onChange: (value) => void controller?.setEnabled("notifications", value),
   };
-  if (Platform.OS !== "ios" || !controller?.live.available)
-    return [notifications];
-  return [
+  if (!controller?.live.available) return [notifications];
+  const { live } = controller;
+  const rows: NativeFormRow[] = [
     notifications,
     {
       kind: "toggle",
       id: "live-activities",
-      label: "Live Activities",
-      subtitle: "Follow running agents on your Lock Screen and Dynamic Island.",
+      label: live.isNotification ? "Live updates" : "Live Activities",
+      subtitle: live.isNotification
+        ? "Follow running agents in a silent notification."
+        : "Follow running agents on your Lock Screen and Dynamic Island.",
       value: state.liveActivities,
       disabled: !canSwitch(state, configured, state.liveActivities),
       onChange: (value: boolean) =>
         void controller.setEnabled("liveActivities", value),
     },
   ];
+  if (live.startsRemotely && state.liveActivities)
+    rows.push({
+      kind: "toggle",
+      id: "live-activity-starts",
+      label: "Start while the app is closed",
+      subtitle:
+        "Also for runs you start elsewhere. Your iPhone vibrates each time.",
+      value: state.liveActivityStarts,
+      disabled: !canSwitch(state, configured, state.liveActivityStarts),
+      onChange: (value: boolean) =>
+        void controller.setEnabled("liveActivityStarts", value),
+    });
+  return rows;
 }
 
-/** Notifications switched on here but off in the system settings. */
-function permissionSections(state: NotificationState): NativeFormSection[] {
-  if (!state.notifications || state.permissionGranted) return [];
+/** Notifications switched on here but not allowed on this device. */
+function permissionSections(
+  controller: NotificationController | null,
+  state: NotificationState,
+): NativeFormSection[] {
+  const needsPermission =
+    state.notifications ||
+    (state.liveActivities && controller?.live.isNotification === true);
+  if (!needsPermission || state.permission === "granted") return [];
+  if (state.permission === "askable") {
+    // The switches outlast the app: iOS asks once for each installation.
+    const kind = state.notifications ? "notifications" : "liveActivities";
+    return [
+      {
+        id: "permission",
+        footer: "OpenCuria may not show notifications on this device yet.",
+        rows: [
+          {
+            kind: "button",
+            id: "allow",
+            title: "Allow notifications",
+            symbol: "bell",
+            disabled: state.busy,
+            onPress: () => void controller?.setEnabled(kind, true),
+          },
+        ],
+      },
+    ];
+  }
   return [
     {
       id: "permission",
@@ -95,7 +136,7 @@ function errorSections(
   ];
 }
 
-/** Push notifications and, on iOS, Live Activities; permission is only asked on opt-in. */
+/** Push notifications and Live Activities; permission is only asked on opt-in. */
 export function NotificationsPage(): React.JSX.Element {
   const { controller, state } = useNotifications();
   const availability = state.ready
@@ -111,7 +152,7 @@ export function NotificationsPage(): React.JSX.Element {
       footer: availability ?? undefined,
       rows: switchRows(controller, state),
     },
-    ...permissionSections(state),
+    ...permissionSections(controller, state),
     ...errorSections(controller, state),
   ];
   return (

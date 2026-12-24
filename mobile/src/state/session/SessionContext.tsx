@@ -15,7 +15,11 @@ import React, {
 import { useSessionActions } from "./sessionActions";
 import { useSessionAuth } from "./sessionAuth";
 import { useConnectivity } from "./sessionConnectivity";
-import { useSessionResources, type RegisterResource } from "./sessionResources";
+import {
+  useSessionResources,
+  type RegisterResource,
+  type SignOutCleanup,
+} from "./sessionResources";
 import { useSessionState, type SessionState } from "./sessionState";
 
 interface SessionContextValue extends SessionState {
@@ -32,7 +36,7 @@ interface SessionContextValue extends SessionState {
   /** Creates an organization and switches to it. */
   createOrganization: (name: string) => Promise<void>;
   registerResource: RegisterResource;
-  registerSignOutCleanup: (cleanup: () => Promise<void>) => () => void;
+  registerSignOutCleanup: (cleanup: SignOutCleanup) => () => void;
   registerForegroundRefresh: (
     refresh: () => void | Promise<void>,
   ) => () => void;
@@ -52,10 +56,10 @@ function SessionProvider({
 }: React.PropsWithChildren): React.JSX.Element {
   const { state, handles } = useSessionState();
   const resources = useSessionResources(handles);
-  const { disposeScope, revokeDevices } = resources;
+  const { disposeScope, revokeDevices, restoreDevices } = resources;
   const auth = useSessionAuth(handles, disposeScope);
   const { actions, selectOrganization } = useSessionActions(
-    { handles, disposeScope, revokeDevices, auth },
+    { handles, disposeScope, revokeDevices, restoreDevices, auth },
     state.organizations,
   );
 

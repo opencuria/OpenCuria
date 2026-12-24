@@ -209,6 +209,7 @@ class HarnessService:
             provider_factory=self.provider_factory,
             emit=self.emit_frontend,
             conversations_changed=self.conversation_events.emit,
+            renamed=self.conversation_events.renamed,
         )
         self.collaborators = HarnessCollaborators(self)
 

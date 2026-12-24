@@ -6,7 +6,8 @@ import uuid
 from typing import Literal
 
 from ninja import Schema
-from pydantic import Field, field_validator
+from pydantic import AwareDatetime, ConfigDict, Field, field_validator
+from pydantic.alias_generators import to_camel
 
 from .encryption import b64url_decode, decode_auth_secret, decode_receiver_key
 
@@ -26,8 +27,10 @@ class DeviceRegistrationIn(Schema):
     auth_secret: str = Field(default="", max_length=32)
     notifications_enabled: bool = False
     live_activities_enabled: bool = False
-    #: The push-to-start token's handle; empty before iOS 17.2.
-    activity_start_handle: str = Field(
+    #: The push-to-start token's handle if the user wants runs to start the Live
+    #: Activity while the app is closed (iOS 17.2 and later); the iPhone vibrates
+    #: then. Earlier apps sent it unasked, as ``activity_start_handle``.
+    remote_start_handle: str = Field(
         default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
     )
     #: The key the app's native code reports the shown Live Activity with.
@@ -62,6 +65,11 @@ class ActivityRegistrationIn(Schema):
     """The shown Live Activity's token handle; empty when none is shown."""
 
     push_handle: str = Field(default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE)
+    #: When it began: the shown one, also after iOS replaced its token, or the
+    #: one that was dismissed.
+    started_at: AwareDatetime | None = None
+    #: None is shown because the user swiped it away.
+    dismissed: bool = False
 
 
 class PushCapabilitiesOut(Schema):
@@ -79,13 +87,19 @@ class DeviceOut(Schema):
     live_activities_enabled: bool
 
 
-class ActivityRowOut(Schema):
+class _WidgetSchema(Schema):
+    """camelCase in JSON, the form the native widgets read."""
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+
+class ActivityRowOut(_WidgetSchema):
     """One run on the Live Activity: running, waiting or checked off."""
 
-    sessionId: str  # noqa: N815 -- shared native widget wire format
-    workspaceId: str  # noqa: N815 -- native widget wire format
+    session_id: str
+    workspace_id: str
     title: str
-    workspaceName: str  # noqa: N815 -- native widget wire format
+    workspace_name: str
     phase: Literal[
         "running",
         "waiting_for_approval",
@@ -94,15 +108,23 @@ class ActivityRowOut(Schema):
         "error",
         "interrupted",
     ]
-    finishedAt: str | None  # noqa: N815 -- native widget wire format
+    started_at: str | None
+    finished_at: str | None
+    #: The agent's to-do list in this run; null without one.
+    steps_done: int | None
+    steps_total: int | None
 
 
-class ActivitySnapshotOut(Schema):
+class ActivitySnapshotOut(_WidgetSchema):
     """The Live Activity of one installation, as the native widget renders it."""
 
-    organizationId: str  # noqa: N815 -- native widget wire format
-    deviceId: str  # noqa: N815 -- native widget wire format
-    activeCount: int  # noqa: N815 -- native widget wire format
-    finishedCount: int  # noqa: N815 -- native widget wire format
+    organization_id: str
+    device_id: str
+    active_count: int
+    finished_count: int
     activities: list[ActivityRowOut]
-    updatedAt: str  # noqa: N815 -- native widget wire format
+    updated_at: str
+    #: When the state is too old to trust unless another one arrives.
+    stale_at: str | None
+    #: When the user swiped it away: only runs that began later show it again.
+    dismissed_at: str | None

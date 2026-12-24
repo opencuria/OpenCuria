@@ -1,12 +1,11 @@
-"""Turn harness lifecycle events into durable, idempotent push deliveries.
+"""Turn harness lifecycle events into alerts and Live Activity refreshes.
 
-Receivers only write outbox rows; network I/O happens in the delivery worker.
-Only the devices of the conversation's recipient are selected (the member who
+Receivers only write rows; network I/O happens in the delivery worker. Only
+the devices of the conversation's recipient are alerted (the member who
 started it while they may use its workspace, else the workspace owner), while
-they are an active member of the conversation's organization. Activity jobs only say when to
-refresh a device's Live Activity; delivery reads its rows at send time and
-schedules the refresh that takes the next checked-off run off; a device that
-shows none gets one started through its push-to-start token.
+they are an active member of the conversation's organization. An alert is
+recorded once per event. A Live Activity has no events: its device comes due,
+and the worker reads the runs its user may see.
 """
 
 from __future__ import annotations
@@ -26,33 +25,22 @@ from apps.harness.sessions.activity import (
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice
 from apps.notifications.policy import (
+    ALERT_GRACE,
     OUTBOX_RETENTION,
-    activity_cutoff,
+    SIGN_OUT_GRACE,
     registration_cutoff,
 )
-from apps.notifications.services.messages import ALERT_LABELS, JsonObject, activity_row
+from apps.notifications.services.messages import ALERT_LABELS, JsonObject, alert_row
 from apps.notifications.services.stores import NotificationStores
 from common.generated import realtime_frontend as frontend_events
 
 
-def activity_refresh(device: MobileDevice, *, urgent: bool = False) -> JsonObject:
-    """Return an activity job's payload; delivery reads the device's rows itself.
-
-    An urgent refresh shows something the user waits for and is not
-    throttled by iOS.
-    """
-    payload: JsonObject = {"organization_id": str(device.organization_id)}
-    if urgent:
-        payload["urgent"] = True
-    return payload
-
-
 @dataclass(frozen=True)
 class ConversationEvent:
-    """A conversation turn that alerts the owner and refreshes their activity.
+    """A conversation turn that alerts its recipient.
 
-    ``event_key`` makes the deliveries repeat-safe; ``occurred_at`` keeps an
-    old event away from installations registered after it.
+    ``event_key`` makes the alerts repeat-safe; ``occurred_at`` keeps an old
+    event away from installations registered after it.
     """
 
     session: ConversationActivity
@@ -72,7 +60,7 @@ class ConversationEvent:
             "phase": self.phase,
             "message_id": self.message_id,
             "request_id": self.request_id,
-            "row": activity_row(session, self.phase),
+            "row": alert_row(session),
         }
 
     def predates(self, device: MobileDevice) -> bool:
@@ -87,14 +75,14 @@ class ConversationEvent:
 
 
 class NotificationOutbox(NotificationStores):
-    """Record completions, running state, gates, reads and deleted chats."""
+    """Record completions, running state, gates, reads, titles and deletions."""
 
     def _active(self) -> bool:
         """Keep unused mobile delivery off the harness's database hot path."""
         return get_push_settings().enabled and self.repo.has_devices()
 
     def record_finished(self, message_id: uuid.UUID) -> None:
-        """Completion signals and restart repair share the same idempotency key."""
+        """Alert a finished run once, also when restart repair finds it again."""
         if not self._active():
             return
         source = self.activity.message_source(message_id)
@@ -103,7 +91,7 @@ class NotificationOutbox(NotificationStores):
         session, message = source
         if message.completed_at is None:
             return
-        self._enqueue(
+        self._announce(
             ConversationEvent(
                 session,
                 f"finished:{message.id}",
@@ -113,58 +101,44 @@ class NotificationOutbox(NotificationStores):
             )
         )
 
-    def record_read(self, session_id: uuid.UUID) -> None:
-        """Take a read conversation's finished run off the owner's Live Activity."""
+    def record_changed(self, session_id: uuid.UUID) -> None:
+        """Show that a conversation was read or got another title."""
         if not self._active():
             return
         source = self.activity.source(session_id)
-        if source is None:
-            return
-        session, message = source
-        if (
-            message is None
-            or message.completed_at is None
-            or message.completed_at <= activity_cutoff()
-        ):
-            return
-        for device in self._recipient_devices(session):
-            if device.live_activities_enabled and device.encrypted_activity_handle:
-                self.repo.enqueue(
-                    device, f"read:{message.id}", "activity", activity_refresh(device)
-                )
+        if source is not None:
+            self._refresh(source[0])
 
-    def record_deleted(
-        self, session_id: uuid.UUID, organization_id: uuid.UUID, recipient_id: int
-    ) -> None:
+    def record_deleted(self, organization_id: uuid.UUID, recipient_id: int) -> None:
         """Take a deleted conversation off its recipient's Live Activity."""
-        if not self._active():
-            return
-        for device in self._member_devices(organization_id, recipient_id):
-            if device.live_activities_enabled and device.encrypted_activity_handle:
-                self.repo.enqueue(
-                    device,
-                    f"deleted:{session_id}",
-                    "activity",
-                    activity_refresh(device),
-                )
+        if self._active():
+            self._refresh_member(organization_id, recipient_id)
+
+    def record_signed_out(self, session_ids: list[uuid.UUID]) -> None:
+        """Clear the phones of ended login sessions; they may be lost.
+
+        A moment later, so that the phone the user changed the password on
+        can register again with its new session.
+        """
+        if self._active():
+            devices = self.repo.devices_of_sessions(session_ids)
+            self.repo.request_activity(devices, timezone.now() + SIGN_OUT_GRACE)
 
     def record_activity(self, event: str, data: dict[str, Any]) -> None:
-        """Consume low-frequency harness status/gate events, including child gates."""
+        """Consume low-frequency status, to-do and gate events, also of children."""
         if not self._active():
             return
         source = self._root_source(data)
         if source is None:
             return
         session, message = source
-        if event != frontend_events.HARNESS_SESSION_STATUS:
+        if event == frontend_events.HARNESS_TODO_UPDATED:
+            self._refresh(session)
+        elif event != frontend_events.HARNESS_SESSION_STATUS:
             self._record_gate(session, event, data)
-        elif data.get("status") == "busy":
-            key = f"running:{message.id if message else session.id}"
-            request_id = data.get("request_id", "")
-            self._enqueue(
-                ConversationEvent(session, key, "running", request_id=request_id)
-            )
-        elif message:
+        elif data.get("status") == "busy" or message is None:
+            self._refresh(session)
+        else:
             self.record_finished(message.id)
 
     def _root_source(
@@ -187,14 +161,15 @@ class NotificationOutbox(NotificationStores):
         request_id = data.get("request_id")
         if not request_id:
             return
-        resolved = "decision" in data or data.get("status", "pending") != "pending"
-        if resolved:
-            phase = "running"
-        elif event == frontend_events.HARNESS_PERMISSION_REQUIRED:
-            phase = "waiting_for_approval"
-        else:
-            phase = "waiting_for_input"
-        self._enqueue(
+        if "decision" in data or data.get("status", "pending") != "pending":
+            self._refresh(session)
+            return
+        phase = (
+            "waiting_for_approval"
+            if event == frontend_events.HARNESS_PERMISSION_REQUIRED
+            else "waiting_for_input"
+        )
+        self._announce(
             ConversationEvent(
                 session, f"gate:{request_id}:{phase}", phase, request_id=request_id
             )
@@ -212,14 +187,6 @@ class NotificationOutbox(NotificationStores):
         for event, data in await sync_to_async(self.activity.recent_attention_events)():
             await sync_to_async(self.record_activity)(event, data)
 
-    def _recipient_devices(self, session: ConversationActivity) -> list[MobileDevice]:
-        """Return the recipient's recent registrations while a member.
-
-        The recipient is the member who started the conversation while they
-        may use its workspace, else the workspace owner (``chat_recipient``).
-        """
-        return self._member_devices(session.organization_id, session.recipient_id)
-
     def _member_devices(
         self, organization_id: uuid.UUID, user_id: int | None
     ) -> list[MobileDevice]:
@@ -234,21 +201,32 @@ class NotificationOutbox(NotificationStores):
             organization_id, user_id, seen_since=registration_cutoff()
         )
 
-    def _enqueue(self, event: ConversationEvent) -> None:
-        """Queue the event's alert and activity refresh for the recipient's devices."""
-        payload = event.payload()
-        alerts = event.phase in ALERT_LABELS
-        for device in self._recipient_devices(event.session):
+    def _announce(self, event: ConversationEvent) -> None:
+        """Queue the event's alert for the recipient and refresh Live Activities."""
+        session = event.session
+        due_at = timezone.now() + ALERT_GRACE
+        for device in self._member_devices(
+            session.organization_id, session.recipient_id
+        ):
             # Do not replay old completions to newly registered installations.
-            if event.predates(device):
-                continue
-            if device.notifications_enabled and alerts:
-                self.repo.enqueue(device, event.event_key, "alert", payload)
-            if device.live_activities_enabled and (
-                device.encrypted_activity_handle
-                or device.encrypted_activity_start_handle
+            if (
+                event.phase in ALERT_LABELS
+                and device.notifications_enabled
+                and not event.predates(device)
             ):
-                # The run finished or needs the user: show it with the alert.
-                # Without a shown activity, a going run starts one.
-                refresh = activity_refresh(device, urgent=alerts)
-                self.repo.enqueue(device, event.event_key, "activity", refresh)
+                self.repo.enqueue(device, event.event_key, event.payload(), due_at)
+        self._refresh(session)
+
+    def _refresh(self, session: ConversationActivity) -> None:
+        """Refresh the Live Activities that show the conversation, or did.
+
+        It may have moved from its starter to the workspace owner or back,
+        when the share changed.
+        """
+        for user_id in session.party_ids:
+            self._refresh_member(session.organization_id, user_id)
+
+    def _refresh_member(self, organization_id: uuid.UUID, user_id: int) -> None:
+        """Have the worker compare a user's Live Activities with the runs."""
+        devices = self._member_devices(organization_id, user_id)
+        self.repo.request_activity([device.id for device in devices], timezone.now())

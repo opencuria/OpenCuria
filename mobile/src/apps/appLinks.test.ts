@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { notificationLink, targetFromLink } from "../notifications/target";
+import { targetFromLink } from "../notifications/target";
 import { APPS_LINK, appLink, parseAppLink } from "./appLinks";
 
 describe("app links", () => {
@@ -29,13 +29,13 @@ describe("app links", () => {
   });
 
   it("does not collide with notification links", () => {
-    const target = {
-      deviceId: "00000000-0000-4000-8000-000000000001",
-      organizationId: "00000000-0000-4000-8000-000000000002",
-      workspaceId: "00000000-0000-4000-8000-000000000003",
-      sessionId: "00000000-0000-4000-8000-000000000004",
-    };
-    expect(parseAppLink(notificationLink(target))).toBeNull();
+    const chat =
+      "opencuria:///?deviceId=00000000-0000-4000-8000-000000000001" +
+      "&organizationId=00000000-0000-4000-8000-000000000002" +
+      "&workspaceId=00000000-0000-4000-8000-000000000003" +
+      "&sessionId=00000000-0000-4000-8000-000000000004";
+    expect(targetFromLink(chat)).not.toBeNull();
+    expect(parseAppLink(chat)).toBeNull();
     expect(targetFromLink(appLink("abc"))).toBeNull();
     expect(targetFromLink(APPS_LINK)).toBeNull();
   });

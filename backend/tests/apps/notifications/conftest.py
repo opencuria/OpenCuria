@@ -6,10 +6,10 @@ import json
 import os
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import DEFAULT, AsyncMock, patch
+from unittest.mock import DEFAULT, AsyncMock
 
 import jsonschema
 import pytest
@@ -22,10 +22,15 @@ from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
-from apps.notifications.models import PushDelivery
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import ConversationEvents
+from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.proxy import DeliveryResult, ProxyMessage, request_body
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
+from apps.notifications.services.activities import ActivityDelivery
+from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
+from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from tests.apps.accounts.factories import create_user
@@ -135,10 +140,10 @@ def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
     return DeviceRegistrationIn.model_validate(fields)
 
 
-def show_activity(device, handle: str = "activity-handle") -> None:
+def show_activity(device, handle: str = "activity-handle", **report) -> None:
     """The app's native code reports the activity it shows (its token's handle)."""
     NotificationService().register_activity(
-        device.id, ACTIVITY_KEY, ActivityRegistrationIn(push_handle=handle)
+        device.id, ACTIVITY_KEY, ActivityRegistrationIn(push_handle=handle, **report)
     )
 
 
@@ -191,34 +196,62 @@ def finish(message, reason="stop", error=""):
     message.save(update_fields=["finish", "error", "completed_at"])
 
 
-def deferred_delay() -> float | None:
-    """Seconds until the next job put back for iOS ordering is due, if any."""
-    job = (
-        PushDelivery.objects.filter(status="pending", error_code="activity_ordering")
-        .order_by("available_at")
-        .first()
+class Clock:
+    """A time that stands still until a test moves it on."""
+
+    def __init__(self) -> None:
+        self.time = timezone.now()
+
+    def now(self) -> datetime:
+        return self.time
+
+    def advance(self, **duration: float) -> None:
+        self.time += timedelta(**duration)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    """Stop the time; request it before the fixtures whose times matter."""
+    clock = Clock()
+    monkeypatch.setattr(timezone, "now", clock.now)
+    return clock
+
+
+def start_run(session, *, position: int = 1) -> HarnessMessage:
+    """Begin a turn like the harness does when the user sends a prompt."""
+    HarnessSession.objects.filter(id=session.id).update(status="busy")
+    message = HarnessMessage.objects.create(
+        session=session,
+        role="assistant",
+        position=position,
+        created_at=timezone.now(),
     )
-    if job is None:
-        return None
-    return max(0.0, (job.available_at - timezone.now()).total_seconds())
+    NotificationOutbox().record_activity(
+        "harness.session_status", {"session_id": str(session.id), "status": "busy"}
+    )
+    return message
 
 
-def drain(delivery) -> None:
-    """Deliver every due job; pushes put back to the next second go when it comes.
+def end_run(message, reason="stop", error="") -> None:
+    """End a run like the harness and record its completion."""
+    finish(message, reason, error)
+    HarnessSession.objects.filter(id=message.session_id).update(status="idle")
+    NotificationOutbox().record_finished(message.id)
 
-    The clock moves on instead of the test waiting: ``timezone.now`` runs ahead
-    by the delays waited out so far while the jobs are delivered.
-    """
-    real_now = timezone.now
-    ahead = timedelta()
-    with patch.object(timezone, "now", lambda: real_now() + ahead):
-        while True:
-            while asyncio.run(delivery.process_one()):
-                pass
-            delay = deferred_delay()
-            if delay is None:
-                return
-            ahead += timedelta(seconds=delay)
+
+def another_run(setup, title: str) -> tuple[HarnessSession, HarnessMessage]:
+    """Another conversation of the same user, running from now on."""
+    org, user, workspace, *_ = setup
+    session = HarnessSession.objects.create(
+        workspace=workspace, organization_id=org.id, created_by=user, title=title
+    )
+    return session, start_run(session, position=0)
+
+
+def mark_read(session) -> None:
+    """Read the chat like any client does (the feed fan-out is stubbed)."""
+    events = ConversationEvents(emit=AsyncMock())
+    ConversationService(events=events).mark_session_read(session.id)
 
 
 SENT = DeliveryResult("sent")
@@ -252,3 +285,45 @@ def sent(transport, kind="alert"):
         for call in transport.send.call_args_list
         if (call.args[0].type == "alert") == (kind == "alert")
     ]
+
+
+class Courier:
+    """The execution worker's delivery, on a clock that jumps to what is due next."""
+
+    def __init__(self, clock: Clock, result: DeliveryResult = SENT) -> None:
+        self.clock = clock
+        self.proxy = FakeProxy(result)
+        self.services = (NotificationDelivery(self.proxy), ActivityDelivery(self.proxy))
+
+    def run(self, **duration: float) -> list[ProxyMessage]:
+        """Deliver for *duration* (default: only what is due); return the messages."""
+        until = self.clock.time + timedelta(**duration)
+        before = len(self.proxy.send.call_args_list)
+        while True:
+            asyncio.run(self._deliver_due())
+            due_at = self._next_due()
+            if due_at is None or due_at > until:
+                self.clock.time = until
+                break
+            self.clock.time = max(self.clock.time, due_at)
+        return [call.args[0] for call in self.proxy.send.call_args_list[before:]]
+
+    async def _deliver_due(self) -> None:
+        for service in self.services:
+            while attempt := await service.next_attempt():
+                await attempt
+
+    @staticmethod
+    def _next_due() -> datetime | None:
+        jobs = PushDelivery.objects.filter(status="pending")
+        devices = MobileDevice.objects.filter(activity_due_at__isnull=False)
+        due = [
+            *jobs.values_list("available_at", flat=True),
+            *devices.values_list("activity_due_at", flat=True),
+        ]
+        return min((at for at in due if at), default=None)
+
+
+@pytest.fixture
+def courier(clock) -> Courier:
+    return Courier(clock)

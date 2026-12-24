@@ -1,6 +1,6 @@
 // Shared by the app (OpenCuriaPush module), its notification service extension
 // and the Live Activity widget extension; the config plugin copies this file
-// into both extension targets. Keep it free of Expo and UIKit imports.
+// into both extensions. Keep it free of Expo and UIKit imports.
 
 import CryptoKit
 import Foundation
@@ -85,17 +85,15 @@ public enum OpenCuriaPushKeys {
     ).withUnsafeBytes { Data($0) }
   }
 
-  /// Forget an account's keys; its pending pushes can no longer be read.
-  public static func delete(id: String) throws {
+  /// Forget an account's keys, or all of them; pushes for it can no longer be read.
+  public static func delete(id: String? = nil) throws {
     guard let group = accessGroup else { throw KeyError.missingAppGroup }
     var item = query(group)
-    item[kSecAttrAccount as String] = id
+    if let id { item[kSecAttrAccount as String] = id }
     let status = SecItemDelete(item as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw KeyError.keychain(status)
     }
-    // It may show this account's runs.
-    OpenCuriaPushPayloadDecoder.forgetLastState()
   }
 
   static func all() -> [Entry] {
@@ -216,6 +214,13 @@ public enum OpenCuriaPushCrypto {
     return Data(padded[0..<end])
   }
 
+  static func base64url(_ data: Data) -> String {
+    data.base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+
   static func base64url(_ value: String) -> Data? {
     guard !value.isEmpty,
       value.utf8.allSatisfy({ byte in
@@ -227,63 +232,5 @@ public enum OpenCuriaPushCrypto {
       .replacingOccurrences(of: "_", with: "/")
     base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
     return Data(base64Encoded: base64)
-  }
-}
-
-/// Found by the patched expo-widgets runtime through the Objective-C runtime:
-/// Live Activity pushes carry ciphertext props, local updates carry JSON.
-///
-/// The activity always shows the last state it could read: an unreadable
-/// push (keys not readable yet, a key deleted since) keeps the previous one,
-/// also across launches of the widget extension, and never shows ciphertext.
-@objc(OpenCuriaPushPayloadDecoder)
-public final class OpenCuriaPushPayloadDecoder: NSObject {
-  private static let lock = NSLock()
-  private static let lastStateKey = "OpenCuriaLiveActivityLastState"
-  nonisolated(unsafe) private static var last: (props: String, json: String)?
-
-  @objc(decodeLiveActivityProps:)
-  public static func decodeLiveActivityProps(_ props: String) -> String? {
-    // JSON the app set itself passes through unchanged (nil).
-    let local = props.hasPrefix("{")
-    lock.lock()
-    defer { lock.unlock() }
-    if let last, last.props == props { return local ? nil : last.json }
-    if local {
-      remember(props, json: props)
-      return nil
-    }
-    guard
-      let json = OpenCuriaPushCrypto.decrypt(base64url: props)
-        .flatMap({ String(data: $0, encoding: .utf8) })
-    else {
-      // Not remembered: the next render tries again.
-      pushLog.error("Live Activity state unreadable; showing the last one")
-      return lastState() ?? "{}"
-    }
-    remember(props, json: json)
-    return json
-  }
-
-  private static func remember(_ props: String, json: String) {
-    last = (props, json)
-    store()?.set(json, forKey: lastStateKey)
-  }
-
-  /// Sign-out: the last state may show the account's runs.
-  static func forgetLastState() {
-    lock.lock()
-    defer { lock.unlock() }
-    last = nil
-    store()?.removeObject(forKey: lastStateKey)
-  }
-
-  private static func lastState() -> String? {
-    last?.json ?? store()?.string(forKey: lastStateKey)
-  }
-
-  /// The app group's defaults, shared by the app and the widget extension.
-  private static func store() -> UserDefaults? {
-    OpenCuriaPushKeys.accessGroup.flatMap { UserDefaults(suiteName: $0) }
   }
 }

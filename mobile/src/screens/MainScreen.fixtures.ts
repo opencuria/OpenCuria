@@ -25,7 +25,8 @@ export const mockNotificationState: NotificationState = {
   busy: false,
   notifications: false,
   liveActivities: false,
-  permissionGranted: false,
+  liveActivityStarts: false,
+  permission: "denied",
   capabilities: null,
   availability: null,
   error: null,
@@ -37,6 +38,7 @@ export const mockConsumeTarget = jest.fn(
     mockNotificationState.target = null;
   },
 );
+export const mockRunSent = jest.fn();
 const mockNotificationController = {
   consumeTarget: mockConsumeTarget,
   live: { available: false },
@@ -48,6 +50,7 @@ jest.mock(
 );
 
 jest.mock("../notifications/NotificationContext", () => ({
+  runSent: mockRunSent,
   useNotifications: () => ({
     controller: mockNotificationController,
     state: mockNotificationState,

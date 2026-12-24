@@ -1,7 +1,8 @@
-import { AppState, Linking, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { requireOptionalNativeModule } from "expo";
 import * as Device from "expo-device";
 import * as Application from "expo-application";
+import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
 import {
   notificationTarget,
@@ -10,19 +11,42 @@ import {
 } from "./target";
 
 let viewedSession: string | null = null;
+
+/** The chat on screen: its notifications are neither shown nor kept. */
 export function setViewedNotificationSession(id: string | null): void {
   viewedSession = id;
+  if (id && AppState.currentState === "active")
+    void dismissNotifications(id).catch(() => undefined);
+}
+
+async function dismissNotifications(sessionId: string): Promise<void> {
+  const delivered = await Notifications.getPresentedNotificationsAsync();
+  await Promise.all(
+    delivered
+      .map(({ request }) => request)
+      .filter(
+        ({ content }) =>
+          notificationTarget(content.data)?.sessionId === sessionId,
+      )
+      .map(({ identifier }) =>
+        Notifications.dismissNotificationAsync(identifier),
+      ),
+  );
 }
 
 Notifications.setNotificationHandler({
   handleNotification(notification) {
     const target = notificationTarget(notification.request.content.data);
-    const visible =
-      AppState.currentState === "active" && target?.sessionId === viewedSession;
+    const active = AppState.currentState === "active";
+    const visible = active && target?.sessionId === viewedSession;
     return Promise.resolve({
       shouldShowBanner: !visible,
       shouldShowList: !visible,
-      shouldPlaySound: !visible,
+      // Who looks at the app sees the banner: no sound and no vibration.
+      // Android shows no banner for a silenced alert; there the channel keeps
+      // it quiet (`PushMessagingService`). Without a banner it would play the
+      // phone's own sound.
+      shouldPlaySound: Platform.OS === "android" ? !visible : !active,
       shouldSetBadge: false,
     });
   },
@@ -87,7 +111,10 @@ function routeResponses(
   };
   const link = (url: string, live = false) => {
     const target = targetFromLink(url);
-    if (active && target) route(target, live);
+    if (!active || !target) return;
+    // The next listener, for example after a reconnect, must not get it again.
+    Linking.clearInitialURL();
+    route(target, live);
   };
   const notifications = Notifications.addNotificationResponseReceivedListener(
     (value) => {
@@ -98,14 +125,12 @@ function routeResponses(
     link(url, true);
   });
   const launch = launchResponse();
+  const launchLink = Linking.getLinkingURL();
   queueMicrotask(() => {
-    if (!liveReceived) response(launch);
+    if (liveReceived) return;
+    response(launch);
+    if (launchLink) link(launchLink);
   });
-  void Linking.getInitialURL()
-    .then((url) => {
-      if (url && !liveReceived) link(url);
-    })
-    .catch(() => undefined);
   return () => {
     active = false;
     notifications.remove();
@@ -125,19 +150,6 @@ export interface PushKeys {
 }
 
 /**
- * Where the app's native code reports the Live Activity it shows: the
- * activity's token goes to the push proxy, its handle to the server. It does
- * so in the background too, where no session exists (iOS).
- */
-export interface ActivityRelay {
-  deviceId: string;
-  apiBaseUrl: string;
-  proxyUrl: string;
-  serverKey: string;
-  environment: "sandbox" | "production";
-}
-
-/**
  * Keys live in the shared keychain (iOS: app group, read by the notification
  * service and Live Activity extensions) or the Android Keystore; the private
  * key never reaches JavaScript.
@@ -145,27 +157,24 @@ export interface ActivityRelay {
 interface OpenCuriaPushModule {
   getKeys(id: string): Promise<PushKeys>;
   deleteKeys(id: string): Promise<void>;
-  /** iOS only. */
-  setActivityRelay?(relay: ActivityRelay): Promise<void>;
-  clearActivityRelay?(): Promise<void>;
 }
 
 const pushKeys =
   requireOptionalNativeModule<OpenCuriaPushModule>("OpenCuriaPush");
+
+/** Whether the system shows notifications, and if not, whether it would ask. */
+export type NotificationPermission = "granted" | "askable" | "denied";
 
 export interface NativeNotifications {
   platform: "ios" | "android";
   appId: string;
   environment(): Promise<"sandbox" | "production">;
   available: boolean;
-  isActive(): boolean;
-  permission(request: boolean): Promise<boolean>;
+  permission(request: boolean): Promise<NotificationPermission>;
   token(): Promise<string>;
   /** This installation's decryption keys for one account; created once. */
   keys(id: string): Promise<PushKeys>;
   deleteKeys(id: string): Promise<void>;
-  /** Report the shown Live Activity to this server (iOS); null stops it. */
-  relayActivities(relay: ActivityRelay | null): Promise<void>;
   reset(): Promise<void>;
   onToken(listener: (token: string) => void): () => void;
   onResponse(listener: (target: NotificationTarget) => void): () => void;
@@ -192,7 +201,6 @@ export const nativeNotifications: NativeNotifications = {
   },
   available:
     Platform.OS === "android" || (Platform.OS === "ios" && Device.isDevice),
-  isActive: () => AppState.currentState === "active",
   async permission(request) {
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("agent-activity", {
@@ -207,10 +215,11 @@ export const nativeNotifications: NativeNotifications = {
         ios: { allowAlert: true, allowSound: true, allowBadge: false },
       });
     }
-    return (
+    const isGranted =
       status.granted ||
-      status.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
-    );
+      status.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
+    if (isGranted) return "granted";
+    return status.canAskAgain ? "askable" : "denied";
   },
   async token() {
     // Raw failures name Firebase setup steps (e.g. Android builds without
@@ -234,10 +243,6 @@ export const nativeNotifications: NativeNotifications = {
   },
   async deleteKeys(id) {
     await pushKeys?.deleteKeys(id);
-  },
-  async relayActivities(relay) {
-    if (relay) await pushKeys?.setActivityRelay?.(relay);
-    else await pushKeys?.clearActivityRelay?.();
   },
   async reset() {
     await Promise.allSettled([

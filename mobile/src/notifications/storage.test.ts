@@ -19,6 +19,7 @@ describe("NotificationStorage", () => {
       deviceId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
       notifications: false,
       liveActivities: false,
+      liveActivityStarts: false,
     });
     expect(JSON.parse(__values.get(KEY) ?? "null")).toEqual(first);
     await expect(storage.load()).resolves.toEqual(first);
@@ -30,16 +31,31 @@ describe("NotificationStorage", () => {
       deviceId: DEVICE,
       notifications: true,
       liveActivities: true,
+      liveActivityStarts: true,
     });
     expect([...__values.keys()]).toEqual([KEY]);
     await expect(storage.load()).resolves.toEqual({
       deviceId: DEVICE,
       notifications: true,
       liveActivities: true,
+      liveActivityStarts: true,
     });
     const other = await new NotificationStorage(`${SCOPE}x`).load();
     expect(other.notifications).toBe(false);
     expect(other.deviceId).not.toBe(DEVICE);
+  });
+
+  it("asks again before the server may start Live Activities", async () => {
+    const stored = {
+      deviceId: DEVICE,
+      notifications: true,
+      liveActivities: true,
+    };
+    __values.set(KEY, JSON.stringify(stored));
+    await expect(new NotificationStorage(SCOPE).load()).resolves.toEqual({
+      ...stored,
+      liveActivityStarts: false,
+    });
   });
 
   it.each([

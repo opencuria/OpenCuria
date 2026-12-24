@@ -76,7 +76,7 @@ def test_activity_handles_are_base64url(handle: str) -> None:
         ActivityRegistrationIn.model_validate({"push_handle": handle})
     with pytest.raises(ValidationError):
         DeviceRegistrationIn.model_validate(
-            {"platform": "ios", "activity_start_handle": handle}
+            {"platform": "ios", "remote_start_handle": handle}
         )
 
     for valid in ("", "h" * HANDLE_MAX_LENGTH):

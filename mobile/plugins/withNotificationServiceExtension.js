@@ -5,17 +5,22 @@ const { withDangerousMod, withXcodeProject } = require("expo/config-plugins");
 
 const TARGET = "OpenCuriaNotificationService";
 const MODULE = path.join(__dirname, "..", "modules", "opencuria-push");
-const SHARED = "OpenCuriaPushCrypto.swift";
-const SOURCES = {
-  "NotificationService.swift": path.join(
-    MODULE,
-    "extension",
-    "NotificationService.swift",
-  ),
-  [SHARED]: path.join(MODULE, "ios", "Shared", SHARED),
-};
-// expo-widgets' Live Activity extension; it decrypts pushed content state.
+const CRYPTO = path.join(MODULE, "ios", "Shared", "OpenCuriaPushCrypto.swift");
+/** Sources of the notification service extension. */
+const SOURCES = [
+  path.join(MODULE, "extension", "NotificationService.swift"),
+  CRYPTO,
+];
+// expo-widgets' extension; it also shows the app's own Live Activity, which
+// decrypts pushed states.
 const WIDGET_TARGET = "ExpoWidgetsTarget";
+const WIDGET_SOURCES = [
+  CRYPTO,
+  path.join(MODULE, "ios", "Shared", "AgentActivityState.swift"),
+  path.join(MODULE, "extension", "AgentActivityWidget.swift"),
+  path.join(MODULE, "extension", "AgentActivityViews.swift"),
+];
+const names = (sources) => sources.map((source) => path.basename(source));
 
 const unquote = (value) =>
   typeof value === "string" ? value.replace(/^"(.*)"$/, "$1") : value;
@@ -40,7 +45,28 @@ function infoPlist({ groupIdentifier, version, buildNumber }) {
   });
 }
 
-/** Writes the extension's sources and copies the shared decryption code. */
+function copyInto(directory, sources) {
+  for (const source of sources) {
+    fs.copyFileSync(source, path.join(directory, path.basename(source)));
+  }
+}
+
+/**
+ * Puts the app's Live Activity in the place of expo-widgets' own, which draws
+ * JavaScript layouts.
+ * @param {string} source The widget bundle expo-widgets generates.
+ */
+function withAgentActivity(source) {
+  const generated = /\bWidgetLiveActivity\(\)/g;
+  if (source.match(generated)?.length !== 1) {
+    throw new Error(
+      "expo-widgets generated an unknown widget bundle: update withNotificationServiceExtension.",
+    );
+  }
+  return source.replace(generated, "AgentActivityWidget()");
+}
+
+/** Writes both extensions' sources. */
 const withExtensionFiles = (config, { groupIdentifier }) =>
   withDangerousMod(config, [
     "ios",
@@ -48,9 +74,7 @@ const withExtensionFiles = (config, { groupIdentifier }) =>
       const root = config.modRequest.platformProjectRoot;
       const directory = path.join(root, TARGET);
       fs.mkdirSync(directory, { recursive: true });
-      for (const [name, source] of Object.entries(SOURCES)) {
-        fs.copyFileSync(source, path.join(directory, name));
-      }
+      copyInto(directory, SOURCES);
       fs.writeFileSync(
         path.join(directory, "Info.plist"),
         infoPlist({
@@ -71,7 +95,12 @@ const withExtensionFiles = (config, { groupIdentifier }) =>
           `${WIDGET_TARGET} is missing: list withNotificationServiceExtension before expo-widgets.`,
         );
       }
-      fs.copyFileSync(SOURCES[SHARED], path.join(widget, SHARED));
+      copyInto(widget, WIDGET_SOURCES);
+      const bundle = path.join(widget, "index.swift");
+      fs.writeFileSync(
+        bundle,
+        withAgentActivity(fs.readFileSync(bundle, "utf8")),
+      );
       return config;
     },
   ]);
@@ -138,7 +167,7 @@ function addExtensionTarget(project, bundleIdentifier, buildSettings) {
   objects.PBXContainerItemProxy = objects.PBXContainerItemProxy ?? {};
   // Info.plist stays out of the group: the widget's has the same path.
   const group = project.addPbxGroup(
-    [...Object.keys(SOURCES), `${TARGET}.entitlements`],
+    [...names(SOURCES), `${TARGET}.entitlements`],
     TARGET,
     TARGET,
   );
@@ -151,7 +180,7 @@ function addExtensionTarget(project, bundleIdentifier, buildSettings) {
     bundleIdentifier,
   );
   const phases = [
-    [Object.keys(SOURCES), "PBXSourcesBuildPhase", "Sources"],
+    [names(SOURCES), "PBXSourcesBuildPhase", "Sources"],
     [[], "PBXResourcesBuildPhase", "Resources"],
     [[], "PBXFrameworksBuildPhase", "Frameworks"],
   ];
@@ -166,7 +195,7 @@ function addExtensionTarget(project, bundleIdentifier, buildSettings) {
     Object.assign(configurations[value].buildSettings, buildSettings);
 }
 
-/** Adds the extension target (embedded in the app) and wires the shared file. */
+/** Adds the extension target (embedded in the app) and the widget's sources. */
 const withExtensionTarget = (config) =>
   withXcodeProject(config, (config) => {
     const project = config.modResults;
@@ -176,7 +205,8 @@ const withExtensionTarget = (config) =>
         `${config.ios.bundleIdentifier}.NotificationService`,
         extensionBuildSettings(config),
       );
-    addSourceToTarget(project, WIDGET_TARGET, SHARED);
+    for (const name of names(WIDGET_SOURCES))
+      addSourceToTarget(project, WIDGET_TARGET, name);
     return config;
   });
 
@@ -220,9 +250,10 @@ function withEasExtension(config, { groupIdentifier }) {
 }
 
 /**
- * iOS notification service extension that decrypts push proxy messages
- * (modules/opencuria-push). List it before expo-widgets: Expo runs these mods
- * after the widget extension exists, which then also gets the decryption code.
+ * iOS notification service extension that decrypts push proxy messages, and
+ * the app's Live Activity (modules/opencuria-push). List it before
+ * expo-widgets: Expo runs these mods after the widget extension exists, which
+ * the Live Activity becomes part of.
  */
 const withNotificationServiceExtension = (config, props) => {
   if (!props?.groupIdentifier) {
@@ -240,4 +271,5 @@ const withNotificationServiceExtension = (config, props) => {
 
 module.exports = withNotificationServiceExtension;
 module.exports.addSourceToTarget = addSourceToTarget;
+module.exports.withAgentActivity = withAgentActivity;
 module.exports.TARGET = TARGET;

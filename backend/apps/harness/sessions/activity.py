@@ -15,6 +15,7 @@ from django.utils import timezone
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.activity import ConversationActivityRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.todos.models import TodoStatus
 from common.generated import realtime_frontend as frontend_events
 from common.workspace_sharing import chat_recipient
 
@@ -28,6 +29,9 @@ class ConversationActivity:
     workspace_id: uuid.UUID
     #: The member notified about the conversation (``chat_recipient``).
     recipient_id: int | None
+    #: The starter and the workspace owner: a changed share moves the
+    #: conversation from one's phone to the other's.
+    party_ids: frozenset[int]
     workspace_name: str
     title: str
     status: str
@@ -40,6 +44,16 @@ class AssistantActivity:
     id: uuid.UUID
     completed_at: datetime | None
     phase: str
+    #: The conversation was read after the turn completed.
+    is_read: bool = False
+
+
+@dataclass(frozen=True)
+class RunSteps:
+    """Progress through the to-do list the agent wrote during a turn."""
+
+    done: int
+    total: int
 
 
 @dataclass(frozen=True)
@@ -47,12 +61,16 @@ class ActivityRow:
     """A conversation's current turn: running, waiting or finished.
 
     ``finished_at`` is set for finished turns (``completed``, ``error`` or
-    ``interrupted``) only.
+    ``interrupted``) only, ``read_at`` for those the user has read, and
+    ``started_at`` as soon as the turn exists.
     """
 
     conversation: ConversationActivity
     phase: str
+    started_at: datetime | None = None
     finished_at: datetime | None = None
+    read_at: datetime | None = None
+    steps: RunSteps | None = None
 
 
 class ConversationActivityService:
@@ -72,7 +90,7 @@ class ConversationActivityService:
         if session is None:
             return None
         message = self.repo.latest_assistant(session.id)
-        assistant = self._assistant(message) if message else None
+        assistant = self._assistant(message, session.last_read_at) if message else None
         return self._conversation(session), assistant
 
     def message_source(
@@ -82,7 +100,11 @@ class ConversationActivityService:
         message = self.repo.root_message(message_id)
         if message is None:
             return None
-        return self._conversation(message.session), self._assistant(message)
+        session = message.session
+        return (
+            self._conversation(session),
+            self._assistant(message, session.last_read_at),
+        )
 
     def root_id(self, session_id: uuid.UUID) -> uuid.UUID | None:
         """Resolve a child to its root without a depth cap; reject broken cycles."""
@@ -133,6 +155,7 @@ class ConversationActivityService:
             session
             for session in self.repo.busy_roots(org_id, user_id)
             if self._recipient(session) == user_id
+            and session.latest_assistant_completed_at is None
         ]
         if not sessions:
             return []
@@ -146,25 +169,61 @@ class ConversationActivityService:
         roots = self._root_ids(permission_ids | question_ids)
         permission_roots = {roots[session_id] for session_id in permission_ids}
         question_roots = {roots[session_id] for session_id in question_ids}
+        steps = self._steps(
+            {session.id: session.latest_assistant_created_at for session in sessions}
+        )
         result: list[ActivityRow] = []
         for session in sessions:
-            if session.latest_assistant_completed_at is not None:
-                continue
             phase = "running"
             if session.id in permission_roots:
                 phase = "waiting_for_approval"
             elif session.id in question_roots:
                 phase = "waiting_for_input"
-            result.append(ActivityRow(self._conversation(session), phase))
+            result.append(
+                ActivityRow(
+                    self._conversation(session),
+                    phase,
+                    started_at=session.latest_assistant_created_at,
+                    steps=steps.get(session.id),
+                )
+            )
         return result
 
+    def _steps(
+        self, started: dict[uuid.UUID, datetime | None]
+    ) -> dict[uuid.UUID, RunSteps]:
+        """Count the to-dos written since each session's turn started.
+
+        A write replaces the whole list, so older to-dos are what an earlier
+        turn left behind. Cancelled ones do not count.
+        """
+        states: dict[uuid.UUID, list[str]] = {}
+        for session_id, status, written_at in self.repo.todo_states(list(started)):
+            started_at = started[session_id]
+            if started_at is None or written_at < started_at:
+                continue
+            if status != TodoStatus.CANCELLED.value:
+                states.setdefault(session_id, []).append(status)
+        return {
+            session_id: RunSteps(
+                statuses.count(TodoStatus.COMPLETED.value), len(statuses)
+            )
+            for session_id, statuses in states.items()
+        }
+
     def finished_rows(
-        self, org_id: uuid.UUID, user_id: int, *, since: datetime
+        self,
+        org_id: uuid.UUID,
+        user_id: int,
+        *,
+        since: datetime,
+        read_since: datetime | None = None,
     ) -> list[ActivityRow]:
         """Roots whose latest turn finished after *since*, most recent first.
 
         Only the conversations *user_id* hears about count; a conversation
-        read after its turn finished is left out.
+        read after its turn finished is left out, unless that was after
+        *read_since*.
         """
         return [
             ActivityRow(
@@ -172,9 +231,17 @@ class ConversationActivityService:
                 self._phase(
                     session.latest_assistant_finish, session.latest_assistant_error
                 ),
-                session.latest_assistant_completed_at,
+                started_at=session.latest_assistant_created_at,
+                finished_at=session.latest_assistant_completed_at,
+                read_at=session.last_read_at
+                if self._is_read(
+                    session.latest_assistant_completed_at, session.last_read_at
+                )
+                else None,
             )
-            for session in self.repo.finished_unread_roots(org_id, user_id, since)
+            for session in self.repo.finished_roots(
+                org_id, user_id, since, read_since=read_since
+            )
             if self._recipient(session) == user_id
         ]
 
@@ -235,15 +302,34 @@ class ConversationActivityService:
             organization_id=session.organization_id,
             workspace_id=session.workspace_id,
             recipient_id=cls._recipient(session),
+            party_ids=frozenset(
+                user_id
+                for user_id in (session.created_by_id, session.workspace.created_by_id)
+                if user_id is not None
+            ),
             workspace_name=session.workspace.name,
             title=session.title,
             status=session.status,
         )
 
     @classmethod
-    def _assistant(cls, message: HarnessMessage) -> AssistantActivity:
+    def _assistant(
+        cls, message: HarnessMessage, last_read_at: datetime | None
+    ) -> AssistantActivity:
         return AssistantActivity(
-            message.id, message.completed_at, cls._phase(message.finish, message.error)
+            message.id,
+            message.completed_at,
+            cls._phase(message.finish, message.error),
+            is_read=cls._is_read(message.completed_at, last_read_at),
+        )
+
+    @staticmethod
+    def _is_read(completed_at: datetime | None, last_read_at: datetime | None) -> bool:
+        """Whether the user opened the conversation after its turn completed."""
+        return (
+            completed_at is not None
+            and last_read_at is not None
+            and last_read_at >= completed_at
         )
 
     @staticmethod

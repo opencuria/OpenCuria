@@ -69,6 +69,7 @@ class SessionMetadataService:
             [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
         ],
         conversations_changed: Callable[[uuid.UUID], Awaitable[None]],
+        renamed: Callable[[uuid.UUID], None],
         **seams: Unpack[MetadataSeams],
     ) -> None:
         """Inject persistence, provider authority and change notifications."""
@@ -78,6 +79,7 @@ class SessionMetadataService:
         self._provider_factory = seams.get("provider_factory")
         self._emit = emit
         self._conversations_changed = conversations_changed
+        self._renamed = renamed
 
     async def is_enabled(self, organization_id: uuid.UUID) -> bool:
         """Return whether the organization configured a metadata model."""
@@ -219,6 +221,7 @@ class SessionMetadataService:
             )
             if stored and session.parent_id is None:
                 await self._conversations_changed(session.workspace_id)
+                await sync_to_async(self._renamed)(session.id)
         except Exception:  # title must never break runs
             # Provider errors may quote the prompt and conversation material.
             log.warning(

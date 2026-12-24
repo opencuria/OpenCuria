@@ -30,9 +30,9 @@ export type MobileDevice = Schemas["DeviceOut"];
 export type AgentActivityRow = Schemas["ActivityRowOut"];
 
 /**
- * The single Live Activity of a device. Rows list running and waiting runs
- * first (attention first), then runs that finished in the last 30 minutes and
- * are still unread, most recent first; the counts include rows left out.
+ * What a device's Live Activity shows. Rows list running and waiting runs
+ * first (attention first), then recently finished ones, most recent first; the
+ * counts include rows left out.
  */
 export type AgentActivitySnapshot = Schemas["ActivitySnapshotOut"];
 

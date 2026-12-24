@@ -87,11 +87,14 @@ def test_rename_persists_before_notifying_only_roots(
         assert session.title == "New title"
         notifications.append(workspace_id)
 
+    renamed: list[uuid.UUID] = []
     monkeypatch.setattr(service.events, "emit_sync", notify)
+    monkeypatch.setattr(service.events, "renamed", renamed.append)
     updated = service.update_title(session.id, "  New title  ")
 
     assert updated.title == "New title"
     assert notifications == ([] if is_child else [session.workspace_id])
+    assert renamed == ([] if is_child else [session.id])
 
 
 @pytest.mark.parametrize(

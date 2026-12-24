@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from apps.accounts.events import login_sessions_ended
 from apps.accounts.models import APIKey, LoginSession, User
 from apps.accounts.services.api_keys import APIKeyService
 from apps.accounts.services.sessions import (
@@ -116,6 +117,29 @@ def test_ending_sessions_closes_their_connections_once_committed(
     with django_capture_on_commit_callbacks(execute=True):
         service.end_all(user)
     assert len(ended) == 2
+
+
+def test_the_end_of_sessions_is_announced_once_committed(
+    user: User, django_capture_on_commit_callbacks
+) -> None:
+    announced: list[list[uuid.UUID]] = []
+
+    def receive(*, session_ids: list[uuid.UUID], **_signal: object) -> None:
+        announced.append(session_ids)
+
+    login_sessions_ended.connect(receive)
+    try:
+        session = _id(login_grant(user).session)
+        with django_capture_on_commit_callbacks() as committed:
+            LoginSessionService().end(user, session)
+        assert announced == []
+        for callback in committed:
+            callback()
+        with django_capture_on_commit_callbacks(execute=True):
+            LoginSessionService().end_all(user)  # None is left.
+        assert announced == [[session]]
+    finally:
+        login_sessions_ended.disconnect(receive)
 
 
 def test_only_open_sessions_of_the_user_can_be_ended(user: User) -> None:

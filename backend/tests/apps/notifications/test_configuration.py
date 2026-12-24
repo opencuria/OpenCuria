@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.proxy import DeliveryResult
+from apps.notifications.services.activities import ActivityDelivery
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.outbox import NotificationOutbox
@@ -136,15 +137,20 @@ def test_turning_push_off_stops_queued_and_new_delivery(setup, device, settings)
     message = setup[4]
     finish(message)
     NotificationOutbox().record_finished(message.id)
-    job = PushDelivery.objects.get(kind="alert")
+    job = PushDelivery.objects.get()
     settings.PUSH_PROXY_URL = ""
     proxy = fake_proxy()
     assert asyncio.run(NotificationDelivery(proxy).deliver(job)) == (
         DeliveryResult("failed", "proxy_disabled")
     )
     proxy.send.assert_not_called()
+    _, due_at = asyncio.run(ActivityDelivery(proxy).refresh(device))
+    proxy.send.assert_not_called()
+    assert due_at is None
     PushDelivery.objects.all().delete()
-    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_handle="h")
+    MobileDevice.objects.filter(id=device.id).update(activity_due_at=None)
     NotificationOutbox().record_finished(message.id)
     asyncio.run(NotificationOutbox().repair())
     assert not PushDelivery.objects.exists()
+    device.refresh_from_db()
+    assert device.activity_due_at is None

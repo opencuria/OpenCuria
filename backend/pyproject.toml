@@ -69,7 +69,8 @@ ancestors = ["apps", "common", "config"]
 
 [[tool.importlinter.contracts]]
 # api_auth authenticates every app's routers with JWTs and API keys;
-# auth_backends is the pluggable AUTH_BACKEND_CLASS extension point.
+# auth_backends is the pluggable AUTH_BACKEND_CLASS extension point; events:
+# the sign-in signals the apps built on accounts subscribe to.
 name = "accounts layers"
 type = "layers"
 containers = ["apps.accounts"]
@@ -80,7 +81,7 @@ layers = [
   "admin | api",
   "api_auth",
   "auth_backends | services",
-  "schemas",
+  "events | schemas",
   "repositories",
   "models",
 ]
@@ -900,7 +901,7 @@ ignore_names = [
   "handle_workspace_stopped", "handle_workspace_updated",
   "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
   "pending_generation", "resolved_at", "revoked_account_id",
-  "dismissal_date", "download_url", "multiple", "product_keys",
+  "dismissal_date", "download_url", "multiple", "product_keys", "stale_date",
 ]
 
 [tool.deptry]

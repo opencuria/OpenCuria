@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatController } from "./chatController";
+import type { ChatControllerOptions } from "./chatStore";
 import type { ChatTurns } from "./chatTurns";
 import { session, makeClient, openRoot } from "./chatController.fixtures";
 
@@ -47,6 +48,37 @@ describe("ChatTurns", () => {
       error: "Forbidden",
     });
     expect(client.harness.abort).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it("announces each run with its request while it is on its way", async () => {
+    const root = session("root", { title: "Existing chat" });
+    const { client } = makeClient([root]);
+    const onRunSent = vi.fn<NonNullable<ChatControllerOptions["onRunSent"]>>();
+    const controller: ChatTurns = new ChatController(client, { onRunSent });
+    await openRoot(controller);
+    const sent = controller.send("follow-up");
+    expect(onRunSent).toHaveBeenLastCalledWith(
+      {
+        sessionId: "root",
+        workspaceId: "workspace-a",
+        title: "Existing chat",
+      },
+      expect.any(Promise),
+    );
+    await expect(onRunSent.mock.lastCall?.[1]).resolves.toEqual(await sent);
+
+    await controller.newChat("workspace-a");
+    vi.mocked(client.harness.createSession).mockRejectedValueOnce(
+      new Error("Forbidden"),
+    );
+    await expect(controller.send("another task")).rejects.toThrow("Forbidden");
+    expect(onRunSent).toHaveBeenLastCalledWith(
+      { sessionId: null, workspaceId: "workspace-a", title: "another task" },
+      expect.any(Promise),
+    );
+    await expect(onRunSent.mock.lastCall?.[1]).rejects.toThrow("Forbidden");
+    expect(onRunSent).toHaveBeenCalledTimes(2);
     controller.dispose();
   });
 

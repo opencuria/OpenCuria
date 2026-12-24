@@ -24,6 +24,7 @@ export interface SessionActionParts {
   handles: SessionHandles;
   disposeScope: (updateClientState?: boolean) => void;
   revokeDevices: () => Promise<boolean>;
+  restoreDevices: () => void;
   auth: SessionAuth;
 }
 
@@ -301,7 +302,12 @@ class SessionActions {
   readonly signOutEverywhere = async (): Promise<void> => {
     const { instance } = this.live("Sign in to sign out everywhere.");
     if (!(await this.parts.revokeDevices())) return;
-    await instance.account.endAllSessions();
+    try {
+      await instance.account.endAllSessions();
+    } catch (cause) {
+      this.parts.restoreDevices();
+      throw cause;
+    }
     await this.forgetSession();
   };
 

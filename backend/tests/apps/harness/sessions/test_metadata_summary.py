@@ -116,6 +116,7 @@ def _metadata_service(
     return SessionMetadataService(
         emit=emit_metadata,
         conversations_changed=conversations_changed,
+        renamed=Mock(),
         provider_factory=(lambda _org: provider) if provider is not None else None,
     )
 

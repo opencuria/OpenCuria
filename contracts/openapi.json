@@ -232,12 +232,29 @@
       "ActivityRegistrationIn": {
         "description": "The shown Live Activity's token handle; empty when none is shown.",
         "properties": {
+          "dismissed": {
+            "default": false,
+            "title": "Dismissed",
+            "type": "boolean"
+          },
           "push_handle": {
             "default": "",
             "maxLength": 8192,
             "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Push Handle",
             "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           }
         },
         "title": "ActivityRegistrationIn",
@@ -273,6 +290,39 @@
             "title": "Sessionid",
             "type": "string"
           },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "stepsDone": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepsdone"
+          },
+          "stepsTotal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepstotal"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -292,7 +342,10 @@
           "title",
           "workspaceName",
           "phase",
-          "finishedAt"
+          "startedAt",
+          "finishedAt",
+          "stepsDone",
+          "stepsTotal"
         ],
         "title": "ActivityRowOut",
         "type": "object"
@@ -315,6 +368,17 @@
             "title": "Deviceid",
             "type": "string"
           },
+          "dismissedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissedat"
+          },
           "finishedCount": {
             "title": "Finishedcount",
             "type": "integer"
@@ -322,6 +386,17 @@
           "organizationId": {
             "title": "Organizationid",
             "type": "string"
+          },
+          "staleAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staleat"
           },
           "updatedAt": {
             "title": "Updatedat",
@@ -334,7 +409,9 @@
           "activeCount",
           "finishedCount",
           "activities",
-          "updatedAt"
+          "updatedAt",
+          "staleAt",
+          "dismissedAt"
         ],
         "title": "ActivitySnapshotOut",
         "type": "object"
@@ -2805,13 +2882,6 @@
             "title": "Activity Key",
             "type": "string"
           },
-          "activity_start_handle": {
-            "default": "",
-            "maxLength": 8192,
-            "pattern": "^[A-Za-z0-9_-]*$",
-            "title": "Activity Start Handle",
-            "type": "string"
-          },
           "auth_secret": {
             "default": "",
             "maxLength": 32,
@@ -2847,6 +2917,13 @@
             "maxLength": 8192,
             "pattern": "^[A-Za-z0-9_-]*$",
             "title": "Push Handle",
+            "type": "string"
+          },
+          "remote_start_handle": {
+            "default": "",
+            "maxLength": 8192,
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Remote Start Handle",
             "type": "string"
           }
         },

@@ -1,10 +1,10 @@
 package expo.modules.opencuriapush
 
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.util.Base64
 import android.util.Log
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.notifications.enums.NotificationPriority
 import expo.modules.notifications.notifications.model.Notification
@@ -13,17 +13,20 @@ import expo.modules.notifications.notifications.model.NotificationRequest
 import expo.modules.notifications.notifications.model.triggers.FirebaseNotificationTrigger
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import expo.modules.notifications.service.NotificationsService
+import expo.modules.notifications.service.delegates.ExpoHandlingDelegate
 import org.json.JSONObject
 import java.util.Date
 import java.util.UUID
 
 /**
- * Decrypts the push proxy's data messages and hands expo-notifications a
- * normal notification, so presentation and tap handling stay unchanged.
- * Unreadable messages show a placeholder, never their ciphertext. Messages
- * without ciphertext or with a notification block are dropped: the proxy
- * never sends them, and showing them would let whoever holds the FCM
- * credentials write notifications.
+ * Decrypts the push proxy's data messages. The state of running agents goes
+ * to [AgentNotifications]; for an alert, expo-notifications gets a normal
+ * notification, so presentation and tap handling stay unchanged.
+ * A message none of the keys decrypts was meant for an account that signed out
+ * and is dropped; only if a key itself cannot be read, a placeholder shows.
+ * Messages without ciphertext or with a notification block are dropped as
+ * well: the proxy never sends them, and showing them would let whoever holds
+ * the FCM credentials write notifications.
  */
 class PushMessagingService : ExpoFirebaseMessagingService() {
   /**
@@ -47,7 +50,17 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
 
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     val encrypted = remoteMessage.data["enc"] ?: return
-    val alert = decrypt(encrypted)
+    val message = decrypt(encrypted)
+    if (message == null && PushKeyStore(this).isReadable) return
+    if (message?.optString("type") == ACTIVITY_TYPE) {
+      val state = message.optJSONObject("state")?.let(AgentActivityState::decode)
+      if (state != null) AgentNotifications(this).show(state)
+      return
+    }
+    showAlert(remoteMessage, message)
+  }
+
+  private fun showAlert(remoteMessage: RemoteMessage, alert: JSONObject?) {
     val content = NotificationContent.Builder()
       .setTitle(alert?.optString("title")?.takeIf { it.isNotEmpty() } ?: FALLBACK_TITLE)
       .setText(alert?.optString("body")?.takeIf { it.isNotEmpty() } ?: FALLBACK_BODY)
@@ -60,7 +73,7 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
     val trigger = FirebaseNotificationTrigger(
       RemoteMessage.Builder("$packageName@push.opencuria")
         .setMessageId(remoteMessage.messageId ?: UUID.randomUUID().toString())
-        .setData(defaultChannel()?.let { mapOf("channelId" to it) } ?: emptyMap())
+        .setData(alertChannel()?.let { mapOf("channelId" to it) } ?: emptyMap())
         .build(),
     )
     val identifier = alert?.optString("tag")?.takeIf { it.isNotEmpty() }
@@ -71,6 +84,29 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
       this,
       Notification(NotificationRequest(identifier, content, trigger), Date(sent)),
     )
+  }
+
+  private val isAppOpen: Boolean
+    get() = ExpoHandlingDelegate(this).isAppInForeground()
+
+  /**
+   * Who looks at the app gets a banner without sound or vibration. Android
+   * decides that by channel, and shows no banner for a silenced notification.
+   */
+  private fun alertChannel(): String? {
+    val channel = appMetaData(this).getString(DEFAULT_CHANNEL) ?: return null
+    val notifications = NotificationManagerCompat.from(this)
+    val importance = notifications.getNotificationChannelCompat(channel)?.importance
+    if (!isAppOpen || importance != NotificationManagerCompat.IMPORTANCE_HIGH) return channel
+    notifications.createNotificationChannel(
+      NotificationChannelCompat.Builder(OPEN_CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
+        .setName("Agent activity while the app is open")
+        .setDescription("The same without sound and vibration")
+        .setSound(null, null)
+        .setVibrationEnabled(false)
+        .build(),
+    )
+    return OPEN_CHANNEL
   }
 
   private fun decrypt(encrypted: String): JSONObject? {
@@ -94,26 +130,15 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
     }
   }
 
-  /** The channel the expo-notifications plugin set as Firebase's default. */
-  private fun defaultChannel(): String? = try {
-    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      packageManager.getApplicationInfo(
-        packageName,
-        PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
-      )
-    } else {
-      @Suppress("DEPRECATION")
-      packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
-    }
-    info.metaData?.getString("com.google.firebase.messaging.default_notification_channel_id")
-  } catch (_: PackageManager.NameNotFoundException) {
-    null
-  }
-
   private companion object {
     const val TAG = "OpenCuriaPush"
     const val FALLBACK_TITLE = "OpenCuria"
     const val FALLBACK_BODY = "New agent activity"
     const val MESSAGE_TYPE = "message_type"
+    /** Marks agent state among the server's messages; alerts have no type. */
+    const val ACTIVITY_TYPE = "opencuria.live-activity"
+    const val OPEN_CHANNEL = "agent-activity-open"
+    /** The channel the expo-notifications plugin set as Firebase's default. */
+    const val DEFAULT_CHANNEL = "com.google.firebase.messaging.default_notification_channel_id"
   }
 }

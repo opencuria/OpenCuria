@@ -22,7 +22,6 @@ import httpx
 from common.json_values import JsonObject, parse_json_object
 
 from .configuration import PushSettings, get_push_settings
-from .policy import DELIVERY_LIFETIME
 
 #: Wall-clock budget of one request: connect, upload and the whole answer.
 REQUEST_SECONDS = 30.0
@@ -33,25 +32,24 @@ TOKEN_RENEWAL_SECONDS = 60 * 60
 _TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 _CODE = re.compile(r"[^a-z0-9_:]")
 # 502 also comes from a reverse proxy while the push proxy restarts; only the
-# proxy's own provider_rejected answer is final.
-_RETRYABLE = frozenset({429, 500, 502, 503, 504})
-_MAX_RETRY_AFTER = int(DELIVERY_LIFETIME.total_seconds())
+# proxy's own provider_rejected answer is final. With 408 the proxy did not get
+# the whole request in time and sent nothing.
+_RETRYABLE = frozenset({408, 429, 500, 502, 503, 504})
+_MAX_RETRY_AFTER = 15 * 60
 
 MessageType = Literal["alert", "activity_start", "activity_update", "activity_end"]
 
 
 @dataclass(frozen=True)
 class DeliveryResult:
-    """An attempt's outcome; ``code`` is bounded and never echoes a body.
+    """An attempt's outcome; ``code`` is bounded and never echoes a body."""
 
-    ``deferred`` means nothing was sent: try again after ``retry_after``
-    seconds without counting an attempt.
-    """
-
-    status: Literal["sent", "retry", "deferred", "invalid", "failed"]
+    status: Literal["sent", "retry", "invalid", "failed"]
     code: str = ""
     #: Seconds to wait before the next attempt (the proxy's Retry-After).
     retry_after: int = 0
+    #: The proxy or the provider did not answer: the message may have arrived.
+    in_doubt: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,9 +59,11 @@ class ProxyMessage:
     handle: str
     type: MessageType
     payload: str
-    ttl: int = _MAX_RETRY_AFTER
+    #: How long the provider holds the message for a phone that is offline.
+    ttl: int
     collapse_id: str | None = None
     timestamp: int | None = None
+    stale_date: int | None = None
     dismissal_date: int | None = None
     #: A Live Activity update the user waits for: the proxy sends it at once.
     urgent: bool = False
@@ -113,7 +113,13 @@ def classify(status: int, body: bytes, retry_after: str = "") -> DeliveryResult:
     if status == 410:
         return DeliveryResult("invalid", code)
     if status in _RETRYABLE and details.get("error") != "provider_rejected":
-        return DeliveryResult("retry", code, _retry_after(retry_after))
+        return DeliveryResult(
+            "retry",
+            code,
+            _retry_after(retry_after),
+            in_doubt=status == 504
+            or details.get("provider_code") == "provider_no_answer",
+        )
     return DeliveryResult("failed", code)
 
 
@@ -166,9 +172,11 @@ class PushProxyClient:
             async with asyncio.timeout(REQUEST_SECONDS):
                 return await self._post(request_body(message))
         except TimeoutError:
-            return DeliveryResult("retry", "proxy_timeout")
-        except httpx.RequestError:
+            return DeliveryResult("retry", "proxy_timeout", in_doubt=True)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
             return DeliveryResult("retry", "proxy_unreachable")
+        except httpx.RequestError:
+            return DeliveryResult("retry", "proxy_no_answer", in_doubt=True)
 
     async def _post(self, body: dict[str, str | int | bool]) -> DeliveryResult:
         async with self.client.stream(

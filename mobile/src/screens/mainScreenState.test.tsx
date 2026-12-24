@@ -1,3 +1,4 @@
+import { AppState, type AppStateStatus } from "react-native";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { createClient } from "@opencuria/client/client";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
@@ -128,6 +129,29 @@ describe("useViewedNotification", () => {
     hook.rerender({ id: "s2" });
     hook.unmount();
     expect(mockViewed).toEqual(["s1", null, "s2", null]);
+  });
+
+  it("takes away what arrived while the app was in the background", () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    const remove = jest.fn();
+    jest
+      .spyOn(AppState, "addEventListener")
+      .mockImplementation((_event, listener) => {
+        listeners.push(listener);
+        return { remove };
+      });
+    mockViewed.length = 0;
+    const hook = renderHook(() => {
+      useViewedNotification("s1");
+    });
+    for (const listener of listeners) {
+      listener("background");
+      listener("active");
+    }
+    expect(mockViewed).toEqual(["s1", "s1"]);
+    hook.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+    jest.restoreAllMocks();
   });
 });
 

@@ -17,6 +17,7 @@ from datetime import datetime
 from django.db import transaction
 from django.utils import timezone
 
+from apps.accounts.events import publish_login_sessions_ended
 from apps.accounts.models import User
 from apps.accounts.repositories import APIKeyRepository, LoginSessionRepository
 from apps.accounts.services.devices import describe_device
@@ -119,7 +120,9 @@ def close_api_key_connections(key_id: uuid.UUID) -> None:
 
 
 def _close(ended: list[uuid.UUID]) -> None:
-    """Close the open connections of ended sessions once the end is committed."""
+    """Close what ended sessions still have open once the end is committed."""
+    if not ended:
+        return
     refs = [session_ref(session_id) for session_id in ended]
-    if refs:
-        transaction.on_commit(lambda: SESSION_WATCH.end(refs))
+    transaction.on_commit(lambda: SESSION_WATCH.end(refs))
+    transaction.on_commit(lambda: publish_login_sessions_ended(ended))

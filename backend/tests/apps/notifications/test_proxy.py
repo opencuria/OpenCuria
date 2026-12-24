@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 
 import httpx
 import jwt
@@ -23,7 +24,7 @@ from .conftest import PROXY_URL, PUSH_REQUEST
 pytestmark = pytest.mark.usefixtures("push_settings")
 #: Shaped like the base64url of one aes128gcm record (contract: PushIn.payload).
 PAYLOAD = "A" * 200
-MESSAGE = ProxyMessage(handle="h", type="alert", payload=PAYLOAD)
+MESSAGE = ProxyMessage(handle="h", type="alert", payload=PAYLOAD, ttl=900)
 
 
 def send(handler, message=MESSAGE, count=2):
@@ -49,7 +50,7 @@ def test_client_signs_with_vapid_and_reuses_the_token():
         observed.append(request)
         return httpx.Response(200, json={"status": "sent"})
 
-    message = ProxyMessage(handle="h", type="alert", payload=PAYLOAD, collapse_id="c")
+    message = replace(MESSAGE, collapse_id="c")
     assert [r.status for r in send(handle, message)] == ["sent", "sent"]
     request = observed[0]
     assert str(request.url) == f"{PROXY_URL}/v1/push"
@@ -152,6 +153,23 @@ def test_proxy_answers_map_to_outbox_outcomes(status, body, expected, code):
     assert (result.status, result.code) == (expected, code)
 
 
+@pytest.mark.parametrize(
+    ("status", "body", "in_doubt"),
+    [
+        (503, {"provider_code": "provider_no_answer"}, True),
+        (503, {"provider_code": "provider_unreachable"}, False),
+        # A reverse proxy gave up waiting for the push proxy, or found none.
+        (504, None, True),
+        (502, None, False),
+        # The proxy did not get the whole request, so it sent nothing.
+        (408, {"error": "request_timeout"}, False),
+    ],
+)
+def test_a_provider_that_did_not_answer_may_have_delivered(status, body, in_doubt):
+    (result,) = send(lambda request: httpx.Response(status, json=body), count=1)
+    assert (result.status, result.in_doubt) == ("retry", in_doubt)
+
+
 def test_redirects_are_not_followed():
     """A redirect is an answer like any other, never a second destination."""
     client = PushProxyClient()
@@ -180,11 +198,28 @@ def test_retry_after_is_kept_and_bounded(header, expected):
     assert (result.status, result.retry_after) == ("retry", expected)
 
 
-def test_unreachable_or_disabled_proxy(settings):
+@pytest.mark.parametrize(
+    ("error", "code", "in_doubt"),
+    [
+        (httpx.ConnectError("down"), "proxy_unreachable", False),
+        (httpx.ConnectTimeout("down"), "proxy_unreachable", False),
+        # The proxy got the message and may have passed it on.
+        (httpx.ReadTimeout("slow"), "proxy_no_answer", True),
+        (httpx.RemoteProtocolError("gone"), "proxy_no_answer", True),
+    ],
+)
+def test_no_answer_leaves_in_doubt_what_the_proxy_did(error, code, in_doubt):
     def fail(request):
-        raise httpx.ConnectError("down")
+        raise error
 
-    assert send(fail, count=1)[0].code == "proxy_unreachable"
+    (result,) = send(fail, count=1)
+    assert (result.status, result.code, result.in_doubt) == ("retry", code, in_doubt)
+
+
+def test_disabled_proxy(settings):
+    def fail(request):
+        raise AssertionError("Nothing is sent")
+
     settings.PUSH_PROXY_URL = ""
     assert send(fail, count=1)[0].code == "proxy_disabled"
 
@@ -199,3 +234,4 @@ def test_slow_proxy_ends_within_the_request_budget(monkeypatch):
 
     (result,) = send(stall, count=1)
     assert (result.status, result.code) == ("retry", "proxy_timeout")
+    assert result.in_doubt

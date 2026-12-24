@@ -179,8 +179,8 @@ UNTESTED: tuple[Entry, ...] = (
     Entry(
         "mobile/modules/opencuria-push/android/src/main/**",
         "The FCM service and the Android Keystore key store (the AndroidKeyStore "
-        "provider exists only on a device); WebPushDecryptor and RelayedMessage "
-        "have JVM tests.",
+        "provider exists only on a device) and the ongoing notification; its state "
+        "and texts, WebPushDecryptor and RelayedMessage have JVM tests.",
         "native",
     ),
     Entry(
@@ -220,7 +220,8 @@ UNTESTED: tuple[Entry, ...] = (
     ),
     Entry(
         "mobile/modules/opencuria-push/extension/**",
-        "The iOS notification service extension (Swift), run only on iOS.",
+        "The iOS notification service extension and the Live Activity's SwiftUI "
+        "views, run only on iOS.",
         "native",
     ),
     Entry(

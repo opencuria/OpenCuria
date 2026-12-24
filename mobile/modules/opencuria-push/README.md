@@ -16,28 +16,38 @@ device.
   its EAS entry). It replaces the proxy's placeholder text with the decrypted
   title and body and puts the data where expo-notifications reads it
   (`userInfo.body`). An unreadable message keeps the placeholder.
-- **iOS Live Activities:** the content state's `props` arrive encrypted. The
-  plugin compiles `ios/Shared/OpenCuriaPushCrypto.swift` into expo-widgets'
-  extension, and `patches/expo-widgets+57.0.27.patch` decodes `props` through
-  its `OpenCuriaPushPayloadDecoder` before rendering. Props the app sets
-  locally are plain JSON and pass through unchanged. An unreadable update
-  keeps the last readable state (app group defaults, cleared by `deleteKeys`)
-  and is logged (subsystem `dev.opencuria.push`). Re-create the patch when
-  upgrading expo-widgets; it also makes `LiveActivityAttributes` public.
-- **Live Activity relay:** `ios/OpenCuriaActivityRelay.swift` reports the
-  newest shown activity's token (through the proxy, as a handle) or none to
-  `PUT /notifications/devices/{id}/activity/`, authenticated with the
-  activity key that `getKeys` derives from the private key. An app delegate
-  subscriber starts it at launch, so it also reports activities the server
-  started by push-to-start while the app was closed: iOS launches the app in
-  the background with their token, unless the user swiped the app away.
-  JavaScript points it at the server after each sync (`setActivityRelay`).
-- **Android:** `PushMessagingService` replaces expo-notifications' FCM service
-  (manifest priority 1 against -1). It decrypts the data message and hands
-  expo-notifications a normal notification, so taps reach the JavaScript
-  listeners as before. Messages without ciphertext are dropped.
+- **Android alerts:** `PushMessagingService` replaces expo-notifications' FCM
+  service (manifest priority 1 against -1). It decrypts the data message and
+  hands expo-notifications a normal notification, so taps reach the JavaScript
+  listeners as before. Messages without ciphertext, or for an account that
+  signed out, are dropped.
 
 Each device tries every stored key, one per signed-in account, so messages
-carry no key ID. Tests: `RFC 8291` vectors in
-`android/src/test` (`./gradlew :opencuria-push:testDebugUnitTest`) and in the
-backend (`apps/notifications/tests/test_proxy.py`).
+carry no key ID.
+
+## Running agents
+
+JavaScript hands over the server's state after each sync (`configureActivity`,
+`showActivity`, `stopActivity`); while the app is closed the server pushes the
+same state encrypted.
+
+- **iOS:** one Live Activity. `ios/LiveActivityCenter.swift` owns it: at most
+  one is on screen, it belongs to one account, and an older state never replaces
+  a newer one.
+  `ios/LiveActivityReporter.swift` tells the server its push token (through the
+  proxy, as a handle) or that there is none, authenticated with the activity key
+  that `getKeys` derives from the private key. Both run from app launch on, also
+  when iOS launches the app in the background for an activity the server started.
+- **iOS views:** `extension/AgentActivity*.swift` draw the Lock Screen, Dynamic
+  Island, Apple Watch and CarPlay. The config plugin compiles them into
+  expo-widgets' extension in place of that package's JavaScript layouts.
+- **Android:** `AgentNotifications` posts one silent, ongoing notification per
+  account, from Android 16 on a Live Update. A tap goes through
+  `AgentLinkActivity`, which hands the chat's link to JavaScript.
+
+The push proxy names the attributes type `LiveActivityAttributes`, and activities
+outlive app updates: do not rename it or its content state.
+
+Tests: `./gradlew :opencuria-push:testDebugUnitTest` (RFC 8291 vectors, the
+Android notification) and the backend's `tests/apps/notifications`. The Swift
+code has none: CI has no macOS runner.

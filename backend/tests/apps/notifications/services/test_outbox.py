@@ -15,6 +15,7 @@ from apps.harness.services import HarnessService
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
 from apps.notifications.models import MobileDevice, PushDelivery
+from apps.notifications.policy import ALERT_GRACE
 from apps.notifications.schemas import DeviceRegistrationIn
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
@@ -23,7 +24,6 @@ from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.workspaces import Workspace
 from common.generated import realtime_frontend as frontend_events
-from common.utils import encrypt_value
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.notifications.conftest import fake_proxy, finish, registration
@@ -40,9 +40,9 @@ def test_finished_signal_is_idempotent_and_no_transcript_leaks(setup, device, en
     message.save()
     finish(message)
     asyncio.run(publish_assistant_run_finished(message.id, session_id=str(session.id)))
-    assert PushDelivery.objects.filter(kind="alert").count() == 1
+    assert PushDelivery.objects.count() == 1
     NotificationOutbox().record_finished(message.id)
-    jobs = list(PushDelivery.objects.filter(kind="alert"))
+    jobs = list(PushDelivery.objects.all())
     assert len(jobs) == 1
     assert jobs[0].payload["phase"] == "completed"
     assert message.content not in json.dumps(jobs[0].payload)
@@ -61,9 +61,9 @@ def test_outcomes_distinguish_failure_and_user_stop(
     message = setup[4]
     finish(message, reason, error)
     NotificationOutbox().record_finished(message.id)
-    assert PushDelivery.objects.filter(kind="alert").count() == count
+    assert PushDelivery.objects.count() == count
     if count:
-        assert PushDelivery.objects.get(kind="alert").payload["phase"] == phase
+        assert PushDelivery.objects.get().payload["phase"] == phase
 
 
 def test_child_completion_and_foreign_workspace_do_not_notify(setup, device):
@@ -103,7 +103,7 @@ def test_gate_events_include_child_attention_and_resolutions(setup, device):
             frontend_events.HARNESS_QUESTION_REQUIRED, data, str(workspace.id)
         )
     )
-    alert = PushDelivery.objects.select_related("device__user").get(kind="alert")
+    alert = PushDelivery.objects.select_related("device__user").get()
     assert alert.payload["session_id"] == str(session.id)
     rows = ConversationActivityService().active_rows(
         device.organization_id, device.user_id
@@ -221,11 +221,8 @@ def test_repair_of_missed_attention_is_repeat_safe(setup, device):
     for _ in range(2):
         for event, data in ConversationActivityService().recent_attention_events():
             NotificationOutbox().record_activity(event, data)
-    assert PushDelivery.objects.filter(kind="alert").count() == 1
-    assert (
-        PushDelivery.objects.get(kind="alert").payload["phase"]
-        == "waiting_for_approval"
-    )
+    assert PushDelivery.objects.count() == 1
+    assert PushDelivery.objects.get().payload["phase"] == "waiting_for_approval"
 
 
 def _member_device(setup, device_keys):
@@ -244,9 +241,7 @@ def _member_device(setup, device_keys):
 
 def _alerted_devices() -> list[uuid.UUID]:
     return list(
-        PushDelivery.objects.filter(kind="alert")
-        .order_by("created_at")
-        .values_list("device_id", flat=True)
+        PushDelivery.objects.order_by("created_at").values_list("device_id", flat=True)
     )
 
 
@@ -270,16 +265,99 @@ def test_member_chats_notify_their_starter_until_the_share_is_revoked(
     assert _alerted_devices() == [phone.id, device.id]
 
 
-def test_deleted_chats_leave_their_recipients_live_activity(setup, device, device_keys):
-    org, _, _, session, _ = setup
+def _looking(*devices: MobileDevice) -> list[uuid.UUID]:
+    """The devices the worker was asked to look at since the last call."""
+    due = MobileDevice.objects.filter(
+        id__in=[device.id for device in devices], activity_due_at__isnull=False
+    )
+    ids = list(due.values_list("id", flat=True))
+    due.update(activity_due_at=None)
+    return ids
+
+
+def test_a_revoked_share_takes_the_chat_off_its_starters_phone(
+    setup, device, device_keys
+):
+    """The owner hears of the run from now on; the starter still shows it."""
+    _, _, _, session, message = setup
+    member, phone = _member_device(setup, device_keys)
+    HarnessSession.objects.filter(id=session.id).update(created_by=member)
+    _looking(device, phone)
+    finish(message)
+    NotificationOutbox().record_finished(message.id)
+    assert _alerted_devices() == [device.id]
+    assert set(_looking(device, phone)) == {device.id, phone.id}
+
+
+def test_every_change_has_the_recipients_devices_looked_at(setup, device, device_keys):
+    """Whatever happens to a run, the worker compares its recipient's phones."""
+    org, _, _, session, message = setup
     _member, phone = _member_device(setup, device_keys)
-    for target in (device, phone):
-        MobileDevice.objects.filter(id=target.id).update(
-            encrypted_activity_handle=encrypt_value("activity-handle")
+    _looking(device, phone)
+    outbox = NotificationOutbox()
+    status = {"session_id": str(session.id), "status": "busy"}
+    request = {"session_id": str(session.id), "request_id": str(uuid.uuid4())}
+
+    outbox.record_activity(frontend_events.HARNESS_SESSION_STATUS, status)
+    assert _looking(device, phone) == [device.id]
+    outbox.record_activity(frontend_events.HARNESS_TODO_UPDATED, status)
+    assert _looking(device, phone) == [device.id]
+    outbox.record_activity(frontend_events.HARNESS_QUESTION_REQUIRED, request)
+    assert _looking(device, phone) == [device.id]
+    outbox.record_activity(
+        frontend_events.HARNESS_PERMISSION_REQUIRED, {**request, "decision": "once"}
+    )
+    assert _looking(device, phone) == [device.id]
+    outbox.record_changed(session.id)  # Read or renamed.
+    assert _looking(device, phone) == [device.id]
+    finish(message)
+    outbox.record_finished(message.id)
+    assert _looking(device, phone) == [device.id]
+    outbox.record_deleted(org.id, phone.user_id)
+    assert _looking(device, phone) == [phone.id]
+
+
+def test_events_of_unknown_conversations_are_ignored(setup, device):
+    _looking(device)
+    outbox = NotificationOutbox()
+    for data in (
+        {},
+        {"session_id": "not-a-uuid", "status": "busy"},
+        {"session_id": str(uuid.uuid4()), "status": "busy"},
+        {"session_id": str(setup[3].id)},
+    ):
+        event = (
+            frontend_events.HARNESS_QUESTION_REQUIRED
+            if "status" not in data
+            else frontend_events.HARNESS_SESSION_STATUS
         )
+        outbox.record_activity(event, data)
+    outbox.record_changed(uuid.uuid4())
+    outbox.record_finished(uuid.uuid4())
+    outbox.record_finished(setup[4].id)  # Not finished yet.
+    assert _looking(device) == []
+    assert not PushDelivery.objects.exists()
 
-    NotificationOutbox().record_deleted(session.id, org.id, phone.user_id)
 
-    assert list(
-        PushDelivery.objects.filter(kind="activity").values_list("device_id", flat=True)
-    ) == [phone.id]
+def test_nothing_is_recorded_without_a_push_proxy(setup, device, settings):
+    _looking(device)
+    settings.PUSH_PROXY_URL = ""
+    _, _, _, session, message = setup
+    finish(message)
+    outbox = NotificationOutbox()
+    outbox.record_finished(message.id)
+    outbox.record_changed(session.id)
+    outbox.record_deleted(session.organization_id, device.user_id)
+    outbox.record_activity(
+        frontend_events.HARNESS_SESSION_STATUS,
+        {"session_id": str(session.id), "status": "busy"},
+    )
+    assert _looking(device) == []
+    assert not PushDelivery.objects.exists()
+
+
+def test_alerts_wait_so_that_a_watching_client_can_read_first(clock, setup, device):
+    finish(setup[4])
+    NotificationOutbox().record_finished(setup[4].id)
+    job = PushDelivery.objects.get()
+    assert job.available_at == job.due_at == clock.time + ALERT_GRACE

@@ -3937,10 +3937,17 @@ export interface components {
          */
         ActivityRegistrationIn: {
             /**
+             * Dismissed
+             * @default false
+             */
+            dismissed?: boolean;
+            /**
              * Push Handle
              * @default
              */
             push_handle?: string;
+            /** Started At */
+            started_at?: string | null;
         };
         /**
          * ActivityRowOut
@@ -3956,6 +3963,12 @@ export interface components {
             phase: "running" | "waiting_for_approval" | "waiting_for_input" | "completed" | "error" | "interrupted";
             /** Sessionid */
             sessionId: string;
+            /** Startedat */
+            startedAt: string | null;
+            /** Stepsdone */
+            stepsDone: number | null;
+            /** Stepstotal */
+            stepsTotal: number | null;
             /** Title */
             title: string;
             /** Workspaceid */
@@ -3974,10 +3987,14 @@ export interface components {
             activities: components["schemas"]["ActivityRowOut"][];
             /** Deviceid */
             deviceId: string;
+            /** Dismissedat */
+            dismissedAt: string | null;
             /** Finishedcount */
             finishedCount: number;
             /** Organizationid */
             organizationId: string;
+            /** Staleat */
+            staleAt: string | null;
             /** Updatedat */
             updatedAt: string;
         };
@@ -5254,11 +5271,6 @@ export interface components {
              */
             activity_key?: string;
             /**
-             * Activity Start Handle
-             * @default
-             */
-            activity_start_handle?: string;
-            /**
              * Auth Secret
              * @default
              */
@@ -5288,6 +5300,11 @@ export interface components {
              * @default
              */
             push_handle?: string;
+            /**
+             * Remote Start Handle
+             * @default
+             */
+            remote_start_handle?: string;
         };
         /**
          * EditorFileWriteIn

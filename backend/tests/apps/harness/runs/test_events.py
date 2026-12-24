@@ -44,6 +44,7 @@ def received():
         frontend_events.HARNESS_SESSION_STATUS,
         frontend_events.HARNESS_PERMISSION_REQUIRED,
         frontend_events.HARNESS_QUESTION_REQUIRED,
+        frontend_events.HARNESS_TODO_UPDATED,
     ],
 )
 async def test_lifecycle_events_reach_every_consumer(received, event, monkeypatch):

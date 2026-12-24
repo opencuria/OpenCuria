@@ -61,6 +61,17 @@ export interface ChatControllerOptions {
    * cannot stays unread until the app is in the foreground again.
    */
   isVisible?: () => boolean;
+  /** A message that starts a run is on its way to the server. */
+  onRunSent?: (run: SentChatRun, request: Promise<unknown>) => void;
+}
+
+/** The run a message starts. */
+export interface SentChatRun {
+  /** null for a new chat, which gets its ID from the server. */
+  sessionId: string | null;
+  workspaceId: string;
+  /** The chat's title, or a new chat's prompt. */
+  title: string;
 }
 
 export interface SessionEvent {

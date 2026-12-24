@@ -12,7 +12,7 @@ from django.http import HttpRequest
 from ninja import Router, Status
 from ninja.security import HttpBearer
 
-from apps.accounts.api_auth import JWTAuth, authenticated_user
+from apps.accounts.api_auth import JWTAuth, authenticated_user, login_session_id
 from apps.notifications.services.devices import NotificationService
 from common.api_errors import error_status
 from common.exceptions import AuthenticationError, NotFoundError
@@ -82,6 +82,7 @@ def register_device(
             get_organization_id(request),
             device_id,
             payload,
+            login_session_id=login_session_id(request),
         )
     except _SERVICE_ERRORS as exc:
         return _error(exc)
@@ -120,7 +121,9 @@ def register_activity(
 
 
 @notification_router.get(
-    "/devices/{device_id}/activity/", response={200: ActivitySnapshotOut, **ERRORS}
+    "/devices/{device_id}/activity/",
+    response={200: ActivitySnapshotOut, **ERRORS},
+    by_alias=True,
 )
 def activity_snapshot(
     request: HttpRequest, device_id: uuid.UUID

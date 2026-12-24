@@ -360,7 +360,7 @@ describe("SessionScope", () => {
       .fn<Promise<void>, []>()
       .mockImplementationOnce(() => pending.promise)
       .mockResolvedValueOnce(undefined);
-    latest().registerSignOutCleanup(revoke);
+    latest().registerSignOutCleanup({ run: revoke, undo: jest.fn() });
     let signingOut: Promise<void> = Promise.resolve();
     await actAsync(() => {
       signingOut = latest().signOut();

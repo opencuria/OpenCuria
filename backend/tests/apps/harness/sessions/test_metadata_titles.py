@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -56,13 +56,14 @@ def _session(workspace, harness_id="native", **kwargs):
 
 
 def _metadata(provider):
-    changed = AsyncMock()
+    changed, renamed = AsyncMock(), Mock()
     service = SessionMetadataService(
         emit=AsyncMock(),
         conversations_changed=changed,
+        renamed=renamed,
         provider_factory=lambda _org: provider,
     )
-    return service, changed
+    return service, changed, renamed
 
 
 def _configure(workspace) -> None:
@@ -84,7 +85,7 @@ async def test_title_uses_small_model_and_notifies_for_every_engine(
     _configure(harness_workspace)
     session = _session(harness_workspace, harness_id)
     provider = TitleProvider()
-    service, changed = _metadata(provider)
+    service, changed, renamed = _metadata(provider)
 
     await service.generate_title(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
@@ -93,6 +94,7 @@ async def test_title_uses_small_model_and_notifies_for_every_engine(
     stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == TITLE
     changed.assert_awaited_once_with(session.workspace_id)
+    renamed.assert_called_once_with(session.id)
     assert len(provider.calls) == 1
     model, messages, tools = provider.calls[0]
     assert model == "small-model"
@@ -107,7 +109,7 @@ async def test_unconfigured_small_model_keeps_prompt_fallback(
 ) -> None:
     session = _session(harness_workspace, harness_id)
     provider = TitleProvider()
-    service, changed = _metadata(provider)
+    service, changed, renamed = _metadata(provider)
 
     await service.generate_title(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
@@ -117,6 +119,7 @@ async def test_unconfigured_small_model_keeps_prompt_fallback(
     assert stored.title == title_from_prompt(PROMPT)
     assert provider.calls == []
     changed.assert_not_awaited()
+    renamed.assert_not_called()
 
 
 async def test_title_compare_and_swap_preserves_last_instant_rename(
@@ -125,7 +128,7 @@ async def test_title_compare_and_swap_preserves_last_instant_rename(
     """A rename between the service's read and the DB write must win."""
     _configure(harness_workspace)
     session = _session(harness_workspace)
-    service, changed = _metadata(TitleProvider())
+    service, changed, renamed = _metadata(TitleProvider())
     persist = HarnessSessionRepository.set_generated_title
 
     def rename_before_write(session_id, expected_title, title):
@@ -142,6 +145,7 @@ async def test_title_compare_and_swap_preserves_last_instant_rename(
     stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == "My manually chosen title"
     changed.assert_not_awaited()
+    renamed.assert_not_called()
 
 
 async def test_title_timeout_cancels_request_and_preserves_fallback(
@@ -164,7 +168,7 @@ async def test_title_timeout_cancels_request_and_preserves_fallback(
     monkeypatch.setattr(
         "apps.harness.sessions.metadata.TITLE_GENERATION_TIMEOUT_SECONDS", 0.01
     )
-    service, changed = _metadata(TitleProvider())
+    service, changed, renamed = _metadata(TitleProvider())
     await service.generate_title(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
     )
@@ -173,6 +177,7 @@ async def test_title_timeout_cancels_request_and_preserves_fallback(
     stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == title_from_prompt(PROMPT)
     changed.assert_not_awaited()
+    renamed.assert_not_called()
 
 
 async def test_fast_answer_cannot_release_title_snapshot_before_reservation(

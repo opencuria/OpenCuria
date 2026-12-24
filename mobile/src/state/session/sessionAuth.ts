@@ -8,6 +8,7 @@ import type {
 import { appScope } from "./accountScope";
 import { offlineStore } from "../../offline/offlineStore";
 import { clearVoiceClips } from "../../voice/voiceClipStore";
+import { forgetAccounts } from "../../notifications/forgetAccounts";
 import { SerialQueue } from "../../platform/serialQueue";
 import type { NativeAuthSession } from "../../platform/storage";
 import { errorMessage } from "../errors";
@@ -94,12 +95,13 @@ export class SessionAuth {
     handles.setError(error);
     handles.setSessionExpired(expired);
     handles.setBooting(false);
-    // Saved chats and waiting recordings need a valid sign-in, like the
-    // server's: they leave the device with it.
+    // Saved chats, waiting recordings and what the lock screen shows need a
+    // valid sign-in, like the server's: they leave the device with it.
     void offlineStore()
       .clear()
       .catch(() => undefined);
     clearVoiceClips();
+    void forgetAccounts().catch(() => undefined);
     return generation;
   };
 

@@ -9,6 +9,11 @@ export interface NotificationPreferences {
   deviceId: string;
   notifications: boolean;
   liveActivities: boolean;
+  /**
+   * iOS: runs started elsewhere may start a Live Activity while the app is
+   * closed. The phone vibrates each time, so the user asks for it.
+   */
+  liveActivityStarts: boolean;
 }
 
 /** Random, account-scoped installation ID and explicit consent; no chat content. */
@@ -28,14 +33,20 @@ export class NotificationStorage {
     const raw = await SecureStore.getItemAsync(key);
     if (raw) {
       try {
-        const value = JSON.parse(raw) as NotificationPreferences;
+        const value = JSON.parse(raw) as Partial<NotificationPreferences>;
         if (
           typeof value.deviceId === "string" &&
           /^[0-9a-f-]{36}$/i.test(value.deviceId) &&
           typeof value.notifications === "boolean" &&
           typeof value.liveActivities === "boolean"
         )
-          return value;
+          return {
+            deviceId: value.deviceId,
+            notifications: value.notifications,
+            liveActivities: value.liveActivities,
+            // Records of earlier versions lack it.
+            liveActivityStarts: value.liveActivityStarts === true,
+          };
       } catch {
         /* A malformed record cannot opt the user in. */
       }
@@ -44,6 +55,7 @@ export class NotificationStorage {
       deviceId: randomUUID(),
       notifications: false,
       liveActivities: false,
+      liveActivityStarts: false,
     };
     await SecureStore.setItemAsync(key, JSON.stringify(value));
     return value;

@@ -196,6 +196,7 @@ class SessionSettingsService:
         updated = self.sessions.set_title(session, normalized)
         if updated.parent_id is None:
             self.events.emit_sync(updated.workspace_id)
+            self.events.renamed(updated.id)
         return updated
 
     def update_skill_ids(

@@ -28,7 +28,7 @@ Delivery is best effort: consumers keep their own repair path.
 """
 
 session_activity_changed = Signal()
-"""Low-frequency session status and gate events, independent of socket clients."""
+"""Low-frequency session status, gate and to-do events, independent of clients."""
 
 
 async def publish_session_activity(event: str, data: dict[str, Any]) -> None:
@@ -37,6 +37,7 @@ async def publish_session_activity(event: str, data: dict[str, Any]) -> None:
         FRONTEND_EVENT_STATUS,
         frontend_events.HARNESS_PERMISSION_REQUIRED,
         frontend_events.HARNESS_QUESTION_REQUIRED,
+        frontend_events.HARNESS_TODO_UPDATED,
     }:
         return
     results = await session_activity_changed.asend_robust(

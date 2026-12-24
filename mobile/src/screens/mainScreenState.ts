@@ -1,5 +1,6 @@
 /** Hooks and derived state of the main screen. */
 import { useEffect, useMemo } from "react";
+import { AppState } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
@@ -69,11 +70,15 @@ export function useClientResources(
   }, [client, registerResource]);
 }
 
-/** Notifications of the chat on screen are not shown. */
+/** Notifications of the chat on screen are not shown, and leave once it opens. */
 export function useViewedNotification(activeSessionId: string | null): void {
   useEffect(() => {
     setViewedNotificationSession(activeSessionId);
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "active") setViewedNotificationSession(activeSessionId);
+    });
     return () => {
+      appState.remove();
       setViewedNotificationSession(null);
     };
   }, [activeSessionId]);

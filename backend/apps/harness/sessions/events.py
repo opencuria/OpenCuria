@@ -1,8 +1,8 @@
 """Publish conversation-feed invalidations without live run orchestration.
 
-Apps built on the harness react to a read or deleted conversation by
-connecting a receiver to ``conversation_read`` or ``conversation_deleted``
-from their ``AppConfig.ready()``.
+Apps built on the harness react to a read, renamed or deleted conversation by
+connecting a receiver to ``conversation_read``, ``conversation_renamed`` or
+``conversation_deleted`` from their ``AppConfig.ready()``.
 """
 
 from __future__ import annotations
@@ -27,6 +27,13 @@ conversation_read = Signal()
 
 Receivers are synchronous, may use the ORM, and must be idempotent. A failing
 receiver never undoes the read.
+"""
+
+conversation_renamed = Signal()
+"""Sent with ``session_id`` after a root conversation got another title.
+
+Like ``conversation_read``: synchronous, idempotent receivers whose failure
+never undoes the change.
 """
 
 conversation_deleted = Signal()
@@ -94,6 +101,14 @@ class ConversationEvents:
         self._send(
             conversation_read,
             "conversation_read_receiver_failed",
+            session_id=session_id,
+        )
+
+    def renamed(self, session_id: uuid.UUID) -> None:
+        """Tell the apps built on the harness that a root got another title."""
+        self._send(
+            conversation_renamed,
+            "conversation_renamed_receiver_failed",
             session_id=session_id,
         )
 

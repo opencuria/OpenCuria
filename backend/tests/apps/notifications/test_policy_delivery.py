@@ -58,26 +58,27 @@ def test_registrations_and_finished_runs_age_out_from_now(
 
 
 @pytest.mark.parametrize(
-    ("finished_at", "expiry"),
+    ("read_at", "expiry"),
     [
         (
-            datetime(2026, 5, 1, 10, 0, 0, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 30, 0, tzinfo=UTC),
+            None,
+            datetime(2026, 5, 1, 10, 30, tzinfo=UTC),
         ),
         (
-            datetime(2026, 5, 1, 10, 0, 0, 1, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 30, 1, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 5, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 8, tzinfo=UTC),
         ),
         (
-            datetime(2026, 5, 1, 10, 0, 59, 999_999, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 31, 0, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 29, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 30, tzinfo=UTC),
         ),
     ],
 )
-def test_finished_runs_leave_the_activity_on_the_next_full_second(
-    finished_at: datetime, expiry: datetime
+def test_finished_runs_leave_the_activity_sooner_once_read(
+    read_at: datetime | None, expiry: datetime
 ) -> None:
-    assert policy.activity_expiry(finished_at) == expiry
+    finished_at = datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
+    assert policy.activity_expiry(finished_at, read_at) == expiry
 
 
 def test_registrations_are_bound_to_the_current_password() -> None:
@@ -134,15 +135,16 @@ def test_enqueue_requires_active_owner_membership_and_recent_registration(
     _, user, _, _, message = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_handle="handle")
+    MobileDevice.objects.filter(id=device.id).update(activity_due_at=None)
     change_recipient(user, device, state, now)
     message.completed_at = now
     message.save(update_fields=["completed_at"])
 
     NotificationOutbox().record_finished(message.id)
 
-    kinds = set(PushDelivery.objects.values_list("kind", flat=True))
-    assert kinds == ({"alert", "activity"} if eligible else set())
+    device.refresh_from_db()
+    assert PushDelivery.objects.exists() == eligible
+    assert (device.activity_due_at == now) == eligible
 
 
 @pytest.mark.parametrize(("state", "eligible"), RECIPIENT_STATES)
@@ -162,7 +164,7 @@ def test_delivery_rechecks_recipient_after_enqueue(
     transport = AsyncMock()
     transport.send.return_value = DeliveryResult("sent")
     NotificationOutbox().record_finished(message.id)
-    job = PushDelivery.objects.get(kind="alert")
+    job = PushDelivery.objects.get()
     change_recipient(user, device, state, now)
 
     result = asyncio.run(NotificationDelivery(transport).deliver(job))
@@ -217,10 +219,10 @@ def test_worker_repair_keeps_the_retention_boundaries(
         }.items()
     }
     retained = PushDelivery.objects.create(
-        device=devices["boundary"], event_key="retained", kind="activity", payload={}
+        device=devices["boundary"], event_key="retained", payload={}
     )
     expired = PushDelivery.objects.create(
-        device=devices["boundary"], event_key="expired", kind="activity", payload={}
+        device=devices["boundary"], event_key="expired", payload={}
     )
     PushDelivery.objects.filter(id=retained.id).update(
         created_at=now - policy.OUTBOX_RETENTION
@@ -229,14 +231,12 @@ def test_worker_repair_keeps_the_retention_boundaries(
         created_at=now - policy.OUTBOX_RETENTION - timedelta(microseconds=1)
     )
     delivery = AsyncMock()
-    delivery.process_one.side_effect = asyncio.CancelledError
+    delivery.next_attempt.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
+        asyncio.run(NotificationWorker._run(NotificationOutbox(), [delivery]))
 
     assert not MobileDevice.objects.filter(id=devices["stale"].id).exists()
     assert MobileDevice.objects.filter(id=devices["boundary"].id).exists()
     assert not PushDelivery.objects.filter(id=expired.id).exists()
     assert PushDelivery.objects.filter(id=retained.id).exists()
-    # Nothing refreshes Live Activities on a timer: they show the last state.
-    assert set(PushDelivery.objects.values_list("event_key", flat=True)) == {"retained"}

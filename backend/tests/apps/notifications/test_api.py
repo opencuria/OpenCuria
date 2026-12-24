@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.models import LoginSession
 from apps.notifications import api as notifications_api
 from apps.notifications.models import MobileDevice
 from apps.organizations.models import Membership
@@ -57,6 +58,8 @@ def test_device_api_enforces_scope_and_never_echoes_handles(
         "live_activities_enabled",
     }
     device = MobileDevice.objects.get(id=device_id)
+    # Signing this phone out ends its registration.
+    assert device.login_session == LoginSession.objects.get(user=user)
     assert decrypt_value(device.encrypted_push_handle) == "sealed-proxy-handle"
     assert "sealed-proxy-handle" not in device.encrypted_push_handle
     assert decrypt_value(device.encrypted_auth_secret) == device_keys.auth_secret

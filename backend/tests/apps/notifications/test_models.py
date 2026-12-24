@@ -1,4 +1,4 @@
-"""Tests for the notification models: one delivery per event and kind."""
+"""Tests for the notification models: one alert per device and event."""
 
 from __future__ import annotations
 
@@ -12,19 +12,19 @@ from apps.notifications.models import PushDelivery
 pytestmark = pytest.mark.django_db
 
 
-def test_an_event_is_delivered_once_per_device_and_kind(device: Any) -> None:
-    """The same event may be an alert and an activity update, each once."""
-    alert = PushDelivery.objects.create(device=device, event_key="run:1", kind="alert")
-    PushDelivery.objects.create(device=device, event_key="run:1", kind="activity")
+def test_an_event_alerts_a_device_once(device: Any) -> None:
+    """Whoever records the same event again changes nothing."""
+    alert = PushDelivery.objects.create(device=device, event_key="run:1")
+    PushDelivery.objects.create(device=device, event_key="run:2")
 
     with pytest.raises(IntegrityError), transaction.atomic():
-        PushDelivery.objects.create(device=device, event_key="run:1", kind="alert")
-    assert str(alert) == "alert run:1 (pending)"
+        PushDelivery.objects.create(device=device, event_key="run:1")
+    assert str(alert) == "run:1 (pending)"
 
 
 def test_deliveries_go_with_their_device(device: Any) -> None:
     """Removing an installation removes its queued pushes."""
-    PushDelivery.objects.create(device=device, event_key="run:2", kind="alert")
+    PushDelivery.objects.create(device=device, event_key="run:2")
 
     device.delete()
 

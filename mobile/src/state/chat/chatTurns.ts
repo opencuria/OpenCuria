@@ -19,6 +19,7 @@ import {
   type ChatRunOptions,
 } from "./chatSnapshot";
 import { ChatEvents } from "./chatEvents";
+import type { SentChatRun } from "./chatStore";
 import { harnessMessageIn } from "@opencuria/chat-core/harness";
 
 /** A message for an open chat, with the workspace it was sent in. */
@@ -96,15 +97,18 @@ export abstract class ChatTurns extends ChatEvents {
     this.pendingSends.add(`new:${workspaceId}`);
     this.publish();
     try {
-      const session = await this.client.harness.createSession(workspaceId, {
-        prompt,
-        mode: options.mode,
-        agent_name: options.mode,
-        model: options.model ?? "",
-        reasoning_effort: options.reasoningEffort ?? "",
-        skill_ids: options.skillIds ?? [],
-        harness_id: options.harnessId,
-      });
+      const session = await this.sendRun(
+        { sessionId: null, workspaceId, title: prompt },
+        this.client.harness.createSession(workspaceId, {
+          prompt,
+          mode: options.mode,
+          agent_name: options.mode,
+          model: options.model ?? "",
+          reasoning_effort: options.reasoningEffort ?? "",
+          skill_ids: options.skillIds ?? [],
+          harness_id: options.harnessId,
+        }),
+      );
       if (this.workspaceIsCurrent({ workspaceGeneration }))
         await this.adoptCreatedSession(session, optimistic);
       return session;
@@ -117,6 +121,12 @@ export abstract class ChatTurns extends ChatEvents {
       this.pendingSends.delete(`new:${workspaceId}`);
       this.publish();
     }
+  }
+
+  /** The request of a message that starts a run, announced to the platform. */
+  private sendRun<T>(run: SentChatRun, request: Promise<T>): Promise<T> {
+    this.options.onRunSent?.(run, request);
+    return request;
   }
 
   /** Open the created chat with the prompt row the composer showed. */
@@ -261,14 +271,15 @@ export abstract class ChatTurns extends ChatEvents {
   }
 
   private async performSend(request: SendRequest): Promise<HarnessSession> {
-    const { sessionId, workspaceGeneration, prompt, options } = request;
+    const { sessionId, workspaceId, workspaceGeneration, prompt, options } =
+      request;
     const optimistic = this.showSentPrompt(request);
     this.pendingSends.add(sessionId);
     this.publish();
     try {
-      const updated = await this.client.harness.send(
-        sessionId,
-        harnessMessageIn(prompt, options),
+      const updated = await this.sendRun(
+        { sessionId, workspaceId, title: this.sessionTitle(sessionId) },
+        this.client.harness.send(sessionId, harnessMessageIn(prompt, options)),
       );
       if (this.workspaceIsCurrent({ workspaceGeneration })) {
         this.upsertSession(updated);
@@ -286,6 +297,10 @@ export abstract class ChatTurns extends ChatEvents {
       this.pendingSends.delete(sessionId);
       if (!this.disposed) this.publish();
     }
+  }
+
+  private sessionTitle(sessionId: string): string {
+    return this.sessions.find((row) => row.id === sessionId)?.title ?? "";
   }
 
   /**
@@ -369,7 +384,14 @@ export abstract class ChatTurns extends ChatEvents {
     // starts is not an unknown one to load.
     this.pendingSends.add(sessionId);
     try {
-      const request = this.requestEdit(sessionId, messageId, prompt, options);
+      const request = this.sendRun(
+        {
+          sessionId,
+          workspaceId: context.workspaceId,
+          title: this.sessionTitle(sessionId),
+        },
+        this.requestEdit(sessionId, messageId, prompt, options),
+      );
       this.publish();
       const updated = await request;
       if (this.selectionIsCurrent(context)) {

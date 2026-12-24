@@ -2,11 +2,13 @@ import { AppState } from "react-native";
 import { act, renderHook } from "@testing-library/react-native";
 import { createClient } from "@opencuria/client/client";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import type { ChatControllerOptions } from "../state/chat/chatStore";
 import { useChatSource } from "./useChatSource";
 
 interface MockController {
   client: unknown;
   isVisible: () => boolean;
+  onRunSent: NonNullable<ChatControllerOptions["onRunSent"]>;
   snapshot: object;
   listeners: Set<() => void>;
   disposed: number;
@@ -15,10 +17,11 @@ const mockControllers: MockController[] = [];
 jest.mock("../state/chat/chatController", () => ({
   ChatController: class {
     readonly state: MockController;
-    constructor(client: unknown, options: { isVisible: () => boolean }) {
+    constructor(client: unknown, options: Required<ChatControllerOptions>) {
       this.state = {
         client,
         isVisible: options.isVisible,
+        onRunSent: options.onRunSent,
         snapshot: { live: true },
         listeners: new Set(),
         disposed: 0,
@@ -63,6 +66,7 @@ interface Props {
   client: typeof first | null;
   userId: number | undefined;
   offline: boolean;
+  onRunSent?: ChatControllerOptions["onRunSent"];
 }
 
 function source(initialProps: Partial<Props> = {}) {
@@ -124,6 +128,18 @@ describe("useChatSource", () => {
     setState("active");
     expect(controller?.isVisible()).toBe(true);
     if (original) Object.defineProperty(AppState, "currentState", original);
+  });
+
+  it("announces sent runs to the newest listener with one controller", () => {
+    const run = { sessionId: "s1", workspaceId: "w1", title: "Chat" };
+    const request = Promise.resolve();
+    const { hook } = source();
+    mockControllers[0]?.onRunSent(run, request);
+    const onRunSent = jest.fn();
+    hook.rerender({ client: first, userId: 7, offline: false, onRunSent });
+    mockControllers[0]?.onRunSent(run, request);
+    expect(onRunSent.mock.calls).toEqual([[run, request]]);
+    expect(mockControllers).toHaveLength(1);
   });
 
   it("shows the copy saved on this device for the account while offline", () => {

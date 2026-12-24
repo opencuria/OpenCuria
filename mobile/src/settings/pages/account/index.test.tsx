@@ -4,6 +4,10 @@ import { renderAccountRoute } from "./index";
 import { PasswordPage } from "./PasswordPage";
 import { ProfilePage } from "./ProfilePage";
 
+jest.mock("../../../notifications/NotificationContext", () => ({
+  useNotifications: () => ({ controller: null }),
+}));
+
 describe("renderAccountRoute", () => {
   it.each([
     ["profile", ProfilePage],

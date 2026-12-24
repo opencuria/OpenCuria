@@ -1,55 +1,52 @@
 import { requireOptionalNativeModule } from "expo";
-import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
-import type { LiveActivity } from "expo-widgets";
-import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
-import { notificationLink } from "./target";
+import { Platform } from "react-native";
+import type { ActivityDestination, LiveActivities } from "./liveActivity.types";
 
-function wrap(
-  instance: LiveActivity<AgentActivitySnapshot>,
-): LiveActivityHandle {
-  return {
-    id: instance.getId(),
-    // No stale date: the activity shows the last state until the next one.
-    update: (snapshot) => instance.update(snapshot),
-    end: () => instance.end("immediate", undefined, new Date()),
-  };
+interface StartToken {
+  token: string;
 }
 
-const available = requireOptionalNativeModule("ExpoWidgets") !== null;
+/** `modules/opencuria-push`; builds before it had one lack these functions. */
+interface LiveActivityModule {
+  configureActivity(destination: ActivityDestination): Promise<void>;
+  /** An `AgentActivitySnapshot` as JSON, the form the server pushes too. */
+  showActivity(snapshot: string): Promise<void>;
+  stopActivity(deviceId: string): Promise<void>;
+  isActivityAllowed(): Promise<boolean>;
+  addListener(
+    event: "onActivityStartToken",
+    listener: (event: StartToken) => void,
+  ): { remove(): void };
+}
+
+const native =
+  requireOptionalNativeModule<Partial<LiveActivityModule>>("OpenCuriaPush");
 
 export const liveActivities: LiveActivities = {
-  available,
-  async instances() {
-    const { AgentActivity } = await import("./AgentActivity");
-    return AgentActivity.getInstances().map(wrap);
+  available: native?.showActivity !== undefined,
+  isNotification: Platform.OS === "android",
+  startsRemotely:
+    Platform.OS === "ios" && Number.parseFloat(Platform.Version) >= 17.2,
+  async isAllowed() {
+    return (await native?.isActivityAllowed?.()) ?? true;
   },
-  async start(snapshot) {
-    const { AgentActivity } = await import("./AgentActivity");
-    const row = snapshot.activities[0];
-    const url = row
-      ? notificationLink({
-          ...row,
-          organizationId: snapshot.organizationId,
-          deviceId: snapshot.deviceId,
-        })
-      : undefined;
-    return wrap(AgentActivity.start(snapshot, url));
+  async configure(destination) {
+    await native?.configureActivity?.(destination);
+  },
+  async show(snapshot) {
+    await native?.showActivity?.(JSON.stringify(snapshot));
+  },
+  async stop(deviceId) {
+    await native?.stopActivity?.(deviceId);
   },
   onStartToken(listener) {
-    if (!available) return () => undefined;
-    let subscription: { remove(): void } | null = null;
-    let active = true;
-    void import("expo-widgets").then(({ addPushToStartTokenListener }) => {
-      if (!active) return;
-      subscription = addPushToStartTokenListener(
-        ({ activityPushToStartToken }) => {
-          if (activityPushToStartToken) listener(activityPushToStartToken);
-        },
-      );
-    });
-    return () => {
-      active = false;
-      subscription?.remove();
-    };
+    if (Platform.OS !== "ios") return () => undefined;
+    const subscription = native?.addListener?.(
+      "onActivityStartToken",
+      ({ token }) => {
+        listener(token);
+      },
+    );
+    return () => subscription?.remove();
   },
 };

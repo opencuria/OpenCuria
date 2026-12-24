@@ -36,5 +36,10 @@ dependencies {
   // compile against its version (node_modules/expo-notifications/android).
   compileOnly expoModule('expo-notifications', 'expo.modules.notifications')
   compileOnly 'com.google.firebase:firebase-messaging:25.0.1'
+  // AgentLinkActivity hands a notification's link to JavaScript through both.
+  compileOnly expoModule('expo-linking', 'expo.modules.linking')
+  compileOnly 'com.facebook.react:react-android'
   testImplementation 'junit:junit:4.13.2'
+  // android.jar only has stubs of org.json, which the unit tests use for real.
+  testImplementation 'org.json:json:20251224'
 }

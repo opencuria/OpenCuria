@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -12,6 +12,7 @@ from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.activity import ConversationActivityRepository
+from apps.harness.todos.models import Todo
 from apps.organizations.models import Organization
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.factories import create_member
@@ -104,9 +105,7 @@ def test_roots_load_for_their_starter_and_the_workspace_owner(
 
     assert [row.id for row in Repo.busy_roots(org, member)] == [theirs.id]
     assert {row.id for row in Repo.busy_roots(org, owner)} == {theirs.id, owners.id}
-    assert [row.id for row in Repo.finished_unread_roots(org, member, since)] == [
-        theirs.id
-    ]
+    assert [row.id for row in _finished(org, member, since)] == [theirs.id]
     (row,) = Repo.busy_roots(org, member)
     assert (row.created_by_id, row.workspace.sharing) == (
         member,
@@ -114,7 +113,13 @@ def test_roots_load_for_their_starter_and_the_workspace_owner(
     )
 
 
-def test_finished_unread_roots_skip_read_and_older_turns(harness_workspace) -> None:
+def _finished(
+    org: uuid.UUID, user: int, since: datetime, read_since: datetime | None = None
+) -> list[HarnessSession]:
+    return Repo.finished_roots(org, user, since, read_since=read_since)
+
+
+def test_finished_roots_skip_read_and_older_turns(harness_workspace) -> None:
     org = harness_workspace.organization_id
     owner = harness_workspace.created_by_id
     now = timezone.now()
@@ -127,12 +132,27 @@ def test_finished_unread_roots_skip_read_and_older_turns(harness_workspace) -> N
     _answer(stale, 0, now - timedelta(hours=2))
     reread_before = _session(harness_workspace, last_read_at=now - timedelta(hours=3))
     _answer(reread_before, 0, now - timedelta(minutes=1), finish="error", error="boom")
-    rows = Repo.finished_unread_roots(org, owner, since)
+    rows = _finished(org, owner, since)
     assert [row.id for row in rows] == [reread_before.id, unread.id]
     assert (rows[0].latest_assistant_finish, rows[0].latest_assistant_error) == (
         "error",
         "boom",
     )
+    # Those read a moment ago can be asked for as well.
+    just_read = now - timedelta(minutes=3)
+    assert {row.id for row in _finished(org, owner, since, just_read)} == {
+        reread_before.id,
+        unread.id,
+        read.id,
+    }
+    assert read.id not in {row.id for row in _finished(org, owner, since, now)}
+
+
+def test_todo_states_of_the_asked_sessions(harness_workspace) -> None:
+    mine, other = _session(harness_workspace), _session(harness_workspace)
+    todo = Todo.objects.create(session=mine, content="Step", status="completed")
+    Todo.objects.create(session=other, content="Step")
+    assert Repo.todo_states([mine.id]) == [(mine.id, "completed", todo.created_at)]
 
 
 def test_pending_gates_count_for_busy_sessions_only(harness_workspace) -> None:

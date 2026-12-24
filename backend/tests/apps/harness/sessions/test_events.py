@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 import pytest
+from django.dispatch import Signal
 
 from apps.harness.sessions import events
 from apps.harness.sessions.events import (
@@ -14,9 +15,15 @@ from apps.harness.sessions.events import (
     ConversationEvents,
     conversation_deleted,
     conversation_read,
+    conversation_renamed,
 )
 
 WORKSPACE = uuid.UUID(int=3)
+SIGNALS = {
+    conversation_read: "read",
+    conversation_renamed: "renamed",
+    conversation_deleted: "deleted",
+}
 
 
 class Recorder:
@@ -87,22 +94,22 @@ async def test_callers_on_a_loop_schedule_a_kept_task() -> None:
 def signals():
     received: list[tuple[str, dict[str, Any]]] = []
 
-    def ok(sender: object, signal: object, **kwargs: Any) -> None:
-        received.append(("read" if signal is conversation_read else "deleted", kwargs))
+    def ok(sender: object, signal: Signal, **kwargs: Any) -> None:
+        received.append((SIGNALS[signal], kwargs))
 
     def broken(sender: object, signal: object, **kwargs: Any) -> None:
         raise RuntimeError("consumer down")
 
-    for signal in (conversation_read, conversation_deleted):
+    for signal in SIGNALS:
         signal.connect(ok, weak=False, dispatch_uid=f"test-ok-{id(signal)}")
         signal.connect(broken, weak=False, dispatch_uid=f"test-broken-{id(signal)}")
     yield received
-    for signal in (conversation_read, conversation_deleted):
+    for signal in SIGNALS:
         signal.disconnect(dispatch_uid=f"test-ok-{id(signal)}")
         signal.disconnect(dispatch_uid=f"test-broken-{id(signal)}")
 
 
-def test_reads_and_deletions_reach_consumers_despite_failures(
+def test_conversation_changes_reach_consumers_despite_failures(
     signals, monkeypatch
 ) -> None:
     logged: list[tuple[str, dict[str, Any]]] = []
@@ -112,9 +119,11 @@ def test_reads_and_deletions_reach_consumers_despite_failures(
     session, organization = uuid.UUID(int=4), uuid.UUID(int=5)
     service = ConversationEvents()
     service.read(session)
+    service.renamed(session)
     service.deleted(session, organization_id=organization, recipient_id=7)
     assert signals == [
         ("read", {"session_id": session}),
+        ("renamed", {"session_id": session}),
         (
             "deleted",
             {"session_id": session, "organization_id": organization, "recipient_id": 7},
@@ -123,6 +132,7 @@ def test_reads_and_deletions_reach_consumers_despite_failures(
     mine = [(name, kw) for name, kw in logged if "broken" in kw["receiver"]]
     assert [name for name, _ in mine] == [
         "conversation_read_receiver_failed",
+        "conversation_renamed_receiver_failed",
         "conversation_deleted_receiver_failed",
     ]
     assert all(kw["session_id"] == str(session) for _, kw in mine)

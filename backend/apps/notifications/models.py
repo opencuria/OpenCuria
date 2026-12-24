@@ -10,6 +10,7 @@ from django.db import models
 from django.utils import timezone
 from pydantic import JsonValue
 
+from apps.accounts.models import LoginSession
 from apps.organizations.models import owning_organization, owning_user
 from common.models import creation_timestamp, uuid_primary_key
 
@@ -24,8 +25,8 @@ class MobileDevice(models.Model):
     backend never sees native APNs/FCM tokens: it stores the push proxy's opaque
     handles and the device's public encryption key. Handles and the auth secret
     are encrypted at rest and never returned through the public API. A
-    registration is valid only while its user's password is unchanged
-    (``auth_hash``).
+    registration is valid only while the sign-in that made it lasts
+    (``login_session``) and its user's password is unchanged (``auth_hash``).
     """
 
     id = uuid_primary_key()
@@ -33,6 +34,15 @@ class MobileDevice(models.Model):
     user_id: int
     organization = owning_organization()
     organization_id: uuid.UUID
+    #: None for a registration of an earlier release, until the app renews it.
+    login_session: models.ForeignKey[LoginSession | None] = models.ForeignKey(
+        LoginSession,
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    login_session_id: uuid.UUID | None
     platform: models.CharField[str, str] = models.CharField(
         max_length=7, choices=[("ios", "iOS"), ("android", "Android")]
     )
@@ -58,12 +68,18 @@ class MobileDevice(models.Model):
     live_activities_enabled: models.BooleanField[bool, bool] = models.BooleanField(
         default=False
     )
+    #: The shown Live Activity's update token (iOS). The hash finds the same
+    #: activity reported for another account or organization.
     encrypted_activity_handle: models.TextField[str, str] = models.TextField(
         blank=True, default=""
     )
-    #: The push-to-start token's handle (iOS 17.2 and later): the server starts
-    #: the Live Activity while none is shown. The hash finds the same token
-    #: registered for another account or organization.
+    activity_handle_hash: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default="", db_index=True
+    )
+    #: The push-to-start token's handle (iOS 17.2 and later), registered only
+    #: by members who want runs to start the Live Activity while the app is
+    #: closed. The hash finds the same token registered for another account or
+    #: organization.
     encrypted_activity_start_handle: models.TextField[str, str] = models.TextField(
         blank=True, default=""
     )
@@ -71,8 +87,20 @@ class MobileDevice(models.Model):
         max_length=64, blank=True, default="", db_index=True
     )
     #: When the shown Live Activity started, or its push-to-start was sent
-    #: while no activity handle is registered yet.
+    #: while no activity handle is registered yet. On Android, which has no
+    #: activity handles: since when the ongoing notification is shown.
     activity_started_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    #: When the user swiped the Live Activity away; only runs that began later
+    #: show it again.
+    activity_dismissed_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    #: When the app last reported that it shows none, for example because
+    #: another account's took its place: runs that began before had their
+    #: chance and are not started by push.
+    activity_hidden_at: models.DateTimeField[datetime | None, datetime | None] = (
         models.DateTimeField(null=True, blank=True)
     )
     #: Hash of the key the app's native code reports the shown Live Activity
@@ -80,10 +108,30 @@ class MobileDevice(models.Model):
     activity_key_hash: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
     )
-    #: Unix second of the last Live Activity push. iOS ignores a push whose
-    #: timestamp is not newer than the last one it applied.
+    #: Unix second of the last Live Activity push, or of the activity's start by
+    #: the phone's clock. iOS ignores a push whose timestamp is not newer.
     activity_timestamp: models.PositiveBigIntegerField[int, int] = (
         models.PositiveBigIntegerField(default=0)
+    )
+    #: Digests of the last pushed state and of its phases alone: the same state
+    #: is not pushed twice, and new phases are pushed at once.
+    activity_state_digest: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    activity_phases_digest: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    #: When the worker next compares the Live Activity with the running
+    #: agents; None while there is nothing to wait for.
+    activity_due_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True, db_index=True)
+    )
+    activity_locked_until: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    #: Failed attempts since the last push that worked.
+    activity_attempts: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=0)
     )
     auth_hash: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
@@ -98,7 +146,7 @@ class MobileDevice(models.Model):
 
 
 class PushDelivery(models.Model):
-    """Idempotent work that survives process restarts and proxy outages."""
+    """An alert to deliver once, across process restarts and proxy outages."""
 
     id = uuid_primary_key()
     device: models.ForeignKey[MobileDevice] = models.ForeignKey(
@@ -106,14 +154,10 @@ class PushDelivery(models.Model):
     )
     device_id: uuid.UUID
     event_key: models.CharField[str, str] = models.CharField(max_length=255)
-    kind: models.CharField[str, str] = models.CharField(
-        max_length=8, choices=[("alert", "Alert"), ("activity", "Activity")]
-    )
     payload: models.JSONField[dict[str, JsonValue], dict[str, JsonValue]] = (
         models.JSONField(default=dict)
     )
-    #: pending, sent, failed, expired, or superseded (an activity refresh that
-    #: another push of the same device's current state covered).
+    #: pending, sent, failed or expired.
     status: models.CharField[str, str] = models.CharField(
         max_length=10, default="pending", db_index=True
     )
@@ -124,8 +168,7 @@ class PushDelivery(models.Model):
     available_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now, db_index=True
     )
-    #: When the delivery first became due (later than ``created_at`` for
-    #: scheduled refreshes); its lifetime counts from here.
+    #: When the delivery first became due; its lifetime counts from here.
     due_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now
     )
@@ -144,8 +187,7 @@ class PushDelivery(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["device", "event_key", "kind"],
-                name="mobile_delivery_event_uniq",
+                fields=["device", "event_key"], name="mobile_delivery_event_uniq"
             )
         ]
         indexes = [
@@ -155,4 +197,4 @@ class PushDelivery(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.kind} {self.event_key} ({self.status})"
+        return f"{self.event_key} ({self.status})"
