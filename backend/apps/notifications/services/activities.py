@@ -226,13 +226,14 @@ class ActivityDelivery(DeviceSender):
             # Nothing can follow before the app has reported the new activity.
             stale_at = state.read_at + ACTIVITY_START_LIFETIME
         snapshot = messages.activity_snapshot(device, state, stale_at)
+        stale_date = int(stale_at.timestamp()) if stale_at else None
         return ProxyMessage(
             handle=decrypt_value(handle),
             type=_PUSH_TYPES[plan.push or "update"],
             payload=self.seal(device, snapshot, ACTIVITY_PADDED_SIZE),
             ttl=int(lifetime.total_seconds()),
             timestamp=timestamp,
-            stale_date=int(stale_at.timestamp()) if stale_at else None,
+            stale_date=stale_date,
             dismissal_date=timestamp if plan.push == "end" else None,
             urgent=plan.push == "update" and plan.urgent,
         )

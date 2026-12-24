@@ -901,7 +901,7 @@ ignore_names = [
   "handle_workspace_stopped", "handle_workspace_updated",
   "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
   "pending_generation", "resolved_at", "revoked_account_id",
-  "dismissal_date", "download_url", "multiple", "product_keys", "stale_date",
+  "dismissal_date", "download_url", "multiple", "product_keys",
 ]
 
 [tool.deptry]
