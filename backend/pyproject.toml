@@ -974,6 +974,10 @@ output = "coverage.json"
 # forked child cannot use, so its database teardown would hang.
 mutants_dir = "mutants/backend"
 process_isolation = "forkserver"
+# mutmut stops a mutant after 15 * (its tests' own time + this) seconds and
+# counts it as killed. That time leaves out the test database every mutant
+# creates first (4 s, more under load), which the default of 1 has no room for.
+timeout_constant = 4.0
 source_paths = ["apps", "common", "config"]
 also_copy = ["conftest.py", "manage.py", "../contracts"]
 only_mutate = [
