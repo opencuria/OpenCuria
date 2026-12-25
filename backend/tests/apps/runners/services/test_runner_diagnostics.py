@@ -18,6 +18,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.repositories.runners import RunnerRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
@@ -244,6 +245,8 @@ def test_only_the_owner_reads_the_retained_diagnostic(runner, stopped_workspace,
         "workspace:error",
         runner_failure(data, diagnostic_code="disk_shrink_unsupported"),
     )
+    # The stored diagnostic does not need the runner, which would not answer here.
+    RunnerRepository.set_offline(runner)
     permissions = [APIKeyPermission.WORKSPACES_READ, APIKeyPermission.RUNNERS_READ]
     owner = api_client(user, runner.organization, permissions)
     other = api_client(stranger, runner.organization, permissions)
