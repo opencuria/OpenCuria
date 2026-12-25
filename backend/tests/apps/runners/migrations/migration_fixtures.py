@@ -1,4 +1,4 @@
-"""Moving the test database between migrations of the runners app."""
+"""Moving the test database between migrations of an app."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def migrate(targets: list[tuple[str, str]]) -> None:
 def latest() -> list[tuple[str, str]]:
     """The newest migrations of every app, which every other test expects.
 
-    Migrating this app back also unapplies the migrations of other apps that
+    Migrating an app back also unapplies the migrations of other apps that
     depend on it, so restoring only its own leaf would leave them unapplied.
     """
     return MigrationExecutor(connection).loader.graph.leaf_nodes()

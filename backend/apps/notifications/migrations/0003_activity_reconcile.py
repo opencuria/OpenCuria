@@ -24,6 +24,15 @@ def forget_start_handles(apps, schema_editor):
     )
 
 
+def check_changed_devices(apps, schema_editor):
+    """Run the foreign key checks a device's second update left pending.
+
+    PostgreSQL creates no index on a table with pending checks, and the new
+    columns' indexes come last in this migration.
+    """
+    schema_editor.connection.check_constraints()
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0002_login_sessions"),
@@ -101,4 +110,5 @@ class Migration(migrations.Migration):
         ),
         migrations.RunPython(refresh_shown_activities, migrations.RunPython.noop),
         migrations.RunPython(forget_start_handles, migrations.RunPython.noop),
+        migrations.RunPython(check_changed_devices, migrations.RunPython.noop),
     ]
