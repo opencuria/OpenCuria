@@ -58,6 +58,20 @@ function mountPanel() {
   return wrapper
 }
 
+const pathField = (wrapper: VueWrapper) =>
+  wrapper.find<HTMLInputElement>('[data-testid="side-panel-preview-page"]')
+
+function shownPath(wrapper: VueWrapper): string {
+  return pathField(wrapper).element.value
+}
+
+/** Type `path` into the toolbar and press Enter. */
+async function openPath(wrapper: VueWrapper, path: string): Promise<void> {
+  pathField(wrapper).element.focus()
+  await pathField(wrapper).setValue(path)
+  await pathField(wrapper).trigger('keydown', { key: 'Enter' })
+}
+
 /** A message the preview's bridge posts to the web app. */
 function fromPreview(wrapper: VueWrapper, data: unknown, origin = ORIGIN): void {
   const source = wrapper.find('iframe').element.contentWindow
@@ -104,10 +118,10 @@ describe('SidePanelPreview', () => {
 
     fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/todos' }, 'https://evil.test')
     await flushPromises()
-    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/')
+    expect(shownPath(wrapper)).toBe('/')
     fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/todos' })
     await flushPromises()
-    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/todos')
+    expect(shownPath(wrapper)).toBe('/todos')
 
     await wrapper.find('[data-testid="side-panel-preview-reload"]').trigger('click')
     expect(wrapper.find('iframe').attributes('src')).toBe(`${ORIGIN}/todos`)
@@ -176,7 +190,8 @@ describe('SidePanelPreview', () => {
     const post = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined)
     fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/admin/' }, view)
     await flushPromises()
-    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe(':8000/admin/')
+    expect(shownPath(wrapper)).toBe('/admin/')
+    expect(wrapper.find('[data-testid="side-panel-preview-port"]').text()).toBe(':8000')
     // The agent's element goes to the view; recordings listen there too.
     usePreviewsStore().show('workspace-1', {
       process: 'web',
@@ -198,7 +213,45 @@ describe('SidePanelPreview', () => {
     // Back on the preview's pages.
     fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/' })
     await flushPromises()
-    expect(wrapper.find('[data-testid="side-panel-preview-page"]').text()).toBe('/')
+    expect(shownPath(wrapper)).toBe('/')
+  })
+
+  it('opens a typed path and stays there when the page has no bridge', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+      makeProcess({ id: 'p-2', name: 'other' }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/' })
+    await openPath(wrapper, '/api/health?full=1')
+    const src = `${ORIGIN}/api/health?full=1`
+    expect(wrapper.find('iframe').attributes('src')).toBe(src)
+    expect(shownPath(wrapper)).toBe('/api/health?full=1')
+
+    // JSON never reports itself: reloading and coming back keep the path.
+    await wrapper.find('[data-testid="side-panel-preview-reload"]').trigger('click')
+    expect(wrapper.find('iframe').attributes('src')).toBe(src)
+    usePreviewsStore().select('workspace-1', 'other')
+    await flushPromises()
+    expect(shownPath(wrapper)).toBe('/')
+    usePreviewsStore().select('workspace-1', 'web')
+    await flushPromises()
+    expect(shownPath(wrapper)).toBe('/api/health?full=1')
+  })
+
+  it('opens a typed path on the port view the preview is on', async () => {
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+    const view = 'https://k3x7-8000.preview.test'
+    fromPreview(wrapper, { type: 'opencuria:preview-page', url: '/admin/' }, view)
+    await flushPromises()
+    await openPath(wrapper, '/docs')
+    expect(wrapper.find('iframe').attributes('src')).toBe(`${view}/docs`)
+    expect(wrapper.find('[data-testid="side-panel-preview-port"]').text()).toBe(':8000')
   })
 
   const admin = {

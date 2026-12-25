@@ -34,12 +34,14 @@ describe('previews store', () => {
     expect(store.frameFor('ws-1', 'web')).toEqual({
       preview,
       src: 'https://k3x7.preview.test/__opencuria/auth?path=/',
+      page: '/',
       revision: 1,
     })
     expect(store.isLoading('ws-1', 'web')).toBe(false)
     store.reload('ws-1', 'web', '/todos?x=1')
     expect(store.frameFor('ws-1', 'web')).toMatchObject({
       src: 'https://k3x7.preview.test/todos?x=1',
+      page: '/todos?x=1',
       revision: 2,
     })
     // Loading again logs in anew; the preview is known by now.
@@ -88,6 +90,17 @@ describe('previews store', () => {
     store.reload('ws-1', 'web', '/x', 'https://evil.test')
     expect(store.frameFor('ws-1', 'web')?.src).toBe('https://k3x7.preview.test/x')
   })
+
+  it.each(['//evil.test/x', '/\\evil.test/x', '/\t/evil.test/x'])(
+    'never leaves the preview for a path like %j',
+    async (path) => {
+      const store = usePreviewsStore()
+      await store.load('ws-1', 'web')
+      store.reload('ws-1', 'web', path)
+      const src = store.frameFor('ws-1', 'web')?.src ?? ''
+      expect(new URL(src).origin).toBe('https://k3x7.preview.test')
+    },
+  )
 
   it('names the entry route of a page for new tabs', () => {
     expect(previewEntryPath('k3x7', '/todos?x=1')).toBe('/preview/k3x7?path=%2Ftodos%3Fx%3D1')

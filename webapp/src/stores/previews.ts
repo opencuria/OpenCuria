@@ -21,6 +21,8 @@ export interface PreviewFrame {
   preview: Preview
   /** The entry URL first, then the preview's own URLs. */
   src: string
+  /** The path `src` leads to. */
+  page: string
   /** Changes whenever the iframe has to load `src` again. */
   revision: number
 }
@@ -98,7 +100,7 @@ export const usePreviewsStore = defineStore('previews', () => {
       const preview = await previewOf(workspaceId, process)
       const entry = await previewEntry(preview.key, path)
       const revision = (frames.value[key]?.revision ?? 0) + 1
-      frames.value = { ...frames.value, [key]: { preview, src: entry.url, revision } }
+      frames.value = { ...frames.value, [key]: { preview, src: entry.url, page: path, revision } }
     } catch (error: unknown) {
       errors.value = { ...errors.value, [key]: errorMessage(error) }
     } finally {
@@ -107,16 +109,19 @@ export const usePreviewsStore = defineStore('previews', () => {
   }
 
   /**
-   * Load `path` of the logged-in preview again (its cookie still holds), on
-   * `origin` when the iframe shows one of its port views.
+   * Load `path` of the logged-in preview (its cookie still holds), again or
+   * anew, on `origin` when the iframe shows one of its port views.
    */
   function reload(workspaceId: string, process: string, path: string, origin = ''): void {
     const key = frameKey(workspaceId, process)
     const frame = frames.value[key]
     if (!frame) return
     const base = origin && previewViewLabel(frame.preview, origin) ? origin : frame.preview.url
-    const src = new URL(path || '/', base).href
-    frames.value = { ...frames.value, [key]: { ...frame, src, revision: frame.revision + 1 } }
+    const page = path || '/'
+    // Appended, not resolved: a path like `//host` never leaves the preview.
+    const src = new URL(base).origin + page
+    const revision = frame.revision + 1
+    frames.value = { ...frames.value, [key]: { ...frame, src, page, revision } }
   }
 
   /** Show the agent's element: its preview becomes the one on screen. */

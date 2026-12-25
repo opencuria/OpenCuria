@@ -5,11 +5,12 @@
  * The iframe shows the preview on its own origin; the single-use entry URL
  * logs it in, its cookie then keeps it logged in. The preview's bridge script
  * reports the page it shows, takes part in voice recordings and outlines the
- * elements the agent shows (`preview_show`). "Open in new tab" opens the
- * web app's entry route, which logs the new tab into the same page. Pages of
- * other workspace ports open in the preview's port views (origins of their
- * own); the panel follows the iframe there. "Logins" lists the test logins
- * of the app on the page's port and fills one through the bridge.
+ * elements the agent shows (`preview_show`). The path in the toolbar can be
+ * edited to open another page. "Open in new tab" opens the web app's entry
+ * route, which logs the new tab into the same page. Pages of other workspace
+ * ports open in the preview's port views (origins of their own); the panel
+ * follows the iframe there. "Logins" lists the test logins of the app on the
+ * page's port and fills one through the bridge.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AppWindow, ExternalLink, RefreshCw } from '@lucide/vue'
@@ -35,6 +36,7 @@ import {
 } from '@opencuria/chat-core/testLogins'
 import type { TestLogin, TestLoginFile } from '@opencuria/client/logins'
 import LoginMenu from './LoginMenu.vue'
+import PreviewPath from './PreviewPath.vue'
 
 const props = defineProps<{
   workspaceId: string
@@ -45,7 +47,7 @@ const processesStore = useProcessesStore()
 const notifications = useNotificationStore()
 
 const iframe = ref<HTMLIFrameElement | null>(null)
-/** The page the preview shows, as its bridge reports it. */
+/** The path the preview shows: the one it loads, then what its bridge reports. */
 const page = ref('/')
 /** The port view the iframe shows (its origin and label); null: the preview's pages. */
 const view = ref<{ origin: string; label: string } | null>(null)
@@ -72,10 +74,8 @@ const frame = computed(() =>
 const origin = computed(() => (frame.value ? new URL(frame.value.preview.url).origin : ''))
 /** Where the iframe's bridge is: the preview or the port view it went to. */
 const viewOrigin = computed(() => view.value?.origin ?? origin.value)
-/** The page as the panel shows it: `:<port>/path` on a port view. */
-const shownPage = computed(() =>
-  view.value ? `:${view.value.label.split('-').pop() ?? ''}${page.value}` : page.value,
-)
+/** The port of a port view as the panel shows it before the path; else empty. */
+const viewPort = computed(() => (view.value ? `:${view.value.label.split('-').pop() ?? ''}` : ''))
 const loading = computed(() =>
   current.value ? previews.isLoading(props.workspaceId, current.value) : false,
 )
@@ -87,7 +87,7 @@ watch(
   current,
   (process) => {
     ready.value = false
-    page.value = '/'
+    page.value = previews.frameFor(props.workspaceId, process)?.page ?? '/'
     view.value = null
     port.value = 0
     if (process && !previews.frameFor(props.workspaceId, process))
@@ -181,6 +181,12 @@ function reload(): void {
   previews.reload(props.workspaceId, current.value, page.value, viewOrigin.value)
 }
 
+/** Open `path` where the preview is now (it may be on a port view). */
+function openPath(path: string): void {
+  page.value = path
+  reload()
+}
+
 function openInTab(): void {
   const label = view.value?.label ?? frame.value?.preview.key
   if (label) window.open(previewEntryPath(label, page.value), '_blank', 'noopener')
@@ -219,13 +225,16 @@ onBeforeUnmount(() => {
           }}</SelectItem>
         </SelectContent>
       </Select>
-      <span v-else class="truncate text-xs font-medium text-foreground">{{ current }}</span>
+      <span v-else class="max-w-40 shrink-0 truncate text-xs font-medium text-foreground">{{
+        current
+      }}</span>
       <span
-        class="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-        :title="shownPage"
-        data-testid="side-panel-preview-page"
-        >{{ frame ? shownPage : '' }}</span
+        v-if="viewPort"
+        class="font-mono text-xs text-muted-foreground"
+        data-testid="side-panel-preview-port"
+        >{{ viewPort }}</span
       >
+      <PreviewPath :path="frame ? page : ''" :disabled="!frame" @open="openPath" />
       <LoginMenu
         :origin="localOrigin"
         :test-logins="logins"
