@@ -399,28 +399,42 @@ export class NotificationController {
       auth_secret: keys.authSecret,
       notifications_enabled: notifications,
       live_activities_enabled: liveActivities,
-      ...(await this.activityRegistration(liveActivities, keys.activityKey)),
+      ...(await this.activityRegistration(liveActivities, keys)),
     };
   }
 
   /**
-   * With Live Activities on: the key the native code reports the shown
-   * activity with and, only if the user wants the server to start one while
-   * the app is closed, the push-to-start handle.
+   * With Live Activities on: the keys to seal them for, the key the native
+   * code reports the shown activity with and, only if the user wants the
+   * server to start one while the app is closed, the push-to-start handle.
    */
   private async activityRegistration(
     enabled: boolean,
-    activityKey: string,
+    keys: Required<PushKeys>,
   ): Promise<
-    Pick<MobileDeviceRegistration, "remote_start_handle" | "activity_key">
+    Pick<
+      MobileDeviceRegistration,
+      | "remote_start_handle"
+      | "activity_key"
+      | "activity_encryption_key"
+      | "activity_auth_secret"
+    >
   > {
-    if (!enabled) return { remote_start_handle: "", activity_key: "" };
+    if (!enabled)
+      return {
+        remote_start_handle: "",
+        activity_key: "",
+        activity_encryption_key: "",
+        activity_auth_secret: "",
+      };
     return {
       remote_start_handle:
         this.startToken && this.preferences?.liveActivityStarts
           ? await this.handle("activity", this.startToken)
           : "",
-      activity_key: activityKey,
+      activity_key: keys.activityKey,
+      activity_encryption_key: keys.activityPublicKey,
+      activity_auth_secret: keys.activityAuthSecret,
     };
   }
 
@@ -432,7 +446,13 @@ export class NotificationController {
     environment: "sandbox" | "production";
     keys: Required<PushKeys>;
   }> {
-    const none = { publicKey: "", authSecret: "", activityKey: "" };
+    const none = {
+      publicKey: "",
+      authSecret: "",
+      activityPublicKey: "",
+      activityAuthSecret: "",
+      activityKey: "",
+    };
     if (!reachable) return { environment: "production", keys: none };
     const environment = await this.native.environment();
     const keys = await this.native.keys(deviceId);

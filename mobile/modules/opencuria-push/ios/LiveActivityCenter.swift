@@ -230,7 +230,7 @@ final class LiveActivityCenter {
   private func update(
     _ activity: AgentActivity, to state: AgentActivityState, props: String
   ) async {
-    let content = Self.content(state, props: props)
+    let content = Self.content(props)
     if #available(iOS 17.2, *), let updatedAt = state.updatedAt, let current {
       await activity.update(
         content, alertConfiguration: nil,
@@ -251,7 +251,7 @@ final class LiveActivityCenter {
     do {
       let activity = try AgentActivity.request(
         attributes: LiveActivityAttributes(),
-        content: Self.content(state, props: props),
+        content: Self.content(props),
         pushType: .token
       )
       current = Current(id: activity.id, startedAt: .now, deviceId: state.deviceId)
@@ -272,13 +272,12 @@ final class LiveActivityCenter {
     }
   }
 
+  /// Without a stale date: the last state shows until the next one.
   private static func content(
-    _ state: AgentActivityState, props: String
+    _ props: String
   ) -> ActivityContent<LiveActivityAttributes.ContentState> {
     ActivityContent(
-      state: .init(name: LiveActivityAttributes.name, props: props),
-      staleDate: state.staleAt
-    )
+      state: .init(name: LiveActivityAttributes.name, props: props), staleDate: nil)
   }
 
   /// Counts as gone from now on; iOS takes it off the screen a moment later.

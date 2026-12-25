@@ -108,6 +108,15 @@ class MobileDevice(models.Model):
     activity_key_hash: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
     )
+    #: The receiver key and auth secret Live Activity pushes are sealed for (iOS):
+    #: the process that draws them cannot read the installation's private key.
+    #: Empty for earlier apps.
+    activity_encryption_key: models.CharField[str, str] = models.CharField(
+        max_length=100, blank=True, default=""
+    )
+    encrypted_activity_auth_secret: models.TextField[str, str] = models.TextField(
+        blank=True, default=""
+    )
     #: Unix second of the last Live Activity push, or of the activity's start by
     #: the phone's clock. iOS ignores a push whose timestamp is not newer.
     activity_timestamp: models.PositiveBigIntegerField[int, int] = (

@@ -65,7 +65,6 @@ class ProxyMessage:
     ttl: int
     collapse_id: str | None = None
     timestamp: int | None = None
-    stale_date: int | None = None
     dismissal_date: int | None = None
     #: A Live Activity update the user waits for: the proxy sends it at once.
     urgent: bool = False

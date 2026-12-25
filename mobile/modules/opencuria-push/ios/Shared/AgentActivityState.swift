@@ -71,8 +71,6 @@ struct AgentActivityState: Equatable {
   let runs: [Run]
   /// When the server read this state; orders states.
   let updatedAt: Date?
-  /// When the state is too old to trust, unless another one arrives.
-  let staleAt: Date?
   /// When the user swiped the activity away: runs started before do not
   /// bring it back.
   let dismissedAt: Date?
@@ -102,7 +100,12 @@ extension AgentActivityState {
   /// Reads content state props; nil when this device cannot read them.
   static func decode(props: String) -> AgentActivityState? {
     if props.hasPrefix("{") { return decode(json: Data(props.utf8)) }
-    return OpenCuriaPushCrypto.decrypt(base64url: props).flatMap { decode(json: $0) }
+    let pushed =
+      OpenCuriaPushCrypto.decrypt(base64url: props, with: OpenCuriaActivityKeys.all())
+      // A server that does not know the activity's keys yet uses those of
+      // notifications, which the app can read but the widget cannot.
+      ?? OpenCuriaPushCrypto.decrypt(base64url: props, with: OpenCuriaPushKeys.all())
+    return pushed.flatMap { decode(json: $0) }
   }
 
   /// Reads the server's snapshot. Unknown fields are ignored and fields added
@@ -116,7 +119,6 @@ extension AgentActivityState {
       finishedCount: wire.finishedCount,
       runs: wire.activities.map(\.run),
       updatedAt: wire.updatedAt.flatMap(date),
-      staleAt: wire.staleAt.flatMap(date),
       dismissedAt: wire.dismissedAt.flatMap(date)
     )
   }
@@ -128,7 +130,6 @@ extension AgentActivityState {
     let finishedCount: Int
     let activities: [Row]
     let updatedAt: String?
-    let staleAt: String?
     let dismissedAt: String?
 
     struct Row: Decodable {

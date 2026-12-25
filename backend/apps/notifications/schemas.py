@@ -35,8 +35,12 @@ class DeviceRegistrationIn(Schema):
     )
     #: The key the app's native code reports the shown Live Activity with.
     activity_key: str = Field(default="", max_length=ACTIVITY_KEY_LENGTH)
+    #: The Live Activity's own encryption key and auth secret: iOS keeps the
+    #: installation's from the process that draws it. Earlier apps send none.
+    activity_encryption_key: str = Field(default="", max_length=100)
+    activity_auth_secret: str = Field(default="", max_length=32)
 
-    @field_validator("encryption_key")
+    @field_validator("encryption_key", "activity_encryption_key")
     @classmethod
     def validate_encryption_key(cls, value: str) -> str:
         """Only valid P-256 receiver keys can be encrypted to."""
@@ -44,7 +48,7 @@ class DeviceRegistrationIn(Schema):
             decode_receiver_key(value)
         return value
 
-    @field_validator("auth_secret")
+    @field_validator("auth_secret", "activity_auth_secret")
     @classmethod
     def validate_auth_secret(cls, value: str) -> str:
         """RFC 8291 auth secrets are 16 random bytes."""

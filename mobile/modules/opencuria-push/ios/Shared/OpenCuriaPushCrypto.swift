@@ -11,22 +11,48 @@ let pushLog = os.Logger(subsystem: "dev.opencuria.push", category: "push")
 
 /// Per-account RFC 8291 keys in the app group keychain.
 ///
-/// The app creates them, the extensions read them to decrypt. They are
-/// readable after the first unlock (pushes arrive on a locked phone) and never
-/// leave this device: no iCloud sync, no backup restore onto another phone.
+/// The app creates them, the notification service extension reads them to
+/// decrypt. They are readable after the first unlock (pushes arrive on a locked
+/// phone) and never leave this device: no iCloud sync, no backup restore onto
+/// another phone. iOS keeps the keychain from Live Activities, which have keys
+/// of their own (`OpenCuriaActivityKeys`).
 public enum OpenCuriaPushKeys {
   static let service = "dev.opencuria.push.keys"
-  private static let version: UInt8 = 1
 
+  /// One receiver's key pair and auth secret.
   struct Entry {
+    private static let version: UInt8 = 1
+
     let privateKey: P256.KeyAgreement.PrivateKey
     let authSecret: Data
+
+    /// New random keys.
+    init() {
+      privateKey = P256.KeyAgreement.PrivateKey()
+      authSecret = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+    }
+
+    /// Reads `stored`; nil for anything else.
+    init?(stored: Data) {
+      let bytes = [UInt8](stored)
+      guard bytes.count == 49, bytes[0] == Self.version,
+        let privateKey = try? P256.KeyAgreement.PrivateKey(rawRepresentation: Data(bytes[1..<33]))
+      else { return nil }
+      self.privateKey = privateKey
+      authSecret = Data(bytes[33..<49])
+    }
+
+    var stored: Data { Data([Self.version]) + privateKey.rawRepresentation + authSecret }
+
+    /// What the server encrypts for: the 65-byte X9.63 point and the auth secret.
+    var publicKeys: (publicKey: Data, authSecret: Data) {
+      (privateKey.publicKey.x963Representation, authSecret)
+    }
   }
 
   public enum KeyError: Error {
     case missingAppGroup
     case keychain(OSStatus)
-    case random
   }
 
   /// expo-widgets writes the app group into every target's Info.plist.
@@ -45,26 +71,19 @@ public enum OpenCuriaPushKeys {
   /// The receiver key (65-byte X9.63 point) and auth secret for `id`, created once.
   public static func publicKeys(for id: String) throws -> (publicKey: Data, authSecret: Data) {
     guard let group = accessGroup else { throw KeyError.missingAppGroup }
-    if let entry = read(id: id, group: group) {
-      return (entry.privateKey.publicKey.x963Representation, entry.authSecret)
-    }
-    var auth = Data(count: 16)
-    let status = auth.withUnsafeMutableBytes {
-      SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!)
-    }
-    guard status == errSecSuccess else { throw KeyError.random }
-    let privateKey = P256.KeyAgreement.PrivateKey()
+    if let entry = read(id: id, group: group) { return entry.publicKeys }
+    let created = Entry()
     var item = query(group)
     item[kSecAttrAccount as String] = id
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     item[kSecAttrSynchronizable as String] = false
-    item[kSecValueData as String] = Data([version]) + privateKey.rawRepresentation + auth
+    item[kSecValueData as String] = created.stored
     let added = SecItemAdd(item as CFDictionary, nil)
     if added == errSecDuplicateItem, let entry = read(id: id, group: group) {
-      return (entry.privateKey.publicKey.x963Representation, entry.authSecret)
+      return entry.publicKeys
     }
     guard added == errSecSuccess else { throw KeyError.keychain(added) }
-    return (privateKey.publicKey.x963Representation, auth)
+    return created.publicKeys
   }
 
   /// The key the app reports the shown Live Activity to the server with.
@@ -110,7 +129,7 @@ public enum OpenCuriaPushKeys {
       }
       return []
     }
-    return rows.compactMap { ($0[kSecValueData as String] as? Data).flatMap(decode) }
+    return rows.compactMap { ($0[kSecValueData as String] as? Data).flatMap(Entry.init(stored:)) }
   }
 
   private static func read(id: String, group: String) -> Entry? {
@@ -122,15 +141,7 @@ public enum OpenCuriaPushKeys {
     guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess,
       let data = result as? Data
     else { return nil }
-    return decode(data)
-  }
-
-  private static func decode(_ data: Data) -> Entry? {
-    let bytes = [UInt8](data)
-    guard bytes.count == 49, bytes[0] == version,
-      let privateKey = try? P256.KeyAgreement.PrivateKey(rawRepresentation: Data(bytes[1..<33]))
-    else { return nil }
-    return Entry(privateKey: privateKey, authSecret: Data(bytes[33..<49]))
+    return Entry(stored: data)
   }
 }
 
@@ -147,10 +158,10 @@ public enum OpenCuriaPushCrypto {
     public let data: [String: Any]
   }
 
-  /// Decrypt the push proxy's `enc` value with any of this device's account keys.
-  public static func decrypt(base64url value: String) -> Data? {
+  /// Decrypt what the server sealed for any of `keys`, one entry per account.
+  static func decrypt(base64url value: String, with keys: [OpenCuriaPushKeys.Entry]) -> Data? {
     guard let body = base64url(value) else { return nil }
-    for entry in OpenCuriaPushKeys.all() {
+    for entry in keys {
       if let plaintext = decrypt(body, privateKey: entry.privateKey, authSecret: entry.authSecret) {
         return plaintext
       }
@@ -158,8 +169,9 @@ public enum OpenCuriaPushCrypto {
     return nil
   }
 
+  /// The notification in the push proxy's `enc` value.
   public static func alert(fromEncrypted value: String) -> Alert? {
-    guard let plaintext = decrypt(base64url: value),
+    guard let plaintext = decrypt(base64url: value, with: OpenCuriaPushKeys.all()),
       let object = try? JSONSerialization.jsonObject(with: plaintext) as? [String: Any],
       let title = object["title"] as? String,
       let body = object["body"] as? String

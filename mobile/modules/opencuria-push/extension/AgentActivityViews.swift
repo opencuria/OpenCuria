@@ -7,9 +7,6 @@ struct AgentActivityContent {
   /// nil when this device cannot read the state, for example because the
   /// account that started the activity has signed out.
   let state: AgentActivityState?
-  /// No update arrived for longer than the server ever pauses, so nobody
-  /// knows whether the agents still run.
-  let isStale: Bool
 
   var lead: AgentActivityState.Run? { state?.runs.first }
 
@@ -31,11 +28,11 @@ struct AgentActivityContent {
   /// Opens the lead's chat; the app itself without one.
   var url: URL? { lead.flatMap { state?.link(to: $0) } ?? URL(string: "opencuria:///") }
 
-  var look: AgentLook { lead.map { AgentLook($0.phase, isStale: isStale) } ?? .unknown }
+  var look: AgentLook { lead.map { AgentLook($0.phase) } ?? .unknown }
 
   /// Progress of the lead while it works.
   var steps: AgentActivityState.Steps? {
-    guard let lead, lead.phase == .running, !isStale else { return nil }
+    guard let lead, lead.phase == .running else { return nil }
     return lead.steps
   }
 
@@ -54,9 +51,6 @@ struct AgentActivityContent {
 
   func status(of run: AgentActivityState.Run) -> String {
     switch run.phase {
-    case .running where isStale:
-      guard let seen = state?.updatedAt else { return "No connection" }
-      return "Last seen \(seen.formatted(date: .omitted, time: .shortened))"
     case .running:
       guard let steps = run.steps else { return "Working" }
       return "Step \(min(steps.done + 1, steps.total)) of \(steps.total)"
@@ -82,9 +76,9 @@ struct AgentLook: Equatable {
     self.tint = tint
   }
 
-  init(_ phase: AgentActivityState.Phase, isStale: Bool = false) {
+  init(_ phase: AgentActivityState.Phase) {
     switch phase {
-    case .running: self.init(symbol: nil, tint: isStale ? .secondary : .agent)
+    case .running: self.init(symbol: nil, tint: .agent)
     case .waitingForApproval: self.init(symbol: "hand.raised.fill", tint: .attention)
     case .waitingForInput: self.init(symbol: "questionmark.bubble.fill", tint: .attention)
     case .completed: self.init(symbol: "checkmark", tint: .success)
@@ -235,8 +229,7 @@ private struct AgentOthers: View {
   /// In colors of its own: a link shows `.primary` and `.secondary` in its tint.
   private func row(_ run: AgentActivityState.Run) -> some View {
     HStack(spacing: 8) {
-      AgentGlyph(
-        look: AgentLook(run.phase, isStale: content.isStale), steps: nil, size: 18)
+      AgentGlyph(look: AgentLook(run.phase), steps: nil, size: 18)
       Text(run.title)
         .foregroundStyle(Color.primary)
       Spacer(minLength: 8)
@@ -263,7 +256,7 @@ struct AgentTrailing: View {
     if let lead = content.lead {
       switch lead.phase {
       case .running:
-        if !content.isStale, let startedAt = lead.startedAt {
+        if let startedAt = lead.startedAt {
           AgentTimer(startedAt: startedAt)
             .font(size == .large ? .title3.weight(.medium) : compactFont)
             .foregroundStyle(content.look.tint)

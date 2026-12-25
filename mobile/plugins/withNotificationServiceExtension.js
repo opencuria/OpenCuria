@@ -16,6 +16,7 @@ const SOURCES = [
 const WIDGET_TARGET = "ExpoWidgetsTarget";
 const WIDGET_SOURCES = [
   CRYPTO,
+  path.join(MODULE, "ios", "Shared", "OpenCuriaActivityKeys.swift"),
   path.join(MODULE, "ios", "Shared", "AgentActivityState.swift"),
   path.join(MODULE, "extension", "AgentActivityWidget.swift"),
   path.join(MODULE, "extension", "AgentActivityViews.swift"),

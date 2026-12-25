@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
@@ -31,6 +32,7 @@ from common.utils import decrypt_value
 from tests.apps.notifications.conftest import (
     SENT,
     DeviceKeys,
+    activity_encryption,
     another_run,
     end_run,
     mark_read,
@@ -306,14 +308,11 @@ def test_what_looks_the_same_is_not_sent_again(courier, setup, shown):
     assert pushes(courier.run(minutes=1)) == []
 
 
-def test_a_long_run_is_confirmed_before_it_looks_outdated(courier, setup, shown):
+def test_a_long_run_is_confirmed_now_and_then(courier, setup, shown):
     beats = pushes(courier.run(hours=2))
     assert len(beats) == 6
     assert not any(beat.urgent for beat in beats)
     for beat in beats:
-        assert beat.timestamp is not None
-        assert beat.stale_date is not None
-        assert beat.stale_date - beat.timestamp == policy.ACTIVITY_STALE.total_seconds()
         assert beat.ttl == policy.ACTIVITY_LIFETIME.total_seconds()
 
 
@@ -601,6 +600,7 @@ def test_turning_live_activities_off_stops_every_push(
         ("encryption_key", "BAAA", "invalid_destination"),
         ("encrypted_auth_secret", "not-a-fernet-token", "invalid_destination"),
         ("encryption_key", "", "encryption_key_missing"),
+        ("activity_encryption_key", "BAAA", "invalid_destination"),
     ],
 )
 def test_unusable_keys_send_nothing_and_are_not_retried(
@@ -611,6 +611,39 @@ def test_unusable_keys_send_nothing_and_are_not_retried(
     with rendered_logs() as logs:
         assert pushes(courier.run(hours=1)) == []
     assert logs.event("live_activity_push_not_sent")["code"] == code
+
+
+def test_the_activity_is_sealed_with_keys_of_its_own(
+    courier, setup, device_keys, activity_keys
+):
+    """IOS keeps the keychain, and so the alerts' key, from a Live Activity."""
+    org, user, *_ = setup
+    fields = {
+        "remote_start_handle": "start-handle",
+        **activity_encryption(activity_keys),
+    }
+    device = NotificationService().register(
+        user, org.id, uuid.uuid4(), registration(device_keys, **fields)
+    )
+    started = pushes(courier.run(minutes=1))
+    show_activity(device)
+    end_run(setup[4])
+    sent = courier.run(minutes=1)
+    mark_read(setup[3])
+    ended = pushes(courier.run(minutes=5))
+
+    activity = [*started, *pushes(sent), *ended]
+    assert [push.type for push in activity] == [
+        "activity_start",
+        "activity_update",
+        "activity_end",
+    ]
+    for push in activity:
+        assert activity_keys.open(push.payload)["deviceId"] == str(device.id)
+        with pytest.raises(InvalidTag):
+            device_keys.open(push.payload)
+    (alert,) = [message for message in sent if message.type == "alert"]
+    assert device_keys.open(alert.payload)["title"] == "Agent finished"
 
 
 def test_unexpected_failures_retry_and_log_no_content(courier, setup, shown):
@@ -641,7 +674,7 @@ def test_the_app_reads_the_same_state_from_the_api(
         (row["sessionId"], row["phase"], row["finishedAt"] is None)
         for row in snapshot["activities"]
     ] == [(str(other.id), "running", True), (str(session.id), "completed", False)]
-    assert snapshot["staleAt"].endswith("Z")
+    assert snapshot["staleAt"] is None
 
     # Reading it anywhere takes it off.
     monkeypatch.setattr(realtime, "emit_to_frontend", AsyncMock())

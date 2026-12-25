@@ -46,6 +46,8 @@ class DeviceRegistration:
     encrypted_activity_start_handle: str = ""
     activity_start_hash: str = ""
     activity_key_hash: str = ""
+    activity_encryption_key: str = ""
+    encrypted_activity_auth_secret: str = ""
     login_session_id: uuid.UUID | None = None
 
 
@@ -124,6 +126,10 @@ class NotificationRepository:
             ),
             "activity_start_hash": registration.activity_start_hash,
             "activity_key_hash": registration.activity_key_hash,
+            "activity_encryption_key": registration.activity_encryption_key,
+            "encrypted_activity_auth_secret": (
+                registration.encrypted_activity_auth_secret
+            ),
             "notifications_enabled_at": _enabled_at(existing, registration),
             "last_seen_at": timezone.now(),
         }

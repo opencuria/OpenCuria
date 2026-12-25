@@ -18,6 +18,7 @@ from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
 from tests.apps.notifications.conftest import (
     ACTIVITY_KEY,
+    activity_encryption,
     registration,
     show_activity,
 )
@@ -61,6 +62,8 @@ def test_invalid_native_registrations_are_rejected(client, setup, headers, devic
             },
             "push handle is required",
         ),
+        ({"activity_encryption_key": device_keys.public}, "needs its auth secret"),
+        ({"activity_auth_secret": device_keys.auth_secret}, "needs its auth secret"),
     ):
         with pytest.raises(ValueError, match=message):
             service.register(
@@ -169,6 +172,26 @@ def test_disabling_everything_forgets_handles_and_keys(setup, device, device_key
     assert not device.encrypted_push_handle
     assert not device.encryption_key
     assert not device.encrypted_auth_secret
+
+
+def test_the_activitys_keys_last_as_long_as_live_activities_are_on(
+    setup, device, device_keys, activity_keys
+):
+    org, user, *_ = setup
+    service, keys = NotificationService(), activity_encryption(activity_keys)
+    service.register(user, org.id, device.id, registration(device_keys, **keys))
+    device.refresh_from_db()
+    assert device.activity_encryption_key == activity_keys.public
+    secret = device.encrypted_activity_auth_secret
+    assert activity_keys.auth_secret not in secret
+    assert decrypt_value(secret) == activity_keys.auth_secret
+
+    off = registration(device_keys, live_activities_enabled=False, **keys)
+    service.register(user, org.id, device.id, off)
+    device.refresh_from_db()
+    assert device.encryption_key
+    assert not device.activity_encryption_key
+    assert not device.encrypted_activity_auth_secret
 
 
 def looks_due(device: MobileDevice) -> bool:

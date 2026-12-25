@@ -103,6 +103,8 @@ export function setup(
     keys: vi.fn().mockResolvedValue({
       publicKey: "device-public",
       authSecret: "device-auth",
+      activityPublicKey: "activity-public",
+      activityAuthSecret: "activity-auth",
       activityKey: "device-activity-key",
     }),
     deleteKeys: vi.fn().mockResolvedValue(undefined),

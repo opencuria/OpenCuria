@@ -62,10 +62,7 @@ extension WidgetConfiguration {
 
 extension AgentActivityContent {
   fileprivate init(_ context: ActivityViewContext<LiveActivityAttributes>) {
-    self.init(
-      state: AgentActivityState.decode(props: context.state.props),
-      isStale: context.isStale
-    )
+    self.init(state: AgentActivityState.decode(props: context.state.props))
   }
 }
 

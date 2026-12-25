@@ -10,7 +10,7 @@ from apps.notifications.schemas import (
     ActivityRegistrationIn,
     DeviceRegistrationIn,
 )
-from tests.apps.notifications.conftest import DeviceKeys
+from tests.apps.notifications.conftest import DeviceKeys, activity_encryption
 
 
 def test_a_registration_without_keys_opts_out_of_everything() -> None:
@@ -19,12 +19,14 @@ def test_a_registration_without_keys_opts_out_of_everything() -> None:
 
     assert (registration.push_handle, registration.encryption_key) == ("", "")
     assert registration.auth_secret == ""
+    assert registration.activity_encryption_key == ""
+    assert registration.activity_auth_secret == ""
     assert not registration.notifications_enabled
     assert not registration.live_activities_enabled
 
 
 def test_valid_receiver_keys_and_auth_secrets_are_accepted(
-    device_keys: DeviceKeys,
+    device_keys: DeviceKeys, activity_keys: DeviceKeys
 ) -> None:
     """A P-256 public key and a 16-byte auth secret pass unchanged."""
     registration = DeviceRegistrationIn.model_validate(
@@ -33,11 +35,14 @@ def test_valid_receiver_keys_and_auth_secrets_are_accepted(
             "push_handle": "abc_DEF-123",
             "encryption_key": device_keys.public,
             "auth_secret": device_keys.auth_secret,
+            **activity_encryption(activity_keys),
         }
     )
 
     assert registration.encryption_key == device_keys.public
     assert registration.auth_secret == device_keys.auth_secret
+    assert registration.activity_encryption_key == activity_keys.public
+    assert registration.activity_auth_secret == activity_keys.auth_secret
 
 
 @pytest.mark.parametrize(
@@ -51,6 +56,9 @@ def test_valid_receiver_keys_and_auth_secrets_are_accepted(
         {"encryption_key": "B" + "A" * 86},
         {"auth_secret": "c2hvcnQ"},
         {"auth_secret": "not base64url!"},
+        {"activity_encryption_key": "BAAA"},
+        {"activity_encryption_key": "B" + "A" * 86},
+        {"activity_auth_secret": "c2hvcnQ"},
     ],
 )
 def test_invalid_handles_and_keys_are_refused(

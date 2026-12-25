@@ -84,13 +84,6 @@ class ActivityState:
             if row.finished_at
         ]
 
-    @property
-    def stale_at(self) -> datetime | None:
-        """When the state is too old to trust unless another one arrives."""
-        if self.active:
-            return self.read_at + ACTIVITY_STALE
-        return max(self.expiries, default=None)
-
 
 def read_state(
     activity: ConversationActivityService,
@@ -137,10 +130,13 @@ def activity_row(row: ActivityRow) -> JsonObject:
     }
 
 
-def activity_snapshot(
-    device: MobileDevice, state: ActivityState, stale_at: datetime | None
-) -> JsonObject:
-    """Return the Live Activity state as the app's widget reads it."""
+def activity_snapshot(device: MobileDevice, state: ActivityState) -> JsonObject:
+    """Return the Live Activity state as the app's widget reads it.
+
+    Android takes the ongoing notification off once the state is too old to
+    trust. A Live Activity keeps showing the last state until the next one.
+    """
+    expires = device.platform == "android" and state.active
     rows = [
         *sorted(state.active, key=lambda row: _ROW_PRIORITY.get(row.phase, 2)),
         *sorted(
@@ -154,7 +150,7 @@ def activity_snapshot(
         "finishedCount": len(state.finished),
         "activities": [activity_row(row) for row in rows[:MAX_ACTIVITY_ROWS]],
         "updatedAt": state.read_at.isoformat(),
-        "staleAt": _timestamp(stale_at),
+        "staleAt": _timestamp(state.read_at + ACTIVITY_STALE if expires else None),
         "dismissedAt": _timestamp(device.activity_dismissed_at),
     }
 

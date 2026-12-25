@@ -142,6 +142,9 @@ function routeResponses(
 export interface PushKeys {
   publicKey: string;
   authSecret: string;
+  /** iOS: a second pair that only the Live Activity's pushes are sealed for. */
+  activityPublicKey?: string;
+  activityAuthSecret?: string;
   /**
    * iOS: the key the app's native code reports the shown Live Activity to the
    * server with, derived from the private key.
@@ -150,9 +153,9 @@ export interface PushKeys {
 }
 
 /**
- * Keys live in the shared keychain (iOS: app group, read by the notification
- * service and Live Activity extensions) or the Android Keystore; the private
- * key never reaches JavaScript.
+ * Keys live in the app group (iOS: the keychain for the notification service
+ * extension, a file for the Live Activity) or the Android Keystore; the private
+ * keys never reach JavaScript.
  */
 interface OpenCuriaPushModule {
   getKeys(id: string): Promise<PushKeys>;

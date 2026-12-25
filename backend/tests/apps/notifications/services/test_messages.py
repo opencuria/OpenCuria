@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from apps.harness.sessions.activity import (
     ActivityRow,
@@ -39,7 +40,7 @@ def conversation(
     )
 
 
-def installation(**fields: datetime) -> MobileDevice:
+def installation(**fields: Any) -> MobileDevice:
     return MobileDevice(id=uuid.uuid4(), organization_id=uuid.uuid4(), **fields)
 
 
@@ -70,7 +71,7 @@ def test_rows_show_attention_then_running_then_most_recently_finished():
         ],
     )
 
-    snapshot = activity_snapshot(installation(), state, None)
+    snapshot = activity_snapshot(installation(), state)
 
     assert (snapshot["activeCount"], snapshot["finishedCount"]) == (2, 2)
     assert len(rows_of(snapshot)) == MAX_ACTIVITY_ROWS
@@ -112,27 +113,30 @@ def test_the_largest_snapshot_fits_the_padded_activity_ciphertext():
         snapshot = activity_snapshot(
             installation(activity_dismissed_at=NOW),
             ActivityState(NOW, rows, rows),
-            NOW,
         )
         assert len(rows_of(snapshot)) == MAX_ACTIVITY_ROWS
         assert len(encode(snapshot)) <= ACTIVITY_PADDED_SIZE, character
 
 
-def test_a_state_goes_stale_with_its_runs():
-    """Going runs are confirmed again; finished ones leave at a known time."""
+def test_only_android_takes_an_outdated_state_off():
+    """A Live Activity shows the last state until the next one."""
     going = ActivityState(NOW, [ActivityRow(conversation(), "running")], [])
-    assert going.stale_at == NOW + policy.ACTIVITY_STALE
-    assert going.expiries == []
+    android = installation(platform="android")
+    assert activity_snapshot(android, going)["staleAt"] == "2026-12-01T13:00:30Z"
+    assert activity_snapshot(android, ActivityState(NOW, [], []))["staleAt"] is None
+    assert activity_snapshot(installation(), going)["staleAt"] is None
 
+
+def test_finished_runs_leave_at_a_known_time():
+    going = ActivityState(NOW, [ActivityRow(conversation(), "running")], [])
+    assert going.expiries == []
     first, last = NOW - timedelta(minutes=9), NOW
     done = ActivityState(NOW, [], [finished("a", last), finished("b", first)])
-    assert done.stale_at == last + policy.ACTIVITY_RETENTION
     assert sorted(done.expiries) == [
         first + policy.ACTIVITY_RETENTION,
         last + policy.ACTIVITY_RETENTION,
     ]
     assert ActivityState(NOW, [], []).is_empty
-    assert ActivityState(NOW, [], []).stale_at is None
 
 
 def test_alerts_of_a_chat_share_an_opaque_id_on_one_device():

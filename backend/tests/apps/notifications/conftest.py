@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from unittest.mock import DEFAULT, AsyncMock
 
 import jsonschema
@@ -65,7 +65,7 @@ def unb64url(value: str) -> bytes:
 
 @dataclass(frozen=True)
 class DeviceKeys:
-    """What the app keeps in its keychain: an RFC 8291 key pair and auth secret."""
+    """What the app keeps on the phone: an RFC 8291 key pair and auth secret."""
 
     private_key: ec.EllipticCurvePrivateKey
     auth: bytes
@@ -108,10 +108,20 @@ class DeviceKeys:
     def open(self, payload: str) -> dict[str, Any]:
         return json.loads(self.decrypt(payload))
 
+    @classmethod
+    def generate(cls) -> Self:
+        return cls(ec.generate_private_key(ec.SECP256R1()), os.urandom(16))
+
 
 @pytest.fixture
 def device_keys() -> DeviceKeys:
-    return DeviceKeys(ec.generate_private_key(ec.SECP256R1()), os.urandom(16))
+    return DeviceKeys.generate()
+
+
+@pytest.fixture
+def activity_keys() -> DeviceKeys:
+    """The keys of the Live Activity alone, which it finds outside the keychain."""
+    return DeviceKeys.generate()
 
 
 @pytest.fixture
@@ -125,8 +135,19 @@ def push_settings(settings):
 ACTIVITY_KEY = b64url(bytes(range(32)))
 
 
+def activity_encryption(keys: DeviceKeys) -> dict[str, str]:
+    """What the app registers for its Live Activity to decrypt with *keys*."""
+    return {
+        "activity_encryption_key": keys.public,
+        "activity_auth_secret": keys.auth_secret,
+    }
+
+
 def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
-    """An iOS installation that opted into notifications and Live Activities."""
+    """An iOS installation that opted into notifications and Live Activities.
+
+    Like apps that know no ``activity_encryption``, unless *overrides* has it.
+    """
     fields: dict[str, object] = {
         "platform": "ios",
         "push_handle": "alert-handle",

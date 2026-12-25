@@ -39,7 +39,7 @@ ACTIVITY_READ_LINGER = timedelta(minutes=3)
 ACTIVITY_LIFETIME = timedelta(hours=12)
 #: While a run is going the activity is confirmed this often ...
 ACTIVITY_HEARTBEAT = timedelta(minutes=20)
-#: ... and marked as outdated when this long nothing arrived.
+#: ... and Android takes it off when this long nothing arrived.
 ACTIVITY_STALE = timedelta(minutes=60)
 #: Titles and steps wait for each other; phases never wait. On Android every
 #: update costs a high-priority message.

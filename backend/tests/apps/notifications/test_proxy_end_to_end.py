@@ -37,7 +37,14 @@ from apps.notifications.services.activities import ActivityDelivery
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
 
-from .conftest import PROXY_URL, end_run, mark_read, registration, show_activity
+from .conftest import (
+    PROXY_URL,
+    activity_encryption,
+    end_run,
+    mark_read,
+    registration,
+    show_activity,
+)
 
 PUSH_PROXY_ROOT = Path(__file__).resolve().parents[4] / "push-proxy"
 APP_ID = "com.opencuria.mobile"
@@ -185,7 +192,7 @@ async def proxy_handle(
 )
 @pytest.mark.django_db(transaction=True)
 def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
-    clock, setup, device_keys, proxy_env, settings, backend_url
+    clock, setup, device_keys, activity_keys, proxy_env, settings, backend_url
 ):
     """Register, deliver and decrypt end to end; the proxy never sees plaintext."""
     org, user, _, session, message = setup
@@ -201,7 +208,12 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
                 user,
                 org.id,
                 uuid.uuid4(),
-                registration(device_keys, push_handle=alert, remote_start_handle=start),
+                registration(
+                    device_keys,
+                    push_handle=alert,
+                    remote_start_handle=start,
+                    **activity_encryption(activity_keys),
+                ),
             )
             proxy = PushProxyClient(http)
 
@@ -225,7 +237,7 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
 
     device = asyncio.run(scenario())
     (started, running, checked_off, alert, end) = network.deliveries()
-    _assert_started(started, device_keys)
+    _assert_started(started, activity_keys)
     assert running[2]["apns-push-type"] == "liveactivity"
     assert [push[0] for push in (running, checked_off, end)] == [
         f"/3/device/{ACTIVITY_TOKEN}"
@@ -234,14 +246,14 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
     priorities = [push[2]["apns-priority"] for push in (running, checked_off, end)]
     assert priorities == ["10", "10", "10"]
     state = running[1]["aps"]["content-state"]
-    assert device_keys.open(state["props"])["activeCount"] == 1
+    assert activity_keys.open(state["props"])["activeCount"] == 1
     assert alert[2]["apns-push-type"] == "alert"
     assert alert[2]["apns-topic"] == APP_ID
     assert device_keys.open(alert[1]["enc"])["title"] == "Agent finished"
     _assert_checked_off(
-        checked_off, device_keys, org=org, device=device, session=session
+        checked_off, activity_keys, org=org, device=device, session=session
     )
-    _assert_ended(end, device_keys)
+    _assert_ended(end, activity_keys)
     _assert_nothing_readable(network, session)
 
 
@@ -307,8 +319,8 @@ def _assert_checked_off(push, keys, *, org, device, session) -> None:
     aps = body["aps"]
     assert headers["apns-topic"] == f"{APP_ID}.push-type.liveactivity"
     assert aps["event"] == "update"
-    # The app shows it no longer than the run stays checked off.
-    assert aps["stale-date"] - aps["timestamp"] == 30 * 60 - 1
+    # It shows the last state until the next one, however late that comes.
+    assert "stale-date" not in aps
     assert "dismissal-date" not in aps
     snapshot = keys.open(aps["content-state"]["props"])
     assert snapshot == {
@@ -330,7 +342,7 @@ def _assert_checked_off(push, keys, *, org, device, session) -> None:
             }
         ],
         "updatedAt": snapshot["updatedAt"],
-        "staleAt": snapshot["staleAt"],
+        "staleAt": None,
         "dismissedAt": None,
     }
     assert snapshot["activities"][0]["finishedAt"].endswith("Z")

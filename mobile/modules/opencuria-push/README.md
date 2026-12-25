@@ -10,6 +10,9 @@ device.
   with the server. `deleteKeys(id)` runs on sign-out.
   - iOS keeps them in the keychain of the app group (`ExpoWidgetsAppGroupIdentifier`),
     readable after first unlock, never synced or restored to another device.
+  - iOS Live Activities have a second pair, a file in the app group
+    (`ios/Shared/OpenCuriaActivityKeys.swift`): the process that draws them is
+    kept from the keychain, which only a real device enforces.
   - Android encrypts them with a non-exportable Android Keystore key.
 - **iOS alerts:** `extension/NotificationService.swift` is a notification service
   extension (`plugins/withNotificationServiceExtension.js` adds the target and

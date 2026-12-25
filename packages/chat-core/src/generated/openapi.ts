@@ -5266,6 +5266,16 @@ export interface components {
          */
         DeviceRegistrationIn: {
             /**
+             * Activity Auth Secret
+             * @default
+             */
+            activity_auth_secret?: string;
+            /**
+             * Activity Encryption Key
+             * @default
+             */
+            activity_encryption_key?: string;
+            /**
              * Activity Key
              * @default
              */

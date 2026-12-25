@@ -53,6 +53,8 @@ describe("native notification lifecycle", () => {
       live_activities_enabled: false,
       remote_start_handle: "",
       activity_key: "",
+      activity_encryption_key: "",
+      activity_auth_secret: "",
     });
     expect(harness.live.stop).toHaveBeenCalled();
     expect(harness.live.show).not.toHaveBeenCalled();
@@ -103,6 +105,8 @@ describe("native notification lifecycle", () => {
         encryption_key: "device-public",
         live_activities_enabled: true,
         activity_key: "device-activity-key",
+        activity_encryption_key: "activity-public",
+        activity_auth_secret: "activity-auth",
         remote_start_handle: "",
       }),
     );

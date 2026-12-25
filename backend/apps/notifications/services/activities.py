@@ -16,7 +16,7 @@ from asgiref.sync import sync_to_async
 from cryptography.fernet import InvalidToken
 from django.utils import timezone
 
-from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
+from apps.notifications.encryption import ACTIVITY_PADDED_SIZE, encrypt
 from apps.notifications.models import MobileDevice
 from apps.notifications.policy import (
     ACTIVITY_LIFETIME,
@@ -32,7 +32,7 @@ from apps.notifications.services.activity_plan import (
     is_shown,
     plan_activity,
 )
-from apps.notifications.services.messages import ActivityState
+from apps.notifications.services.messages import ActivityState, JsonObject
 from apps.notifications.services.sender import REVOKED, DeviceSender
 from common.utils import decrypt_value
 
@@ -197,8 +197,8 @@ class ActivityDelivery(DeviceSender):
     def _android_message(
         self, device: MobileDevice, state: ActivityState
     ) -> ProxyMessage:
-        snapshot = messages.activity_snapshot(device, state, state.stale_at)
-        content: messages.JsonObject = {
+        snapshot = messages.activity_snapshot(device, state)
+        content: JsonObject = {
             "type": ANDROID_ACTIVITY_TYPE,
             "state": snapshot,
         }
@@ -211,6 +211,22 @@ class ActivityDelivery(DeviceSender):
             ttl=int(ACTIVITY_STALE.total_seconds()),
         )
 
+    @classmethod
+    def _seal_live_activity(cls, device: MobileDevice, snapshot: JsonObject) -> str:
+        """Encrypt for the process that draws Live Activities on an iPhone.
+
+        iOS keeps the installation's private key from it, so the app registers
+        a key of the activity's own. Earlier apps have none.
+        """
+        if not device.activity_encryption_key:
+            return cls.seal(device, snapshot, ACTIVITY_PADDED_SIZE)
+        return encrypt(
+            messages.encode(snapshot),
+            receiver_key=device.activity_encryption_key,
+            auth_secret=decrypt_value(device.encrypted_activity_auth_secret),
+            padded_size=ACTIVITY_PADDED_SIZE,
+        )
+
     def _ios_message(
         self,
         device: MobileDevice,
@@ -219,21 +235,17 @@ class ActivityDelivery(DeviceSender):
         timestamp: int,
     ) -> ProxyMessage:
         handle, lifetime = device.encrypted_activity_handle, ACTIVITY_LIFETIME
-        stale_at = state.stale_at
         if plan.push == "start":
             handle = device.encrypted_activity_start_handle
             lifetime = ACTIVITY_START_LIFETIME
-            # Nothing can follow before the app has reported the new activity.
-            stale_at = state.read_at + ACTIVITY_START_LIFETIME
-        snapshot = messages.activity_snapshot(device, state, stale_at)
-        stale_date = int(stale_at.timestamp()) if stale_at else None
         return ProxyMessage(
             handle=decrypt_value(handle),
             type=_PUSH_TYPES[plan.push or "update"],
-            payload=self.seal(device, snapshot, ACTIVITY_PADDED_SIZE),
+            payload=self._seal_live_activity(
+                device, messages.activity_snapshot(device, state)
+            ),
             ttl=int(lifetime.total_seconds()),
             timestamp=timestamp,
-            stale_date=stale_date,
             dismissal_date=timestamp if plan.push == "end" else None,
             urgent=plan.push == "update" and plan.urgent,
         )

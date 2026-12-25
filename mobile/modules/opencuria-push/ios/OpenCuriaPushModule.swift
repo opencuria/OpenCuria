@@ -6,9 +6,9 @@ import UserNotifications
 private let startTokenEvent = "onActivityStartToken"
 
 /// Creates and deletes this installation's push decryption keys. JavaScript
-/// only ever receives the public half, which it registers with the server,
-/// and the activity key derived from it. It also hands the server's states to
-/// the Live Activity (LiveActivityCenter).
+/// only ever receives the public halves, which it registers with the server,
+/// and the activity key derived from a private one. It also hands the server's
+/// states to the Live Activity (LiveActivityCenter).
 public final class OpenCuriaPushModule: Module {
   private var startTokens: Task<Void, Never>?
 
@@ -20,9 +20,12 @@ public final class OpenCuriaPushModule: Module {
     AsyncFunction("getKeys") { (id: String) -> [String: String] in
       let account = try Self.accountId(id)
       let keys = try OpenCuriaPushKeys.publicKeys(for: account)
+      let activityKeys = try OpenCuriaActivityKeys.publicKeys(for: account)
       var result = [
         "publicKey": OpenCuriaPushCrypto.base64url(keys.publicKey),
         "authSecret": OpenCuriaPushCrypto.base64url(keys.authSecret),
+        "activityPublicKey": OpenCuriaPushCrypto.base64url(activityKeys.publicKey),
+        "activityAuthSecret": OpenCuriaPushCrypto.base64url(activityKeys.authSecret),
       ]
       if let activityKey = OpenCuriaPushKeys.activityKey(for: account) {
         result["activityKey"] = OpenCuriaPushCrypto.base64url(activityKey)
@@ -31,7 +34,9 @@ public final class OpenCuriaPushModule: Module {
     }
 
     AsyncFunction("deleteKeys") { (id: String) in
-      try OpenCuriaPushKeys.delete(id: try Self.accountId(id))
+      let account = try Self.accountId(id)
+      try OpenCuriaPushKeys.delete(id: account)
+      try OpenCuriaActivityKeys.delete(id: account)
     }
 
     /// Signed out, which works without the server: nothing of the account stays
@@ -41,6 +46,7 @@ public final class OpenCuriaPushModule: Module {
       UNUserNotificationCenter.current().removeAllDeliveredNotifications()
       await UIApplication.shared.unregisterForRemoteNotifications()
       try OpenCuriaPushKeys.delete()
+      try OpenCuriaActivityKeys.delete()
     }
 
     AsyncFunction("configureActivity") { (record: ActivityDestinationRecord) in

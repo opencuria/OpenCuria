@@ -2876,6 +2876,18 @@
       "DeviceRegistrationIn": {
         "description": "Opt-ins plus this installation's push proxy handle and encryption key.",
         "properties": {
+          "activity_auth_secret": {
+            "default": "",
+            "maxLength": 32,
+            "title": "Activity Auth Secret",
+            "type": "string"
+          },
+          "activity_encryption_key": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Activity Encryption Key",
+            "type": "string"
+          },
           "activity_key": {
             "default": "",
             "maxLength": 43,

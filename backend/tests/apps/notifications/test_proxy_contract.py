@@ -125,7 +125,6 @@ def test_largest_messages_fit_the_proxy_and_provider_limits(device_keys, kind) -
             seal(ACTIVITY_PADDED_SIZE),
             ttl,
             timestamp=latest,
-            stale_date=latest,
         ),
         "activity_update": ProxyMessage(
             handle,
@@ -133,7 +132,6 @@ def test_largest_messages_fit_the_proxy_and_provider_limits(device_keys, kind) -
             seal(ACTIVITY_PADDED_SIZE),
             ttl,
             timestamp=latest,
-            stale_date=latest,
             urgent=True,
         ),
         "activity_end": ProxyMessage(

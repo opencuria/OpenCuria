@@ -86,7 +86,7 @@ def _plan_update(
 ) -> ActivityPlan:
     now = state.read_at
     pushed_at = datetime.fromtimestamp(device.activity_timestamp, UTC)
-    state_digest, phases_digest = _digests(activity_snapshot(device, state, None))
+    state_digest, phases_digest = _digests(activity_snapshot(device, state))
     expiries = state.expiries if ends_at is None else [*state.expiries, ends_at]
     if state_digest == device.activity_state_digest:
         heartbeat = pushed_at + ACTIVITY_HEARTBEAT

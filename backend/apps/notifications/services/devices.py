@@ -72,6 +72,7 @@ class NotificationService(NotificationStores):
         is_pushed_to = data.notifications_enabled or (live and is_android)
         handle = data.push_handle if is_pushed_to else ""
         start = data.remote_start_handle if live else ""
+        activity_secret = data.activity_auth_secret if live else ""
         registration = DeviceRegistration(
             device_id=device_id,
             user_id=user.id,
@@ -87,6 +88,10 @@ class NotificationService(NotificationStores):
             encrypted_activity_start_handle=encrypt_value(start) if start else "",
             activity_start_hash=hash_token(start) if start else "",
             activity_key_hash=hash_token(data.activity_key) if live else "",
+            activity_encryption_key=data.activity_encryption_key if live else "",
+            encrypted_activity_auth_secret=(
+                encrypt_value(activity_secret) if activity_secret else ""
+            ),
             login_session_id=login_session_id,
         )
         device = self.repo.register(registration, max_devices=MAX_DEVICES_PER_MEMBER)
@@ -160,7 +165,7 @@ class NotificationService(NotificationStores):
         state = read_state(
             self.activity, device, timezone.now(), linger=is_shown(device)
         )
-        return activity_snapshot(device, state, state.stale_at)
+        return activity_snapshot(device, state)
 
 
 def _start_timestamp(started_at: datetime | None, now: datetime) -> int:
@@ -199,3 +204,5 @@ def _validate_registration(data: DeviceRegistrationIn, *, push_enabled: bool) ->
         raise ValueError("A push handle is required to enable notifications")
     if enabled and not (data.encryption_key and data.auth_secret):
         raise ValueError("An encryption key is required to enable notifications")
+    if bool(data.activity_encryption_key) != bool(data.activity_auth_secret):
+        raise ValueError("A Live Activity's encryption key needs its auth secret")
