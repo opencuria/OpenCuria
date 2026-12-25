@@ -153,7 +153,7 @@ async def test_independent_child_cancel_preserves_parent_and_sibling(
     sibling = next(row for row in rows if row.title == "sibling")
     child_task = run_task(service, child)
     sibling_task = run_task(service, sibling)
-    # Keep terminal SQLite writes deterministic while both child tasks run.
+    # Keep terminal writes deterministic while both child tasks run.
     # The cancellation boundary must settle before releasing the sibling.
     child_finished = _part_errored(service, "call-child")
     child_task.cancel()

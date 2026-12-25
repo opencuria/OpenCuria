@@ -49,6 +49,18 @@ jobs:
     name: Mutation tests (backend, mutmut)
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    services:
+      # The database of compose.yml with the role of scripts/setup-dev.sh.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: opencuria
+          POSTGRES_PASSWORD: opencuria
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opencuria" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: backend

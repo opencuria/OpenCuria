@@ -57,13 +57,9 @@ def execution_process_lock_path() -> Path:
 def database_lock_path(database: Mapping[str, object]) -> Path:
     """Return the execution lock of one Django database configuration.
 
-    A SQLite file locks next to itself; any other database locks in the
-    temporary directory under a digest of its engine, host, port and name.
+    It lies in the temporary directory under a digest of the database's engine,
+    host, port and name.
     """
-    name = str(database["NAME"])
-    if str(database["ENGINE"]).endswith("sqlite3") and not name.startswith("file:"):
-        path = Path(name).expanduser().resolve()
-        return path.with_name(path.name + ".execution.lock")
     identity = "|".join(
         str(database.get(key, "")) for key in ("ENGINE", "HOST", "PORT", "NAME")
     )

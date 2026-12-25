@@ -5,10 +5,7 @@ green, but in CI the same skip means the job image lost what the test needs
 (redis-server, ffmpeg, Node, the Codex runtime, qemu-img, ...), and the job
 would pass with the test never run. After its pytest run, each Python test job
 checks its JUnit report (``--junitxml``): every skip must match a reason this
-module expects for the project, each with why CI lacks it. The backend's
-PostgreSQL-only tests skip in the main job (SQLite); they must lie in
-``POSTGRESQL_FILES``, the files the PostgreSQL job runs (``ci.yml`` lists the
-same files, which a tree test checks), so none of them runs nowhere.
+module expects for the project, each with why CI lacks it.
 
 Usage, from ``scripts/``: ``python3 -m repo_rules.test_skips <project>
 <JUnit report>``.
@@ -42,27 +39,6 @@ class Skip:
     message: str
 
 
-#: Skips that mean "PostgreSQL only": the PostgreSQL job runs these tests.
-POSTGRESQL = re.compile(r"postgres|row lock", re.IGNORECASE)
-#: The backend test files the PostgreSQL job runs (ci.yml, test-backend-postgresql).
-POSTGRESQL_FILES = (
-    "tests/apps/scheduled_tasks/repositories/test_tasks_postgres_concurrency.py",
-    "tests/apps/runners/repositories/test_locking_postgres_concurrency.py",
-    "tests/apps/runners/repositories/test_workspaces.py",
-    "tests/apps/runners/services/test_disposition.py",
-    "tests/apps/harness/repositories/test_messages_fork_copy.py",
-    "tests/apps/credentials/oauth/test_repositories.py",
-    "tests/apps/organizations/services/test_invitations_postgres_concurrency.py",
-    "tests/apps/notifications/migrations/test_0003_activity_reconcile.py",
-    "tests/common/postgresql/test_base.py",
-)
-#: Skips the backend's main test job expects.
-BACKEND_SKIPS = (
-    Expected(
-        r"postgres|row lock",
-        "the main job tests on SQLite; the PostgreSQL job runs these files",
-    ),
-)
 #: Skips the runner's test job expects.
 RUNNER_SKIPS = (
     Expected(
@@ -85,7 +61,7 @@ RUNNER_SKIPS = (
     ),
 )
 EXPECTED: Mapping[str, tuple[Expected, ...]] = {
-    "backend": BACKEND_SKIPS,
+    "backend": (),
     "runner": RUNNER_SKIPS,
     "push-proxy": (),
 }
@@ -123,19 +99,10 @@ def skips(report: str) -> list[Skip]:
     return found
 
 
-def _postgresql_file(module: str, files: Iterable[str]) -> bool:
-    """Whether a JUnit classname (``tests.apps.x.test_y[.Class]``) is in *files*."""
-    return any(
-        module == dotted or module.startswith(f"{dotted}.")
-        for dotted in (file.removesuffix(".py").replace("/", ".") for file in files)
-    )
-
-
 def skip_problems(
     project: str,
     found: Iterable[Skip],
     expected: Mapping[str, tuple[Expected, ...]] = EXPECTED,
-    postgresql_files: Sequence[str] = POSTGRESQL_FILES,
 ) -> list[str]:
     """Return every skip the project's CI job does not expect."""
     problems: list[str] = []
@@ -145,35 +112,7 @@ def skip_problems(
             re.search(e.pattern, skip.message, re.IGNORECASE) for e in expected[project]
         ):
             problems.append(f"{where}: CI must run it; install what it needs")
-        elif (
-            project == "backend"
-            and POSTGRESQL.search(skip.message)
-            and not _postgresql_file(skip.module, postgresql_files)
-        ):
-            problems.append(
-                f"{where}: PostgreSQL-only, but the PostgreSQL job does not run its "
-                "file; add it to POSTGRESQL_FILES and ci.yml"
-            )
     return problems
-
-
-_CI_FILES = re.compile(
-    r"--ds=tests\.support\.settings_postgresql\s*\n(?P<files>(?:\s+tests/\S+\.py\s*\n)+)"
-)
-
-
-def workflow_problems(workflow: str) -> list[str]:
-    """Return how ci.yml's PostgreSQL job files differ from ``POSTGRESQL_FILES``."""
-    match = _CI_FILES.search(workflow)
-    listed = match.group("files").split() if match else []
-    if listed == list(POSTGRESQL_FILES):
-        return []
-    return [
-        (
-            "ci.yml: the PostgreSQL job must run exactly test_skips.POSTGRESQL_FILES "
-            f"(it runs {listed})"
-        )
-    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

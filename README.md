@@ -148,15 +148,16 @@ model under **Settings → Windows**.
 ## Develop from source
 
 ```bash
-./scripts/setup-dev.sh      # system packages, Python venvs, npm ci, migrations
+./scripts/setup-dev.sh      # system packages, Python venvs, npm ci, database, migrations
 npm run dev:web             # or: npm run dev:mobile
 ```
 
 Backend (each in its own terminal, from `backend/`; migrate after every update).
 Without `DJANGO_ENV=development` (environment or `backend/.env`, which setup-dev
-writes) the backend uses production settings and requires their secrets. Redis must
-run on `localhost:6379` (`redis-server`, installed by setup-dev; override with
-`REDIS_URL`).
+writes) the backend uses production settings and requires their secrets. PostgreSQL
+and Redis must run on `localhost`; setup-dev installs both and creates the role and
+database `opencuria` (password `opencuria`). To use other servers, set `DB_HOST`,
+`DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `REDIS_URL`.
 
 ```bash
 .venv/bin/python manage.py migrate --noinput
@@ -168,8 +169,7 @@ run on `localhost:6379` (`redis-server`, installed by setup-dev; override with
 
 For a local runner, register one under **Settings → Runners**, put its token into
 `runner/.env` as `RUNNER_API_TOKEN` with `RUNNER_BACKEND_URL=http://127.0.0.1:8000`,
-then run `sudo .venv/bin/python -m src` in `runner/`. SQLite is for development; use
-PostgreSQL in production.
+then run `sudo .venv/bin/python -m src` in `runner/`.
 
 ## Operations
 

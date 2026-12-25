@@ -234,10 +234,6 @@ def test_a_transaction_never_continues_on_another_connection(
     assert worker.connection is ended
 
 
-@pytest.mark.skipif(
-    connections[DEFAULT_DB_ALIAS].vendor != "postgresql",
-    reason="needs a PostgreSQL server that ends a session",
-)
 @pytest.mark.django_db(transaction=True)
 def test_a_thread_survives_a_restart_of_the_server() -> None:
     admin = connections[DEFAULT_DB_ALIAS]

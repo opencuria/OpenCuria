@@ -1,20 +1,25 @@
-"""Use production SQLite locking semantics in concurrent backend tests."""
+"""Process-wide test setup: a database per run, no real Redis, no disk waits."""
 
-import gc
 import os
 import socket
 import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from asgiref.sync import SyncToAsync
 from django.conf import settings
 from django.db import connection, connections
+from django.db.backends.signals import connection_created
+from django.test import TransactionTestCase
 from django.test.utils import override_settings
+from pytest_django import DjangoDbBlocker
 
 from common.process_ownership import ExecutionProcessGuard
+from tests.support.abandoned_connections import ABANDONED_CONNECTIONS
 from tests.support.redis_guard import GUARD as REAL_REDIS_GUARD
+from tests.support.seeded_rows import keep_seeded_rows
 
 #: Socket.IO events stay in the test process: no test opens a Redis connection.
 IN_PROCESS_SOCKETIO = override_settings(SOCKETIO_REDIS_URL=None)
@@ -23,39 +28,46 @@ IN_PROCESS_SOCKETIO = override_settings(SOCKETIO_REDIS_URL=None)
 def pytest_configure() -> None:
     """Apply process-wide test settings before test modules are imported."""
     IN_PROCESS_SOCKETIO.enable()
+    connection_created.connect(ABANDONED_CONNECTIONS.opened)
     sys.addaudithook(REAL_REDIS_GUARD)
 
 
 def pytest_unconfigure() -> None:
     """Restore the settings ``pytest_configure`` changed."""
+    connection_created.disconnect(ABANDONED_CONNECTIONS.opened)
     IN_PROCESS_SOCKETIO.disable()
 
 
 @pytest.fixture(scope="session")
 def django_db_modify_db_settings(
     django_db_modify_db_settings_parallel_suffix: None,
-    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """Avoid shared-cache in-memory locks that bypass SQLite's busy timeout."""
+    """Give this process a test database of its own."""
     # Test identities never leave the disposable test database. Authentication
     # contracts do not depend on expensive production password stretching.
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
-    if connection.vendor == "sqlite":
-        directory = tmp_path_factory.mktemp("backend-sqlite")
-        connection.settings_dict["TEST"]["NAME"] = str(directory / "db.sqlite3")
+    database = connection.settings_dict
+    # Other test runs on the same server (checkouts, mutants) use theirs.
+    name = database["TEST"]["NAME"] or f"test_{database['NAME']}"
+    database["TEST"]["NAME"] = f"{name}_{os.getpid()}"
+    # Test data need not survive a crash of the server.
+    database["OPTIONS"]["options"] = "-c synchronous_commit=off"
 
 
 @pytest.fixture(scope="session")
-def django_db_setup(django_db_setup: None) -> Iterator[None]:
-    """Close what async tests left open before the test databases are dropped.
+def django_db_setup(
+    django_db_setup: None, django_db_blocker: DjangoDbBlocker
+) -> Iterator[None]:
+    """Restore the seeded rows after transactional tests; close every session.
 
     Outside ``async_to_sync``, ``sync_to_async`` runs in one process-wide
-    thread whose connection stays open, and async tests leave database
-    wrappers as unreachable cycles until the garbage collector frees them.
-    Either session keeps PostgreSQL from dropping the test database.
+    thread. Its connection stays open, and PostgreSQL drops no database in use.
     """
-    yield
-    gc.collect()
+    with django_db_blocker.unblock():
+        restore = keep_seeded_rows()
+    with mock.patch.object(TransactionTestCase, "_fixture_teardown", restore):
+        yield
+    ABANDONED_CONNECTIONS.close()
     SyncToAsync.single_thread_executor.submit(connections.close_all).result()
 
 
@@ -73,6 +85,13 @@ def fast_test_password_hashing() -> Iterator[None]:
         ]
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def no_abandoned_connections() -> Iterator[None]:
+    """Close the connections of the threads and event loops a test ended."""
+    yield
+    ABANDONED_CONNECTIONS.close()
 
 
 @pytest.fixture(autouse=True)

@@ -135,26 +135,6 @@ class ScheduledTask(models.Model):
         }
 
 
-class ScheduledTaskSchedulerLease(models.Model):
-    """Singleton database lease guarding the scheduler process."""
-
-    key: models.PositiveSmallIntegerField[int, int] = models.PositiveSmallIntegerField(
-        primary_key=True, default=1, editable=False
-    )
-    owner_token: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
-        models.UUIDField(null=True, blank=True)
-    )
-    expires_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        db_index=True
-    )
-
-    class Meta:
-        db_table = "scheduled_tasks_scheduler_lease"
-
-    def __str__(self) -> str:
-        return f"scheduler lease until {self.expires_at.isoformat()}"
-
-
 class ScheduledTaskRun(models.Model):
     """One durable dispatch ledger row for a scheduled occurrence."""
 

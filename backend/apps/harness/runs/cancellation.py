@@ -321,8 +321,8 @@ class RunCancellation:
                 await self.ports.ensure_external_attempt_reconciled(
                     detached_session, force=True
                 )
-        # Cancel and join before any further database work. Cleanup writes
-        # the terminal message; overlapping reads deadlock SQLite.
+        # Cancel and join before any further database work: cleanup writes
+        # the terminal message.
         self._arm_abort_keys(closure)
         await self._join_abort_tree(root, closure)
         descendant_ids = await sync_to_async(self.ports.sessions.list_descendant_ids)(

@@ -35,7 +35,11 @@ from apps.harness.tools import default_tool_registry
 from common.exceptions import ConflictError, NotFoundError
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.support.fakes import FakeAccessor
-from tests.apps.harness.support.helpers import finish_run, parts_for_session
+from tests.apps.harness.support.helpers import (
+    finish_run,
+    parts_for_session,
+    poll_until,
+)
 
 # -- native runner ----------------------------------------------------------
 
@@ -402,9 +406,9 @@ async def test_stop_discards_queued_steers_without_a_follow_up(
     await service.steer_run(session, "queued", user_id=harness_workspace.created_by_id)
 
     await service.abort_run(session.id)
-    await asyncio.sleep(0.1)
+    await poll_until(lambda: _queue_snapshots(events)[-1:] == [[]])
+    await asyncio.sleep(0.1)  # A follow-up run would start now.
 
-    assert _queue_snapshots(events)[-1] == []
     users = [
         message
         for message in HarnessMessageRepository.list_for_session(session.id)
@@ -434,7 +438,7 @@ async def test_unconfirmed_cleanup_discards_the_queue_and_tells_clients(
     )
 
     service.drop_run_tracking(key)
-    await asyncio.sleep(0.05)
+    await poll_until(lambda: _queue_snapshots(events))
 
     assert channel.closed
     assert channel.pending() == []

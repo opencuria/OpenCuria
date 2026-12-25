@@ -213,7 +213,7 @@ def _transactions(queries: CaptureQueriesContext) -> int:
 
 @pytest.mark.django_db(transaction=True)
 def test_looking_for_work_takes_no_write_lock() -> None:
-    """An idle worker looks all the time; SQLite has one writer for everybody."""
+    """An idle worker looks all the time: one query, no transaction."""
     done = Commands.enqueue("abort", {})
     owner = uuid.uuid4()
     claim(owner)

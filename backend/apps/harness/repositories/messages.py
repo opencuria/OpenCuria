@@ -125,7 +125,7 @@ class HarnessMessageRepository:
 
         ``position`` is allocated as ``max(position)+1`` inside a
         transaction; on unique-constraint races the allocation retries
-        so concurrent writers never collide (SQLite-safe fallback).
+        so concurrent writers never collide.
         """
 
         def insert() -> HarnessMessage:

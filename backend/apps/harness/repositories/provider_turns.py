@@ -7,7 +7,6 @@ from collections.abc import Generator
 from contextlib import contextmanager
 
 from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
 
 from apps.harness.models.provider_turns import ProviderTurn, ProviderTurnMutex
@@ -20,9 +19,6 @@ class ProviderTurnRepository:
     def lock_mutex() -> None:
         """Acquire the database admission/revocation fence in a transaction."""
         ProviderTurnMutex.objects.get_or_create(id=1)
-        # An UPDATE obtains a real row/write lock on both PostgreSQL and SQLite;
-        # select_for_update alone is a no-op on SQLite.
-        ProviderTurnMutex.objects.filter(id=1).update(id=F("id"))
         ProviderTurnMutex.objects.select_for_update().get(id=1)
 
     @classmethod
@@ -99,8 +95,7 @@ class ProviderTurnRepository:
             query = ProviderTurn.objects.filter(active=True)
             if allowed_user_id is not None:
                 query = query.exclude(initiated_by_id=allowed_user_id)
-            # JSONField __contains is not supported by SQLite. Active sidecars
-            # are small, so filter the bounded candidate set in Python.
+            # Active sidecars are few: filter the bounded candidate set in Python.
             matching_ids = [
                 row.id
                 for row in query.only(

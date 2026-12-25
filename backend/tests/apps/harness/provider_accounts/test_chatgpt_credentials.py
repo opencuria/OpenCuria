@@ -11,7 +11,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
-from django.db import close_old_connections
+from django.db import connections
 from django.utils import timezone
 
 from apps.harness.models.provider_accounts import ProviderRefreshLease
@@ -106,7 +106,6 @@ def test_independent_worker_threads_coordinate(refresh_account, monkeypatch):
     monkeypatch.setattr(module, "refresh_tokens", exchange)
 
     def worker():
-        close_old_connections()
         barrier.wait(timeout=5)
 
         async def independent_context():
@@ -116,7 +115,7 @@ def test_independent_worker_threads_coordinate(refresh_account, monkeypatch):
         try:
             return asyncio.run(independent_context())
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: worker(), range(4)))

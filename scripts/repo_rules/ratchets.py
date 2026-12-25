@@ -98,7 +98,6 @@ ALLOWLISTS = (
     ("scripts/repo_rules/coverage_floors_ts.py", "UNLOADED"),
     ("scripts/repo_rules/secret_safe_logs.py", "FULL_TEXT"),
     ("scripts/repo_rules/declaration_files.py", "DECLARATIONS"),
-    ("scripts/repo_rules/test_skips.py", "BACKEND_SKIPS"),
     ("scripts/repo_rules/test_skips.py", "RUNNER_SKIPS"),
 )
 #: pyproject.toml lists that may only shrink (allowlists) or only grow.

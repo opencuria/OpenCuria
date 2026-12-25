@@ -1,6 +1,7 @@
 """Apply every repository rule to the files git tracks."""
 
 import functools
+import re
 
 import pytest
 
@@ -23,7 +24,6 @@ from repo_rules import (
     test_layout,
     test_layout_ts,
     test_runners_ts,
-    test_skips,
     tsconfig_strictness,
     unpack_options,
     vulture_ignores,
@@ -102,12 +102,16 @@ def test_every_ratcheted_allowlist_exists():
     assert not problems, _report(problems)
 
 
-def test_the_postgresql_job_runs_the_listed_files():
-    workflow = _texts().get(".github/workflows/ci.yml") or ""
+def test_the_backend_is_tested_on_the_database_installations_run():
+    images = {
+        path: set(re.findall(r"^ +image: (postgres:\S+)$", text, re.MULTILINE))
+        for path, text in _texts().items()
+        if text and (path == "compose.yml" or path.startswith(".github/workflows/"))
+    }
 
-    problems = test_skips.workflow_problems(workflow)
-
-    assert not problems, _report(problems)
+    assert len(images["compose.yml"]) == 1
+    assert images[".github/workflows/ci.yml"] == images["compose.yml"]
+    assert images[".github/workflows/mutation.yml"] == images["compose.yml"]
 
 
 def test_tracked_code_files_stay_within_the_size_budget():

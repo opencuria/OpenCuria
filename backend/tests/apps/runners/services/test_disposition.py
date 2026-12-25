@@ -243,12 +243,8 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     runner: Runner, workspace: Workspace
 ) -> None:
     """Two dispositions must serialize before releasing the same reservation."""
-    from django.db import connection
-
     from tests.apps.runners.support.workflows import race
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     row = _operation(runner, workspace)
     state = disposition_state(runner, row.task_id)
     evidence = _evidence(row)

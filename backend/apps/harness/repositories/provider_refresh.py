@@ -15,9 +15,9 @@ from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
 
 class ProviderRefreshRepository:
-    """Use real SQLite write locks as well as PostgreSQL row locks.
+    """Serialize refresh ownership with the account-mutation fence.
 
-    The existing account-mutation fence is held only for short read/claim/save
+    The fence is held only for short read/claim/save
     transactions, never during network I/O. Account leases coordinate the much
     longer exchange independently; unrelated accounts can refresh concurrently.
     """

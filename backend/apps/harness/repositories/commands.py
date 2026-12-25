@@ -109,7 +109,7 @@ class HarnessCommandRepository:
         waiting = HarnessCommand.objects.filter(state=HarnessCommand.State.QUEUED)
         if allowed_kinds is not None:
             waiting = waiting.filter(kind__in=allowed_kinds)
-        # An idle look must not acquire SQLite's single writer reservation.
+        # An idle look costs one read: no transaction and no row locks.
         if not waiting.exists():
             return None
         with transaction.atomic():

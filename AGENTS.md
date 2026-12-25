@@ -105,8 +105,8 @@ relevant to your change:
 .venv/bin/python -m pytest -n 2 --junitxml=test-results.xml --cov --cov-report=json
 (cd ../scripts && python3 -m repo_rules.coverage_floors <p> ../<p>/coverage.json)
 (cd ../scripts && python3 -m repo_rules.test_skips <p> ../<p>/test-results.xml)  # CI's expected skips
-# floors need every test to run: backend needs the Codex test runtime
-# (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
+# floors need every test to run: backend needs PostgreSQL (backend/README.md), the Codex
+# test runtime (python3 scripts/fetch-codex-test-runtime.py), redis-server, ffmpeg and node;
 # runner needs genisoimage and a writable /workspace
 # in packages/computer-use/ (the Linux driver): Ruff, Ruff format, Pyright, vulture as above
 # at the repository root
@@ -128,7 +128,7 @@ sudo scripts/test-install.sh   # install.sh, against stubs in a private namespac
 npm audit --package-lock-only --audit-level=critical
 python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1
 npm run test:mutation          # nightly, like each Python project's README command
-# PostgreSQL-only backend tests: backend/README.md; Android native modules: mobile/README.md
+# Android native modules: mobile/README.md
 ```
 
 Install npm dependencies with `npm ci` at the repository root only. Fresh clone:

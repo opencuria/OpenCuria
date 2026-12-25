@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from django.db import connection, transaction
+from django.db import transaction
 from django.utils import timezone
 
 from apps.organizations.models import Membership
@@ -26,9 +26,6 @@ from tests.apps.runners.factories import (
 @pytest.mark.django_db(transaction=True)
 def test_locked_get_by_id_locks_workspace_with_nullable_related_rows(workspace):
     """Locking the workspace must not try to lock nullable related rows."""
-    if not connection.features.has_select_for_update:
-        pytest.skip("Row locking is unsupported by this database")
-
     with transaction.atomic():
         locked = WorkspaceRepository.get_by_id(workspace.id, lock=True)
 

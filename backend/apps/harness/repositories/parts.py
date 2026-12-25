@@ -25,7 +25,7 @@ from apps.harness.part_display import (
 )
 from apps.harness.repositories.positions import atomic_with_retries, next_position
 
-# Keep copy reads/allocations bounded and INSERTs below SQLite's parameter limit.
+# Keep the reads, allocations and INSERTs of a copy bounded.
 FORK_COPY_BATCH_SIZE = 50
 
 
@@ -160,7 +160,7 @@ class HarnessPartRepository:
 
         ``position`` is allocated as ``max(position)+1`` inside a
         transaction; on unique-constraint races the allocation retries
-        so concurrent writers never collide (SQLite-safe fallback).
+        so concurrent writers never collide.
         """
         part_type = fields["type"]
         title = fields.get("title") or ""

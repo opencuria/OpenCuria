@@ -319,7 +319,7 @@ class OperationRepository:
             next_delivery_at__lte=now,
             lease_until__lte=now,
         )
-        # Idle polling must not acquire SQLite's single writer reservation.
+        # Idle polling only reads: no transaction and no row locks.
         # Repeat both predicates under the runner locks when there is work.
         if not due.exists() and not stale_runners.exists():
             return []

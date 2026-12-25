@@ -51,8 +51,8 @@ def test_data_changes_come_after_the_new_columns():
     assert forget.reversible
 
 
-# Migrating the schema needs a real transaction, not the test's rollback. Only
-# PostgreSQL refuses to index rows with pending checks: its CI job runs this too.
+# Migrating the schema needs a real transaction, not the test's rollback:
+# PostgreSQL refuses to index rows with pending checks.
 @pytest.mark.django_db(transaction=True)
 def test_registered_devices_survive_the_migration(setup):
     org, user, *_ = setup

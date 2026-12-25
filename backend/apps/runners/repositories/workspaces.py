@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
-from django.db import connection, transaction
+from django.db import transaction
 from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -76,10 +76,7 @@ class WorkspaceRepository:
         if lock:
             # Keep the workspace row locked without locking nullable related
             # rows pulled in by select_related (e.g. created_by).
-            if connection.features.has_select_for_update_of:
-                queryset = queryset.select_for_update(of=("self",))
-            else:
-                queryset = queryset.select_for_update()
+            queryset = queryset.select_for_update(of=("self",))
         return (
             queryset.select_related(
                 "runner",

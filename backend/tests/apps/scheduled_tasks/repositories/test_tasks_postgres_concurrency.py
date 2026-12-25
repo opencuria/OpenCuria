@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from django.db import connection, connections
+from django.db import connections
 
 from apps.accounts.models import User
 from apps.harness.models.sessions import HarnessSession
@@ -26,11 +26,6 @@ from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
-
-pytestmark = pytest.mark.skipif(
-    connection.vendor != "postgresql",
-    reason="These locking guarantees require PostgreSQL",
-)
 
 
 @pytest.fixture

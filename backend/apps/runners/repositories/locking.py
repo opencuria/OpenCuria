@@ -1,22 +1,13 @@
-"""Lifecycle serialization boundary shared by PostgreSQL and SQLite."""
+"""Lifecycle serialization boundary: the runner row, then the workspace row."""
 
 import uuid
-
-from django.db import connection
-from django.db.models import F
 
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 
 
 def lock_runner(runner_id: uuid.UUID | str) -> Runner:
-    """Lock runner first; SQLite needs a conditional write before graph reads.
-
-    PostgreSQL uses row locks; SQLite has no SELECT FOR UPDATE and acquires its
-    reserved writer lock with this no-op write inside the caller's transaction.
-    """
-    if connection.vendor == "sqlite":
-        Runner.objects.filter(pk=runner_id).update(status=F("status"))
+    """Row-lock the runner in the caller's transaction, before any graph reads."""
     return Runner.objects.select_for_update().get(pk=runner_id)
 
 

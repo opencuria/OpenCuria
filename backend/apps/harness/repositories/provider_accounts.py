@@ -42,7 +42,7 @@ class ProviderAccountRepository:
 
         Secrets, selections and dependent turn revocations share this atomic
         scope. Acquire the same mutex as provider-turn admission before any
-        account or membership reads, on both SQLite and PostgreSQL.
+        account or membership reads.
         """
         with transaction.atomic():
             ProviderTurnRepository.lock_mutex()

@@ -1,74 +1,48 @@
-"""Development settings: SQLite transactions wait for a competing writer, static files."""
+"""Development settings: the database of ``scripts/setup-dev.sh``, static files."""
 
-import sqlite3
-from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
-from threading import Event
+from __future__ import annotations
+
+import json
 
 import pytest
-from django.db import connection, connections, transaction
-from django.db.backends.sqlite3.base import DatabaseWrapper
+from django.test import Client
+from pytest_django.fixtures import Settings
 
-from config.settings import development
-
-
-def test_atomic_read_then_write_waits_for_competing_writer(tmp_path, django_db_blocker):
-    if connection.vendor != "sqlite":
-        pytest.skip("SQLite-specific transaction behavior")
-    config = deepcopy(connection.settings_dict)
-    assert config["OPTIONS"] == development.DATABASES["default"]["OPTIONS"]
-    config["NAME"] = str(tmp_path / "contention.sqlite3")
-    writer = sqlite3.connect(config["NAME"], isolation_level=None)
-    writer.execute("CREATE TABLE counter (value INTEGER NOT NULL)")
-    writer.execute("INSERT INTO counter VALUES (0)")
-    writer.execute("BEGIN IMMEDIATE")
-    writer.execute("UPDATE counter SET value = value + 1")
-    attempting = Event()
-    entered = Event()
-    statements: list[str] = []
-
-    def recover() -> None:
-        db = DatabaseWrapper(config, alias="sqlite-contention")
-        # Only this worker thread resolves the alias to the private connection.
-        connections["sqlite-contention"] = db
-        try:
-            db.ensure_connection()
-            db.connection.set_trace_callback(statements.append)
-            attempting.set()
-            # Django's outer atomic block issues the BEGIN under test.
-            with transaction.atomic(using="sqlite-contention"):
-                entered.set()
-                with db.cursor() as cursor:
-                    cursor.execute("SELECT value FROM counter")
-                    assert cursor.fetchone()[0] == 1
-                    cursor.execute("UPDATE counter SET value = value + 1")
-        finally:
-            del connections["sqlite-contention"]
-            db.close()
-
-    with django_db_blocker.unblock(), ThreadPoolExecutor(max_workers=1) as pool:
-        recovery = pool.submit(recover)
-        try:
-            assert attempting.wait(5)
-            # DEFERRED would enter immediately, read the old value, and fail
-            # its write upgrade. IMMEDIATE waits before its first read.
-            assert not entered.wait(0.05)
-            assert not recovery.done()
-            writer.commit()
-            # Raises whatever failed inside the recovery transaction.
-            recovery.result(timeout=5)
-        finally:
-            writer.rollback()
-            writer.close()
-    assert "BEGIN IMMEDIATE" in statements
-    with sqlite3.connect(config["NAME"]) as verification:
-        assert verification.execute("SELECT value FROM counter").fetchone()[0] == 2
+from tests.config.interpreter_fixtures import run_python
 
 
-def test_static_files_are_served_from_the_apps_without_collectstatic(client, settings):
+@pytest.mark.parametrize(
+    ("environ", "password"),
+    [({}, "opencuria"), ({"DB_PASSWORD": "my-own"}, "my-own")],
+)
+def test_the_database_is_the_local_one_unless_the_environment_names_another(
+    environ: dict[str, str], password: str
+) -> None:
+    result = run_python(
+        "import json; from django.conf import settings; "
+        "print(json.dumps(settings.DATABASES['default']))",
+        DJANGO_SETTINGS_MODULE="config.settings.development",
+        **environ,
+    )
+
+    assert result.returncode == 0, result.stderr
+    database = json.loads(result.stdout)
+    assert (database["ENGINE"], database["HOST"], database["PORT"]) == (
+        "common.postgresql",
+        "localhost",
+        "5432",
+    )
+    assert (database["NAME"], database["USER"]) == ("opencuria", "opencuria")
+    assert database["PASSWORD"] == password
+
+
+def test_static_files_are_served_from_the_apps_without_collectstatic(
+    client: Client, settings: Settings
+) -> None:
     assert not settings.DEBUG
 
     response = client.get("/static/admin/css/base.css")
 
     assert response.status_code == 200
-    assert b"".join(response.streaming_content).startswith(b"/*")
+    assert response.headers["Content-Type"].startswith("text/css")
+    response.close()

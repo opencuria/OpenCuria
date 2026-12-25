@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sqlite3
 import sys
 import textwrap
 from pathlib import Path
@@ -14,6 +13,7 @@ from asgiref.sync import sync_to_async
 from django.db import connection
 
 from apps.harness.execution.commands import RemoteHarnessService
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from tests.apps.harness.support.helpers import create_session, poll_until
 
 BACKEND_ROOT = Path(__file__).resolve().parents[4]
@@ -25,18 +25,11 @@ async def test_native_execution_survives_request_process_exit(
 ):
     """A request exits, the provider continues in another process, then settles."""
     session = await sync_to_async(create_session)(harness_workspace)
-    database = tmp_path / "process-test.sqlite3"
-
-    def snapshot_database():
-        connection.ensure_connection()
-        with sqlite3.connect(database) as target:
-            connection.connection.backup(target)
-
-    await sync_to_async(snapshot_database)()
     env = {
         **os.environ,
         "DJANGO_SETTINGS_MODULE": "config.settings.development",
-        "SQLITE_PATH": str(database),
+        # The processes work on this test's database.
+        "DB_NAME": str(connection.settings_dict["NAME"]),
         # Without Redis the processes find each other's rows by polling.
         "REDIS_URL": "redis://127.0.0.1:1/0",
         "TEST_SESSION_ID": str(session.id),
@@ -103,11 +96,14 @@ async def test_native_execution_survives_request_process_exit(
     async def wait_for(predicate):
         await poll_until(lambda: asyncio.to_thread(predicate), within=10, interval=0.01)
 
-    def persisted():
-        with sqlite3.connect(database) as db:
-            return db.execute(
-                "SELECT status FROM harness_session WHERE id=?", (session.id.hex,)
-            ).fetchone()[0]
+    @sync_to_async
+    def persisted() -> str:
+        return HarnessSession.objects.values_list("status", flat=True).get(
+            id=session.id
+        )
+
+    async def is_idle() -> bool:
+        return await persisted() == "idle"
 
     log = (tmp_path / "worker.log").open("wb")
     worker = await asyncio.create_subprocess_exec(
@@ -135,18 +131,15 @@ async def test_native_execution_survives_request_process_exit(
         ).read_text()
         await wait_for((tmp_path / "provider-entered").exists)
         assert worker.returncode is None
-        assert await asyncio.to_thread(persisted) == "busy"
+        assert await persisted() == "busy"
         # No request process remains. The independent owner completes the turn.
         (tmp_path / "release").touch()
-        await wait_for(lambda: persisted() == "idle")
-        assistant_id = (tmp_path / "assistant-id").read_text().replace("-", "")
-        with sqlite3.connect(database) as db:
-            row = db.execute(
-                "SELECT finish,completed_at FROM harness_message WHERE id=?",
-                (assistant_id,),
-            ).fetchone()
-        assert row[0] == "stop"
-        assert row[1] is not None
+        await poll_until(is_idle, within=10, interval=0.01)
+        assistant = await HarnessMessage.objects.aget(
+            id=(tmp_path / "assistant-id").read_text()
+        )
+        assert assistant.finish == "stop"
+        assert assistant.completed_at is not None
     finally:
         (tmp_path / "release").touch()
         (tmp_path / "stop").touch()

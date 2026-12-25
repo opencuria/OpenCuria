@@ -1,7 +1,4 @@
-"""Real independent PostgreSQL sessions, synchronized at the runner lock.
-
-SQLite cannot establish row-lock semantics and intentionally skips this suite.
-"""
+"""Real independent PostgreSQL sessions, synchronized at the runner lock."""
 
 import time
 import uuid
@@ -70,8 +67,6 @@ def _admitted(action: Callable[[], object]) -> bool:
 
 
 def test_selection_vs_retirement(runner, user):
-    if connection.vendor != "postgresql":
-        pytest.skip("PostgreSQL only")
     base = published_image(runner, user)
 
     def select():
@@ -243,8 +238,6 @@ def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     parent = None
     if launch == "child":
         parent = HarnessSession.objects.create(
@@ -307,8 +300,6 @@ def test_stale_configuration_vs_inter_child_capture(
     from apps.runners.services.capture import CaptureService as Capture
     from tests.apps.runners.support.workflows import result
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     configuration = WorkspaceConfigurationService()
     stale = configuration.workspaces.get_by_id(workspace.id)
     assert stale is not None
@@ -376,8 +367,6 @@ def test_duplicate_capture_completion_finishes_parent_once(
     from apps.runners.services.capture import CaptureService as Capture
     from tests.apps.runners.support.workflows import result
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     workspace = stopped_workspace
     _, child = Capture.allocate(
         workspace.id, "Concurrent completion", has_busy_agent=has_busy_agent
@@ -447,8 +436,6 @@ def test_credential_injection_admission_vs_capture(runner, workspace):
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     injection_id = uuid.uuid4()
 
     def inject():
@@ -522,8 +509,6 @@ def test_heartbeat_cas_rechecks_after_waiting_for_newer_workspace_commit(
     """A blocked observation must recheck state after the lifecycle writer wins."""
     from threading import Event
 
-    if connection.vendor != "postgresql":
-        pytest.skip("requires PostgreSQL UPDATE predicate recheck")
     stale = WorkspaceRepository.get_by_id(workspace.id)
     assert stale is not None
     pids = Queue()

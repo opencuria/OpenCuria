@@ -73,7 +73,7 @@ def limit_to_one(runner, *dimensions: str) -> None:
 
 
 def race(left, right):
-    """Use independent real DB transactions on SQLite and PostgreSQL."""
+    """Use independent real DB transactions."""
     barrier = Barrier(2)
 
     def attempt(action):

@@ -6,7 +6,6 @@ from collections.abc import Callable
 from functools import partial
 
 import pytest
-from django.db import connection
 from pytest_django.fixtures import Settings
 
 from apps.accounts.models import User
@@ -24,13 +23,7 @@ from tests.apps.accounts.factories import create_user
 from tests.apps.organizations.factories import add_member, create_organization
 from tests.support.row_locks import race_behind_lock
 
-pytestmark = [
-    pytest.mark.django_db(transaction=True),
-    pytest.mark.skipif(
-        connection.vendor != "postgresql",
-        reason="Invitation row locks require PostgreSQL",
-    ),
-]
+pytestmark = pytest.mark.django_db(transaction=True)
 
 PASSWORD = "a-strong-passphrase-42"
 

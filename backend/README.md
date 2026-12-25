@@ -58,9 +58,10 @@ checked by `tests/config/test_openapi.py`; after changing an endpoint or schema 
 `.venv/bin/python manage.py export_openapi`, then `npm run generate:openapi` at the
 repository root for the client types.
 
-PostgreSQL-only concurrency tests skip on SQLite; with `DB_*` naming a disposable
-PostgreSQL server, `--ds=tests.support.settings_postgresql` runs them there (the
-files: job `test-backend-postgresql` in `../.github/workflows/ci.yml`).
+The tests run on the PostgreSQL server of the development database, or the one `DB_*`
+in the environment name; the role needs `CREATEDB`. Every test process creates a
+database `test_<DB_NAME>_..._<pid>` and drops it at the end (a killed run leaves its
+own behind).
 Codex engine tests against the pinned runtime (Linux, from the repository root)
 skip without its artifacts:
 

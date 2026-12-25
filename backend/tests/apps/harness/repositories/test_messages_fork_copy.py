@@ -9,7 +9,7 @@ from threading import Barrier, Event, get_ident
 from typing import Any
 
 import pytest
-from django.db import IntegrityError, close_old_connections, connection, connections
+from django.db import IntegrityError, close_old_connections, connections
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -258,7 +258,6 @@ def test_concurrent_copies_append_complete_nonoverlapping_prefixes(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL row locks")
 def test_copy_retries_position_race_with_an_ordinary_append(
     harness_workspace: Any,
     monkeypatch: pytest.MonkeyPatch,

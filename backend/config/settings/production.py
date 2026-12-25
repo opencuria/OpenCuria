@@ -1,7 +1,7 @@
 """
 Production settings for opencuria backend.
 
-PostgreSQL, DEBUG=False, strict security.
+DEBUG=False, strict security.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403 -- extends the base settings
 from .base import LOG_LEVEL, REDIS_URL
+from .database_setup import postgresql_databases
 from .logging_setup import logging_settings
 
 DEBUG = False
@@ -66,20 +67,7 @@ CACHES = {
 # The bundled proxy puts the client address last in X-Forwarded-For.
 NINJA_NUM_PROXIES = 1
 
-# PostgreSQL for production
-DATABASES = {
-    "default": {
-        # Django's PostgreSQL backend; requests reuse each other's connections.
-        "ENGINE": "common.postgresql",
-        "NAME": os.getenv("DB_NAME", "opencuria"),
-        "USER": os.getenv("DB_USER", "opencuria"),
-        "PASSWORD": os.getenv("DB_PASSWORD", ""),
-        "HOST": os.getenv("DB_HOST", "localhost"),
-        "PORT": os.getenv("DB_PORT", "5432"),
-        # The engine bounds how long connections stay open.
-        "CONN_MAX_AGE": None,
-    }
-}
+DATABASES = postgresql_databases(os.environ)
 
 # CSRF
 CSRF_TRUSTED_ORIGINS = os.getenv(

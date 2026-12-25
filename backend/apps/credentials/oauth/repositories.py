@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import TypedDict, TypeVar, Unpack
 
-from django.db import connection, models, transaction
+from django.db import models, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 from pydantic import JsonValue
@@ -99,9 +99,7 @@ class GrantFields(TypedDict, total=False):
 
 def _lock_queryset_self(query: QuerySet[_M]) -> QuerySet[_M]:
     """Lock only the queried row when joined nullable relations are present."""
-    if connection.features.has_select_for_update_of:
-        return query.select_for_update(of=("self",))
-    return query.select_for_update()
+    return query.select_for_update(of=("self",))
 
 
 class McpOAuthRepository:

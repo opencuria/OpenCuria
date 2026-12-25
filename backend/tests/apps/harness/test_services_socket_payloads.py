@@ -29,6 +29,7 @@ from tests.apps.harness.support.fakes import FakeProvider, text_step
 from tests.apps.harness.support.helpers import (
     finish_run,
     parts_for_session,
+    poll_until,
     stored_session,
 )
 
@@ -293,7 +294,7 @@ async def test_permission_event_emitted_once_with_request_id(
             call_id="call-9",
         )
     )
-    await asyncio.sleep(0.05)
+    await poll_until(lambda: emitted)
     permission_events = [
         item for item in emitted if item["event"] == FRONTEND_EVENT_PERMISSION
     ]

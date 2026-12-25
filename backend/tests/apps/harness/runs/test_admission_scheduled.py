@@ -90,8 +90,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
         (manual_session.id, False),
     ]
 
-    # Both turns are concurrently active above. Finish deterministically to
-    # avoid unrelated simultaneous-write locks in SQLite's shared-memory DB.
+    # Both turns are concurrently active above. Finish deterministically.
     scheduled_background = service.run_registry.get_task(str(scheduled_session.id))
     manual_background = service.run_registry.get_task(str(manual_session.id))
     assert scheduled_background is not None

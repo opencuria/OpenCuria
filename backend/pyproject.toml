@@ -965,8 +965,8 @@ output = "coverage.json"
 # its own tests.
 # Equivalent mutants: mutation-equivalents.json; score floors:
 # scripts/repo_rules/mutation/backend.json. These tests need no data
-# migration, so --nomigrations builds each mutant's test database in under a
-# second instead of migrating it. mutants/ stands in for the repository root
+# migration, so --nomigrations creates each mutant's test database in half the
+# time of migrating it. mutants/ stands in for the repository root
 # (the copy is mutants/backend), so the tests find ../contracts as usual;
 # pytest-django puts the directory of the nearest manage.py on sys.path.
 # Mutants fork from a process that only collected the tests: a test run in

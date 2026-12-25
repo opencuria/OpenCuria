@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
 from typing import TypeVar
 
-import pytest
 from django.db import connection, connections, transaction
 
 from tests.support.waiting import wait_until
@@ -23,11 +22,8 @@ def race_behind_lock(
     *hold* takes a row lock in a transaction of this thread. The lock is
     released only once every action's session waits for a lock in PostgreSQL,
     so the actions really contend instead of happening to run one after
-    another. Returns their results in order; other databases have no row locks
-    and skip the test.
+    another. Returns their results in order.
     """
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
     pids: Queue[int] = Queue()
 
     def worker(action: Callable[[], ResultT]) -> ResultT:

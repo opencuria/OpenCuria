@@ -242,10 +242,7 @@ def test_update_locked_grant_writes_the_given_columns(context) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_consume_oauth_state_locks_only_state_row_with_nullable_credential(context):
     """PostgreSQL can consume state when its optional credential is NULL."""
-    from django.db import connection, transaction
-
-    if connection.vendor != "postgresql":
-        pytest.skip("Regression covers PostgreSQL nullable-join row locking")
+    from django.db import transaction
 
     state = create_state(context)
 

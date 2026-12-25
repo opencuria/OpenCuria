@@ -151,7 +151,7 @@ class InventoryRepository:
             next_delivery_at__lte=now,
             runner__status="online",
         ).exclude(runner__sid="")
-        # Idle polling must not acquire SQLite's single writer reservation.
+        # Idle polling costs one read: no transaction and no row locks.
         if not due.exists():
             return []
         with transaction.atomic():

@@ -230,8 +230,7 @@ class WorkspaceAdmissionRepository:
         """
         with transaction.atomic():
             # Acquire the workspace write lock before reading eligibility. This
-            # serializes scheduled/manual launch admission across all sessions,
-            # including on SQLite where select_for_update() is unavailable.
+            # serializes scheduled/manual launch admission across all sessions.
             runner_id = Workspace.objects.values_list("runner_id", flat=True).get(
                 id=workspace_id
             )

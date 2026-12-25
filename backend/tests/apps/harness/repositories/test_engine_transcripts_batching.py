@@ -9,7 +9,7 @@ from threading import Barrier
 from typing import Any
 
 import pytest
-from django.db import IntegrityError, close_old_connections, connection
+from django.db import IntegrityError, connection, connections
 
 from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.sessions import HarnessSession
@@ -172,7 +172,6 @@ def test_overlapping_concurrent_batches_are_atomic(
     ready = Barrier(2)
 
     def append_batch(index: int) -> list[HarnessTranscriptBatch]:
-        close_old_connections()
         try:
             ready.wait(timeout=10)
             return _append(
@@ -183,7 +182,7 @@ def test_overlapping_concurrent_batches_are_atomic(
                 ],
             )
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(append_batch, index) for index in range(2)]
@@ -200,7 +199,7 @@ def test_overlapping_concurrent_batches_are_atomic(
 
 
 @pytest.mark.django_db
-def test_large_batch_respects_database_parameter_limits(
+def test_large_batch_bounds_the_parameters_of_each_statement(
     transcript_session: HarnessSession,
 ) -> None:
     """Imports larger than SDK flushes must also batch lookups and inserts safely."""
@@ -209,8 +208,7 @@ def test_large_batch_respects_database_parameter_limits(
     def check_parameters(
         execute: Any, sql: str, params: Any, many: bool, context: Any
     ) -> Any:
-        if connection.features.max_query_params is not None:
-            assert params is None or len(params) <= connection.features.max_query_params
+        assert params is None or len(params) < len(entries)
         return execute(sql, params, many, context)
 
     with connection.execute_wrapper(check_parameters):

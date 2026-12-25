@@ -11,7 +11,6 @@ from django.utils import timezone
 from apps.scheduled_tasks.models import (
     ScheduledTask,
     ScheduledTaskRun,
-    ScheduledTaskSchedulerLease,
 )
 
 pytestmark = pytest.mark.django_db
@@ -61,11 +60,6 @@ def test_one_run_per_task_and_occurrence(scheduled_run_setup) -> None:
     assert str(run) == f"run {run.id} ({run.status})"
 
 
-def test_string_forms_name_the_task_and_the_lease(scheduled_run_setup) -> None:
+def test_the_string_form_names_the_task(scheduled_run_setup) -> None:
     """Admin labels."""
-    expires = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)
-
     assert str(scheduled_run_setup[4]) == "Integration run"
-    assert str(ScheduledTaskSchedulerLease(expires_at=expires)) == (
-        "scheduler lease until 2030-01-01T00:00:00+00:00"
-    )

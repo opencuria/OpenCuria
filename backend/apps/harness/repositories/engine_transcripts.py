@@ -219,8 +219,8 @@ def _prepare_entries(entries: Sequence[object]) -> list[_PreparedEntry]:
 
 def _lock_transcript_session(key: _TranscriptKey) -> HarnessSession:
     """Serialize writers on the session row and bind its external session id."""
-    # UPDATE provides SQLite and PostgreSQL write serialization for concurrent
-    # batches targeting the same session.
+    # The no-op UPDATE holds the row until commit, so concurrent batches of the
+    # same session wait; unlike FOR UPDATE it lets others insert its messages.
     updated = HarnessSession.objects.filter(id=key.session_id).update(
         updated_at=F("updated_at")
     )
@@ -461,8 +461,7 @@ class HarnessEngineRepository:
         """Atomically replace one encrypted checkpoint under the durable owner.
 
         Lock order matches owner-fenced binding updates (run before session).
-        The no-op UPDATE also serializes SQLite writers, where SELECT FOR UPDATE
-        is inert. The owner fence is checked under that write lock.
+        The owner fence is checked under the run's row lock.
         Deletion, encryption and insertion share a transaction, so any failure
         preserves the previous generation. Domain snapshot validation belongs
         to the engine's store; this boundary validates persistence identifiers.
@@ -476,8 +475,6 @@ class HarnessEngineRepository:
                 session_id=checkpoint.session_id,
                 status__in=_OPEN_RUN_STATES,
             )
-            if not live_owner.update(heartbeat_at=F("heartbeat_at")):
-                raise RuntimeError("Codex checkpoint ownership superseded")
             if not live_owner.select_for_update().exists():
                 raise RuntimeError("Codex checkpoint ownership superseded")
             HarnessSession.objects.select_for_update().get(id=checkpoint.session_id)
