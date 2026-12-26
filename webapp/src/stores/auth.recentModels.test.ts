@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { getMe } from '@/services/auth.api'
 import { saveRecentModel } from '@/services/harness.api'
 import { clearRecentModels, recordRecentModelUsage, useRecentModels } from '@/services/recentModels'
+import type { RecentModelEntry } from '@opencuria/chat-core/recentModels'
 import type { Organization, User } from '@opencuria/client/types/account'
 
 vi.mock('@/services/auth.api', async () => {
@@ -33,6 +34,10 @@ const org: Organization = {
   created_at: '2025-01-01T00:00:00Z',
 }
 
+function used(id: string): RecentModelEntry {
+  return { id, effort: '', harnessId: 'native', mode: 'build' }
+}
+
 function recentIds(): string[] {
   return useRecentModels().entries.value.map((entry) => entry.id)
 }
@@ -54,7 +59,7 @@ describe('auth recent models lifecycle', () => {
   it('forgets the recent models on logout', async () => {
     const auth = useAuthStore()
     auth.user = user
-    recordRecentModelUsage('openrouter/private')
+    recordRecentModelUsage(used('openrouter/private'))
     expect(recentIds()).toEqual(['openrouter/private'])
 
     await auth.logout()
@@ -66,7 +71,7 @@ describe('auth recent models lifecycle', () => {
     const auth = useAuthStore()
     auth.user = user
     auth.activeOrganizationId = org.id
-    recordRecentModelUsage('openrouter/private')
+    recordRecentModelUsage(used('openrouter/private'))
     vi.mocked(getMe).mockResolvedValueOnce({ ...user, id: 18, organizations: [org] })
 
     await auth.fetchMe()
@@ -78,7 +83,7 @@ describe('auth recent models lifecycle', () => {
     const auth = useAuthStore()
     auth.user = user
     auth.activeOrganizationId = org.id
-    recordRecentModelUsage('openrouter/kept')
+    recordRecentModelUsage(used('openrouter/kept'))
     vi.mocked(getMe).mockResolvedValueOnce({ ...user, organizations: [org] })
 
     await auth.fetchMe()

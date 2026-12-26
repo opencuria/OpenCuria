@@ -81,7 +81,6 @@ function client(
 ) {
   return {
     files: { createUpload: jest.fn(), forget: jest.fn(), findFiles },
-    harness: { saveRecentModel: jest.fn() },
     scheduledTasks: { create: jest.fn() },
   };
 }
@@ -118,6 +117,7 @@ function composer(change: Partial<ComposerInput> = {}) {
     followDraft: jest.fn(() => jest.fn()),
     setAttachments: jest.fn(),
     setMode: jest.fn(),
+    rememberModel: jest.fn(),
     navigator,
     loadOverview: jest.fn(() => Promise.resolve()),
     setError: jest.fn(),

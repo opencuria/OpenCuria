@@ -26,7 +26,8 @@ export type SubagentConfig = Schemas["SubagentConfigOut"];
 /** Org-wide Computer Use limits and optional desktop recording. */
 export type ComputerUseConfig = Schemas["ComputerUseConfigOut"];
 
-export type RecentModelUsage = Schemas["RecentModelOut"];
+/** A used model with its engine and mode, which a new chat starts with again. */
+export type RecentModelInput = Required<Schemas["RecentModelSaveIn"]>;
 
 export interface HarnessTimeline {
   session: HarnessSession;

@@ -143,12 +143,10 @@ function useChatInput(base: ChatBase, options: WorkspaceChatOptions) {
     activeSessionId: chat.activeSessionId,
     activeSession: chat.activeSession,
     ...catalogs,
-    onNewChatEngine: (next) =>
-      drafts.followNext(
-        (from, to) => !from.sessionId && !to.sessionId && to.harnessId === next,
-      ),
   });
-  // Each chat, new chat and engine keeps its own draft, as in the webapp.
+  // Each chat keeps its own draft and each workspace one for its new chat,
+  // whichever engine that starts with: a loaded or picked engine must neither
+  // hide the text nor end a recording.
   const sessionHarness = chat.activeSession?.harness_id ?? "native";
   const draftScope = useMemo(
     () =>
@@ -156,12 +154,10 @@ function useChatInput(base: ChatBase, options: WorkspaceChatOptions) {
         ? {
             workspaceId: chat.workspaceId,
             sessionId: chat.activeSessionId,
-            harnessId: chat.activeSessionId
-              ? sessionHarness
-              : selection.harness,
+            harnessId: sessionHarness,
           }
         : null,
-    [chat.workspaceId, chat.activeSessionId, sessionHarness, selection.harness],
+    [chat.workspaceId, chat.activeSessionId, sessionHarness],
   );
   const drafts = useChatDraft(source.saved, draftScope);
   // Dictation's text goes to the draft of the chat it was recorded in.
@@ -232,6 +228,7 @@ function useComposerPart(
     ...{ harness: selection.harness, mode: selection.mode },
     ...{ model: selection.model, effort: selection.effort },
     ...{ setMode: selection.setMode, setSkillIds: selection.setSkillIds },
+    rememberModel: base.catalogs.rememberModel,
     ...{ draft: drafts.draft, setDraft: drafts.setDraft },
     ...{ followDraft: drafts.followNext, setAttachments: base.setAttachments },
     ...{ loadOverview: overview.loadOverview, setError: base.setError },

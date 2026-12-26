@@ -23,6 +23,7 @@ import type {
   HarnessConversation,
   HarnessMessage,
 } from "@opencuria/chat-core/harness";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { actAsync, prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
@@ -43,6 +44,14 @@ beforeEach(resetMainScreenMocks);
 it("selects the initial ready workspace, creates a new chat and accepts the first send without loading Claude", async () => {
   const client = mockClient();
   mockUseSession.mockReturnValue(sessionValue(client));
+  mockController.send.mockResolvedValue(
+    buildHarnessSession({
+      harness_id: "claude",
+      mode: "plan",
+      model: "claude-model",
+      reasoning_effort: "high",
+    }),
+  );
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -76,6 +85,15 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
         skillIds: [],
       }),
     );
+  });
+  // The next new chat, here or in the webapp, starts with what it ran with.
+  await waitFor(() => {
+    expect(client.harness.saveRecentModel).toHaveBeenCalledWith({
+      model: "claude-model",
+      effort: "high",
+      harness_id: "claude",
+      mode: "plan",
+    });
   });
   tree.unmount();
 });

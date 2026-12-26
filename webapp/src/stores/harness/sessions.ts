@@ -31,6 +31,7 @@ import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { omitKeys } from '@/lib/records'
 import { definedProps, errorMessage } from '@/lib/utils'
 import { recordRecentModelUsage } from '@/services/recentModels'
+import { sessionRecentModel } from '@opencuria/chat-core/recentModels'
 import { useAuthStore } from '../auth'
 import { useHarnessConversationStore } from '../harnessConversations'
 import { useNotificationStore } from '../notifications'
@@ -40,12 +41,9 @@ import type { HarnessActions, HarnessState, SendOptions } from './state'
 import { harnessMessageIn } from '@opencuria/chat-core/harness'
 
 /** External defaults are resolved server-side; remember the admitted selection. */
-function recordComposerModelUsage(
-  session: HarnessSession,
-  model: string,
-  harnessId = session.harness_id,
-): void {
-  recordRecentModelUsage(session.model || model, session.reasoning_effort, harnessId, session.mode)
+function recordComposerModelUsage(session: HarnessSession, model: string): void {
+  const used = sessionRecentModel(session, model)
+  if (used) recordRecentModelUsage(used)
 }
 
 /** Unread flags of a session row or its conversation entry. */
@@ -326,7 +324,7 @@ function createTurns(state: HarnessState, harness: HarnessActions) {
       messagesBySession.value[session.id] = [{ ...optimistic, session_id: session.id }]
       clearPendingPrompt(workspaceId, optimistic.id)
       await harness.fetchParts(session.id)
-      recordComposerModelUsage(session, model, harnessId)
+      recordComposerModelUsage(session, model)
       return session
     } catch (e: unknown) {
       notifications.error('Prompt failed', errorMessage(e))

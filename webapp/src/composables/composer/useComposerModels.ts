@@ -9,11 +9,17 @@ import {
   harnessEngineDefaults,
   harnessEngineLabel,
   harnessSessionModels,
+  isHarnessEngineAvailable,
   resolveCatalogModel,
   snapEffort,
   type HarnessEngine,
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
+import {
+  lastUsedSelection,
+  recentModelChoice,
+  type RecentModelEntry,
+} from '@opencuria/chat-core/recentModels'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { loadEngineModelsCached, providerCatalogContext } from '@/services/providerCatalog'
 import {
@@ -21,7 +27,6 @@ import {
   recentCatalogModels,
   recentEffortFor,
   useRecentModels,
-  type RecentModelEntry,
 } from '@/services/recentModels'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import { useAuthStore } from '@/stores/auth'
@@ -150,7 +155,7 @@ function createSelectionState(ctx: SelectionContext) {
   }
 
   function engineUnavailable(id: HarnessId): boolean {
-    return id !== 'native' && !engines.value.find((engine) => engine.id === id)?.connected
+    return !isHarnessEngineAvailable(id, engines.value)
   }
 
   /** Set the model and effort and report both to the parent. */
@@ -239,8 +244,8 @@ function restoreRecentEngine(
   const { ctx, flags } = state
   if (!flags.restoreSelectionPending || load.revision !== flags.selectionRevision) return false
   flags.restoreSelectionPending = false
-  const recent = state.recentEntries.value[0]
-  if (!recent || state.engineUnavailable(recent.harnessId)) return false
+  const recent = lastUsedSelection(state.recentEntries.value, state.engines.value)
+  if (!recent) return false
   flags.restoredSelection = recent
   state.localMode.value = recent.mode
   ctx.emit.mode(state.localMode.value)
@@ -267,9 +272,9 @@ function applyRestoredModel(
   const { flags } = state
   const restored = flags.restoredSelection
   if (!restored || load.revision !== flags.selectionRevision) return
-  const rememberedModel = models.find((model) => model.id === restored.id)
-  if (rememberedModel) {
-    state.choose(rememberedModel.id, snapEffort(rememberedModel, restored.effort))
+  const remembered = recentModelChoice(restored, models)
+  if (remembered) {
+    state.choose(remembered.model, remembered.effort)
     flags.applyEngineDefaultsAfterCatalog = false
     state.harness.markComposerDirty()
   }

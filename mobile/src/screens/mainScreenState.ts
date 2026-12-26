@@ -270,7 +270,7 @@ export function useAgentCatalog(
       models,
       engineModels,
       agentConfigs,
-      recentModelIds: recentModels.map((row) => row.model),
+      recentModelIds: recentModels.map((entry) => entry.id),
       error,
     }),
     [engines, models, engineModels, agentConfigs, recentModels, error],

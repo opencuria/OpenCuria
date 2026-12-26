@@ -124,6 +124,17 @@ export function harnessEngineLabel(
   return engines.find((engine) => engine.id === id)?.name ?? id;
 }
 
+/** The built-in engine is always there; the others need a connection. */
+export function isHarnessEngineAvailable(
+  id: HarnessId,
+  engines: HarnessEngine[],
+): boolean {
+  return (
+    id === "native" ||
+    engines.some((engine) => engine.id === id && engine.connected)
+  );
+}
+
 /** Native defaults always come from the current mode's agent config. */
 export function harnessEngineDefaults(
   id: HarnessId,

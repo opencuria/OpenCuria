@@ -200,7 +200,7 @@ describe("drafts", () => {
               activeSessionId: idleChat.id,
               activeSession: idleChat,
             });
-            resolve({ mode: "build" });
+            resolve(idleChat);
           };
         }),
     );

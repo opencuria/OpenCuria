@@ -3,8 +3,13 @@ import type {
   HarnessEngine,
   ProviderModel,
 } from "@opencuria/chat-core/harnessModels";
+import {
+  recentModelEntries,
+  recentModelInput,
+  withRecentModel,
+  type RecentModelEntry,
+} from "@opencuria/chat-core/recentModels";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { RecentModelUsage } from "@opencuria/client/types/harness";
 import { ExternalStore } from "../state/externalStore";
 
 /** Engines, model catalogs, agent defaults and recent models of an account. */
@@ -13,14 +18,18 @@ interface ChatCatalogState {
   models: ProviderModel[];
   engineModels: Record<string, ProviderModel[]>;
   agentConfigs: AgentConfig[];
-  recentModels: RecentModelUsage[];
+  recentModels: RecentModelEntry[];
   catalogError: string | null;
 }
 
 /** The catalog requests of the harness API. */
 export type CatalogClient = Pick<
   OpenCuriaClient["harness"],
-  "listEngines" | "listEngineModels" | "listAgentConfigs" | "listRecentModels"
+  | "listEngines"
+  | "listEngineModels"
+  | "listAgentConfigs"
+  | "listRecentModels"
+  | "saveRecentModel"
 >;
 
 const EMPTY: ChatCatalogState = {
@@ -67,56 +76,101 @@ function settled<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === "fulfilled" ? result.value : fallback;
 }
 
-/** Every catalog request at once; each failure leaves its catalog empty. */
-async function fetchCatalogs(client: CatalogClient): Promise<ChatCatalogState> {
+/**
+ * Every catalog request at once; a failed one keeps what `previous` has, so a
+ * bad connection changes no choice on screen.
+ */
+async function fetchCatalogs(
+  client: CatalogClient,
+  previous: ChatCatalogState,
+): Promise<ChatCatalogState> {
   const engineRequest = client.listEngines();
   const results = await Promise.allSettled([
     engineRequest,
     client.listEngineModels("native"),
     externalCatalogs(client, engineRequest),
     client.listAgentConfigs(),
-    client.listRecentModels(),
+    client.listRecentModels().then(recentModelEntries),
   ]);
   const [engines, models, external, agentConfigs, recentModels] = results;
   const failed =
     results.some((result) => result.status === "rejected") ||
     (external.status === "fulfilled" && external.value.failed);
   return {
-    engines: settled(engines, []),
-    models: settled(models, []),
-    engineModels: settled(external, { catalogs: {}, failed: false }).catalogs,
-    agentConfigs: settled(agentConfigs, []),
-    recentModels: settled(recentModels, []),
+    engines: settled(engines, previous.engines),
+    models: settled(models, previous.models),
+    engineModels: {
+      ...previous.engineModels,
+      ...(external.status === "fulfilled" ? external.value.catalogs : {}),
+    },
+    agentConfigs: settled(agentConfigs, previous.agentConfigs),
+    recentModels: settled(recentModels, previous.recentModels),
     catalogError: failed ? CATALOG_ERROR : null,
   };
 }
 
 /**
  * The catalogs of one client (none while signed out), read by React as an
- * external store. Answers to a request made before a newer one or before
- * `stop` are dropped; loading needs `start`.
+ * external store. Answers to a request made before a newer one or before the
+ * last `stop` are dropped; loading needs `start`.
  */
 export class ChatCatalogStore extends ExternalStore<ChatCatalogState> {
   private generation = 0;
-  private active = false;
+  /** The roots that show the catalogs. */
+  private users = 0;
 
   constructor(private readonly client: CatalogClient | null) {
     super(EMPTY);
   }
 
   start(): void {
-    this.active = true;
+    this.users += 1;
   }
 
   stop(): void {
-    this.active = false;
-    this.generation += 1;
+    this.users -= 1;
+    if (!this.users) this.generation += 1;
   }
 
   async load(): Promise<void> {
-    if (!this.client || !this.active) return;
+    if (!this.client || !this.users) return;
     const request = ++this.generation;
-    const state = await fetchCatalogs(this.client);
-    if (request === this.generation) this.set(state);
+    const previous = this.getSnapshot();
+    const loaded = await fetchCatalogs(this.client, previous);
+    if (request !== this.generation) return;
+    // A message sent meanwhile is newer than the server's answer.
+    const { recentModels } = this.getSnapshot();
+    this.set(
+      recentModels === previous.recentModels
+        ? loaded
+        : { ...loaded, recentModels },
+    );
   }
+
+  /** A sent message used this model; failing to save it fails nothing else. */
+  rememberModel(used: RecentModelEntry): void {
+    if (!this.client) return;
+    this.set({
+      recentModels: withRecentModel(this.getSnapshot().recentModels, used),
+    });
+    this.client.saveRecentModel(recentModelInput(used)).catch(() => undefined);
+  }
+}
+
+const shared = new WeakMap<CatalogClient, ChatCatalogStore>();
+
+/**
+ * The catalogs of a client, one store for every React root (OpenCuria and the
+ * app companion), so a model used in one is the last used in the other.
+ */
+export function chatCatalogStore(
+  client: CatalogClient | null,
+): ChatCatalogStore {
+  if (!client) return new ChatCatalogStore(null);
+  let store = shared.get(client);
+  if (!store) {
+    store = new ChatCatalogStore(client);
+    shared.set(client, store);
+  }
+  return store;
 }

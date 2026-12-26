@@ -40,7 +40,7 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
 
 - `app/`: Expo Router routes only. Screens live in `src/screens/`; never add `src/app/`.
   `index.ts` also registers `OpenCuriaAppCompanion`, a second React root drawn over
-  open apps; roots share one session (`SessionScope`), draft store and voice queue.
+  open apps; roots share one session (`SessionScope`), chat catalogs, draft store and voice queue.
 - `src/state/chat/`: the chat controller (REST hydration, live subscriptions,
   immutable snapshots), layered `chatStore` → `chatSync` → `chatEvents` →
   `chatTurns` → `chatController`.

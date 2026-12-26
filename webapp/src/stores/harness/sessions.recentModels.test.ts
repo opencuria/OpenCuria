@@ -76,7 +76,9 @@ describe('harness store recent-models save-on-send', () => {
       buildNewChatDraft({ model: 'acme/think', reasoningEffort: 'high' }),
     )
     expect(session?.id).toBe('session-1')
-    expect(saveMock).toHaveBeenCalledWith('acme/think', 'high', undefined, {
+    expect(saveMock).toHaveBeenCalledWith({
+      model: 'acme/think',
+      effort: 'high',
       harness_id: 'native',
       mode: 'build',
     })
@@ -92,7 +94,9 @@ describe('harness store recent-models save-on-send', () => {
     )
     const store = useHarnessStore()
     await store.createSession(buildNewChatDraft({ harnessId: 'codex' }))
-    expect(saveMock).toHaveBeenCalledWith('chatgpt/gpt-6.1-sol', 'high', undefined, {
+    expect(saveMock).toHaveBeenCalledWith({
+      model: 'chatgpt/gpt-6.1-sol',
+      effort: 'high',
       harness_id: 'codex',
       mode: 'build',
     })
@@ -114,7 +118,9 @@ describe('harness store recent-models save-on-send', () => {
       reasoning_effort: 'high',
       harness_id: 'claude',
     })
-    expect(saveMock).toHaveBeenCalledWith('sonnet', 'high', undefined, {
+    expect(saveMock).toHaveBeenCalledWith({
+      model: 'sonnet',
+      effort: 'high',
       harness_id: 'claude',
       mode: 'build',
     })

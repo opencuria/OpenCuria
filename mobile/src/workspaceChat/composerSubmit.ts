@@ -1,8 +1,13 @@
 import { appendUploadMentions } from "@opencuria/chat-core/chatUploads";
 import type {
   HarnessId,
+  HarnessSession,
   HarnessSessionMode,
 } from "@opencuria/chat-core/harness";
+import {
+  sessionRecentModel,
+  type RecentModelEntry,
+} from "@opencuria/chat-core/recentModels";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import {
   formatSendTime,
@@ -32,7 +37,6 @@ interface RunSelection {
 /** The requests submitting makes besides the chat controller's. */
 interface ComposerClient {
   files: Pick<OpenCuriaClient["files"], "createUpload" | "forget">;
-  harness: Pick<OpenCuriaClient["harness"], "saveRecentModel">;
   scheduledTasks: Pick<OpenCuriaClient["scheduledTasks"], "create">;
 }
 
@@ -58,6 +62,8 @@ export interface ComposerContext extends RunSelection {
   followDraft: (rule: DraftFollowRule | null) => () => void;
   setAttachments: (files: ComposerAttachment[]) => void;
   setMode: (mode: HarnessSessionMode) => void;
+  /** The next new chat starts with what this message ran with. */
+  rememberModel: (used: RecentModelEntry) => void;
   /** Its generation changes with every navigation; older results are dropped. */
   navigator: ChatNavigator;
   loadOverview: (background?: boolean) => Promise<void>;
@@ -153,15 +159,10 @@ function ownedBy(
     controller.getSnapshot().activeSessionId === owner.sessionId;
 }
 
-/** The run choice is remembered and the lists show the new message. */
-async function afterSent(
-  context: ComposerContext,
-  client: ComposerClient,
-): Promise<void> {
-  await Promise.allSettled([
-    client.harness.saveRecentModel(context.model, context.effort),
-    context.loadOverview(true),
-  ]);
+/** Remembers what the server accepted, wherever the user is by now. */
+function rememberRun(context: ComposerContext, accepted: HarnessSession): void {
+  const used = sessionRecentModel(accepted, context.model);
+  if (used) context.rememberModel(used);
 }
 
 /** The draft and attachments a sent message took (unless typed on since). */
@@ -219,10 +220,11 @@ export async function sendSubmission(
       return;
     }
     const accepted = await controller.send(prompt, options);
+    rememberRun(context, accepted);
     if (workspaceChanged(context.navigator, owner)) return;
     clearSent(context, submission.text);
     context.setMode(accepted.mode);
-    await afterSent(context, client);
+    await context.loadOverview(true);
   } finally {
     // Sent prompts were taken over; this only takes back an unsent one.
     dropPreview?.();
@@ -263,21 +265,22 @@ export async function submitPromptEdit(
       controller.getSnapshot().activeSessionId === target.sessionId,
     changed: "The conversation changed before sending. Please try again.",
   });
-  await controller.edit(
+  const accepted = await controller.edit(
     target.messageId,
     prompt,
     runOptions(context, submission.skillIds),
     target.sessionId,
   );
+  rememberRun(context, accepted);
   return target;
 }
 
-/** After an edit was sent: the run choice is remembered, the lists reload. */
+/** After an edit was sent the lists show the new message. */
 export async function finishPromptEdit(
   context: ComposerContext,
 ): Promise<void> {
   context.setError(null);
-  if (context.client) await afterSent(context, context.client);
+  await context.loadOverview(true);
 }
 
 /**

@@ -6,7 +6,10 @@ import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { AgentConfig } from "@opencuria/chat-core/harnessAgents";
 import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import type { HarnessEngine } from "@opencuria/chat-core/harnessModels";
-import type { RecentModelUsage } from "@opencuria/client/types/harness";
+import type { RecentModelEntry } from "@opencuria/chat-core/recentModels";
+import type { components } from "@opencuria/chat-core/generated/openapi";
+
+type RecentModelRow = components["schemas"]["RecentModelOut"];
 
 /** A connected engine offering build and plan. */
 export function buildEngine(
@@ -41,8 +44,16 @@ export function buildAgentConfig(
   };
 }
 
-/** A model the account used recently on the native engine. */
-export function buildRecentModel(model: string): RecentModelUsage {
+/** A recent model as the clients keep it. */
+export function buildRecentEntry(
+  id: string,
+  overrides: Partial<RecentModelEntry> = {},
+): RecentModelEntry {
+  return { id, effort: "", harnessId: "native", mode: "build", ...overrides };
+}
+
+/** The server's row of a model used recently on the native engine. */
+export function buildRecentModel(model: string): RecentModelRow {
   return {
     model,
     effort: "",

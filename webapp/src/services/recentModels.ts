@@ -1,27 +1,22 @@
 /**
- * Recent composer selections: server-persisted model, effort, engine and mode.
+ * The signed-in user's recent models, held once for every composer.
  *
- * Written on successful sends via `saveRecentModel` (fire-and-forget, never
- * blocks sending); read once per composer mount and mirrored into
- * `ModelPicker` as `recentModels`. Capped at 6 entries in the UI;
- * the server keeps 10 (LRU) so deletions stay invisible.
+ * Read once per composer mount; a successful send updates them at once and
+ * saves in the background.
  */
 
 import { ref } from 'vue'
 
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
-import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
+import {
+  recentModelEntries,
+  recentModelInput,
+  recentModelsIn,
+  withRecentModel,
+  type RecentModelEntry,
+} from '@opencuria/chat-core/recentModels'
 import { listRecentModels, saveRecentModel } from '@/services/harness.api'
 import { providerCatalogContext } from './providerCatalog'
-
-export const MAX_RECENT_MODELS = 6
-
-export interface RecentModelEntry {
-  id: string
-  effort: string
-  harnessId: HarnessId
-  mode: HarnessSessionMode
-}
 
 /** In-memory mirror of the server list (single-flight load, shared). */
 const entries = ref<RecentModelEntry[]>([])
@@ -35,32 +30,6 @@ function ensureContext(): void {
   cachedContext = context
 }
 
-function normalize(rows: RecentModelUsageRow[]): RecentModelEntry[] {
-  const seen = new Set<string>()
-  const out: RecentModelEntry[] = []
-  for (const row of rows) {
-    const id = (row.model ?? '').trim()
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    out.push({
-      id,
-      effort: (row.effort ?? '').trim().toLowerCase(),
-      harnessId:
-        row.harness_id === 'claude' || row.harness_id === 'codex' ? row.harness_id : 'native',
-      mode: row.mode === 'plan' ? 'plan' : 'build',
-    })
-    if (out.length >= MAX_RECENT_MODELS) break
-  }
-  return out
-}
-
-interface RecentModelUsageRow {
-  model?: string
-  effort?: string
-  harness_id?: HarnessId
-  mode?: HarnessSessionMode
-}
-
 /** Load the user's recent models (coalesced; failures yield []). */
 export function loadRecentModels(): Promise<RecentModelEntry[]> {
   ensureContext()
@@ -68,9 +37,9 @@ export function loadRecentModels(): Promise<RecentModelEntry[]> {
     const entriesBeforeLoad = entries.value
     const request: Promise<RecentModelEntry[]> = listRecentModels()
       .then((rows) => {
-        const normalized = normalize(Array.isArray(rows) ? rows : [])
-        if (inflight === request && entries.value === entriesBeforeLoad) entries.value = normalized
-        return inflight === request ? entries.value : normalized
+        const loaded = recentModelEntries(Array.isArray(rows) ? rows : [])
+        if (inflight === request && entries.value === entriesBeforeLoad) entries.value = loaded
+        return inflight === request ? entries.value : loaded
       })
       .catch(() => {
         if (inflight === request && entries.value === entriesBeforeLoad) entries.value = []
@@ -91,43 +60,19 @@ export function recentEffortFor(modelId: string): string {
   return entries.value.find((entry) => entry.id === modelId)?.effort ?? ''
 }
 
-/**
- * Keep only catalog-known recents (in recency order), capped at 6.
- * Unknown/stale ids are dropped so removed models never render.
- */
+/** The recent models a catalog still offers, newest first. */
 export function recentCatalogModels(models: ProviderModel[]): ProviderModel[] {
-  const byId = new Map(models.map((item) => [item.id, item]))
-  const out: ProviderModel[] = []
-  for (const entry of entries.value) {
-    const found = byId.get(entry.id)
-    if (found) out.push(found)
-    if (out.length >= MAX_RECENT_MODELS) break
-  }
-  return out
+  return recentModelsIn(models, entries.value)
 }
 
-/**
- * Record one usage after a successful send. Updates the local mirror
- * optimistically (LRU) and persists server-side without blocking.
- */
-export function recordRecentModelUsage(
-  modelId: string,
-  effort = '',
-  harnessId: HarnessId = 'native',
-  mode: HarnessSessionMode = 'build',
-): void {
-  const id = modelId.trim()
-  if (!id) return
+/** Record one usage after a successful send. */
+export function recordRecentModelUsage(used: RecentModelEntry): void {
   ensureContext()
-  const normalizedEffort = effort.trim().toLowerCase()
-  entries.value = [
-    { id, effort: normalizedEffort, harnessId, mode },
-    ...entries.value.filter((entry) => entry.id !== id),
-  ].slice(0, MAX_RECENT_MODELS)
+  entries.value = withRecentModel(entries.value, used)
   // Fire-and-forget: a failed save must never break sending. The
   // Promise.resolve guard also tolerates mocked clients in tests.
   void Promise.resolve()
-    .then(() => saveRecentModel(id, normalizedEffort, undefined, { harness_id: harnessId, mode }))
+    .then(() => saveRecentModel(recentModelInput(used)))
     .catch(() => undefined)
 }
 

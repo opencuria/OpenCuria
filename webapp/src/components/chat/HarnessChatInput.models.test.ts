@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { STORED, writeStored, removeStored } from '@/lib/browserStorage'
 import { flushPromises } from '@vue/test-utils'
 import * as harnessApi from '@/services/harness.api'
-import type { RecentModelUsage } from '@opencuria/client/types/harness'
+import type { components } from '@opencuria/chat-core/generated/openapi'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -19,6 +19,8 @@ import {
   sentDrafts,
 } from './HarnessChatInput.fixtures'
 import { nth } from '@/components/queries.fixtures'
+
+type RecentModelRow = components['schemas']['RecentModelOut']
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -109,7 +111,7 @@ describe('HarnessChatInput model selection', () => {
 
   it('keeps text entered while the saved agent selection is loading', async () => {
     enableCodex()
-    let resolveRecents!: (rows: RecentModelUsage[]) => void
+    let resolveRecents!: (rows: RecentModelRow[]) => void
     vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
       () =>
         new Promise((resolve) => {

@@ -195,8 +195,9 @@ describe("harness routes", () => {
     await harness.listAgentConfigs();
     await harness.saveAgentConfigs([]);
     await harness.listRecentModels();
-    await harness.saveRecentModel("m-1");
-    await harness.saveRecentModel("m-2", "high", undefined, {
+    await harness.saveRecentModel({
+      model: "m-2",
+      effort: "high",
       harness_id: "codex",
       mode: "plan",
     });
@@ -209,13 +210,11 @@ describe("harness routes", () => {
       ["/agent-configs/", "PUT"],
       ["/recent-models/", "GET"],
       ["/recent-models/", "PUT"],
-      ["/recent-models/", "PUT"],
       ["/provider-config/", "GET"],
       ["/provider-config/", "PUT"],
     ]);
     expect(calls[3]?.body).toEqual({ configs: [] });
-    expect(calls[5]?.body).toEqual({ model: "m-1", effort: "" });
-    expect(calls[6]?.body).toEqual({
+    expect(calls[5]?.body).toEqual({
       model: "m-2",
       effort: "high",
       harness_id: "codex",

@@ -14,24 +14,35 @@ import type { AgentConfig } from "@opencuria/chat-core/harnessAgents";
 import {
   harnessAgentDefaults,
   harnessSessionModels,
+  isHarnessEngineAvailable,
   resolveCatalogModel,
   snapEffort,
   type HarnessEngine,
   type ProviderModel,
 } from "@opencuria/chat-core/harnessModels";
 import {
+  lastUsedSelection,
+  recentModelChoice,
+  type RecentModelEntry,
+} from "@opencuria/chat-core/recentModels";
+import {
   modelSheetEngines,
   type ModelSheetEngine,
 } from "../components/ModelSheet";
 
-/** The composer's choice; `dirty` once the user picked a model or effort. */
-interface Selection {
+/** The agent (engine and mode) and the model a message runs with. */
+interface RunChoice {
   mode: HarnessSessionMode;
   harness: HarnessId;
   model: string;
   effort: string;
+}
+
+/** The composer's choice and what of a new chat's the user picked. */
+interface Selection extends RunChoice {
   skillIds: string[];
-  dirty: boolean;
+  /** An agent comes with its default model, a model with its agent. */
+  picked: "nothing" | "agent" | "model";
 }
 
 const INITIAL: Selection = {
@@ -40,7 +51,7 @@ const INITIAL: Selection = {
   model: "",
   effort: "",
   skillIds: [],
-  dirty: false,
+  picked: "nothing",
 };
 
 interface ModelSelectionInput {
@@ -53,23 +64,23 @@ interface ModelSelectionInput {
   models: ProviderModel[];
   engineModels: Record<string, ProviderModel[]>;
   agentConfigs: AgentConfig[];
-  /** A new chat changed its engine; its draft follows it. */
-  onNewChatEngine: (harnessId: HarnessId) => void;
+  /** Recently used models, newest first. */
+  recentModels: RecentModelEntry[];
 }
 
-/** An open chat shows its own choice; a new chat keeps engine and mode. */
+/** An open chat shows its own choice; a new chat starts without a pick. */
 function followSession(
   current: Selection,
   session: HarnessSession | null,
 ): Selection {
-  if (!session) return { ...current, model: "", effort: "", dirty: false };
+  if (!session) return { ...current, model: "", effort: "", picked: "nothing" };
   return {
     mode: session.mode,
     harness: session.harness_id,
     model: session.model,
     effort: session.reasoning_effort,
     skillIds: session.skill_ids,
-    dirty: false,
+    picked: "nothing",
   };
 }
 
@@ -102,7 +113,11 @@ function useSelectionState(input: ModelSelectionInput) {
   const [carried, setCarried] = useState(false);
   if (client !== input.client) {
     setClient(input.client);
-    setSelection((current) => ({ ...current, skillIds: [], dirty: false }));
+    setSelection((current) => ({
+      ...current,
+      skillIds: [],
+      picked: "nothing",
+    }));
   }
   const key = followKey(input);
   if (followed !== key) {
@@ -126,46 +141,98 @@ function useSelectionState(input: ModelSelectionInput) {
   return { selection, setSelection, carry, setMode, setSkillIds };
 }
 
+function engineCatalog(
+  { models, engineModels }: ModelSelectionInput,
+  harness: HarnessId,
+): ProviderModel[] {
+  return harness === "native" ? models : (engineModels[harness] ?? []);
+}
+
+/** The choice on screen. */
+interface ShownChoice extends RunChoice {
+  /** The model is a choice of its own, not its agent's default. */
+  ownModel: boolean;
+}
+
+function ownChoice({ mode, harness, model, effort }: Selection): ShownChoice {
+  return { mode, harness, model, effort, ownModel: true };
+}
+
+/**
+ * A new chat starts with the last used selection, as in the webapp, or with
+ * its agent's defaults, until the user picks.
+ */
+function newChatChoice(
+  input: ModelSelectionInput,
+  selection: Selection,
+): ShownChoice {
+  const { mode, harness, picked } = selection;
+  if (picked === "model") return ownChoice(selection);
+  const last =
+    picked === "nothing"
+      ? lastUsedSelection(input.recentModels, input.engines)
+      : undefined;
+  const agent = {
+    harness: last?.harnessId ?? harness,
+    mode: last?.mode ?? mode,
+  };
+  const models = engineCatalog(input, agent.harness);
+  const remembered = last && recentModelChoice(last, models);
+  if (remembered) return { ...agent, ...remembered, ownModel: true };
+  const defaults = harnessAgentDefaults(agent.harness, agent.mode, {
+    engines: input.engines,
+    agentConfigs: input.agentConfigs,
+    models,
+  });
+  return { ...agent, ...defaults, ownModel: false };
+}
+
 /** What the pick handlers work with. */
 interface PickContext {
   input: ModelSelectionInput;
-  harness: HarnessId;
-  model: string;
-  effort: string;
+  shown: ShownChoice;
   modelsForEngine: ProviderModel[];
   /** "Agent default" (an empty model) is a choice. */
   followsAgentDefault: boolean;
-  setMode: (next: HarnessSessionMode) => void;
   setSelection: Dispatch<SetStateAction<Selection>>;
 }
 
-/** The user picks an agent, a model or an effort in the model sheet. */
+/**
+ * The user picks an agent, a model or an effort in the model sheet; what else
+ * is on screen stays.
+ */
 function pickHandlers({
   input,
-  harness,
-  model,
-  effort,
+  shown,
   modelsForEngine,
   followsAgentDefault,
-  setMode,
   setSelection,
 }: PickContext) {
-  /** An agent is an engine and mode pair, as in the webapp composer. */
-  const selectAgent = (next: HarnessId, nextMode: HarnessSessionMode) => {
-    if (next === harness) {
-      setMode(nextMode);
-      return;
-    }
-    const engine = input.engines.find((item) => item.id === next);
-    if (input.activeSessionId || (next !== "native" && !engine?.connected))
-      return;
-    // The draft on screen stays, as in the webapp.
-    input.onNewChatEngine(next);
+  const { ownModel, ...choice } = shown;
+  const pickModel = (model: string, effort: string) => {
     setSelection((current) => ({
       ...current,
-      harness: next,
-      mode: nextMode,
-      dirty: false,
+      ...choice,
+      model,
+      effort,
+      picked: "model",
+    }));
+  };
+  /** An agent is an engine and mode pair, as in the webapp composer. */
+  const selectAgent = (harness: HarnessId, mode: HarnessSessionMode) => {
+    const sameEngine = harness === choice.harness;
+    if (
+      !sameEngine &&
+      (input.activeSessionId ||
+        !isHarnessEngineAvailable(harness, input.engines))
+    )
+      return;
+    setSelection((current) => ({
+      ...current,
+      ...choice,
+      harness,
+      mode,
+      picked: sameEngine && ownModel ? "model" : "agent",
     }));
   };
   /** A catalog model, or "" (the agent default with its effort) where offered. */
@@ -174,52 +241,36 @@ function pickHandlers({
       ? modelsForEngine.some((item) => item.id === next)
       : followsAgentDefault;
     if (!offered) return;
-    const nextEffort = next
-      ? snapEffort(resolveCatalogModel(modelsForEngine, next), effort)
-      : "";
-    setSelection((current) => ({
-      ...current,
-      model: next,
-      effort: nextEffort,
-      dirty: true,
-    }));
+    pickModel(
+      next,
+      next
+        ? snapEffort(resolveCatalogModel(modelsForEngine, next), choice.effort)
+        : "",
+    );
   };
   const selectEffort = (value: string) => {
-    setSelection((current) => ({
-      ...current,
-      model,
-      effort: value,
-      dirty: true,
-    }));
+    pickModel(choice.model, value);
   };
   return { selectAgent, selectModel, selectEffort };
 }
 
 /**
  * Engine, mode, model, effort and skills of the composer. An open chat shows
- * its own; a new chat follows the agent defaults until the user picks.
+ * its own; a new chat starts with the last used selection.
  */
 export function useModelSelection(input: ModelSelectionInput) {
-  const { activeSessionId, activeSession, engines, agentConfigs } = input;
+  const { activeSessionId, activeSession, engines } = input;
   const state = useSelectionState(input);
   const { selection, carry, setMode, setSkillIds } = state;
-  const { harness, mode } = selection;
-  const catalogForEngine = (id: HarnessId) =>
-    id === "native" ? input.models : (input.engineModels[id] ?? []);
+  const shown: ShownChoice = activeSessionId
+    ? ownChoice(selection)
+    : newChatChoice(input, selection);
+  const { harness, mode, model, effort } = shown;
   const modelsForEngine = harnessSessionModels(
-    catalogForEngine(harness),
+    engineCatalog(input, harness),
     harness,
     activeSessionId ? (activeSession?.model ?? "") : undefined,
   );
-  // A new chat shows the agent defaults until the user picks.
-  const { model, effort } =
-    activeSessionId || selection.dirty
-      ? selection
-      : harnessAgentDefaults(harness, mode, {
-          engines,
-          agentConfigs,
-          models: catalogForEngine(harness),
-        });
   // A chat stored without a model (a scheduled run) runs on its agent's
   // default; it keeps doing so until the user picks a model.
   const followsAgentDefault = Boolean(
@@ -227,12 +278,9 @@ export function useModelSelection(input: ModelSelectionInput) {
   );
   const picks = pickHandlers({
     input,
-    harness,
-    model,
-    effort,
+    shown,
     modelsForEngine,
     followsAgentDefault,
-    setMode,
     setSelection: state.setSelection,
   });
   // A chat keeps its engine; only a new chat offers every engine.

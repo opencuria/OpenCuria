@@ -16,7 +16,7 @@ import type {
   HarnessTimeline,
   HarnessTimelineRange,
   ProviderConfigInput,
-  RecentModelUsage,
+  RecentModelInput,
 } from "./types/harness";
 
 const session = "/harness/sessions/{session_id}" as const;
@@ -256,16 +256,8 @@ function modelCatalogApi(getApi: () => ApiClient) {
       getApi().put("/agent-configs/", { body: { configs }, signal }),
     listRecentModels: (signal?: AbortSignal) =>
       getApi().get("/recent-models/", { signal }),
-    saveRecentModel: (
-      model: string,
-      effort = "",
-      signal?: AbortSignal,
-      selection: Partial<Pick<RecentModelUsage, "harness_id" | "mode">> = {},
-    ) =>
-      getApi().put("/recent-models/", {
-        body: { model, effort, ...selection },
-        signal,
-      }),
+    saveRecentModel: (used: RecentModelInput, signal?: AbortSignal) =>
+      getApi().put("/recent-models/", { body: used, signal }),
     getDefaultConfig: (signal?: AbortSignal) =>
       getApi().get("/provider-config/", { signal }),
     saveDefaultConfig: (config: ProviderConfigInput, signal?: AbortSignal) =>

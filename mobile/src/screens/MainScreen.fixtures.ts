@@ -8,6 +8,7 @@ import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useSession } from "../state/session/SessionContext";
 import type { NotificationState } from "../notifications/controller";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -134,9 +135,9 @@ export const mockController = {
   openWorkspace: jest.fn().mockResolvedValue(undefined),
   openSession: jest.fn().mockResolvedValue(undefined),
   refresh: jest.fn().mockResolvedValue(undefined),
-  send: jest.fn().mockResolvedValue({ mode: "build" }),
+  send: jest.fn(),
   abort: jest.fn().mockResolvedValue(null),
-  edit: jest.fn().mockResolvedValue({}),
+  edit: jest.fn(),
   fork: jest.fn().mockResolvedValue(null),
   requestPartDetail: jest.fn().mockResolvedValue({}),
   resolvePermission: jest.fn().mockResolvedValue(undefined),
@@ -444,6 +445,8 @@ export function mockClient() {
     saveRecentModel: jest.fn().mockResolvedValue({
       model: "native-model",
       effort: "medium",
+      harness_id: "native",
+      mode: "build",
       last_used_at: "now",
     }),
     markRead: jest.fn().mockResolvedValue(undefined),
@@ -538,7 +541,8 @@ export function resetMainScreenMocks(): void {
     });
     return Promise.resolve();
   });
-  mockController.send.mockResolvedValue({ mode: "build" });
+  mockController.send.mockResolvedValue(buildHarnessSession());
+  mockController.edit.mockResolvedValue(buildHarnessSession());
 }
 
 /** One typed client per mock set: the screen keys its effects on the client. */

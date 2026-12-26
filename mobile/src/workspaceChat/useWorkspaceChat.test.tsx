@@ -9,7 +9,11 @@ import { act, renderHook, waitFor } from "@testing-library/react-native";
 import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import { ChatController } from "../state/chat/chatController";
 import { useWorkspaceChat } from "./useWorkspaceChat";
-import { buildSkill } from "./workspaceChat.fixtures";
+import {
+  buildEngine,
+  buildRecentModel,
+  buildSkill,
+} from "./workspaceChat.fixtures";
 
 beforeEach(resetMainScreenMocks);
 
@@ -74,5 +78,46 @@ it("shows a sent run on the Live Activity with its workspace's name", async () =
     [{ ...run, workspaceName: workspace?.name }, request],
     [{ ...run, workspaceId: "gone", workspaceName: "" }, request],
   ]);
+  view.unmount();
+});
+
+it("starts a new chat with the last used engine and keeps what is typed", async () => {
+  const client = account("first");
+  client.harness.listEngines.mockResolvedValue([
+    buildEngine("native"),
+    buildEngine("claude"),
+  ]);
+  let answer: () => void = () => undefined;
+  client.harness.listRecentModels.mockReturnValue(
+    new Promise((resolve) => {
+      answer = () => {
+        resolve([
+          { ...buildRecentModel("sonnet"), harness_id: "claude", mode: "plan" },
+        ]);
+      };
+    }),
+  );
+  mockUseSession.mockReturnValue(sessionValue(client));
+  const view = renderHook(() => useWorkspaceChat());
+  await waitFor(() => {
+    expect(view.result.current.draftScope).not.toBeNull();
+  });
+  act(() => {
+    view.result.current.setComposerText("typed early");
+  });
+  await act(async () => {
+    answer();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(view.result.current.harness).toBe("claude");
+  });
+  expect(view.result.current.mode).toBe("plan");
+  expect(view.result.current.draft).toBe("typed early");
+  act(() => {
+    view.result.current.selectAgent("native", "build");
+  });
+  expect(view.result.current.harness).toBe("native");
+  expect(view.result.current.draft).toBe("typed early");
   view.unmount();
 });

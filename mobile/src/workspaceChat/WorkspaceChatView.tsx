@@ -537,7 +537,7 @@ function ChatModelSheet({
         chat.closeSheet("settings");
       }}
       models={chat.modelsForEngine}
-      recentModelIds={chat.recentModels.map((row) => row.model)}
+      recentModelIds={chat.recentModels.map((entry) => entry.id)}
       model={chat.model}
       effort={chat.effort}
       defaultOption={chat.followsAgentDefault ? AGENT_DEFAULT : undefined}

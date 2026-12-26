@@ -7,8 +7,9 @@ import { buildScheduledTask } from "@opencuria/chat-core/scheduledTasks.fixtures
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
 import { ChatNavigator } from "./chatNavigator";
-import { buildRecentModel } from "./workspaceChat.fixtures";
+import { buildRecentEntry } from "./workspaceChat.fixtures";
 import {
+  finishPromptEdit,
   scheduleSubmission,
   sendSubmission,
   submitPromptEdit,
@@ -52,9 +53,6 @@ function controller(
 function client() {
   return {
     files: { createUpload: vi.fn(), forget: vi.fn() },
-    harness: {
-      saveRecentModel: vi.fn(() => Promise.resolve(buildRecentModel("fast"))),
-    },
     scheduledTasks: {
       create: vi.fn(() => Promise.resolve(buildScheduledTask())),
     },
@@ -85,6 +83,7 @@ function context(
     followDraft: vi.fn(() => vi.fn()),
     setAttachments: vi.fn(),
     setMode: vi.fn(),
+    rememberModel: vi.fn(),
     navigator,
     loadOverview: vi.fn(() => Promise.resolve()),
     setError: vi.fn(),
@@ -117,6 +116,41 @@ describe("sendSubmission", () => {
     expect(ctx.setMode).toHaveBeenCalledWith("plan");
     expect(ctx.loadOverview).toHaveBeenCalledWith(true);
     expect(ctx.followDraft).not.toHaveBeenCalled();
+  });
+
+  it("remembers what the server accepted, even once the user moved on", async () => {
+    const chat = controller();
+    const ctx = context(chat, { harness: "claude", model: "sonnet" });
+    chat.send.mockImplementation(() => {
+      ctx.navigator.request({ workspaceId: "w2" });
+      return Promise.resolve(
+        buildHarnessSession({
+          harness_id: "claude",
+          mode: "plan",
+          model: "",
+          reasoning_effort: "high",
+        }),
+      );
+    });
+    await sendSubmission(ctx, submission);
+    expect(ctx.rememberModel).toHaveBeenCalledWith(
+      buildRecentEntry("sonnet", {
+        effort: "high",
+        harnessId: "claude",
+        mode: "plan",
+      }),
+    );
+    expect(ctx.setDraft).not.toHaveBeenCalled();
+  });
+
+  it("remembers nothing for a rejected message or an agent's default", async () => {
+    const chat = controller();
+    chat.send.mockRejectedValueOnce(new Error("down"));
+    const ctx = context(chat, { model: "" });
+    await expect(sendSubmission(ctx, submission)).rejects.toThrow("down");
+    chat.send.mockResolvedValueOnce(buildHarnessSession({ model: "" }));
+    await sendSubmission(ctx, submission);
+    expect(ctx.rememberModel).not.toHaveBeenCalled();
   });
 
   it("steers a running agent and previews nothing", async () => {
@@ -167,8 +201,13 @@ describe("sendSubmission", () => {
 describe("submitPromptEdit", () => {
   it("restarts the chat from the edited prompt", async () => {
     const chat = controller();
+    chat.edit.mockResolvedValue(buildHarnessSession({ model: "deep" }));
     const target = { messageId: "m1", sessionId: "s1" };
-    await submitPromptEdit(context(chat), target, submission);
+    const ctx = context(chat);
+    await submitPromptEdit(ctx, target, submission);
+    expect(ctx.rememberModel).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "deep" }),
+    );
     expect(chat.edit).toHaveBeenCalledWith(
       "m1",
       "hello",
@@ -190,6 +229,15 @@ describe("submitPromptEdit", () => {
       ),
     ).rejects.toThrow(/conversation changed/);
     expect(chat.edit).not.toHaveBeenCalled();
+  });
+});
+
+describe("finishPromptEdit", () => {
+  it("clears the last error and reloads the chat lists quietly", async () => {
+    const ctx = context(controller());
+    await finishPromptEdit(ctx);
+    expect(ctx.setError).toHaveBeenCalledWith(null);
+    expect(ctx.loadOverview).toHaveBeenCalledWith(true);
   });
 });
 

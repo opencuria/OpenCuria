@@ -1,5 +1,5 @@
 /**
- * Unit tests for the recent-models lib (normalize, cap, LRU, catalog filter).
+ * The shared list of recent models: loading, recording and forgetting it.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,9 +14,11 @@ import {
   useRecentModels,
 } from './recentModels'
 import * as harnessApi from '@/services/harness.api'
-import type { RecentModelUsage } from '@opencuria/client/types/harness'
+import type { components } from '@opencuria/chat-core/generated/openapi'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
+
+type RecentModelRow = components['schemas']['RecentModelOut']
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -46,47 +48,18 @@ describe('recentModels', () => {
     clearRecentModels()
   })
 
-  it('normalizes server rows (trim, dedupe, cap)', async () => {
+  it('loads the server rows with the effort last used per model', async () => {
     listMock.mockResolvedValue([
-      {
-        model: '  b ',
-        effort: 'High',
-        harness_id: 'native',
-        mode: 'build',
-        last_used_at: '2026-01-01T00:00:00Z',
-      },
-      {
-        model: 'a',
-        effort: '',
-        harness_id: 'native',
-        mode: 'build',
-        last_used_at: '2026-01-02T00:00:00Z',
-      },
-      {
-        model: 'b',
-        effort: 'low',
-        harness_id: 'native',
-        mode: 'build',
-        last_used_at: '2026-01-03T00:00:00Z',
-      },
-      {
-        model: '',
-        effort: 'low',
-        harness_id: 'native',
-        mode: 'build',
-        last_used_at: '2026-01-04T00:00:00Z',
-      },
-      { model: 'c', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-      { model: 'd', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-      { model: 'e', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-      { model: 'f', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-      { model: 'g', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
+      { model: 'b', effort: 'High', harness_id: 'codex', mode: 'plan', last_used_at: '' },
+      { model: 'a', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
     ])
     const entries = await loadRecentModels()
-    expect(entries.map((entry) => entry.id)).toEqual(['b', 'a', 'c', 'd', 'e', 'f'])
+    expect(entries).toEqual([
+      { id: 'b', effort: 'high', harnessId: 'codex', mode: 'plan' },
+      { id: 'a', effort: '', harnessId: 'native', mode: 'build' },
+    ])
     expect(recentEffortFor('b')).toBe('high')
     expect(recentEffortFor('missing')).toBe('')
-    expect(entries[0]).toMatchObject({ harnessId: 'native', mode: 'build' })
   })
 
   it('keeps only catalog-known models in recency order', async () => {
@@ -113,25 +86,27 @@ describe('recentModels', () => {
       last_used_at: '',
     })
 
-    recordRecentModelUsage('b', 'High')
+    recordRecentModelUsage({ id: 'b', effort: 'high', harnessId: 'claude', mode: 'plan' })
     expect(useRecentModels().entries.value.map((entry) => entry.id)).toEqual(['b', 'a'])
     expect(recentEffortFor('b')).toBe('high')
     await vi.waitFor(() => {
-      expect(saveMock).toHaveBeenCalledWith('b', 'high', undefined, {
-        harness_id: 'native',
-        mode: 'build',
+      expect(saveMock).toHaveBeenCalledWith({
+        model: 'b',
+        effort: 'high',
+        harness_id: 'claude',
+        mode: 'plan',
       })
     })
 
     // Save failures never throw (send must not break).
     saveMock.mockRejectedValueOnce(new Error('down'))
     expect(() => {
-      recordRecentModelUsage('c', '')
+      recordRecentModelUsage({ id: 'c', effort: '', harnessId: 'native', mode: 'build' })
     }).not.toThrow()
   })
 
   it('does not reuse preferences or pending responses across organizations', async () => {
-    let resolveFirst!: (rows: RecentModelUsage[]) => void
+    let resolveFirst!: (rows: RecentModelRow[]) => void
     listMock.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -156,7 +131,7 @@ describe('recentModels', () => {
   })
 
   it('keeps a successful send newer than an in-flight preferences load', async () => {
-    let resolve!: (rows: RecentModelUsage[]) => void
+    let resolve!: (rows: RecentModelRow[]) => void
     listMock.mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -164,7 +139,7 @@ describe('recentModels', () => {
         }),
     )
     const loading = loadRecentModels()
-    recordRecentModelUsage('new', 'high', 'codex', 'plan')
+    recordRecentModelUsage({ id: 'new', effort: 'high', harnessId: 'codex', mode: 'plan' })
     resolve([
       { model: 'old', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' },
     ])

@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import type { HarnessEngine } from "@opencuria/chat-core/harnessModels";
-import { buildEngine, buildRecentModel } from "./workspaceChat.fixtures";
-import { ChatCatalogStore } from "./chatCatalogs";
+import {
+  buildEngine,
+  buildRecentEntry,
+  buildRecentModel,
+} from "./workspaceChat.fixtures";
+import { ChatCatalogStore, chatCatalogStore } from "./chatCatalogs";
 
 type CatalogClient = NonNullable<
   ConstructorParameters<typeof ChatCatalogStore>[0]
@@ -21,6 +25,7 @@ function client(overrides: Partial<CatalogClient> = {}): CatalogClient {
     listRecentModels: vi.fn(() =>
       Promise.resolve([buildRecentModel("native-model")]),
     ),
+    saveRecentModel: vi.fn(() => Promise.resolve(buildRecentModel("used"))),
     ...overrides,
   };
 }
@@ -42,7 +47,7 @@ describe("ChatCatalogStore", () => {
     ]);
     expect(state.models.map((model) => model.id)).toEqual(["native-model"]);
     expect(Object.keys(state.engineModels)).toEqual(["claude"]);
-    expect(state.recentModels).toHaveLength(1);
+    expect(state.recentModels).toEqual([buildRecentEntry("native-model")]);
     expect(state.catalogError).toBeNull();
   });
 
@@ -88,9 +93,95 @@ describe("ChatCatalogStore", () => {
     expect(slow.listEngines).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the loaded catalogs when loading them again fails", async () => {
+    const source = client();
+    const store = started(source);
+    await store.load();
+    const loaded = store.getSnapshot();
+    const failure = () => Promise.reject(new Error("no connection"));
+    vi.mocked(source.listEngines).mockImplementation(failure);
+    vi.mocked(source.listEngineModels).mockImplementation(failure);
+    vi.mocked(source.listAgentConfigs).mockImplementation(failure);
+    vi.mocked(source.listRecentModels).mockImplementation(failure);
+    await store.load();
+    const { catalogError, ...kept } = store.getSnapshot();
+    expect(catalogError).toMatch(/Some model settings are unavailable/);
+    expect({ ...kept, catalogError: null }).toEqual(loaded);
+  });
+
+  it("puts a used model first and saves it with its engine and mode", async () => {
+    const source = client();
+    const store = started(source);
+    await store.load();
+    const used = buildRecentEntry("sonnet", {
+      effort: "high",
+      harnessId: "claude",
+      mode: "plan",
+    });
+    // A failed save is not the sent message's problem.
+    vi.mocked(source.saveRecentModel).mockRejectedValue(new Error("down"));
+    store.rememberModel(used);
+    expect(store.getSnapshot().recentModels).toEqual([
+      used,
+      buildRecentEntry("native-model"),
+    ]);
+    expect(source.saveRecentModel).toHaveBeenCalledWith({
+      model: "sonnet",
+      effort: "high",
+      harness_id: "claude",
+      mode: "plan",
+    });
+  });
+
+  it("keeps a model used while the list was loading", async () => {
+    const store = started(client());
+    const loading = store.load();
+    store.rememberModel(buildRecentEntry("used"));
+    await loading;
+    const state = store.getSnapshot();
+    expect(state.recentModels).toEqual([buildRecentEntry("used")]);
+    expect(state.models).toHaveLength(1);
+  });
+
   it("stays empty without a client", async () => {
     const store = started(null);
     await store.load();
-    expect(store.getSnapshot().engines).toEqual([]);
+    store.rememberModel(buildRecentEntry("used"));
+    expect(store.getSnapshot()).toMatchObject({
+      engines: [],
+      recentModels: [],
+    });
+  });
+});
+
+describe("chatCatalogStore", () => {
+  it("is one store per client, so roots share a used model", () => {
+    const source = client();
+    chatCatalogStore(source).rememberModel(buildRecentEntry("used"));
+    expect(chatCatalogStore(source).getSnapshot().recentModels).toEqual([
+      buildRecentEntry("used"),
+    ]);
+    expect(chatCatalogStore(client()).getSnapshot().recentModels).toEqual([]);
+  });
+
+  it("keeps loading for one root after another one stopped", async () => {
+    const source = client();
+    const store = chatCatalogStore(source);
+    store.start();
+    store.start();
+    const loading = store.load();
+    store.stop();
+    await loading;
+    expect(store.getSnapshot().models).toHaveLength(1);
+
+    store.stop();
+    await store.load();
+    expect(source.listEngines).toHaveBeenCalledTimes(1);
+  });
+
+  it("is empty while signed out", () => {
+    const store = chatCatalogStore(null);
+    store.rememberModel(buildRecentEntry("used"));
+    expect(store.getSnapshot().recentModels).toEqual([]);
   });
 });

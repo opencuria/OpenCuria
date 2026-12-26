@@ -5,7 +5,7 @@ import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { NotificationTarget } from "../notifications/target";
 import {
   buildConversation,
-  buildRecentModel,
+  buildRecentEntry,
 } from "../workspaceChat/workspaceChat.fixtures";
 import {
   newChatWorkspace,
@@ -409,7 +409,7 @@ describe("useAgentCatalog", () => {
       models: [],
       engineModels: {},
       agentConfigs: [],
-      recentModels: [buildRecentModel("gpt-5"), buildRecentModel("opus")],
+      recentModels: [buildRecentEntry("gpt-5"), buildRecentEntry("opus")],
       catalogError: "Offline",
     };
     expect(renderHook(() => useAgentCatalog(catalog)).result.current).toEqual({
