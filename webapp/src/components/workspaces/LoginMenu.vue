@@ -2,7 +2,8 @@
 /**
  * LoginMenu — the "Logins" button of a preview or desktop toolbar: the logins
  * that fit the page shown, to fill or copy. Its owner loads them when the menu
- * opens (`open`) and fills them; this component only shows them.
+ * opens (`open`) and fills them; this component only shows them. A long list
+ * scrolls below the page's origin.
  */
 import { ref } from 'vue'
 import { KeyRound } from '@lucide/vue'
@@ -93,6 +94,7 @@ function setOpen(value: boolean): void {
           :website-logins="websiteLogins"
           :busy="busy"
           fillable
+          class="-mx-3 -mb-3 min-h-0 overflow-y-auto px-3 pb-3"
           @fill-test="(login) => emit('fill-test', login)"
           @fill-website="(login) => emit('fill-website', login)"
         />

@@ -66,6 +66,14 @@ describe('LoginMenu', () => {
     expect(wrapper.find('[data-testid="login-menu-empty"]').exists()).toBe(false)
   })
 
+  it('scrolls a long list below the origin of the page', () => {
+    const wrapper = mountMenu()
+    const list = wrapper.get('[data-testid="list"]')
+
+    expect(list.classes()).toEqual(expect.arrayContaining(['min-h-0', 'overflow-y-auto']))
+    expect(list.find('[data-testid="login-menu-origin"]').exists()).toBe(false)
+  })
+
   it.each([
     [{ loading: true }, 'spinner'],
     [{ error: 'The workspace did not answer' }, 'login-menu-error'],
