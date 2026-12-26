@@ -6,6 +6,7 @@
  * or a web preview. Desktop frames are captured lazily from the first pointer
  * on the desktop. A web preview's bridge reports its pages, pointer and
  * clicks (with the element under them), logs and requests instead of frames.
+ * Wherever the mouse is recorded, it looks like a red laser pointer.
  */
 import { shallowRef } from 'vue'
 import { workspaceFiles } from '@/services/workspaceFiles'
@@ -263,8 +264,14 @@ class PointingSession implements PointingRecording {
   private fail(error: Error): void {
     this.failure = error
     this.showImageCursor(null)
-    if (this.observedViewer) this.observe(this.observedViewer, false)
+    this.release()
     if (activeOwner === this.owner && this.visual()) pointingError.value = error.message
+  }
+
+  /** Nothing is recorded any more: the desktop and the preview stop reporting. */
+  private release(): void {
+    if (this.observedViewer) this.observe(this.observedViewer, false)
+    if (this.observedPreview) this.observePreview(this.observedPreview, false)
   }
 
   private observe(iframe: HTMLIFrameElement, enabled: boolean): void {
@@ -299,7 +306,12 @@ class PointingSession implements PointingRecording {
   private observePreview(preview: PointingPreview, enabled: boolean): void {
     try {
       preview.iframe.contentWindow?.postMessage(
-        { type: 'opencuria:preview-observe', sessionId: this.recordingId, enabled },
+        {
+          type: 'opencuria:preview-observe',
+          sessionId: this.recordingId,
+          enabled,
+          cursor: LASER_CURSOR,
+        },
         preview.origin,
       )
     } catch {
@@ -438,7 +450,7 @@ class PointingSession implements PointingRecording {
     if (this.stopped || this.failure) return
     if (t_ms > VOICE_MAX_DURATION_MS) {
       this.showImageCursor(null)
-      if (this.observedViewer) this.observe(this.observedViewer, false)
+      this.release()
       return
     }
     const point = this.resolvePoint(t_ms)
@@ -619,9 +631,8 @@ class PointingSession implements PointingRecording {
     window.removeEventListener('message', this.desktopPointer)
     window.removeEventListener('message', this.previewMessage)
     document.removeEventListener('visibilitychange', this.visibility)
-    if (this.observedViewer) this.observe(this.observedViewer, false)
+    this.release()
     this.observedViewer = null
-    if (this.observedPreview) this.observePreview(this.observedPreview, false)
     this.observedPreview = null
     if (activeOwner === this.owner) {
       activePointingWorkspace.value = null

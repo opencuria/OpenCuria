@@ -7,10 +7,10 @@
  * only to the OpenCuria web app framing the page, by postMessage to and from
  * WEB_ORIGIN. While the web app records, it reports the page, pointer and
  * clicks (with the element under them), console output, errors and fetch/XHR
- * requests; on request it outlines an element the agent shows (preview_show)
- * and fills a test login of the app into the page's login form. Its page
- * reports name the workspace port the page comes from (the preview stands
- * for http://localhost:<port>).
+ * requests, and shows the mouse as the web app's laser pointer; on request it
+ * outlines an element the agent shows (preview_show) and fills a test login
+ * of the app into the page's login form. Its page reports name the workspace
+ * port the page comes from (the preview stands for http://localhost:<port>).
  */
 (function () {
   "use strict";
@@ -215,6 +215,55 @@
   document.addEventListener("pointerout", function (event) {
     if (session && !event.relatedTarget) {
       post({ type: "opencuria:preview-pointer", sessionId: session, event: "leave", observed_at: now() });
+    }
+  }, true);
+
+  // -- The laser pointer -----------------------------------------------------
+
+  // The mouse looks like the web app's laser while its position is recorded.
+  // Adopted style sheets leave the page's DOM alone and apply under any
+  // style-src policy; in a layer, !important beats the page's own.
+  var laser = null;
+  var createLaser = function (cursor) {
+    var sheet = new CSSStyleSheet();
+    sheet.replaceSync("@layer opencuria-laser { *, ::before, ::after { cursor: auto } }");
+    sheet.cssRules[0].cssRules[0].style.setProperty("cursor", cursor, "important");
+    return { cursor: cursor, sheet: sheet, roots: [] };
+  };
+  var lightUp = function (root) {
+    var sheets = Array.from(root.adoptedStyleSheets);
+    if (sheets.indexOf(laser.sheet) === -1) {
+      root.adoptedStyleSheets = sheets.concat(laser.sheet);
+    }
+    if (laser.roots.indexOf(root) === -1) {
+      laser.roots.push(root);
+    }
+  };
+  /** Show the laser *cursor* (a CSS value) on the page; "" ends it. */
+  var showLaser = function (cursor) {
+    if (laser && laser.cursor !== cursor) {
+      var ended = laser.sheet;
+      laser.roots.forEach(function (root) {
+        root.adoptedStyleSheets = Array.from(root.adoptedStyleSheets).filter(function (sheet) {
+          return sheet !== ended;
+        });
+      });
+      laser = null;
+    }
+    if (!cursor || !document.adoptedStyleSheets) {
+      return;
+    }
+    laser = laser || createLaser(cursor);
+    lightUp(document);
+  };
+  // The document's styles end at shadow roots: light up those under the mouse.
+  document.addEventListener("pointermove", function (event) {
+    if (laser) {
+      event.composedPath().forEach(function (node) {
+        if (node.adoptedStyleSheets) {
+          lightUp(node);
+        }
+      });
     }
   }, true);
 
@@ -478,6 +527,7 @@
       if (session && session !== previous) {
         reportPage();
       }
+      showLaser(session && typeof data.cursor === "string" ? data.cursor : "");
     } else if (data.type === "opencuria:preview-show") {
       show({
         selector: typeof data.selector === "string" ? data.selector : "",

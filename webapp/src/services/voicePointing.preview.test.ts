@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activePointingWorkspace, registerPointingPreview, startPointing } from './voicePointing'
+import { VOICE_MAX_DURATION_MS, VOICE_MAX_POINTERS } from '@opencuria/chat-core/voiceInput'
+import {
+  activePointingWorkspace,
+  pointingError,
+  registerPointingPreview,
+  startPointing,
+} from './voicePointing'
 import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => ({ workspaceFiles: () => ({ upload: vi.fn() }) }))
@@ -41,6 +47,14 @@ function report(iframe: HTMLIFrameElement, data: Record<string, unknown>, origin
 
 const add = { role: 'button', text: 'Add', test_id: 'add', selector: '[data-testid="add"]' }
 
+/** What the web app asks the bridge: to report, with the red laser as its mouse. */
+function observation(enabled: boolean) {
+  const cursor = expect.stringMatching(
+    /^url\("data:image\/svg\+xml,.*ff2424.*"\) 12 12, crosshair$/,
+  )
+  return { type: 'opencuria:preview-observe', sessionId: recordingId, enabled, cursor }
+}
+
 describe('voice pointing on a web preview', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -62,11 +76,7 @@ describe('voice pointing on a web preview', () => {
     const { iframe, posted } = previewFrame()
     recording = startPointing('workspace-a', recordingId, performance.now())
     await vi.advanceTimersByTimeAsync(0)
-    expect(posted).toContainEqual({
-      type: 'opencuria:preview-observe',
-      sessionId: recordingId,
-      enabled: true,
-    })
+    expect(posted).toEqual([observation(true)])
     report(iframe, {
       type: 'opencuria:preview-page',
       url: '/todos',
@@ -134,11 +144,30 @@ describe('voice pointing on a web preview', () => {
     expect(
       result.pointers.some((point) => point.event === 'move' && point.target?.kind === 'page'),
     ).toBe(true)
-    expect(posted).toContainEqual({
-      type: 'opencuria:preview-observe',
-      sessionId: recordingId,
-      enabled: false,
-    })
+    expect(posted[posted.length - 1]).toEqual(observation(false))
+  })
+
+  it('ends the laser on the preview when the recording fails', async () => {
+    const { iframe, posted } = previewFrame()
+    recording = startPointing('workspace-a', recordingId, performance.now())
+    await vi.advanceTimersByTimeAsync(0)
+    const press = { type: 'opencuria:preview-pointer', event: 'down', url: '/', x: 1, y: 1 }
+    for (let count = 0; count <= VOICE_MAX_POINTERS; count++)
+      report(iframe, { ...press, width: 800, height: 600 })
+    expect(pointingError.value).toContain('event limit')
+    expect(posted[posted.length - 1]).toEqual(observation(false))
+    const asked = posted.length
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(posted).toHaveLength(asked)
+  })
+
+  it('ends the laser on the preview once the longest recording is over', async () => {
+    const { posted } = previewFrame()
+    recording = startPointing('workspace-a', recordingId, performance.now() - VOICE_MAX_DURATION_MS)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posted).toEqual([observation(true)])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(posted[posted.length - 1]).toEqual(observation(false))
   })
 
   it('attaches nothing when nobody pointed at the preview', async () => {
