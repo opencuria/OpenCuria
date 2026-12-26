@@ -5,20 +5,32 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
+from apps.harness.contracts.steering import SteerEntry
 from apps.harness.engines.claude import prompt_input
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import TINY_PNG, MediaAccessor
 
 IMAGE = "/workspace/shot.png"
+REVIEW = MessageSkills(("s1",), (SkillPackage("---\nname: Review\n---\nRead all."),))
+TERSE = MessageSkills(("s2",), (SkillPackage("---\nname: Terse\n---\nBe brief."),))
+
+
+def _steer(content: str, skills: MessageSkills = NO_MESSAGE_SKILLS) -> SteerEntry:
+    return SteerEntry(
+        id="s1", content=content, created_at=datetime.now(UTC), skills=skills
+    )
 
 
 def _engine(rule: str = "allow", answer: str | None = None) -> ClaudeEngine:
@@ -123,7 +135,7 @@ async def test_attachments_in_prompts_and_steers_are_hydrated() -> None:
     content = await engine._prompt_with_history(f"look @file:{IMAGE}")
     assert isinstance(content, list)
     assert base64.b64encode(TINY_PNG).decode() in str(content)
-    steer = await engine._steer_content(f"and @file:{IMAGE}")
+    steer = await engine._steer_content(_steer(f"and @file:{IMAGE}"))
     assert isinstance(steer, list)
     assert [m.content for m in engine._image_history][-1] == f"and @file:{IMAGE}"
 
@@ -135,8 +147,38 @@ async def test_unhydratable_steers_still_reach_the_agent_as_text(monkeypatch) ->
         raise OSError("runner unavailable")
 
     monkeypatch.setattr(prompt_input, "build_user_content", broken)
-    assert await engine._steer_content("keep going") == "keep going"
+    assert await engine._steer_content(_steer("keep going")) == "keep going"
     assert engine._image_history[-1].content == "keep going"
+    with_skill = await engine._steer_content(_steer("keep going", REVIEW))
+    assert with_skill == f"{REVIEW.context}keep going"
+
+
+async def test_skills_precede_only_the_message_they_were_selected_for() -> None:
+    engine = _engine()
+    channel, _delivered = recording_channel()
+    assert engine._options is not None
+    engine._options = replace(engine._options, steering=channel, message_skills=REVIEW)
+    stream = engine._input_stream("Check the diff", channel)
+    channel.submit("and the tests")
+    channel.submit("now the docs", skills=TERSE)
+
+    contents = [(await anext(stream))["message"]["content"] for _ in range(3)]
+
+    assert contents == [
+        f"{REVIEW.context}Check the diff",
+        "and the tests",
+        f"{TERSE.context}now the docs",
+    ]
+    engine._task_gate.release()
+
+
+async def test_files_named_by_a_skill_are_never_attached() -> None:
+    engine = _engine()
+    skills = MessageSkills(("s1",), (SkillPackage(f"See @file:{IMAGE}"),))
+    assert engine._options is not None
+    engine._options = replace(engine._options, message_skills=skills)
+    content = await engine._prompt_with_history("go")
+    assert content == f"{skills.context}go"
 
 
 @pytest.mark.parametrize(

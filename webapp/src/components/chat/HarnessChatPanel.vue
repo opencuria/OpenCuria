@@ -12,7 +12,8 @@ import { useChatQueueActions } from '@/composables/useChatQueueActions'
 import { useChatTranscript } from '@/composables/useChatTranscript'
 import { useSessionRouteQuery } from '@/composables/useSessionRouteQuery'
 import { useComposerMorph } from '@/composables/composer/useComposerMorph'
-import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
+import type { HarnessId, HarnessSessionMode, HarnessSteer } from '@opencuria/chat-core/harness'
+import { restoredDraft } from '@opencuria/chat-core/restoredDraft'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import {
   buildComposerSheets,
@@ -320,11 +321,15 @@ function restoreDraft(
 async function handleStop(): Promise<void> {
   const sessionId = harness.activeSessionId
   if (!props.canPrompt || !sessionId) return
-  const restored = await harness.abortSession(sessionId)
-  // Stopping drops the queue server-side: put the unsent messages back.
-  if (restored.length && harness.activeSessionId === sessionId && !isSubagentSession.value) {
-    chatInputRef.value?.setPrompt(restored.join('\n\n'), { append: true })
-  }
+  const unsent = await harness.abortSession(sessionId)
+  if (harness.activeSessionId === sessionId && !isSubagentSession.value) restoreSteers(unsent)
+}
+
+/** Stopping drops the queue server-side: put the unsent messages back. */
+function restoreSteers(steers: HarnessSteer[]): void {
+  if (!steers.length) return
+  const { text, skillIds } = restoredDraft(steers)
+  chatInputRef.value?.setPrompt(text, { append: true, skillIds })
 }
 
 const queue = useChatQueueActions({
@@ -349,10 +354,10 @@ function loadOlderMessages(): Promise<void> | null {
 
 /** Stop the running session before an edit; false when it still runs afterwards. */
 async function stopForEdit(sessionId: string): Promise<boolean> {
-  const restored = await harness.abortSession(sessionId)
+  const unsent = await harness.abortSession(sessionId)
   // A failed stop is already reported; never rerun over a live run.
   if (harness.activeSessionId !== sessionId || sessionBusy.value) return false
-  if (restored.length) chatInputRef.value?.setPrompt(restored.join('\n\n'), { append: true })
+  restoreSteers(unsent)
   return true
 }
 

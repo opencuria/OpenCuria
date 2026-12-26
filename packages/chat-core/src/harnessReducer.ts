@@ -454,6 +454,14 @@ function applyCompaction(target: DeltaTarget): void {
   part.state = "completed";
 }
 
+/** What a steer part keeps of its queue entry: the id and the skills sent with it. */
+function steerMeta(delta: HarnessPartDelta): Record<string, unknown> {
+  return {
+    ...(delta.steer_id ? { steer_id: delta.steer_id } : {}),
+    ...(delta.skill_ids?.length ? { skill_ids: delta.skill_ids } : {}),
+  };
+}
+
 /**
  * A user message injected into the running turn. The stream continues in a
  * NEW text part afterwards, so open text/reasoning streams close first.
@@ -463,7 +471,7 @@ function applySteer(target: DeltaTarget): void {
   const { steer } = target.delta;
   if (steer === undefined) return;
   closeRunningStreams(target.message);
-  const steerId = target.delta.steer_id ?? "";
+  const meta = steerMeta(target.delta);
   const existing = findPart(target.message, target.partId);
   if (!existing) {
     addPart(target, {
@@ -471,14 +479,14 @@ function applySteer(target: DeltaTarget): void {
       state: "completed",
       title: "",
       output: steer,
-      meta: steerId ? { steer_id: steerId } : {},
+      meta,
     });
     return;
   }
   existing.type = "steer";
   existing.state = "completed";
   if (!existing.output) existing.output = steer;
-  if (steerId) existing.meta = { ...existing.meta, steer_id: steerId };
+  existing.meta = { ...existing.meta, ...meta };
 }
 
 /** Delta kinds in the order one delta applies them. */

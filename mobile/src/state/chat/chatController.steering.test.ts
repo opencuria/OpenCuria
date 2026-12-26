@@ -17,11 +17,17 @@ describe("ChatController steering and scheduled messages", () => {
     const controller = new ChatController(client);
     await openRoot(controller);
 
-    await controller.steer("Use pnpm", { model: "model-v1" });
+    await controller.steer("Use pnpm", {
+      model: "model-v1",
+      skillIds: ["skill-1"],
+    });
 
-    expect(client.harness.steer).toHaveBeenCalledWith("root", "Use pnpm");
-    expect(controller.getSnapshot().steers.map((steer) => steer.id)).toEqual([
-      "steer-Use pnpm",
+    expect(client.harness.steer).toHaveBeenCalledWith("root", {
+      prompt: "Use pnpm",
+      skill_ids: ["skill-1"],
+    });
+    expect(controller.getSnapshot().steers).toMatchObject([
+      { id: "steer-Use pnpm", skill_ids: ["skill-1"] },
     ]);
     realtime.emit("harness.steer_queue", {
       workspace_id: "workspace-a",
@@ -32,7 +38,9 @@ describe("ChatController steering and scheduled messages", () => {
     realtime.emit("harness.steer_queue", {
       workspace_id: "workspace-b",
       session_id: "root",
-      steers: [{ id: "foreign", content: "x", created_at: "now" }],
+      steers: [
+        { id: "foreign", content: "x", skill_ids: [], created_at: "now" },
+      ],
     });
     expect(controller.getSnapshot().steers).toEqual([]);
     controller.dispose();
@@ -47,11 +55,18 @@ describe("ChatController steering and scheduled messages", () => {
     const controller = new ChatController(client);
     await openRoot(controller);
 
-    await controller.steer("Also add tests", { model: "model-v2" });
+    await controller.steer("Also add tests", {
+      model: "model-v2",
+      skillIds: ["skill-1"],
+    });
 
     expect(client.harness.send).toHaveBeenCalledWith(
       "root",
-      expect.objectContaining({ prompt: "Also add tests", model: "model-v2" }),
+      expect.objectContaining({
+        prompt: "Also add tests",
+        model: "model-v2",
+        skill_ids: ["skill-1"],
+      }),
     );
     controller.dispose();
   });
@@ -61,20 +76,24 @@ describe("ChatController steering and scheduled messages", () => {
     const { client, realtime } = makeClient([root]);
     const controller = new ChatController(client);
     await openRoot(controller);
+    const steers = [
+      { id: "a", content: "First", skill_ids: [], created_at: "now" },
+      { id: "b", content: "Second", skill_ids: ["skill-2"], created_at: "now" },
+    ];
     realtime.emit("harness.steer_queue", {
       workspace_id: "workspace-a",
       session_id: "root",
-      steers: [
-        { id: "a", content: "First", created_at: "now" },
-        { id: "b", content: "Second", created_at: "now" },
-      ],
+      steers,
     });
 
-    expect(await controller.withdrawSteer("a")).toBe("withdrawn text");
+    expect(await controller.withdrawSteer("a")).toMatchObject({
+      content: "withdrawn text",
+      skill_ids: ["skill-1"],
+    });
     expect(controller.getSnapshot().steers.map((steer) => steer.id)).toEqual([
       "b",
     ]);
-    expect(await controller.stop()).toEqual(["Second"]);
+    expect(await controller.stop()).toEqual([steers[1]]);
     expect(client.harness.abort).toHaveBeenCalledWith("root");
     expect(controller.getSnapshot().steers).toEqual([]);
     controller.dispose();

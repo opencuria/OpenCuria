@@ -19,6 +19,10 @@ from apps.harness.providers.base import LLMMessage
 from tests.apps.harness.support.fakes import TINY_PNG, MediaAccessor
 
 
+def _user(text: str) -> LLMMessage:
+    return LLMMessage(role="user", content=text)
+
+
 def _media_blocks(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return []
@@ -38,7 +42,7 @@ async def test_current_and_history_user_file_refs_load_png_and_pdf_in_place() ->
     pdf = b"%PDF-1.7\nmedia"
     accessor = MediaAccessor({"/workspace/one.png": png, "/workspace/two.pdf": pdf})
     content = await build_user_content(
-        "Before @file:/workspace/one.png after",
+        _user("Before @file:/workspace/one.png after"),
         accessor=accessor,
         history=[LLMMessage(role="user", content="Prior @file:/workspace/two.pdf now")],
     )
@@ -70,7 +74,7 @@ async def test_user_media_requires_optional_authorization_before_read() -> None:
         return False
 
     content = await build_user_content(
-        "Inspect @file:/workspace/screenshot.png",
+        _user("Inspect @file:/workspace/screenshot.png"),
         accessor=accessor,
         authorize_read=authorize,
     )
@@ -83,8 +87,10 @@ async def test_user_media_requires_optional_authorization_before_read() -> None:
 async def test_user_media_rejects_traversal_and_nonmedia_refs_without_reads() -> None:
     accessor = MediaAccessor({"/workspace/photo.png": TINY_PNG})
     content = await build_user_content(
-        "@file:/workspace/../workspace/photo.png @file:/workspace/photo.png.bak "
-        "@file:/tmp/outside.png @file:/workspace/photo.png",
+        _user(
+            "@file:/workspace/../workspace/photo.png @file:/workspace/photo.png.bak "
+            "@file:/tmp/outside.png @file:/workspace/photo.png"
+        ),
         accessor=accessor,
     )
     assert len(accessor.reads) == 1
@@ -104,7 +110,7 @@ async def test_repeated_media_is_read_once_and_count_limit_preflights() -> None:
         return True
 
     content = await build_user_content(
-        " ".join("@file:/workspace/a.png" for _ in range(3)),
+        _user(" ".join("@file:/workspace/a.png" for _ in range(3))),
         accessor=accessor,
         authorize_read=authorize,
     )
@@ -114,8 +120,10 @@ async def test_repeated_media_is_read_once_and_count_limit_preflights() -> None:
 
     accessor = MediaAccessor({"/workspace/a.png": png})
     content = await build_user_content(
-        " ".join(
-            "@file:/workspace/a.png" for _ in range(media.MAX_USER_IMAGE_BLOCKS + 1)
+        _user(
+            " ".join(
+                "@file:/workspace/a.png" for _ in range(media.MAX_USER_IMAGE_BLOCKS + 1)
+            )
         ),
         accessor=accessor,
     )
@@ -130,7 +138,7 @@ async def test_oversized_explicit_media_keeps_path_without_partial_payload() -> 
         {"/workspace/too-large.png": b"\x89PNG\r\n\x1a\n" + b"x" * limit}
     )
     content = await build_user_content(
-        "@file:/workspace/too-large.png", accessor=accessor
+        _user("@file:/workspace/too-large.png"), accessor=accessor
     )
     assert not _media_blocks(content)
     assert "/workspace/too-large.png" in _text(content)
@@ -157,14 +165,16 @@ async def test_media_aggregate_limit_includes_inline_history_before_any_read() -
         )
     ]
     content = await build_user_content(
-        "@file:/workspace/a.png", accessor=accessor, history=history
+        _user("@file:/workspace/a.png"), accessor=accessor, history=history
     )
     assert not _media_blocks(content)
     assert "too many images" in _text(content)
     assert accessor.reads == []
 
     with pytest.raises(MediaLimitError, match="content exceeds"):
-        await build_user_content("x" * (MAX_USER_CONTENT_BYTES + 1), accessor=accessor)
+        await build_user_content(
+            _user("x" * (MAX_USER_CONTENT_BYTES + 1)), accessor=accessor
+        )
     assert accessor.reads == []
 
 
@@ -177,7 +187,7 @@ async def test_media_references_in_markdown_code_are_never_hydrated() -> None:
         "```text\n![x](/workspace/b.png) @file:/workspace/b.png\n```\n"
         "Show ![actual](/workspace/a.png)"
     )
-    content = await build_user_content(prompt, accessor=accessor)
+    content = await build_user_content(_user(prompt), accessor=accessor)
     assert [block["type"] for block in _media_blocks(content)] == ["image"]
     assert accessor.reads == [("/workspace/a.png", accessor.reads[0][1])]
     rendered = _text(content)
@@ -208,7 +218,7 @@ async def test_user_history_media_keeps_tool_calls() -> None:
         content=[{"type": "text", "text": "Tool output @file:/workspace/private.png"}],
     )
     content = await build_user_content(
-        "Current", accessor=accessor, history=[user, assistant, tool]
+        _user("Current"), accessor=accessor, history=[user, assistant, tool]
     )
     rendered = _text(content)
     assert len(accessor.reads) == 1
@@ -239,7 +249,7 @@ async def test_history_tool_call_arguments_are_bounded_per_call() -> None:
         ),
     }
     content = await build_user_content(
-        "continue",
+        _user("continue"),
         accessor=accessor,
         history=[LLMMessage(role="assistant", tool_calls=[call])],
     )

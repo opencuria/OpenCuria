@@ -66,7 +66,7 @@ def session_setup(api_setup):
 
 
 def test_create_session_invalid_skill_is_400(session_setup, fake_harness_service):
-    """POST with an inaccessible skill_id returns 400."""
+    """POST with an inaccessible skill_id returns 400 and leaves no chat."""
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=RUN
     )
@@ -81,6 +81,7 @@ def test_create_session_invalid_skill_is_400(session_setup, fake_harness_service
         content_type="application/json",
     )
     assert response.status_code == 400
+    assert not HarnessSession.objects.exists()
 
 
 def test_timeline_returns_per_message_skill_ids(session_setup, fake_harness_service):
@@ -130,48 +131,49 @@ def test_timeline_returns_per_message_skill_ids(session_setup, fake_harness_serv
     ]
 
 
-def test_followup_drops_deleted_skill_from_inherited_selection(
+def test_a_selection_applies_only_to_its_own_message(
     session_setup, fake_harness_service
 ):
-    """A skill deleted after selection must not reject every later prompt."""
+    """The next prompt has no skills, and one deleted since stays readable."""
     from apps.harness.repositories.messages import HarnessMessageRepository
 
-    org_skill_id = str(session_setup["org_skill"].id)
-    personal_skill_id = str(session_setup["personal_skill"].id)
+    skill = session_setup["personal_skill"]
+    skill_id = str(skill.id)
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=RUN
     )
     created = client.post(
         f"/api/v1/workspaces/{session_setup['owned'].id}/harness/sessions/",
-        data=json.dumps(
-            {"prompt": "first", "skill_ids": [org_skill_id, personal_skill_id]}
-        ),
+        data=json.dumps({"prompt": "first", "skill_ids": [skill_id]}),
         content_type="application/json",
     )
     assert created.status_code == 201, created.content[:500]
+    assert created.json()["skill_ids"] == []
     session_id = created.json()["id"]
-    session_setup["personal_skill"].delete()
+    skill.delete()
 
     followup = client.post(
         f"/api/v1/harness/sessions/{session_id}/message",
-        data=json.dumps({"prompt": "second", "skill_ids": []}),
+        data=json.dumps({"prompt": "second"}),
         content_type="application/json",
     )
+
     assert followup.status_code == 202, followup.content[:500]
-    assert followup.json()["skill_ids"] == [org_skill_id]
-    users = [
+    first, second = (
         row
         for row in HarnessMessageRepository.list_for_session(session_id)
         if row.role == "user"
-    ]
-    assert list(users[-1].skill_ids or []) == [org_skill_id]
+    )
+    assert first.skill_ids == [skill_id]
+    assert "Prefer pytest." in first.skill_context
+    assert (second.skill_ids, second.skill_context) == ([], "")
 
 
 @pytest.mark.parametrize("requested", ["deleted", "foreign_skill"])
-def test_followup_still_rejects_explicit_unavailable_skill(
+def test_a_followup_rejects_an_unavailable_skill(
     session_setup, fake_harness_service, requested
 ):
-    """Only the inherited selection is pruned; explicit requests stay strict."""
+    """A prompt never runs without a skill the user asked for."""
     client = api_client(
         user=session_setup["owner"], org=session_setup["org"], permissions=RUN
     )
@@ -210,7 +212,6 @@ async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_ser
             workspace_id=session_setup["owned"].id,
             organization_id=org.id,
             prompt="forked",
-            skill_ids=[skill_id],
             user_id=owner.id,
         ),
     )
@@ -231,6 +232,7 @@ async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_ser
     copied = HarnessMessageRepository.list_for_session(forked.id)
     assert [row.role for row in copied] == ["user", "assistant"]
     assert list(copied[0].skill_ids or []) == [skill_id]
+    assert copied[0].skill_context == source[0].skill_context != ""
     assert list(copied[1].skill_ids or []) == []
 
 

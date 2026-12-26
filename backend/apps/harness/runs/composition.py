@@ -334,6 +334,7 @@ class HarnessCollaborators:
                 is_running=s.is_running,
                 parts=s.parts,
                 run_registry=s.run_registry,
+                skills=s.skills,
                 spawn_background=s.spawn_background,
                 start_run=s.start_run,
                 timeline=s.timeline,
@@ -395,7 +396,6 @@ class HarnessCollaborators:
         preparation = RunPreparation(
             RunPreparationPorts(
                 accessor_factory=s.accessor_factory,
-                available_session_skill_ids=self.session_lifecycle().available_skill_ids,
                 capture_provider_account_ids=(
                     s.provider_turn_service.capture_account_ids
                 ),
@@ -405,7 +405,6 @@ class HarnessCollaborators:
                 reconcile_recovered_run=s.reconcile_recovered_run,
                 resolve_engine_auth=s.resolve_engine_auth,
                 run_service_for_engine=s.run_service_for_engine,
-                session_settings=s.session_settings,
                 sessions=s.sessions,
                 skills=s.skills,
                 user_abort_requested=s.user_abort_requested,

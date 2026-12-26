@@ -283,6 +283,7 @@ class HarnessSteer(TypedDict):
 
     id: str
     content: str
+    skill_ids: list[str]
     created_at: str
 
 
@@ -565,6 +566,7 @@ class HarnessPartDisplay(TypedDict, extra_items=JsonValue):
     step: NotRequired[int]
     auto: NotRequired[bool]
     overflow: NotRequired[bool]
+    skill_ids: NotRequired[list[str]]
 
 
 class HarnessQuestionItem(TypedDict):
@@ -644,6 +646,7 @@ class HarnessPartDelta(TypedDict):
     compaction: NotRequired[bool]
     steer: NotRequired[str]
     steer_id: NotRequired[str]
+    skill_ids: NotRequired[list[str]]
     state: NotRequired[HarnessPartState]
     display: NotRequired[HarnessPartDisplay]
     retry_scheduled: NotRequired[int | None]

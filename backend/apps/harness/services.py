@@ -166,7 +166,6 @@ class HarnessService:
         )
         self.session_settings = SessionSettingsService(
             sessions=self.sessions,
-            skills=self.skills,
             events=self.conversation_events,
             workspace_admission=self.workspace_admission,
         )
@@ -459,11 +458,16 @@ class HarnessService:
         return self.collaborators.steering().pending(session_id)
 
     async def steer_run(
-        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+        self,
+        session: HarnessSession,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
     ) -> SteerEntry:
         """Queue *prompt* so the active run receives it at its next boundary."""
         return await self.collaborators.steering().submit(
-            session, prompt, user_id=user_id
+            session, prompt, user_id=user_id, skill_ids=skill_ids
         )
 
     async def withdraw_steer(

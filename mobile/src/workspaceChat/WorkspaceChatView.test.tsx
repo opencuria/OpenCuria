@@ -5,6 +5,7 @@ import type {
   HarnessPart,
   HarnessPermissionRequest,
   HarnessQuestionRequest,
+  HarnessSteer,
 } from "@opencuria/chat-core/harness";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { ChatComposerProps } from "../components/composer/ChatComposer.types";
@@ -93,9 +94,16 @@ const part: HarnessPart = {
   output: "",
 };
 
+const queued: HarnessSteer = {
+  id: "q1",
+  content: "queued one",
+  skill_ids: ["sk1"],
+  created_at: "2026-12-08T08:00:00Z",
+};
+
 function controller() {
   return {
-    stop: jest.fn(() => Promise.resolve(["queued one"])),
+    stop: jest.fn(() => Promise.resolve([queued])),
     dismissError: jest.fn(),
     fork: jest.fn(() => Promise.resolve(null)),
     requestPartDetail: jest.fn(() => Promise.resolve(part)),
@@ -359,7 +367,7 @@ describe("WorkspaceChatView: composer", () => {
     const chat = state();
     view(chat);
     await act(() => composer().onStop?.() ?? Promise.resolve());
-    expect(chat.restoreToDraft).toHaveBeenCalledWith(["queued one"]);
+    expect(chat.restoreToDraft).toHaveBeenCalledWith([queued]);
     const closed = state({ controller: null });
     view(closed);
     await act(() => composer().onStop?.() ?? Promise.resolve());
@@ -437,6 +445,7 @@ describe("WorkspaceChatView: transcript", () => {
       mediaScopeKey: "ctx:false:false",
       onEdit: chat.startEdit,
       onOpenFile: chat.openFile,
+      skills: chat.skills,
       testID: "chat-transcript",
     });
     await act(() => transcript().onFork?.("m1") ?? Promise.resolve());

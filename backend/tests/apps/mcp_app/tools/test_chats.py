@@ -214,20 +214,34 @@ async def test_chat_send_steers_a_running_agent(world, monkeypatch):
     session = await sync_to_async(_chat)(world, status="busy")
     steered = []
 
-    async def steer_run(self, target, prompt, *, user_id=None):
-        steered.append((target.id, prompt, user_id))
+    async def steer_run(self, target, prompt, *, user_id=None, skill_ids=None):
+        steered.append((target.id, prompt, user_id, skill_ids))
 
     monkeypatch.setattr(HarnessService, "is_running", lambda self, sid: True)
     monkeypatch.setattr(HarnessService, "steer_run", steer_run)
     ctx = world.ctx()
 
-    result = await ok(ctx, "chat_send", chat_id=str(session.id), prompt="Use Postgres")
+    plugin = await ok(
+        ctx,
+        "plugin_create",
+        name="House rules",
+        skills=[{"name": "Conventions", "body": "Be terse."}],
+        enable=False,
+    )
+    result = await ok(
+        ctx,
+        "chat_send",
+        chat_id=str(session.id),
+        prompt="Use Postgres",
+        skills=["Conventions"],
+    )
     blocked = await fails(
         ctx, "chat_send", chat_id=str(session.id), prompt="x", model="other"
     )
 
     assert result["delivery"] == "delivered_into_running_turn"
-    assert steered == [(session.id, "Use Postgres", world.user.id)]
+    skill_id = plugin["skills"][0]["skill_id"]
+    assert steered == [(session.id, "Use Postgres", world.user.id, [skill_id])]
     assert "chat_stop" in blocked
 
 
@@ -305,7 +319,6 @@ async def test_chat_start_creates_a_chat_with_skills(world, monkeypatch):
     )
 
     assert result["chat"]["title"] == "Health check"
-    assert result["chat"]["skills"] == ["Conventions"]
     assert result["chat"]["engine"] == "native"
     assert runs == [("Add a health check", [skill_id])]
 

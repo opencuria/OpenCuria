@@ -10,14 +10,7 @@ from asgiref.sync import sync_to_async
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.plugins.services.plugins import (
-    PluginComponents,
-    PluginDraft,
-    PluginEditor,
-    PluginService,
-)
 from apps.runners.models.workspaces import Workspace
-from common.exceptions import ConflictError
 from tests.apps.harness.support.helpers import (
     acreate_session,
     make_service,
@@ -121,69 +114,6 @@ def test_invalid_setting_keeps_persistence_and_notifications(
     assert session.title == "Original title"
     assert session.reasoning_effort == "high"
     assert notifications == []
-
-
-def test_skill_selection_validates_visibility_and_keeps_order(
-    session: HarnessSession, harness_workspace: Workspace
-) -> None:
-    """Only usable plugin skills can replace the selection; clearing stays valid."""
-    owner = harness_workspace.created_by
-    plugins = PluginService()
-    personal = plugins.create_plugin(
-        PluginEditor(session.organization_id, owner),
-        PluginDraft(name="Mine"),
-        PluginComponents(
-            skills=[
-                {"name": "First", "body": "First body"},
-                {"name": "Second", "body": "Second body"},
-            ]
-        ),
-    )
-    first, second = (skill["id"] for skill in personal["skills"])
-    unreleased = plugins.create_plugin(
-        PluginEditor(session.organization_id, owner, admin=True),
-        PluginDraft(name="Team", scope="organization"),
-        PluginComponents(skills=[{"name": "Team", "body": "Team body"}]),
-    )["skills"][0]["id"]
-    service = SessionSettingsService()
-
-    def update(skill_ids: list[str]) -> HarnessSession:
-        return service.update_skill_ids(
-            session.id,
-            skill_ids,
-            user_id=owner.id,
-            organization_id=session.organization_id,
-        )
-
-    updated = update([f" {second} ", str(first), str(second), ""])
-    assert updated.skill_ids == [str(second), str(first)]
-    for missing in (uuid.uuid4(), unreleased):
-        with pytest.raises(ValueError, match="not found or not accessible"):
-            update([str(missing)])
-    with pytest.raises(ValueError, match="Invalid skill_id"):
-        update(["invalid"])
-    session.refresh_from_db()
-    assert session.skill_ids == [str(second), str(first)]
-
-    assert update([]).skill_ids == []
-    session.refresh_from_db()
-    assert session.skill_ids == []
-
-
-def test_skill_selection_cannot_bypass_capture_fence(
-    session: HarnessSession, harness_workspace: Workspace
-) -> None:
-    """Even clearing selected skills checks the workspace fence first."""
-    Workspace.objects.filter(id=session.workspace_id).update(
-        active_operation="capturing_image"
-    )
-    with pytest.raises(ConflictError):
-        SessionSettingsService().update_skill_ids(
-            session.id,
-            [],
-            user_id=harness_workspace.created_by_id,
-            organization_id=session.organization_id,
-        )
 
 
 @pytest.mark.parametrize(

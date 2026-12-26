@@ -60,7 +60,12 @@ class HarnessDelivery(Protocol):
         ...
 
     async def steer_run(
-        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+        self,
+        session: HarnessSession,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
     ) -> object:
         """Queue *prompt* into the running turn."""
         ...
@@ -304,7 +309,7 @@ class ScheduledMessageService:
                         organization_id=session.organization_id,
                         workspace_id=str(session.workspace_id),
                         user_id=message.created_by_id,
-                        skill_ids=list(message.skill_ids or []) or None,
+                        skill_ids=list(message.skill_ids or []),
                     ),
                 )
             except ConflictError:
@@ -322,7 +327,10 @@ class ScheduledMessageService:
         """Steer the running turn; False when it ended before the message arrived."""
         try:
             await harness.steer_run(
-                session, message.prompt, user_id=message.created_by_id
+                session,
+                message.prompt,
+                user_id=message.created_by_id,
+                skill_ids=list(message.skill_ids or []),
             )
         except ConflictError as exc:
             if exc.code != NO_ACTIVE_RUN_CODE:

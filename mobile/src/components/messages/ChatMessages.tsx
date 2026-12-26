@@ -6,6 +6,7 @@ import type {
   HarnessSession,
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
+import type { MessageSkill } from "@opencuria/chat-core/messageSkills";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
 import { useChromeTopInset } from "../../ui/chromeInset";
 import { useChatLayout } from "../ChatLayout";
@@ -55,6 +56,7 @@ import {
   PromptSelectionContext,
   type PromptSelection,
   PublishedAppContext,
+  SkillsContext,
   styles,
 } from "./transcriptShared";
 
@@ -62,6 +64,8 @@ export interface ChatMessagesProps {
   messages: HarnessMessage[];
   sessions?: HarnessSession[] | undefined;
   todos?: HarnessTodo[] | undefined;
+  /** Names the skills prompts were sent with. */
+  skills?: readonly MessageSkill[] | undefined;
   busy?: boolean | undefined;
   loading?: boolean | undefined;
   streamingMessageId?: string | null | undefined;
@@ -100,6 +104,7 @@ export interface ChatMessagesProps {
 }
 
 const NO_TODOS: HarnessTodo[] = [];
+const NO_SKILLS: readonly MessageSkill[] = [];
 const NO_PART_DETAIL: Promise<undefined> = Promise.resolve(undefined);
 
 /**
@@ -222,7 +227,10 @@ function TranscriptContexts({
 }: {
   openGallery: OpenMediaGallery;
   /** What the host renders and opens for the transcript's cards. */
-  host: Pick<ChatMessagesProps, "renderPublishedApp" | "onOpenDesktop">;
+  host: Pick<
+    ChatMessagesProps,
+    "renderPublishedApp" | "onOpenDesktop" | "skills"
+  >;
   listReady: boolean;
   promptSelection: PromptSelection;
   children: React.ReactNode;
@@ -235,7 +243,9 @@ function TranscriptContexts({
         <DesktopControlContext.Provider value={openDesktop ?? null}>
           <TranscriptReadyContext.Provider value={listReady}>
             <PromptSelectionContext.Provider value={promptSelection}>
-              {children}
+              <SkillsContext.Provider value={host.skills ?? NO_SKILLS}>
+                {children}
+              </SkillsContext.Provider>
             </PromptSelectionContext.Provider>
           </TranscriptReadyContext.Provider>
         </DesktopControlContext.Provider>

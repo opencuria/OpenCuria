@@ -42,8 +42,6 @@ interface ComposerEditorHandle {
 
 export interface ComposerMentionOptions {
   isScheduledTask: ComputedRef<boolean>
-  /** Skills only apply at run start; a steer cannot carry them. */
-  steering: ComputedRef<boolean>
   editor: Ref<ComposerEditorHandle | null>
   prompt: Ref<string>
   addSkill(id: string): void
@@ -318,8 +316,7 @@ function createComposerQuery(
       search.scheduleMentionFileSearch(mention)
       return
     }
-    // Skills only apply at run start; a steer cannot carry them.
-    const slash = options.steering.value ? null : detectSlashQuery(text, cursor)
+    const slash = detectSlashQuery(text, cursor)
     if (slash === null) {
       closeComposerQuery()
       return

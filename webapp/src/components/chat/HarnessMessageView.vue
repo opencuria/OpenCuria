@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { pinHarnessMessageKey } from '@/lib/harnessMessagePin'
-import { BookText, CornerDownRight } from '@lucide/vue'
+import { CornerDownRight } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
+import { messageSkills } from '@opencuria/chat-core/messageSkills'
 import { isClientPrompt, messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
 import { consumePromptTransition, playPromptTransition } from '@/lib/promptTransition'
 import {
@@ -26,6 +27,7 @@ import HarnessThinking from './HarnessThinking.vue'
 import HarnessBlockList from './HarnessBlockList.vue'
 import HarnessWorkedFor from './HarnessWorkedFor.vue'
 import HarnessPageControls from './HarnessPageControls.vue'
+import HarnessSkillPills from './HarnessSkillPills.vue'
 import HarnessMessageFooter from './HarnessMessageFooter.vue'
 import type { HarnessMessageDisplay, HarnessMessageEvents } from './harnessMessageProps'
 import { messageBlockIdentity, messageBlockKey } from './harnessBlockKeys'
@@ -227,17 +229,9 @@ function forkFromHere(): void {
   emit('fork', props.message.id)
 }
 
-/** Skills active for this user turn (right-aligned pills, composer style). */
+/** Skills this message was sent with. */
 const skillStore = useSkillStore()
-const messageSkills = computed(() => {
-  if (props.message.role !== 'user') return []
-  const ids = props.message.skill_ids ?? []
-  if (ids.length === 0) return []
-  return ids.map((id) => {
-    const skill = skillStore.skills.find((entry) => entry.id === id)
-    return { id, name: skill?.name ?? id.slice(0, 8) }
-  })
-})
+const shownSkills = computed(() => messageSkills(props.message, skillStore.skills))
 
 /** One list per block object, so an unchanged block keeps an unchanged prop. */
 const singleBlockLists = new WeakMap<RenderBlock, RenderBlock[]>()
@@ -271,21 +265,7 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
         @cancel="cancelEdit"
         @submit="submitEdit"
       />
-      <div
-        v-if="messageSkills.length > 0"
-        class="mt-1.5 flex flex-wrap justify-end gap-1.5"
-        data-testid="message-skills"
-      >
-        <span
-          v-for="skill in messageSkills"
-          :key="skill.id"
-          class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary"
-          data-testid="message-skill-pill"
-        >
-          <BookText :size="10" />
-          {{ skill.name }}
-        </span>
-      </div>
+      <HarnessSkillPills :skills="shownSkills" />
       <!-- Zero-height slot: actions float in the turn gap instead of widening it. -->
       <div v-if="!editing" class="relative z-10 h-0">
         <HarnessMessageFooter

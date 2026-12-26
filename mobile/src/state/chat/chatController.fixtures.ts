@@ -198,10 +198,11 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
         status: "answered",
       }),
     ),
-    steer: vi.fn((_id: string, prompt: string) =>
+    steer: vi.fn<HarnessApi["steer"]>((_id, { prompt, skill_ids = [] }) =>
       Promise.resolve({
         id: `steer-${prompt}`,
         content: prompt,
+        skill_ids,
         created_at: "2026-01-01T00:00:00.000Z",
       }),
     ),
@@ -209,6 +210,7 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
       Promise.resolve({
         id: steerId,
         content: "withdrawn text",
+        skill_ids: ["skill-1"],
         created_at: "2026-01-01T00:00:00.000Z",
       }),
     ),

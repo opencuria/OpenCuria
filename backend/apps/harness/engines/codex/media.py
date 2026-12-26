@@ -21,6 +21,8 @@ from apps.harness.media.budget import read_media_no_follow
 from apps.harness.media.context import build_user_content
 from apps.harness.media.formats import content_blocks, data_url_block
 from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
+from apps.harness.providers.base import LLMMessage
+from apps.harness.tools.skill import deliver_message_skills
 
 log = structlog.get_logger(__name__)
 
@@ -134,9 +136,13 @@ async def user_input(
     opts: RunOptions,
     include_history: bool,
 ) -> list[dict[str, Any]]:
-    """Hydrate only authorized no-follow workspace media before conversion."""
+    """Hydrate only authorized no-follow workspace media before conversion.
+
+    ``opts`` describes this message: its skills and the history before it.
+    """
+    context = await deliver_message_skills(accessor, opts.message_skills)
     content = await build_user_content(
-        prompt,
+        LLMMessage(role="user", content=prompt, skill_context=context),
         accessor=accessor,
         history=opts.history,
         include_history=include_history,

@@ -332,7 +332,8 @@ class _Admission:
                 session_id=session.id,
                 role="user",
                 content=self.prompt,
-                skill_ids=list(session.skill_ids or []),
+                skill_ids=list(prepared.skills.ids),
+                skill_context=prepared.skills.context,
                 harness_id=prepared.engine_id,
             ),
             capture_user,
@@ -377,7 +378,7 @@ class _Admission:
             "tool_parts": {},
             "step_parts": {},
             "subtask_parts": {},
-            "skill_bodies": prepared.skill_bodies,
+            "message_skills": prepared.skills,
             "initiated_by_id": prepared.run_user_id,
             "account_ids": dict(self.account_ids),
         }

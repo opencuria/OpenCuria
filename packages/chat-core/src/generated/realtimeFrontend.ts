@@ -418,6 +418,7 @@ export interface HarnessPartDelta {
   compaction?: boolean;
   steer?: string;
   steer_id?: string;
+  skill_ids?: string[];
   state?: HarnessPartState;
   display?: HarnessPartDisplay;
   retry_scheduled?: number | null;
@@ -444,6 +445,7 @@ export interface HarnessPartDisplay {
   step?: number;
   auto?: boolean;
   overflow?: boolean;
+  skill_ids?: string[];
   [k: string]:
     | JsonValue
     | string
@@ -451,6 +453,7 @@ export interface HarnessPartDisplay {
     | number
     | HarnessQuestionPreviewRow[]
     | boolean
+    | string[]
     | undefined;
 }
 /**
@@ -624,6 +627,7 @@ export interface HarnessSteerQueue {
 export interface HarnessSteer {
   id: string;
   content: string;
+  skill_ids: string[];
   created_at: string;
 }
 /**

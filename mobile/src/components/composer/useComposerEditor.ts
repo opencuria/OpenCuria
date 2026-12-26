@@ -52,12 +52,10 @@ function useMentionQuery({
   onSearchMentions,
   proposals,
   skills,
-  steering,
 }: {
   onSearchMentions: ChatComposerProps["onSearchMentions"] | undefined;
   proposals: MentionCandidate[] | undefined;
   skills: ComposerSkill[];
-  steering: boolean;
 }) {
   const [query, setQuery] = useState<ActiveQuery | null>(null);
   const [searched, setSearched] = useState<MentionCandidate[]>(NO_CANDIDATES);
@@ -116,11 +114,10 @@ function useMentionQuery({
         searchFiles(mention);
         return;
       }
-      // Skills apply when a turn starts; a steer cannot carry them.
-      const slash = steering ? null : detectSlashQuery(text, cursor);
+      const slash = detectSlashQuery(text, cursor);
       setQuery(slash === null ? null : { kind: "skill", query: slash });
     },
-    [cancelSearch, searchFiles, steering],
+    [cancelSearch, searchFiles],
   );
   return { query, candidates, cancelSearch, clearQuery, refreshQuery };
 }
@@ -166,7 +163,6 @@ interface ComposerEditorOptions {
   onSearchMentions?: ChatComposerProps["onSearchMentions"];
   proposals?: MentionCandidate[] | undefined;
   skills: ComposerSkill[];
-  steering: boolean;
   selectedSkillIds: string[];
   onSelectedSkillIdsChange?: ((ids: string[]) => void) | undefined;
   /** A sent prompt taken in for editing; a new id focuses the field. */
@@ -290,7 +286,6 @@ export function useComposerEditor({
   onSearchMentions,
   proposals,
   skills,
-  steering,
   selectedSkillIds,
   onSelectedSkillIdsChange,
   editingId,
@@ -303,7 +298,6 @@ export function useComposerEditor({
     onSearchMentions,
     proposals,
     skills,
-    steering,
   });
   const { cancelSearch, clearQuery, refreshQuery, query } = mentions;
   const { showNatively, ...remount } = useEditorRemount(draft);

@@ -29,6 +29,7 @@ from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
+from apps.plugins.services.skill_documents import SkillPackage
 from common.exceptions import ConflictError
 from tests.apps.accounts.factories import create_user
 from tests.apps.harness.support.fakes import FakeAccessor
@@ -489,7 +490,7 @@ def test_run_options_keep_mutable_state_separate_between_turns() -> None:
     second = RunOptions()
 
     first.history.append(LLMMessage(role="user", content="first turn"))
-    first.skills.append("research")
+    first.skills.append(SkillPackage("research"))
     first.once_approved.add(("bash", "pwd"))
 
     assert second.history == []

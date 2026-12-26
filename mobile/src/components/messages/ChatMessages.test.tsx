@@ -134,6 +134,29 @@ describe("ChatMessages", () => {
     expect(screen.queryByTestId("chat-loading")).toBeNull();
   });
 
+  it("names a prompt's skills from the host's list", () => {
+    render(
+      <ThemeProvider>
+        <ChatMessages
+          messages={[
+            {
+              id: "u1",
+              session_id: "s1",
+              role: "user",
+              content: "Check it",
+              skill_ids: ["sk1"],
+              parts: [],
+            },
+          ]}
+          skills={[{ id: "sk1", name: "Review" }]}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("chat-message-skills-u1")).toHaveTextContent(
+      "Review",
+    );
+  });
+
   it("folds finished work with its elapsed time and leaves the final answer visible", () => {
     const transcript = {
       ...message([

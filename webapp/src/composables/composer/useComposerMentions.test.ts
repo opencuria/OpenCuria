@@ -25,10 +25,7 @@ const SKILLS: SelectableSkill[] = [
   },
 ]
 
-function setup(
-  propOverrides: Partial<ComposerMentionProps> = {},
-  settings = { scheduled: false, steering: false },
-) {
+function setup(propOverrides: Partial<ComposerMentionProps> = {}, settings = { scheduled: false }) {
   const prompt = ref('')
   let caret = 0
   const editor = ref({
@@ -49,7 +46,6 @@ function setup(
   const { result } = mountComposable(() =>
     useComposerMentions(props, {
       isScheduledTask: computed(() => settings.scheduled),
-      steering: computed(() => settings.steering),
       editor,
       prompt,
       ...spies,
@@ -117,7 +113,7 @@ describe('useComposerMentions', () => {
     expect(result.mentionCandidates.value).toEqual([])
   })
 
-  it('adds a skill for a / query, but not while steering', () => {
+  it('adds a skill for a / query', () => {
     const { result, prompt, spies, type } = setup()
     type('Please /lin')
     expect(result.composerKind.value).toBe('skill')
@@ -126,9 +122,6 @@ describe('useComposerMentions', () => {
     result.chooseMention(skill)
     expect(spies.addSkill).toHaveBeenCalledWith('lint')
     expect(prompt.value).toBe('Please ')
-    const steering = setup({}, { scheduled: false, steering: true })
-    steering.type('Please /lin')
-    expect(steering.result.mentionCandidates.value).toEqual([])
   })
 
   it('moves through the list with the arrows, chooses with Enter and closes with Escape', () => {
@@ -155,7 +148,7 @@ describe('useComposerMentions', () => {
     result.onPromptKeydown(key('Enter', { isComposing: true }))
     result.onPromptKeydown(key('Enter'))
     expect(spies.submit).toHaveBeenCalledTimes(1)
-    const scheduled = setup({}, { scheduled: true, steering: false })
+    const scheduled = setup({}, { scheduled: true })
     scheduled.result.onPromptKeydown(key('Enter'))
     expect(scheduled.spies.submit).not.toHaveBeenCalled()
   })
@@ -181,10 +174,7 @@ describe('useComposerMentions', () => {
   })
 
   it('withholds workspace files from a scheduled task without file access', async () => {
-    const { result, prompt, type } = setup(
-      { filesAvailable: false },
-      { scheduled: true, steering: false },
-    )
+    const { result, prompt, type } = setup({ filesAvailable: false }, { scheduled: true })
     type('@app')
     await flushPromises()
     expect(explorer.findFiles).not.toHaveBeenCalled()

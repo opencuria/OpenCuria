@@ -65,20 +65,23 @@ function createSteers(state: HarnessState, harness: HarnessActions) {
   async function steerSession(
     sessionId: string,
     prompt: string,
-    fallback: SendOptions = {},
+    options: SendOptions = {},
   ): Promise<boolean> {
     if (harness.sessionTransitioning(sessionId)) return false
     const notifications = useNotificationStore()
     const revision = steerRevisions.get(sessionId) ?? 0
     try {
-      const steer = await steerHarnessSession(sessionId, prompt)
+      const steer = await steerHarnessSession(sessionId, {
+        prompt,
+        skill_ids: options.skillIds ?? [],
+      })
       if (fillsGap(sessionId, revision, steer)) {
         setQueuedSteers(sessionId, [...(queuedSteers.value[sessionId] ?? []), steer])
       }
       return true
     } catch (e: unknown) {
       // The run ended between the click and the request: send a regular turn.
-      if (isNoActiveRun(e)) return harness.sendMessage(sessionId, prompt, fallback)
+      if (isNoActiveRun(e)) return harness.sendMessage(sessionId, prompt, options)
       notifications.error('Steer failed', errorMessage(e))
       return false
     }
@@ -95,16 +98,16 @@ function createSteers(state: HarnessState, harness: HarnessActions) {
   }
 
   /**
-   * Withdraw a queued steer. Resolves with its text to put back into the
-   * composer, or `null` when it was already delivered (or the call failed).
+   * Withdraw a queued steer. Resolves with it to put back into the composer,
+   * or `null` when it was already delivered (or the call failed).
    */
-  async function withdrawSteer(sessionId: string, steerId: string): Promise<string | null> {
+  async function withdrawSteer(sessionId: string, steerId: string): Promise<HarnessSteer | null> {
     if (harness.sessionTransitioning(sessionId)) return null
     const notifications = useNotificationStore()
     try {
       const steer = await withdrawHarnessSteer(sessionId, steerId)
       dropLocalSteer(sessionId, steerId)
-      return steer.content
+      return steer
     } catch (e: unknown) {
       // Delivered in the meantime: it is part of the run now, not queued.
       if (isGone(e)) dropLocalSteer(sessionId, steerId)

@@ -23,12 +23,16 @@ beforeEach(() => {
 })
 
 describe('useChatQueueActions', () => {
-  it('puts a withdrawn steer back into the composer', async () => {
-    harness.withdrawSteer.mockResolvedValue('Also fix lint')
+  it('puts a withdrawn steer back into the composer with its skills', async () => {
+    harness.withdrawSteer.mockResolvedValue({ content: 'Also fix lint', skill_ids: ['k'] })
     const { actions, restore } = setup()
     await actions.withdrawSteer('steer-1')
     expect(harness.withdrawSteer).toHaveBeenCalledWith('s1', 'steer-1')
-    expect(restore).toHaveBeenCalledWith('Also fix lint', { append: true, focus: true })
+    expect(restore).toHaveBeenCalledWith('Also fix lint', {
+      append: true,
+      focus: true,
+      skillIds: ['k'],
+    })
   })
 
   it('restores a withdrawn scheduled message with its skills', async () => {
@@ -41,7 +45,7 @@ describe('useChatQueueActions', () => {
   it('drops restored text when the user moved to another chat meanwhile', async () => {
     harness.withdrawSteer.mockImplementation(() => {
       harness.activeSessionId = 's2'
-      return Promise.resolve('text')
+      return Promise.resolve({ content: 'text', skill_ids: [] })
     })
     const { actions, restore } = setup()
     await actions.withdrawSteer('steer-1')

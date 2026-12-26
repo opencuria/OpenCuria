@@ -9,6 +9,7 @@ import type {
   HarnessSessionMode,
   HarnessSessionPatchIn,
   HarnessPermissionRequest,
+  HarnessSteerIn,
 } from "@opencuria/chat-core/harness";
 import type { ApiClient } from "./api";
 import type { AgentConfigInput } from "@opencuria/chat-core/harnessAgents";
@@ -142,10 +143,10 @@ function turnsApi(getApi: () => ApiClient) {
         body: input,
         signal,
       }),
-    steer: (sessionId: string, prompt: string, signal?: AbortSignal) =>
+    steer: (sessionId: string, input: HarnessSteerIn, signal?: AbortSignal) =>
       getApi().post(`${session}/steer`, {
         path: at(sessionId),
-        body: { prompt },
+        body: input,
         signal,
       }),
     withdraw: (sessionId: string, steerId: string, signal?: AbortSignal) =>

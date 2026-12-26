@@ -305,7 +305,11 @@ class CodexEngine:
                 content = await user_input(
                     entry.content,
                     accessor=self.accessor,
-                    opts=replace(self.opts, history=self._image_history),
+                    opts=replace(
+                        self.opts,
+                        history=self._image_history,
+                        message_skills=entry.skills,
+                    ),
                     include_history=False,
                 )
                 sent = True

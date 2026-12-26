@@ -569,7 +569,14 @@ describe('HarnessChatPanel', () => {
     const abort = vi.spyOn(store, 'abortSession').mockImplementation(() => {
       calls.push('abort')
       store.sessions = [makeSession({ status: 'idle' })]
-      return Promise.resolve(['queued steer'])
+      return Promise.resolve([
+        {
+          id: 'a',
+          content: 'queued steer',
+          skill_ids: ['k1'],
+          created_at: '2026-10-16T10:00:00Z',
+        },
+      ])
     })
     const edit = vi.spyOn(store, 'editMessage').mockImplementation(() => {
       calls.push('edit')
@@ -588,7 +595,7 @@ describe('HarnessChatPanel', () => {
     })
     expect(calls).toEqual(['abort', 'edit'])
     const input = wrapper.findComponent(HarnessChatInputStub)
-    expect(input.emitted('prefill')).toEqual([['queued steer', { append: true }]])
+    expect(input.emitted('prefill')).toEqual([['queued steer', { append: true, skillIds: ['k1'] }]])
   })
 
   it('does not rerun an edit when stopping the busy session failed', async () => {

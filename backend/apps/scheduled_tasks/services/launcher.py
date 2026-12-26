@@ -326,7 +326,6 @@ class ScheduledRunLauncher:
             mode=task.mode,
             model=task.model or "",
             reasoning_effort=task.reasoning_effort or "",
-            skill_ids=list(task.skill_ids or []),
             user_id=task.owner_id,
             harness_id=task.harness_id,
         )

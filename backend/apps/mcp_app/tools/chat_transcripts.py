@@ -121,7 +121,7 @@ def chat_state(session: HarnessSession, pending: list[dict[str, Any]]) -> ChatSt
 
 
 def chat_header(
-    ctx: ToolContext, session: HarnessSession, workspace: resolve.WorkspaceLabel
+    session: HarnessSession, workspace: resolve.WorkspaceLabel
 ) -> dict[str, Any]:
     """Return the chat's identity, workspace, engine settings and cost."""
     return compact(
@@ -133,7 +133,6 @@ def chat_header(
             "model": session.model or "default",
             "reasoning_effort": session.reasoning_effort,
             "mode": session.mode,
-            "skills": resolve.skill_names(ctx, session.skill_ids),
             "parent_chat_id": session.parent_id,
             "cost_usd": round(float(session.cost or 0.0), 4) or None,
             "created_at": session.created_at,
@@ -216,7 +215,9 @@ def _activity_entry(part: dict[str, Any], detail: str) -> ActivityEntry | None:
     )
 
 
-def _message(index: int, message: dict[str, Any], detail: str) -> dict[str, Any]:
+def _message(
+    index: int, message: dict[str, Any], detail: str, skill_names: dict[str, str]
+) -> dict[str, Any]:
     parts = message.get("parts") or []
     texts = [p.get("output") or "" for p in parts if p["type"] == "text"]
     text = "\n\n".join(t for t in texts if t.strip()) or message.get("content") or ""
@@ -240,6 +241,11 @@ def _message(index: int, message: dict[str, Any], detail: str) -> dict[str, Any]
             "index": index,
             "role": message["role"],
             "text": clip(text, _TEXT_LIMIT[detail]),
+            "skills": [
+                skill_names[skill_id]
+                for skill_id in message.get("skill_ids") or []
+                if skill_id in skill_names
+            ],
             "messages_sent_during_turn": steered,
             "activity": activity,
             "earlier_steps_omitted": omitted or None,
@@ -290,7 +296,7 @@ def transcript(
     messages = dict(enumerate(timeline["messages"], timeline["older_count"]))
     pending = pending_inputs(session)
     data: dict[str, Any] = {
-        "chat": chat_header(ctx, session, workspace),
+        "chat": chat_header(session, workspace),
         "state": chat_state(session, pending),
     }
     if pending:
@@ -298,10 +304,20 @@ def transcript(
     queued = [steer.get("content") for steer in timeline.get("steers") or []]
     if queued:
         data["queued_messages"] = queued
+    shown = {
+        index: message for index, message in messages.items() if start <= index < end
+    }
+    skill_names = resolve.skill_names(
+        ctx,
+        [
+            skill_id
+            for message in shown.values()
+            for skill_id in message.get("skill_ids") or []
+        ],
+    )
     data["messages"] = [
-        _message(index, message, detail)
-        for index, message in messages.items()
-        if start <= index < end
+        _message(index, message, detail, skill_names)
+        for index, message in shown.items()
     ]
     data["total_messages"] = saved
     if start > 0:
@@ -334,7 +350,7 @@ def reply_since(session_id: uuid.UUID, first_index: int) -> dict[str, Any]:
     session = ConversationService().get_session(session_id)
     pending = pending_inputs(session)
     replies = [
-        _message(index, message, "concise")
+        _message(index, message, "concise", {})
         for index, message in _answers(session, first_index).items()
     ]
     state = chat_state(session, pending)

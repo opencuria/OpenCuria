@@ -181,6 +181,8 @@ export type HarnessForkIn = Schemas["HarnessForkIn"];
 
 /** Edit payload: rerun from a user message. */
 export type HarnessMessageEditIn = Schemas["HarnessMessageEditIn"];
+/** A message into the running turn, with the skills chosen for it. */
+export type HarnessSteerIn = Schemas["HarnessSteerIn"];
 
 /**
  * A user message sent while the agent runs ("steering"). Queued entries are

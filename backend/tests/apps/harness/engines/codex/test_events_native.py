@@ -33,6 +33,7 @@ from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import (
     LocalAccessor,
     auth,
@@ -382,7 +383,7 @@ async def test_memory_checkpoint_rejects_symlinked_subtrees(tmp_path, memory_roo
         await capture(accessor, home)
 
 
-async def test_real_runtime_loads_workspace_native_mcp_docs_and_selected_skills(
+async def test_real_runtime_loads_workspace_native_mcp_docs_and_plugin_skills(
     tmp_path,
 ):
     script = tmp_path / "native_mcp.py"
@@ -415,7 +416,7 @@ async def test_real_runtime_loads_workspace_native_mcp_docs_and_selected_skills(
             ).encode(),
             "AGENTS.md": b"NATIVE_PROJECT_RULES\n",
         },
-        skills=["A selected skill"],
+        skills=[SkillPackage("A plugin skill")],
     )
     request = next(x for x in requests if x.get("model") == "~test/model")
     assert "NATIVE_PROJECT_RULES" in json.dumps(request["input"])

@@ -62,21 +62,18 @@ def _stored(session: HarnessSession) -> HarnessSession:
 
 
 def test_new_sessions_get_normalized_columns(tree) -> None:
-    skills = ["s1"]
     state = {"thread": "t-1"}
 
     session = tree.session(
         harness_id="  codex ",
         external_session_id=" ext-1 ",
-        skill_ids=skills,
         engine_state=state,
     )
-    skills.append("s2")
     state["thread"] = "changed"
 
     stored = _stored(session)
     assert (stored.harness_id, stored.external_session_id) == ("codex", "ext-1")
-    assert (stored.skill_ids, stored.engine_state) == (["s1"], {"thread": "t-1"})
+    assert stored.engine_state == {"thread": "t-1"}
     assert (stored.mode, stored.agent_name, stored.title) == ("build", "build", "")
     assert _stored(tree.session()).harness_id == "native"
 
@@ -372,13 +369,8 @@ def test_run_option_setters(tree) -> None:
     assert (_stored(session).mode, _stored(session).agent_name) == ("plan", "plan")
     Sessions.set_model(session, " openrouter/m ")
     Sessions.set_reasoning_effort(session, " high ")
-    Sessions.set_skill_ids(session, ["s1"])
     stored = _stored(session)
-    assert (stored.model, stored.reasoning_effort, stored.skill_ids) == (
-        "openrouter/m",
-        "high",
-        ["s1"],
-    )
+    assert (stored.model, stored.reasoning_effort) == ("openrouter/m", "high")
 
 
 def test_session_usage_accumulates(tree) -> None:
@@ -415,7 +407,7 @@ def test_an_admitted_edit_replaces_the_suffix_and_rejects_its_gates(tree) -> Non
     suffix_permission, suffix_question = _gates(session, suffix.id)
     loose_permission, _loose_question = _gates(session, None)
     kept_permission, kept_question = _gates(session, kept.id)
-    session.mode, session.agent_name, session.skill_ids = "plan", "plan", ["s9"]
+    session.mode, session.agent_name = "plan", "plan"
 
     permissions, questions = Sessions.commit_message_edit(
         session,
@@ -434,11 +426,7 @@ def test_an_admitted_edit_replaces_the_suffix_and_rejects_its_gates(tree) -> Non
     assert list(HarnessMessage.objects.filter(session_id=session.id)) == [kept, failed]
     assert not HarnessSession.objects.filter(id=child.id).exists()
     stored = _stored(session)
-    assert (stored.mode, stored.agent_name, stored.skill_ids) == (
-        "plan",
-        "plan",
-        ["s9"],
-    )
+    assert (stored.mode, stored.agent_name) == ("plan", "plan")
     assert (stored.model, stored.reasoning_effort, stored.summary) == ("new", "low", "")
     assert HarnessMessage.objects.get(id=failed.id).notice_dismissed_at is not None
 

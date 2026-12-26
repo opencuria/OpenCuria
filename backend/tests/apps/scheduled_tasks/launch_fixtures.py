@@ -260,7 +260,12 @@ class HarnessStub:
         raise _unexpected("is_running")
 
     async def steer_run(
-        self, session: Any, prompt: str, *, user_id: int | None = None
+        self,
+        session: Any,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
     ) -> Any:
         raise _unexpected("steer_run")
 

@@ -1,4 +1,4 @@
-"""Skill tool: load the instructions of a plugin skill on demand.
+"""Skill instructions for the agent: loaded on demand or selected by the user.
 
 The system prompt lists the name and description of every skill of the
 plugins enabled in the workspace; the agent loads a skill's Markdown with
@@ -8,17 +8,21 @@ supporting files (scripts, references, assets) is written as a folder to
 names that path so relative references and scripts work. The catalog is
 shared with the plugin reloader, so skills added mid-run are loadable at
 once.
+
+Skills the user selected for a message need no tool: all engines get them with
+that message (:func:`deliver_message_skills`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
+import structlog
 from asgiref.sync import sync_to_async
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
+from apps.harness.access.base import ACCESSOR_FAILURES
 from apps.harness.access.skill_trees import (
     NATIVE_SKILLS_ROOT,
     BlobLoader,
@@ -28,16 +32,18 @@ from apps.harness.access.skill_trees import (
     TreeOpener,
     sync_skill_folders,
 )
-from apps.plugins.services.runtime_snapshot import SkillEntry
-from apps.plugins.services.skill_documents import (
-    SkillDocumentLike,
-    SkillPackage,
-    as_skill_package,
-    skill_identifier,
+from apps.harness.contracts.message_skills import (
+    MessageSkills,
+    skill_block,
+    skill_files_note,
 )
+from apps.plugins.services.runtime_snapshot import SkillEntry
+from apps.plugins.services.skill_documents import SkillPackage
 from apps.plugins.services.skills import PluginSkillService
 
 from .base import Tool, ToolContext, ToolError, ToolResult
+
+log = structlog.get_logger(__name__)
 
 
 async def load_skill_blobs(hashes: list[str]) -> dict[str, bytes]:
@@ -59,39 +65,23 @@ async def write_native_folder(
     return f"{NATIVE_SKILLS_ROOT}/{name}"
 
 
-def _file_list(package: SkillPackage) -> str:
-    paths = [ref.path for ref in package.files]
-    shown = ", ".join(paths[:40]) + (" …" if len(paths) > 40 else "")
-    return f"Files: {shown}"
+async def deliver_message_skills(
+    opener: TreeOpener, skills: MessageSkills, *, load: BlobLoader = load_skill_blobs
+) -> str:
+    """Write the folders of a message's skills; return the text ahead of the message.
 
-
-async def selected_skill_documents(
-    opener: TreeOpener,
-    skills: Sequence[SkillDocumentLike],
-    *,
-    load: BlobLoader = load_skill_blobs,
-) -> list[str]:
-    """Return selected skills as SKILL.md texts; write the folders of those with files.
-
-    A skill whose folder cannot be written is still applied, without files.
+    Every engine calls this right before the model gets the message. A folder
+    that cannot be written costs the skill its files, never its instructions.
     """
-    documents: list[str] = []
-    for item in skills:
-        package = as_skill_package(item)
-        text = package.markdown.strip()
-        if package.files:
-            name = skill_identifier(package.name or "skill")
-            try:
-                path = await write_native_folder(opener, name, package, load=load)
-            except SkillTreeError:
-                documents.append(text)
-                continue
-            text += (
-                f"\n\nThis skill's folder is {path}; resolve its relative paths "
-                f"there.\n{_file_list(package)}"
+    folders = [folder for folder in skills.folders if folder.package.files]
+    if folders:
+        try:
+            await sync_skill_folders(
+                opener, SkillRoot(NATIVE_SKILLS_ROOT), folders, load=load
             )
-        documents.append(text)
-    return documents
+        except ACCESSOR_FAILURES:
+            log.warning("message_skill_folders_failed", exc_info=True, secret_safe=True)
+    return skills.context
 
 
 class SkillCatalog:
@@ -184,12 +174,14 @@ class SkillTool(Tool[SkillArgs]):
                     tool=self.name,
                 ) from None
         location = f' path="{path}"' if path else ""
-        files = f"\n{_file_list(package)} (relative to {path})" if path else ""
+        files = f"\n{skill_files_note(package, path)}" if path else ""
+        block = skill_block(
+            entry.identifier,
+            entry.body,
+            attributes=f' plugin="{entry.plugin_name}"{location}',
+        )
         return ToolResult(
-            output=(
-                f'<skill name="{entry.identifier}" plugin="{entry.plugin_name}"'
-                f"{location}>\n{entry.body.strip()}\n</skill>{files}"
-            ),
+            output=f"{block}{files}",
             metadata={
                 "skill": entry.identifier,
                 "plugin": entry.plugin_name,

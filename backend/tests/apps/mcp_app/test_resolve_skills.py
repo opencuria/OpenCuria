@@ -52,15 +52,13 @@ async def test_chat_skills_resolve_personal_plugin_skills_by_name_or_slug(world,
     plugin = await _personal_plugin(ctx, "Style", "Python style")
     skill_id = plugin["skills"][0]["skill_id"]
 
-    by_name = await ok(
+    await ok(
         ctx, "chat_start", workspace="billing-api", prompt="A", skills=["python STYLE"]
     )
-    by_slug = await ok(
+    await ok(
         ctx, "chat_start", workspace="billing-api", prompt="B", skills=["python-style"]
     )
 
-    assert by_name["chat"]["skills"] == ["Python style"]
-    assert by_slug["chat"]["skills"] == ["Python style"]
     assert runs == [[skill_id], [skill_id]]
 
 
@@ -128,12 +126,11 @@ async def test_other_users_and_unreleased_skills_are_not_selectable(world, runs)
     await ok(
         admin, "plugin_set_active", plugin="Team", active=True, organization_wide=True
     )
-    started = await ok(
+    await ok(
         world.ctx(),
         "chat_start",
         workspace="billing-api",
         prompt="A",
         skills=["Team rules"],
     )
-    assert started["chat"]["skills"] == ["Team rules"]
     assert runs == [[shared["skills"][0]["skill_id"]]]

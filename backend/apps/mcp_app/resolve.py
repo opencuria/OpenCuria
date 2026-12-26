@@ -297,13 +297,13 @@ def skill_ids(ctx: ToolContext, refs: list[str] | None) -> list[str]:
     return resolved
 
 
-def skill_names(ctx: ToolContext, ids: Iterable[object] | None) -> list[str]:
-    """Map stored skill IDs to names; skills deleted since are skipped."""
+def skill_names(ctx: ToolContext, ids: Iterable[object] | None) -> dict[str, str]:
+    """Map stored skill IDs to names, in order; skills deleted since are skipped."""
     wanted = [str(value) for value in ids or []]
     if not wanted:
-        return []
+        return {}
     by_id = {str(s.id): s.name for s in list_skills(ctx)}
-    return [by_id[value] for value in wanted if value in by_id]
+    return {value: by_id[value] for value in wanted if value in by_id}
 
 
 def _visible_plugins(ctx: ToolContext) -> list[PluginPayload]:

@@ -51,6 +51,7 @@ def test_messages_get_sequential_positions_and_clean_defaults(harness_session) -
         role="assistant",
         harness_id="  claude ",
         skill_ids=skills,
+        skill_context="Be terse.",
         engine_meta=meta,
     )
     skills.append("s2")
@@ -59,6 +60,7 @@ def test_messages_get_sequential_positions_and_clean_defaults(harness_session) -
     assert (first.position, second.position) == (0, 1)
     stored = HarnessMessage.objects.get(id=second.id)
     assert (stored.harness_id, stored.skill_ids) == ("claude", ["s1"])
+    assert (first.skill_context, stored.skill_context) == ("", "Be terse.")
     assert stored.engine_meta == {"delegation": {"prompt_available": True}}
     assert HarnessMessage.objects.get(id=first.id).harness_id == "native"
 

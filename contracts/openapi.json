@@ -3787,7 +3787,7 @@
         "type": "object"
       },
       "HarnessMessageEditIn": {
-        "description": "Request schema for editing a user message and rerunning.",
+        "description": "Request schema for editing a user message and rerunning.\n\nWithout ``skill_ids`` the message keeps the skills it was sent with.",
         "properties": {
           "mode": {
             "default": "",
@@ -4330,6 +4330,14 @@
           "prompt": {
             "title": "Prompt",
             "type": "string"
+          },
+          "skill_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Skill Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -4354,11 +4362,20 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "skill_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Skill Ids",
+            "type": "array"
           }
         },
         "required": [
           "id",
           "content",
+          "skill_ids",
           "created_at"
         ],
         "title": "HarnessSteerOut",

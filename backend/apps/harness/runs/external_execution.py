@@ -54,7 +54,6 @@ from apps.harness.runs.turn_setup import (
 from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
 from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
-from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 from common.exceptions import ConflictError
 
@@ -318,10 +317,8 @@ class _ExternalRun:
         options = RunOptions(
             **turn_scope(self.turn, session.agent_name, computer_options),
             current_user_message_id=str(self.context.get("user_message_id", "")),
-            skills=PluginSkillService.merge_bodies(
-                self.context.get("skill_bodies", []),
-                mcp_snapshot.snapshot.plugin_skills,
-            ),
+            message_skills=self.context["message_skills"],
+            skills=mcp_snapshot.snapshot.plugin_skills,
             on_permission=gates.on_permission,
             on_question=gates.on_question,
             steering=self.context.get("steering"),

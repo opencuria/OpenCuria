@@ -10,6 +10,8 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import type { HarnessPart } from "@opencuria/chat-core/harness";
+import { steerSkills } from "@opencuria/chat-core/messageSkills";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { NativeContextMenu } from "../../ui/ContextMenu";
 import { useTheme } from "../../ui/theme";
@@ -21,10 +23,12 @@ import { imageMentionMarkdown } from "../chatGallery";
 
 import type { OpenFile } from "./ChatMessages.types";
 import type { ChatMediaResolver } from "../useWorkspaceMedia";
+import { PromptSkills } from "./PromptSkills";
 import {
   HANDLE_SLOP,
   MENU_DISMISS_MS,
   PromptSelectionContext,
+  SkillsContext,
   USER_BUBBLE_RADIUS,
   USER_BUBBLE_SHARE,
   styles,
@@ -313,22 +317,22 @@ function SelectedPrompt({
 
 /** A message the user sent while the agent worked, inside its turn. */
 export function SteerBubble({
-  partId,
-  markdown,
+  part,
   resolveMedia,
   onOpenFile,
   mediaVisible,
   mediaScopeKey,
 }: {
-  partId: string;
-  markdown: string;
+  part: HarnessPart;
   resolveMedia?: ChatMediaResolver | undefined;
   onOpenFile?: OpenFile | undefined;
   mediaVisible: boolean;
   mediaScopeKey?: string | number | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
+  const { id: partId, output: markdown } = part;
   const layout = useMemo(() => promptLayout(markdown), [markdown]);
+  const skills = steerSkills(part, useContext(SkillsContext));
   return (
     <View testID={`chat-steer-${partId}`} style={styles.steerRow}>
       <View
@@ -353,6 +357,7 @@ export function SteerBubble({
           testID={`chat-steer-images-${partId}`}
         />
       ) : null}
+      <PromptSkills skills={skills} testID={`chat-steer-skills-${partId}`} />
       <Text style={[styles.steerCaption, { color: theme.subtleText }]}>
         Sent while working
       </Text>

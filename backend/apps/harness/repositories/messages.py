@@ -45,8 +45,10 @@ class MessageFields(TypedDict):
     reasoning_effort: NotRequired[str]
     #: Provider of the model; absent: "".
     provider: NotRequired[str]
-    #: Skills of the turn; absent or None: [].
+    #: Skills selected for the message; absent or None: [].
     skill_ids: NotRequired[list[str] | None]
+    #: Instructions of those skills; absent: "".
+    skill_context: NotRequired[str]
     #: Engine id; absent or "": "native".
     harness_id: NotRequired[str]
     #: Engine metadata; absent or None: {}.
@@ -86,6 +88,7 @@ def _message_copy(
         reasoning_effort=src.reasoning_effort or "",
         provider=src.provider or "",
         skill_ids=list(src.skill_ids or []),
+        skill_context=src.skill_context or "",
         harness_id=src.harness_id or "native",
         engine_meta=dict(src.engine_meta or {}),
         cost=float(src.cost or 0.0),
@@ -137,6 +140,7 @@ class HarnessMessageRepository:
                 reasoning_effort=fields.get("reasoning_effort") or "",
                 provider=fields.get("provider") or "",
                 skill_ids=list(fields.get("skill_ids") or []),
+                skill_context=fields.get("skill_context") or "",
                 harness_id=(fields.get("harness_id") or "native").strip(),
                 engine_meta=dict(fields.get("engine_meta") or {}),
                 position=HarnessMessageRepository._next_message_position(session_id),
@@ -187,7 +191,7 @@ class HarnessMessageRepository:
                     output_field=TextField(),
                 )
             )
-            .only("id", "role")
+            .only("id", "role", "skill_context")
             .order_by("position", "created_at", "id")
         )
 

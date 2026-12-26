@@ -72,6 +72,7 @@ def test_entry_payload_is_secret_free_and_iso_dated() -> None:
         "id": "s1",
         "content": "hi",
         "created_at": "2026-01-02T03:04:05+00:00",
+        "skill_ids": [],
     }
 
 

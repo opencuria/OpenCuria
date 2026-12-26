@@ -42,7 +42,7 @@ class ScheduledRunRequest(TypedDict):
 
     #: Organization of the task (required).
     organization_id: uuid.UUID
-    #: Task owner whose accounts and skills apply (required).
+    #: Task owner whose accounts apply (required).
     owner_id: int
     #: Workspace the run uses (required).
     workspace_id: uuid.UUID
@@ -54,8 +54,6 @@ class ScheduledRunRequest(TypedDict):
     model: str
     #: Reasoning effort, "" for the default (required).
     reasoning_effort: str
-    #: Selected skills (required).
-    skill_ids: list[str]
 
 
 class RunSettingsService:
@@ -104,7 +102,6 @@ class RunSettingsService:
                 agent_name=request["mode"],
                 model=raw_model,
                 reasoning_effort=effort,
-                skill_ids=request["skill_ids"],
             )
             self._harness().validate_provider_for_run(
                 organization_id, validation_session

@@ -34,7 +34,6 @@ function renderEditor(initial = "", options: Options = {}) {
         setDraft(value);
       },
       skills,
-      steering: false,
       selectedSkillIds: [],
       clearError,
       onParentDraft,
@@ -179,16 +178,13 @@ describe("useComposerEditor mentions", () => {
     expect(view.editor().candidates).toBe(proposals);
   });
 
-  it("offers skills for a / query, but not while steering", () => {
+  it("offers skills for a / query", () => {
     const view = renderEditor();
     view.type("/rev");
     expect(view.editor().query).toEqual({ kind: "skill", query: "rev" });
     expect(view.editor().candidates.map((item) => item.insert)).toEqual([
       "review",
     ]);
-    view.rerender({ steering: true });
-    view.type("/de");
-    expect(view.editor().query).toBeNull();
   });
 
   it("ends the query when the caret leaves it or the chat changes", () => {

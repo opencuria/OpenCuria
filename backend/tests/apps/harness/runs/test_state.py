@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from typing_extensions import override
 
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
 from apps.harness.runs.preparation import RunPreparation
@@ -209,7 +210,7 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
         key=str(session.id),
         engine_id="native",
         inherited_context={},
-        skill_bodies=[],
+        skills=NO_MESSAGE_SKILLS,
         edit_model="",
         edit_effort="",
         resolved_model="model",

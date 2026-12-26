@@ -28,7 +28,6 @@ from tests.apps.harness.engines.claude.service_fixtures import (
     claude_service,
     finished_run,
     new_claude_session,
-    personal_skill,
     run_task,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
@@ -191,51 +190,6 @@ async def test_claude_run_still_requests_nonmatching_allowlist_action(
     )
     await finished_run(service, session)
     assert PermissionRequest.objects.filter(session_id=session.id).count() == 1
-
-
-async def test_claude_edit_preflights_inherited_skill_before_deleting_suffix(
-    harness_workspace,
-):
-    """An invalid inherited selection preserves Claude history and transcript ID."""
-    service, _registry, _connections, _events = claude_service(
-        connection_id=uuid.uuid4()
-    )
-    session = await new_claude_session(service, harness_workspace)
-    for prompt in ("first turn", "second turn"):
-        await service.start_run(
-            session,
-            prompt,
-            StartRunOptions(
-                organization_id=session.organization_id,
-                user_id=harness_workspace.created_by_id,
-            ),
-        )
-        await finished_run(service, session)
-
-    messages_before = HarnessMessageRepository.list_for_session(session.id)
-    transcript_id_before = session.external_session_id
-    assert transcript_id_before
-    skill = personal_skill(
-        harness_workspace, "Oversized inherited skill", "x" * (64 * 1024 + 1)
-    )
-    session.skill_ids = [str(skill.id)]
-    session.save(update_fields=["skill_ids"])
-    target = next(message for message in messages_before if message.role == "user")
-
-    with pytest.raises(ValueError, match="skill body exceeds the managed size limit"):
-        await service.edit_user_message(
-            session.id,
-            message_id=target.id,
-            prompt="must not delete history",
-            options=EditOptions(
-                organization_id=session.organization_id,
-                user_id=harness_workspace.created_by_id,
-            ),
-        )
-
-    assert HarnessMessageRepository.list_for_session(session.id) == messages_before
-    session.refresh_from_db()
-    assert session.external_session_id == transcript_id_before
 
 
 async def test_claude_run_persists_engine_binding_and_secret_free_result(

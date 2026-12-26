@@ -98,8 +98,10 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
             raise ConflictError("already has an active run")
 
     started = StartsMeanwhile()
-    await service.deliver(_row(setup), harness=started)
+    skill = str(uuid.uuid4())
+    await service.deliver(_row(setup, skill_ids=[skill]), harness=started)
     assert started.steers == [("Ship it", setup.owner.id)]
+    assert started.steered_skills == [[skill]]
 
     refused = FakeDelivery(start_error=ConflictError("Workspace is stopping"))
     with pytest.raises(ConflictError, match="stopping"):

@@ -103,10 +103,15 @@ it("carries a new chat's picks into the next workspace", () => {
   const view = renderSelection();
   act(() => {
     view.result.current.selectEffort("high");
+    view.result.current.setSkillIds(["skill-1"]);
     view.result.current.carrySelection();
   });
   view.rerender({ client: accountA, workspaceId: "w2", session: null });
-  expect(view.result.current).toMatchObject({ model: "fast", effort: "high" });
+  expect(view.result.current).toMatchObject({
+    model: "fast",
+    effort: "high",
+    skillIds: ["skill-1"],
+  });
 
   view.rerender({ client: accountA, workspaceId: "w3", session: null });
   expect(view.result.current).toMatchObject({ model: "fast", effort: "low" });
@@ -126,7 +131,8 @@ it("shows an open chat's own choice and follows its changes", () => {
     harness: "claude",
     mode: "plan",
     model: "sonnet",
-    skillIds: ["skill-1"],
+    // The chat's messages show what they were sent with, not the composer.
+    skillIds: [],
   });
   // An open chat keeps its engine.
   act(() => {
@@ -160,6 +166,30 @@ it("offers no agent default while an open chat is still loading", () => {
   const session = buildHarnessSession({ id: "s1", model: "fast" });
   view.rerender({ client: accountA, workspaceId: "w1", session });
   expect(view.result.current.model).toBe("fast");
+});
+
+it("keeps picked skills while their chat changes and drops them with the chat", () => {
+  const session = buildHarnessSession({ id: "s1", model: "fast" });
+  const view = renderSelection({ session });
+  act(() => {
+    view.result.current.setSkillIds(["skill-1"]);
+  });
+  view.rerender({
+    client: accountA,
+    workspaceId: "w1",
+    session: { ...session, model: "deep", skill_ids: ["skill-2"] },
+  });
+  expect(view.result.current).toMatchObject({
+    model: "deep",
+    skillIds: ["skill-1"],
+  });
+
+  view.rerender({
+    client: accountA,
+    workspaceId: "w1",
+    session: buildHarnessSession({ id: "s2", model: "deep" }),
+  });
+  expect(view.result.current.skillIds).toEqual([]);
 });
 
 it("keeps a chat stored without a model on the agent default until a pick", () => {

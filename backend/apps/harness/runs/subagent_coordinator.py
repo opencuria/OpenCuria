@@ -183,7 +183,6 @@ class SubagentCoordinator:
                     title=args.description[:255],
                     parent_id=parent.id,
                     user_id=getattr(parent, "created_by_id", None),
-                    skill_ids=list(parent.skill_ids or []),
                 ),
             )
             resumed = False

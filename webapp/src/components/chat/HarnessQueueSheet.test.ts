@@ -9,7 +9,7 @@ import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { nth } from '@/components/queries.fixtures'
 
 function makeSteer(id: string, content: string): HarnessSteer {
-  return { id, content, created_at: '2026-10-16T10:00:00Z' }
+  return { id, content, skill_ids: [], created_at: '2026-10-16T10:00:00Z' }
 }
 
 /** Monday, 16 Nov 2026, 14:00 local time. */

@@ -126,7 +126,6 @@ def setup(harness_workspace) -> Setup:
         agent_name="plan",
         model="opus",
         reasoning_effort="medium",
-        skill_ids=["skill-1"],
         harness_id="claude",
         created_by_id=owner.id,
     )
@@ -166,7 +165,6 @@ async def test_a_started_subtask_becomes_a_busy_child_session(setup) -> None:
         "medium",
         "claude",
     )
-    assert child.skill_ids == ["skill-1"]
     assert child.created_by_id == setup.session.created_by_id
     assert (child.workspace_id, child.organization_id) == (
         setup.session.workspace_id,
@@ -174,7 +172,7 @@ async def test_a_started_subtask_becomes_a_busy_child_session(setup) -> None:
     )
     user, assistant = await sync_to_async(_messages)(child.id)
     assert (user.role, user.content, user.engine_meta) == ("user", "Find the bug", {})
-    assert user.skill_ids == ["skill-1"]
+    assert (user.skill_ids, user.skill_context) == ([], "")
     assert (assistant.role, assistant.content, assistant.model) == (
         "assistant",
         "",

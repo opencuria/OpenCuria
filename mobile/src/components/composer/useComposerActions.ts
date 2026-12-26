@@ -243,11 +243,12 @@ interface SubmitState {
   selectedSkillIds: string[];
 }
 
-/** The draft and attachments a send takes, to give back if it fails. */
+/** The draft, attachments and skills a send takes, to give back if it fails. */
 interface Submitted {
   draft: string;
   selection: Selection;
   files: ComposerAttachment[];
+  skillIds: string[];
 }
 
 export interface SubmitDeps {
@@ -256,6 +257,7 @@ export interface SubmitDeps {
   model: ComposerEditorModel;
   replaceDraft: ReplaceDraft;
   clearQuery: () => void;
+  setSkillIds: (ids: string[]) => void;
   state: SubmitState;
   dismissKeyboard: (options?: { revealLatest?: boolean }) => void;
 }
@@ -278,11 +280,21 @@ function mayGo(
   );
 }
 
+/** Clears the composer at once, as messengers do; `giveBack` undoes it. */
+function takeDraft(
+  submitted: Submitted,
+  { clearQuery, replaceDraft, attachments, setSkillIds }: SubmitDeps,
+): void {
+  clearQuery();
+  replaceDraft("", { start: 0, end: 0 });
+  if (submitted.files.length) attachments.setAttachments([]);
+  if (submitted.skillIds.length) setSkillIds([]);
+}
+
 /** A failed send gives the draft back, and keeps anything picked meanwhile. */
 function giveBack(
   submitted: Submitted,
-  replaceDraft: ReplaceDraft,
-  attachments: AttachmentList,
+  { replaceDraft, attachments, setSkillIds, state }: SubmitDeps,
 ): void {
   const { draft, selection } = submitted;
   replaceDraft(draft, {
@@ -294,13 +306,19 @@ function giveBack(
     (file) => !attachmentsRef.current.some((item) => item.id === file.id),
   );
   if (missing.length) setAttachments([...missing, ...attachmentsRef.current]);
+  const { skillIds } = submitted;
+  if (skillIds.length)
+    setSkillIds([
+      ...skillIds,
+      ...state.selectedSkillIds.filter((id) => !skillIds.includes(id)),
+    ]);
 }
 
 /** Hands the draft to `deliver`; a failure gives the draft back. */
 export function useSubmit(deps: SubmitDeps) {
-  const { operations, attachments, model, replaceDraft, clearQuery } = deps;
+  const { operations, attachments, model } = deps;
   const { opsRef, setSending, setError } = operations;
-  const { attachmentsRef, setAttachments } = attachments;
+  const { attachmentsRef } = attachments;
   const latest = useLatest(deps);
   return useCallback(
     async (
@@ -308,33 +326,30 @@ export function useSubmit(deps: SubmitDeps) {
       failure: string,
     ) => {
       if (opsRef.current.sending) return;
+      const { state, dismissKeyboard } = latest();
       const submitted: Submitted = {
         draft: model.draft,
         selection: model.selection,
         files: [...attachmentsRef.current],
+        skillIds: [...state.selectedSkillIds],
       };
-      const { state, dismissKeyboard } = latest();
       if (!mayGo(state, submitted, opsRef)) return;
       const generation = opsRef.current.generation;
       dismissKeyboard({ revealLatest: true });
       opsRef.current.sending = true;
       setSending(true);
       setError(null);
-      // Clear at once, as messengers do; a failed send restores the draft.
-      clearQuery();
-      replaceDraft("", { start: 0, end: 0 });
-      // Attachments leave with the text; a failed send gives both back.
-      if (submitted.files.length) setAttachments([]);
+      takeDraft(submitted, latest());
       try {
         await deliver({
           text: submitted.draft.trim(),
-          skillIds: [...state.selectedSkillIds],
+          skillIds: submitted.skillIds,
           attachments: submitted.files,
         });
       } catch {
         const untouched = model.draft === "" || model.draft === submitted.draft;
         if (owns(opsRef.current, generation) && untouched) {
-          giveBack(submitted, replaceDraft, attachments);
+          giveBack(submitted, latest());
           setError(failure);
         }
       } finally {
@@ -343,18 +358,7 @@ export function useSubmit(deps: SubmitDeps) {
         if (owns(opsRef.current, generation)) setSending(false);
       }
     },
-    [
-      attachments,
-      attachmentsRef,
-      clearQuery,
-      latest,
-      model,
-      opsRef,
-      replaceDraft,
-      setAttachments,
-      setError,
-      setSending,
-    ],
+    [attachmentsRef, latest, model, opsRef, setError, setSending],
   );
 }
 

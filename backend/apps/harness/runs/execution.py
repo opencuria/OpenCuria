@@ -359,9 +359,9 @@ class _NativeRun:
             **turn_scope(self.turn, self.agent_key, bench.computer_options),
             small_model=models.small_model,
             current_user_message_id=str(context.get("user_message_id", "")),
-            # Selected skills apply in full; plugin skills are listed and
-            # loaded on demand with the skill tool.
-            skills=list(context.get("skill_bodies", [])),
+            # Selected skills come with the prompt; plugin skills are listed
+            # and loaded on demand with the skill tool.
+            message_skills=context["message_skills"],
             skill_catalog=bench.skill_catalog,
             refresh_plugins=(
                 partial(_refresh_plugins, reloader, bench.tools)

@@ -13,6 +13,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.runs import ProviderCheck, StartRunOptions
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -21,11 +22,16 @@ from apps.harness.runs.preparation import (
     RunPreparation,
     RunPreparationPorts,
 )
+from apps.plugins.services.skill_documents import SkillPackage
 from common.exceptions import AuthenticationError, ConflictError
 from tests.apps.harness.support.helpers import acreate_session
 
 OWNER = 42
 _NO_ATTEMPT = Mock(repository=SimpleNamespace(get_open_for_session=lambda _: None))
+
+
+def _package(skill_id: str) -> SkillPackage:
+    return SkillPackage(markdown=f"---\nname: {skill_id}\n---\nbody of {skill_id}")
 
 
 class Ports:
@@ -37,7 +43,6 @@ class Ports:
         }
         self.values.update(
             accessor_factory=None,
-            available_session_skill_ids=Mock(side_effect=lambda s, **_: s.skill_ids),
             capture_provider_account_ids=Mock(return_value={"openrouter": "acc-1"}),
             provider_turn_context=Mock(return_value={}),
             user_abort_requested=Mock(return_value=False),
@@ -45,8 +50,9 @@ class Ports:
             validate_provider_for_run=Mock(return_value="openrouter/model-a"),
             run_service_for_engine=lambda: _NO_ATTEMPT,
         )
+        self.values["skills"].normalize_ids.side_effect = list
         self.values["skills"].resolve_bodies.side_effect = lambda ids, **_: [
-            f"body of {skill_id}" for skill_id in ids
+            _package(skill_id) for skill_id in ids
         ]
         self.values.update(overrides)
 
@@ -79,7 +85,6 @@ def _session(**fields_: Any) -> HarnessSession:
         "agent_name": "build",
         "model": "openrouter/model-a",
         "reasoning_effort": "",
-        "skill_ids": [],
     }
     values.update(fields_)
     return HarnessSession(**values)
@@ -135,13 +140,13 @@ async def test_an_empty_prompt_is_refused_before_anything_runs(prompt) -> None:
 async def test_a_native_run_captures_accounts_skills_depth_and_model(
     harness_workspace,
 ) -> None:
-    session = await acreate_session(
-        harness_workspace, model="openrouter/model-a", skill_ids=["s1"]
-    )
+    session = await acreate_session(harness_workspace, model="openrouter/model-a")
     ports = Ports()
 
     prepared = await ports.preparation().prepare(
-        session, "hello", StartRunOptions(user_id=OWNER, workspace_id="ws-1")
+        session,
+        "hello",
+        StartRunOptions(user_id=OWNER, workspace_id="ws-1", skill_ids=["s1"]),
     )
 
     assert prepared.session.id == session.id
@@ -161,7 +166,7 @@ async def test_a_native_run_captures_accounts_skills_depth_and_model(
         session.organization_id, OWNER
     )
     assert (prepared.depth, prepared.max_depth) == (0, DEFAULT_MAX_DEPTH)
-    assert prepared.skill_bodies == ["body of s1"]
+    assert prepared.skills == MessageSkills(("s1",), (_package("s1"),))
     assert (prepared.resolved_model, prepared.resolved_provider) == (
         "openrouter/model-a",
         "openrouter",
@@ -288,82 +293,33 @@ async def test_claude_needs_a_selected_claude_agent_account() -> None:
     )
 
 
-async def test_claude_skills_are_validated_before_the_run() -> None:
+@pytest.mark.parametrize("engine", ["native", "claude", "codex"])
+async def test_every_engine_gets_the_skills_of_the_message(engine) -> None:
     ports = Ports(sessions=SimpleNamespace(get_depth=lambda _: 0))
-    ports.skills.resolve_bodies.side_effect = lambda ids, **_: [None for _ in ids]
-    session = _session(harness_id="claude", skill_ids=["s1"])
+    session = _session(harness_id=engine)
+    accounts = {"claude-agent": "c"}
 
-    with pytest.raises(TypeError, match=r"Claude skills must be SKILL\.md texts"):
-        await ports.prepare(
-            session, "hi", user_id=OWNER, account_ids={"claude-agent": "c"}
-        )
+    chosen = await ports.prepare(
+        session, "hi", user_id=OWNER, account_ids=accounts, skill_ids=["s1", "s2"]
+    )
+    following = await ports.prepare(session, "hi", user_id=OWNER, account_ids=accounts)
 
+    assert chosen.skills.ids == ("s1", "s2")
+    assert "body of s1" in chosen.skills.context
+    assert "body of s2" in chosen.skills.context
+    # The next message starts without them: the chat remembers no selection.
+    assert following.skills == NO_MESSAGE_SKILLS
     ports.skills.resolve_bodies.assert_called_once_with(
-        ["s1"], user_id=OWNER, organization_id=session.organization_id
+        ["s1", "s2"], user_id=OWNER, organization_id=session.organization_id
     )
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_unavailable_inherited_skills_are_dropped(harness_workspace) -> None:
-    session = await acreate_session(
-        harness_workspace, model="openrouter/model-a", skill_ids=["kept", "gone"]
-    )
-    ports = Ports(available_session_skill_ids=Mock(return_value=["kept"]))
-
-    prepared = await ports.prepare(session, "hi", user_id=OWNER)
-
-    assert prepared.session.skill_ids == ["kept"]
-    assert (await HarnessSession.objects.aget(id=session.id)).skill_ids == ["kept"]
-    assert prepared.skill_bodies == ["body of kept"]
-    ports.available_session_skill_ids.assert_called_once_with(
-        session, user_id=OWNER, organization_id=session.organization_id
-    )
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_an_edit_drops_unavailable_skills_only_in_memory(
-    harness_workspace,
-) -> None:
-    session = await acreate_session(
-        harness_workspace, model="openrouter/model-a", skill_ids=["kept", "gone"]
-    )
-    ports = Ports(available_session_skill_ids=Mock(return_value=["kept"]))
-
-    prepared = await ports.prepare(
-        session, "hi", user_id=OWNER, edit_message_id=uuid.uuid4()
-    )
-
-    assert prepared.session.skill_ids == ["kept"]
-    stored = await HarnessSession.objects.aget(id=session.id)
-    assert stored.skill_ids == ["kept", "gone"]
-
-
-async def test_explicit_skills_are_stored_or_kept_in_memory_for_edits() -> None:
-    session = _session(skill_ids=["old"])
-    stored = _session(id=session.id, skill_ids=["new"], model="openrouter/reread")
+async def test_an_unusable_skill_refuses_the_run() -> None:
     ports = Ports(sessions=SimpleNamespace(get_depth=lambda _: 0))
-    ports.session_settings.update_skill_ids.return_value = stored
+    ports.skills.resolve_bodies.side_effect = ValueError("Skill not found: gone")
 
-    prepared = await ports.prepare(session, "hi", user_id=OWNER, skill_ids=["new"])
-
-    ports.available_session_skill_ids.assert_not_called()
-    ports.session_settings.update_skill_ids.assert_called_once_with(
-        session.id, ["new"], user_id=OWNER, organization_id=session.organization_id
-    )
-    assert prepared.session is stored
-    # A reread never replaces the run options captured at the start.
-    assert prepared.session.model == "openrouter/model-a"
-    assert prepared.skill_bodies == ["body of new"]
-
-    edit = await ports.prepare(
-        _session(skill_ids=["old"]),
-        "hi",
-        user_id=OWNER,
-        skill_ids=[" a ", "a", "b"],
-        edit_message_id=uuid.uuid4(),
-    )
-    assert edit.session.skill_ids == ["a", "b"]
-    ports.session_settings.update_skill_ids.assert_called_once()
+    with pytest.raises(ValueError, match="Skill not found: gone"):
+        await ports.prepare(_session(), "hi", user_id=OWNER, skill_ids=["gone"])
 
 
 async def test_selected_skills_need_a_user() -> None:
@@ -371,21 +327,6 @@ async def test_selected_skills_need_a_user() -> None:
 
     with pytest.raises(AuthenticationError, match="A user is required"):
         await ports.prepare(_session(), "hi", skill_ids=["s1"])
-    with pytest.raises(AuthenticationError, match="A user is required"):
-        await ports.prepare(_session(skill_ids=["s1"]), "hi")
-
-
-async def test_codex_validates_skills_for_the_snapshot_owner() -> None:
-    ports = _inheriting(OWNER)
-    session = _session(harness_id="codex", skill_ids=["s1"])
-
-    # A subagent run names no user; Codex resolves skills for the root's owner.
-    prepared = await ports.prepare(session, "hi", user_id=None)
-
-    assert prepared.engine_id == "codex"
-    ports.skills.resolve_bodies.assert_called_once_with(
-        ["s1"], user_id=OWNER, organization_id=session.organization_id
-    )
 
 
 @pytest.mark.parametrize(("depth", "refused"), [(3, False), (4, True)])

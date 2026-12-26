@@ -266,17 +266,3 @@ def test_selected_skills_come_with_the_files_of_their_folder():
     assert (
         service.resolve_bodies([], user_id=member.user.id, organization_id=org.id) == []
     )
-
-
-def test_merging_skills_keeps_plugin_skills_first_and_drops_repeats():
-    ref = SkillFileRef(path="a.md", sha256="a" * 64, size=1)
-    folder = SkillPackage("---\nname: a\n---\nA\n", (ref,))
-    same_folder = SkillPackage("---\nname: a\n---\nA\n", (ref,))
-
-    merged = PluginSkillService.merge_bodies(
-        ["Chosen", " ", folder, "Plugin"],
-        [same_folder, "Plugin", SkillPackage("  ")],
-    )
-
-    assert merged == [same_folder, "Plugin", "Chosen"]
-    assert PluginSkillService.merge_bodies(None, None) == []

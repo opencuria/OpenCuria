@@ -113,7 +113,6 @@ def session_to_out(
         status=HarnessSessionStatus(session.status),
         cost=float(session.cost or 0.0),
         tokens=dict(session.tokens or {}),
-        skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],
         unread=unread,
         manual_unread=manual_unread,
         needs_attention=gate.needs_attention,
@@ -215,11 +214,13 @@ def timeline_to_out(
 
 
 def part_to_out(part: HarnessPart) -> dict[str, Any]:
-    """Map expanded part detail, excluding private patch and reasoning fields."""
+    """Map expanded part detail, excluding private patch, skill and reasoning fields."""
     safe_meta = dict(part.meta or {})
     if part.type == "patch":
         safe_meta.pop("old_content", None)
         safe_meta.pop("new_content", None)
+    if part.type == "steer":
+        safe_meta.pop("skill_context", None)
     display = dict(part.display or {})
     display.pop("_reasoning_line", None)
     return {

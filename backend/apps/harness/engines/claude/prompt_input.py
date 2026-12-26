@@ -8,9 +8,11 @@ from typing import Any
 
 import structlog
 
-from apps.harness.contracts.steering import SteeringChannel
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
+from apps.harness.contracts.steering import SteerEntry, SteeringChannel
 from apps.harness.media.context import build_user_content
 from apps.harness.providers.base import LLMMessage
+from apps.harness.tools.skill import deliver_message_skills
 
 from .engine_base import ClaudeEngineBase
 
@@ -53,7 +55,7 @@ class ClaudePromptInput(ClaudeEngineBase):
                 "type": "user",
                 "message": {
                     "role": "user",
-                    "content": await self._steer_content(entry.content),
+                    "content": await self._steer_content(entry),
                 },
                 "parent_tool_use_id": None,
                 "session_id": "default",
@@ -65,8 +67,10 @@ class ClaudePromptInput(ClaudeEngineBase):
     async def _prompt_with_history(self, prompt: str) -> str | list[dict[str, Any]]:
         """Hydrate current prompt and non-resumed history into Claude blocks."""
         options = self._options
+        skills = options.message_skills if options is not None else NO_MESSAGE_SKILLS
+        context = await deliver_message_skills(self.accessor, skills)
         content = await build_user_content(
-            prompt,
+            LLMMessage(role="user", content=prompt, skill_context=context),
             accessor=self.accessor,
             history=options.history if options is not None else None,
             include_history=not bool(self.external_session_id),
@@ -82,17 +86,18 @@ class ClaudePromptInput(ClaudeEngineBase):
         ]
         return content
 
-    async def _steer_content(self, text: str) -> str | list[dict[str, Any]]:
+    async def _steer_content(self, entry: SteerEntry) -> str | list[dict[str, Any]]:
         """Hydrate a steered message like the prompt, without replaying history.
 
         A message that cannot be hydrated (e.g. an unreadable attachment) still
         reaches the agent as plain text: a failing input stream would otherwise
         end the CLI's stdin early.
         """
-        options = self._options
+        options, text = self._options, entry.content
         try:
+            context = await deliver_message_skills(self.accessor, entry.skills)
             content = await build_user_content(
-                text,
+                LLMMessage(role="user", content=text, skill_context=context),
                 accessor=self.accessor,
                 history=self._image_history,
                 include_history=False,
@@ -106,7 +111,7 @@ class ClaudePromptInput(ClaudeEngineBase):
             log.warning(
                 "claude_steer_hydration_failed", exc_info=True, secret_safe=True
             )
-            content = text
+            content = f"{entry.skills.context}{text}"
         self._image_history.append(LLMMessage(role="user", content=text))
         return content
 

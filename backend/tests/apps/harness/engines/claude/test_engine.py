@@ -25,6 +25,7 @@ from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.engines.claude.claude_fixtures import (
     BUNDLED_CLAUDE,
@@ -179,7 +180,7 @@ async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
     options = RunOptions(
         session_id=str(uuid.uuid4()),
         workspace_id=accessor.workspace_id,
-        skills=["x" * (MAX_SKILL_BODY_BYTES + 1)],
+        skills=[SkillPackage("x" * (MAX_SKILL_BODY_BYTES + 1))],
     )
 
     with pytest.raises(ValueError, match="skill body exceeds"):

@@ -106,7 +106,6 @@ def _create_session(
             mode=payload.mode or "build",
             model=payload.model or "",
             reasoning_effort=payload.reasoning_effort or "",
-            skill_ids=payload.skill_ids or [],
             user_id=authenticated_user(request).id,
         ),
     )
@@ -127,7 +126,7 @@ async def _start_first_run(
                 organization_id=get_organization_id(request),
                 workspace_id=str(session.workspace_id),
                 user_id=authenticated_user(request).id,
-                skill_ids=payload.skill_ids or [],
+                skill_ids=payload.skill_ids,
             ),
         )
     except Exception:
@@ -195,7 +194,7 @@ async def _send_message(
             organization_id=caller.org_id,
             workspace_id=str(session.workspace_id),
             user_id=caller.user.id,
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
+            skill_ids=payload.skill_ids,
         ),
     )
     return await sync_to_async(common.fresh_session_out)(session.id)
@@ -255,7 +254,10 @@ async def steer_harness_session(
     try:
         call = await _engine_request(request, caller, session_id)
         entry = await call.service.steer_run(
-            call.session, payload.prompt, user_id=caller.user.id
+            call.session,
+            payload.prompt,
+            user_id=caller.user.id,
+            skill_ids=payload.skill_ids,
         )
     except _RUN_ERRORS as exc:
         return common.error_answer(exc)
@@ -319,7 +321,7 @@ async def _edit_message(
             mode=common.non_empty(payload.mode),
             model=common.non_empty(payload.model),
             reasoning_effort=common.non_empty(payload.reasoning_effort),
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
+            skill_ids=payload.skill_ids or None,
             organization_id=caller.org_id,
             workspace_id=str(session.workspace_id),
             user_id=caller.user.id,

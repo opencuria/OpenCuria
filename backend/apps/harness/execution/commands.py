@@ -26,6 +26,7 @@ from apps.harness.contracts.commands import (
     SteerCommand,
     WithdrawCommand,
 )
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.contracts.runs import (
     DEFAULT_EDIT_OPTIONS,
     DEFAULT_PROVIDER_CHECK,
@@ -261,7 +262,10 @@ class HarnessCommandDispatcher:
         command = _validated(_STEER, "steer", payload)
         session = await self._session(command["session_id"])
         entry = await self.service.steer_run(
-            session, command["prompt"], user_id=command.get("user_id")
+            session,
+            command["prompt"],
+            user_id=command.get("user_id"),
+            skill_ids=command.get("skill_ids"),
         )
         reply: JsonObject = {**entry.to_payload()}
         return reply
@@ -319,10 +323,17 @@ async def _session_row(value: JsonValue) -> HarnessSession:
 
 
 def _steer_entry(entry: Mapping[str, JsonValue]) -> SteerEntry:
+    """Rebuild a queued steer; its skill bodies stay with the execution owner."""
+    skill_ids = entry.get("skill_ids")
     return SteerEntry(
         id=str(entry["id"]),
         content=str(entry["content"]),
         created_at=datetime.fromisoformat(str(entry["created_at"])),
+        skills=MessageSkills(
+            tuple(str(skill_id) for skill_id in skill_ids)
+            if isinstance(skill_ids, list)
+            else ()
+        ),
     )
 
 
@@ -467,7 +478,6 @@ class RemoteHarnessService:
             reasoning_effort=_chosen(
                 options.reasoning_effort, captured.reasoning_effort
             ),
-            skill_ids=_chosen(options.skill_ids, list(captured.skill_ids)),
         )
         command: EditCommand = {
             "session_id": session_id,
@@ -495,13 +505,19 @@ class RemoteHarnessService:
         await self.client.call("delete", command, session_id=session_id)
 
     async def steer_run(
-        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+        self,
+        session: HarnessSession,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
     ) -> SteerEntry:
         """Queue a message at the active execution owner's next boundary."""
         command: SteerCommand = {
             "session_id": session.id,
             "prompt": prompt,
             "user_id": user_id,
+            "skill_ids": skill_ids or [],
         }
         return _steer_reply(
             await self.client.call("steer", command, session_id=session.id)

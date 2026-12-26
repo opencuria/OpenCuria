@@ -40,6 +40,7 @@ interface RunChoice {
 
 /** The composer's choice and what of a new chat's the user picked. */
 interface Selection extends RunChoice {
+  /** Picked for the next message; sending takes them along. */
   skillIds: string[];
   /** An agent comes with its default model, a model with its agent. */
   picked: "nothing" | "agent" | "model";
@@ -75,11 +76,11 @@ function followSession(
 ): Selection {
   if (!session) return { ...current, model: "", effort: "", picked: "nothing" };
   return {
+    ...current,
     mode: session.mode,
     harness: session.harness_id,
     model: session.model,
     effort: session.reasoning_effort,
-    skillIds: session.skill_ids,
     picked: "nothing",
   };
 }
@@ -100,6 +101,11 @@ function followKey({
   ]);
 }
 
+/** The chat on screen; skills picked for its next message stay with it. */
+function chatKey({ workspaceId, activeSessionId }: ModelSelectionInput) {
+  return JSON.stringify([workspaceId, activeSessionId]);
+}
+
 /**
  * The selection state, started over for another account and following the
  * chat on screen; `carry` keeps a new chat's choice for its next workspace.
@@ -110,6 +116,7 @@ function useSelectionState(input: ModelSelectionInput) {
   );
   const [client, setClient] = useState(input.client);
   const [followed, setFollowed] = useState(() => followKey(input));
+  const [shownChat, setShownChat] = useState(() => chatKey(input));
   const [carried, setCarried] = useState(false);
   if (client !== input.client) {
     setClient(input.client);
@@ -120,11 +127,16 @@ function useSelectionState(input: ModelSelectionInput) {
     }));
   }
   const key = followKey(input);
+  const chat = chatKey(input);
   if (followed !== key) {
     setFollowed(key);
+    setShownChat(chat);
     setCarried(false);
     if (!carried || input.activeSessionId)
-      setSelection((current) => followSession(current, input.activeSession));
+      setSelection((current) => ({
+        ...followSession(current, input.activeSession),
+        skillIds: shownChat === chat ? current.skillIds : [],
+      }));
   }
   const carry = useCallback(() => {
     setCarried(true);
@@ -256,7 +268,8 @@ function pickHandlers({
 
 /**
  * Engine, mode, model, effort and skills of the composer. An open chat shows
- * its own; a new chat starts with the last used selection.
+ * its own; a new chat starts with the last used selection. Skills always start
+ * empty: they go with the next message.
  */
 export function useModelSelection(input: ModelSelectionInput) {
   const { activeSessionId, activeSession, engines } = input;

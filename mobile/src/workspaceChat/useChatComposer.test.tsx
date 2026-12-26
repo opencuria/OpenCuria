@@ -38,6 +38,16 @@ jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
 const submission = { text: "hello", skillIds: [], attachments: [] };
 
+function buildSteer(overrides: Partial<HarnessSteer> = {}): HarnessSteer {
+  return {
+    id: "q1",
+    content: "",
+    skill_ids: [],
+    created_at: "2026-12-08T08:00:00Z",
+    ...overrides,
+  };
+}
+
 function controller() {
   return {
     getSnapshot: jest.fn(() => EMPTY_CHAT),
@@ -46,7 +56,11 @@ function controller() {
     send: jest.fn(() => Promise.resolve(buildHarnessSession())),
     edit: jest.fn(() => Promise.resolve(buildHarnessSession())),
     schedule: jest.fn(() => Promise.resolve(buildScheduledMessage())),
-    withdrawSteer: jest.fn(() => Promise.resolve<string | null>("queued text")),
+    withdrawSteer: jest.fn(() =>
+      Promise.resolve(
+        buildSteer({ content: "queued text", skill_ids: ["s2"] }),
+      ),
+    ),
     sendScheduledNow: jest.fn(() => Promise.resolve()),
     reschedule: jest.fn(() => Promise.resolve()),
     withdrawScheduled: jest.fn(() =>
@@ -464,11 +478,7 @@ describe("useChatComposer: mentions", () => {
 
 describe("useChatComposer: queue and notice", () => {
   it("offers the outgoing queue and the run notice once the chat is shown", () => {
-    const steer: HarnessSteer = {
-      id: "q1",
-      content: "also this",
-      created_at: "2026-12-08T08:00:00Z",
-    };
+    const steer = buildSteer({ content: "also this" });
     const failed: HarnessMessage = {
       ...message("a1", "assistant", ""),
       session_id: "s1",
@@ -538,15 +548,17 @@ describe("useChatComposer: queue and notice", () => {
     });
   });
 
-  it("puts a withdrawn steer back below what the user is typing", async () => {
+  it("puts a withdrawn steer back below what the user is typing, with its skills", async () => {
     const { hook, state } = composer();
     state.draft = "new text  ";
+    state.skills = ["s1"];
     await act(
       () =>
         hook.result.current.outgoing?.onWithdrawSteer("q1") ??
         Promise.resolve(),
     );
     expect(state.draft).toBe("new text\n\nqueued text");
+    expect(state.skills).toEqual(["s1", "s2"]);
   });
 
   it("edits a scheduled message in the draft with its skills", async () => {
@@ -600,12 +612,16 @@ describe("useChatComposer: queue and notice", () => {
     const { hook, state } = composer();
     state.skills = ["s1"];
     act(() => {
-      hook.result.current.restoreToDraft([" ", "one", "two"], ["s1", "s2"]);
+      hook.result.current.restoreToDraft([
+        { content: " ", skill_ids: ["s1"] },
+        { content: "one", skill_ids: ["s1", "s2"] },
+        { content: "two" },
+      ]);
     });
     expect(state.draft).toBe("one\n\ntwo");
     expect(state.skills).toEqual(["s1", "s2"]);
     act(() => {
-      hook.result.current.restoreToDraft(["  "]);
+      hook.result.current.restoreToDraft([{ content: "  " }]);
     });
     expect(state.draft).toBe("one\n\ntwo");
   });

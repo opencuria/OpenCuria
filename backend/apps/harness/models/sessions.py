@@ -121,7 +121,6 @@ class HarnessSession(models.Model):
     )
     cost: models.FloatField[float, float] = models.FloatField(default=0.0)
     tokens = token_usage("Aggregated token usage {prompt, completion, total}.")
-    skill_ids = skill_selection("Selected skill UUIDs persisted for subsequent runs.")
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
@@ -219,7 +218,12 @@ class HarnessMessage(models.Model):
     tokens = token_usage("Usage for this message {prompt, completion, total}.")
     finish = blank_text(32)
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
-    skill_ids = skill_selection("Skill UUIDs active for this user turn.")
+    skill_ids = skill_selection("Skill UUIDs the user selected for this message.")
+    skill_context: models.TextField[str, str] = models.TextField(
+        blank=True,
+        default="",
+        help_text="Instructions of those skills as sent ahead of the message.",
+    )
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",

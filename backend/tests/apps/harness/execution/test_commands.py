@@ -158,7 +158,6 @@ def _session() -> HarnessSession:
         model="first-model",
         reasoning_effort="high",
         harness_id="native",
-        skill_ids=["first-skill"],
     )
 
 
@@ -197,7 +196,10 @@ async def test_run_options_cross_the_durable_command_unchanged() -> None:
         )
 
 
-async def test_edit_options_keep_the_submission_time_choices(monkeypatch) -> None:
+@pytest.mark.parametrize("skill_ids", [None, ["first-skill"]])
+async def test_edit_options_keep_the_submission_time_choices(
+    monkeypatch, skill_ids
+) -> None:
     session = _session()
     message_id = uuid.uuid4()
     client = _CapturingClient()
@@ -210,7 +212,7 @@ async def test_edit_options_keep_the_submission_time_choices(monkeypatch) -> Non
             session.id,
             message_id=message_id,
             prompt="again",
-            options=EditOptions(model="second-model", user_id=7),
+            options=EditOptions(model="second-model", skill_ids=skill_ids, user_id=7),
         )
     edit = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
     service = service_double(
@@ -229,7 +231,7 @@ async def test_edit_options_keep_the_submission_time_choices(monkeypatch) -> Non
             mode="build",
             model="second-model",
             reasoning_effort="high",
-            skill_ids=["first-skill"],
+            skill_ids=skill_ids,
             user_id=7,
         ),
     )

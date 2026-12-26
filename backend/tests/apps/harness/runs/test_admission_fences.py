@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.admission import (
     RunAdmission,
@@ -49,7 +50,6 @@ class _AdmissionWorld:
             status="idle",
             last_message_at=None,
             updated_at=None,
-            skill_ids=[],
             reasoning_effort="",
         )
         self.rows: list[SimpleNamespace] = []
@@ -91,7 +91,7 @@ class _AdmissionWorld:
             key=str(self.session.id),
             engine_id="native",
             inherited_context={},
-            skill_bodies=[],
+            skills=NO_MESSAGE_SKILLS,
             edit_model="",
             edit_effort="",
             resolved_model="model",

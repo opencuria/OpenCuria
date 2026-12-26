@@ -61,7 +61,10 @@ async def _input(
             include_history=True,
         )
     content = await media.build_user_content(
-        prompt, accessor=accessor, history=history, authorize_read=authorize
+        LLMMessage(role="user", content=prompt),
+        accessor=accessor,
+        history=history,
+        authorize_read=authorize,
     )
     return [{"type": "text", "text": content}] if isinstance(content, str) else content
 
@@ -304,3 +307,26 @@ async def test_native_image_permissions_apply_on_each_run() -> None:
     assert isinstance(provider.messages[0][-1].content, list)
     assert isinstance(provider.messages[1][-1].content, str)
     assert "Image not loaded" in provider.messages[1][-1].content
+
+
+async def test_skill_texts_are_sent_as_they_are() -> None:
+    """Only the user's own text attaches files, in history and prompt alike."""
+    accessor = MediaAccessor({"/workspace/a.png": TINY_PNG})
+    skill = "Compare with @file:/workspace/a.png.\n\n"
+    messages = [
+        LLMMessage(role="user", content="earlier", skill_context=skill),
+        LLMMessage(role="user", content="now", skill_context=skill),
+    ]
+
+    native = await media.hydrate_image_messages(messages, accessor)
+    external = await media.build_user_content(
+        messages[1], accessor=accessor, history=messages[:1]
+    )
+
+    assert [row.content for row in native] == [f"{skill}earlier", f"{skill}now"]
+    assert [row.skill_context for row in native] == ["", ""]
+    assert external == (
+        f"Prior conversation context:\n\nUser: {skill}earlier"
+        f"\n\nCurrent user request: {skill}now"
+    )
+    assert accessor.reads == []

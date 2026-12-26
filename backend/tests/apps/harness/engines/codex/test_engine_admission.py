@@ -12,7 +12,6 @@ from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.subagents import TaskArgs
-from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import AuthenticationError
 from tests.apps.harness.engines.codex.codex_fixtures import create_codex_session
 from tests.apps.harness.support.fakes import FakeAccessor
@@ -121,19 +120,15 @@ async def test_managed_task_rejects_provider_switch(
         )
 
 
-async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
+async def test_managed_task_happy_path_keeps_codex_owner_and_snapshot(
     codex_setup,
     monkeypatch,
 ):
-    import uuid
-
     from apps.harness.provider_turns.service import ProviderTurnService
     from apps.harness.repositories.messages import HarnessMessageRepository
 
     data = codex_setup
     parent = await sync_to_async(create_codex_session)(data)
-    # Skill bodies are loaded at admission; this test isolates task routing.
-    parent.skill_ids = [str(uuid.uuid4())]
     parent_assistant = await sync_to_async(HarnessMessageRepository.create)(
         session_id=parent.id, role="assistant", harness_id="codex"
     )
@@ -167,14 +162,12 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
         return real_create(request)
 
     data.service.create_session = create
-    monkeypatch.setattr(
-        PluginSkillService, "resolve_bodies", lambda *a, **kw: ["skill body"]
-    )
 
     async def start(child, prompt, options):
         assert child.harness_id == "codex"
         assert options.user_id == data.owner.id
-        assert child.skill_ids == parent.skill_ids
+        # A skill selection belongs to the user's message, never to a subagent.
+        assert options.skill_ids == []
         assert child.engine_state == {"provider_id": "chatgpt"}
         assert data.service.provider_turn_context(child)["account_ids"] == snapshot
         return await sync_to_async(HarnessMessageRepository.create)(
@@ -204,4 +197,3 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
     )
     assert "Codex child done" in result.output
     assert seen[0].user_id == data.owner.id
-    assert seen[0].skill_ids == parent.skill_ids

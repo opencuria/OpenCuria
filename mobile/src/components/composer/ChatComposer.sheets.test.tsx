@@ -246,6 +246,7 @@ describe("ComposerSheetStack outgoing messages", () => {
         {
           id: "steer-1",
           content: "Use\npnpm",
+          skill_ids: [],
           created_at: "2099-01-01T00:00:00Z",
         },
       ],

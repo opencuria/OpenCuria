@@ -3,6 +3,7 @@ import React from "react";
 import { Platform, StyleSheet } from "react-native";
 import type { HarnessPart } from "@opencuria/chat-core/harness";
 import type { ActivityMessageBlock } from "@opencuria/chat-core/harnessActivity";
+import type { MessageSkill } from "@opencuria/chat-core/messageSkills";
 import {
   parseToolArguments,
   toolDisplayLabel,
@@ -26,6 +27,9 @@ export const PublishedAppContext = React.createContext<
 export const DesktopControlContext = React.createContext<(() => void) | null>(
   null,
 );
+
+/** The skills that can be chosen; they name the ones a message was sent with. */
+export const SkillsContext = React.createContext<readonly MessageSkill[]>([]);
 
 /** Message actions keep native touch targets; their glyphs align with the text. */
 export const ACTION_SIZE = Platform.OS === "ios" ? 44 : 36;
@@ -188,6 +192,29 @@ export const styles = StyleSheet.create({
   },
   promptRow: { alignSelf: "stretch", alignItems: "flex-end" },
   selectText: { fontSize: 17, lineHeight: 26, padding: 0 },
+  promptSkills: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 6,
+    maxWidth: USER_BUBBLE_MAX_WIDTH,
+    marginTop: 2,
+  },
+  promptSkill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    maxWidth: "100%",
+    borderRadius: 12,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+  },
+  promptSkillName: {
+    flexShrink: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "500",
+  },
   userMessageContent: { gap: 10 },
   assistantBody: { width: "100%", gap: 6 },
   steerRow: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "94%" },

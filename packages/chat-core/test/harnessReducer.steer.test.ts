@@ -107,6 +107,25 @@ describe("shared harness steering", () => {
     ).toHaveLength(1);
   });
 
+  it("keeps the skills a steer was sent with", () => {
+    const steer = {
+      steer: "Use pnpm",
+      steer_id: "steer-1",
+      skill_ids: ["skill-1"],
+    };
+    const at = { messageId: "assistant-1", partId: "steer-part-1" };
+    const messages: HarnessMessage[] = [];
+
+    const assistant = applyPartDelta(messages, "session-1", steer, at);
+
+    const meta = { steer_id: "steer-1", skill_ids: ["skill-1"] };
+    expect(itemAt(assistant.parts, 0).meta).toEqual(meta);
+    // A replay completes a part that came without them.
+    itemAt(assistant.parts, 0).meta = { steer_id: "steer-1" };
+    applyPartDelta(messages, "session-1", steer, at);
+    expect(itemAt(assistant.parts, 0).meta).toEqual(meta);
+  });
+
   it("reconciles a live steer with its server-backed part", () => {
     const livePart = makePart("steer", {
       id: "server-steer-1",

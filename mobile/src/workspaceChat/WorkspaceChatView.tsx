@@ -226,8 +226,7 @@ function stateProps(chat: WorkspaceChatViewState) {
   return {
     onStop: async () => {
       // Stopping drops queued messages; give them back to the draft.
-      const restored = (await chat.controller?.stop()) ?? [];
-      chat.restoreToDraft(restored);
+      chat.restoreToDraft((await chat.controller?.stop()) ?? []);
     },
     busy: navigationReady && chat.chat.busy,
     steering,
@@ -421,6 +420,7 @@ function WorkspaceTranscript({
       messages={navigationReady ? messages : EMPTY_CHAT.messages}
       sessions={snapshot.sessions}
       todos={snapshot.todos}
+      skills={chat.skills}
       busy={navigationReady && snapshot.busy}
       disabled={!chat.ready}
       resolveMedia={chat.resolveMedia}

@@ -354,7 +354,7 @@ def _start_schema(default_mode: str) -> JsonSchema:
             ),
             "skills": string_list(
                 "Skill IDs or names (skills of the user's plugins, see "
-                "plugin_get) whose instructions the agent should follow."
+                "plugin_get) whose instructions the agent follows for this prompt."
             ),
             "wait_seconds": WAIT_SECONDS,
         },
@@ -383,7 +383,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
     mode = ctx.mode_for(args.get("mode"))
 
-    def prepare() -> tuple[HarnessSession, resolve.VisibleWorkspace]:
+    def prepare() -> tuple[HarnessSession, resolve.VisibleWorkspace, list[str]]:
         workspace = resolve.workspace(
             ctx, args["workspace"], access=WorkspaceAccess.USE
         )
@@ -400,13 +400,12 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 model=args.get("model", ""),
                 reasoning_effort=args.get("reasoning_effort", ""),
                 title=(args.get("title") or "").strip(),
-                skill_ids=skill_ids,
                 user_id=ctx.user.id,
             ),
         )
-        return session, workspace
+        return session, workspace, skill_ids
 
-    session, workspace = await sync_to_async(prepare)()
+    session, workspace, skill_ids = await sync_to_async(prepare)()
     try:
         await service.start_run(
             session,
@@ -415,7 +414,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 organization_id=ctx.organization_id,
                 workspace_id=str(workspace.id),
                 user_id=ctx.user.id,
-                skill_ids=list(session.skill_ids or []),
+                skill_ids=skill_ids,
             ),
         )
     except Exception:
@@ -425,7 +424,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
     def result() -> dict[str, Any]:
         fresh = ConversationService().get_session(session.id)
-        data: dict[str, Any] = {"chat": chat_header(ctx, fresh, workspace)}
+        data: dict[str, Any] = {"chat": chat_header(fresh, workspace)}
         if args.get("wait_seconds"):
             data.update(reply_since(session.id, 0))
         else:
@@ -457,8 +456,8 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 ),
                 "mode": enum(["build", "plan"], "Switch the mode (idle chats only)."),
                 "skills": string_list(
-                    "Replace the selected skills for this and later turns (idle chats "
-                    "only)."
+                    "Skill IDs or names whose instructions the agent follows for "
+                    "this message only."
                 ),
                 "wait_seconds": WAIT_SECONDS,
             },
@@ -481,7 +480,7 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     session = plan.session
     delivery = "new_turn"
     if await sync_to_async(get_harness_service().is_running)(session.id):
-        delivery = await _steer(ctx, args, session)
+        delivery = await _steer(ctx, args, plan)
     if delivery == "new_turn":
         current = await sync_to_async(_configure_turn)(ctx, args, plan)
         await get_harness_service().start_run(
@@ -512,21 +511,21 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 #: chat_send arguments that change the chat's settings (idle chats only).
-_SETTINGS = frozenset({"model", "reasoning_effort", "mode", "skills"})
+_SETTINGS = frozenset({"model", "reasoning_effort", "mode"})
 
 
 @dataclass(frozen=True)
 class _SendPlan:
-    """A checked chat_send: the chat, its messages so far and new skills."""
+    """A checked chat_send: the chat, its messages so far and the prompt's skills."""
 
     session: HarnessSession
     workspace: resolve.WorkspaceLabel
     message_count: int
-    skill_ids: list[str] | None
+    skill_ids: list[str]
 
 
 def _plan_send(ctx: ToolContext, args: dict[str, Any]) -> _SendPlan:
-    """Check that the caller may prompt the chat and resolve new skills."""
+    """Check that the caller may prompt the chat and resolve the prompt's skills."""
     session, workspace = _owned_chat(ctx, args["chat_id"])
     _require_other_tree(ctx, session)
     ctx.mode_for(args.get("mode") or session.mode)
@@ -548,31 +547,31 @@ def _plan_send(ctx: ToolContext, args: dict[str, Any]) -> _SendPlan:
             "Only the user who started this chat can use its external engine "
             "connection."
         ) from None
-    skill_ids = resolve.skill_ids(ctx, args["skills"]) if "skills" in args else None
     return _SendPlan(
         session=session,
         workspace=workspace,
         message_count=ConversationService().count_messages(session.id),
-        skill_ids=skill_ids,
+        skill_ids=resolve.skill_ids(ctx, args.get("skills")),
     )
 
 
-async def _steer(
-    ctx: ToolContext, args: dict[str, Any], session: HarnessSession
-) -> str:
+async def _steer(ctx: ToolContext, args: dict[str, Any], plan: _SendPlan) -> str:
     """Deliver the message into the running turn; return the delivery kind.
 
     Returns ``new_turn`` when the run ended meanwhile.
     """
     if _SETTINGS & set(args):
         raise ToolError(
-            "The agent is still working, so model, mode, effort and skills "
+            "The agent is still working, so model, mode and effort "
             "cannot change now. Send the message without them (it is "
             "delivered into the running turn) or call chat_stop first."
         )
     try:
         await get_harness_service().steer_run(
-            session, args["prompt"], user_id=ctx.user.id
+            plan.session,
+            args["prompt"],
+            user_id=ctx.user.id,
+            skill_ids=plan.skill_ids,
         )
     except ConflictError as exc:
         if exc.code != "no_active_run":

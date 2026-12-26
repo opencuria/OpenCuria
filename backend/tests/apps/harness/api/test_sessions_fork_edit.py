@@ -250,7 +250,6 @@ def test_edit_admission_failure_preserves_existing_state(
         "agent_name",
         "model",
         "reasoning_effort",
-        "skill_ids",
         "summary",
         "last_message_at",
         "updated_at",

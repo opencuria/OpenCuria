@@ -116,7 +116,10 @@ async def test_workspace_markdown_image_is_hydrated_and_translated_for_claude(
     payload = TINY_PNG
     accessor.files["/workspace/screenshot.png"] = payload
     content = await build_user_content(
-        "Inspect ![screen](/workspace/screenshot.png) please.", accessor=accessor
+        LLMMessage(
+            role="user", content="Inspect ![screen](/workspace/screenshot.png) please."
+        ),
+        accessor=accessor,
     )
     assert isinstance(content, list)
     image = next(block for block in content if block["type"] == "image")
@@ -149,7 +152,9 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
             ],
         )
     ]
-    content = await build_user_content("Current", accessor=accessor, history=history)
+    content = await build_user_content(
+        LLMMessage(role="user", content="Current"), accessor=accessor, history=history
+    )
     assert isinstance(content, list)
     assert any(block.get("text") == "Earlier" for block in content)
     image = next(block for block in content if block["type"] == "image")
@@ -157,7 +162,10 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
     assert base64.b64decode(image["source"]["data"]) == payload
     assert (
         await build_user_content(
-            "Current", accessor=accessor, history=history, include_history=False
+            LLMMessage(role="user", content="Current"),
+            accessor=accessor,
+            history=history,
+            include_history=False,
         )
         == "Current"
     )

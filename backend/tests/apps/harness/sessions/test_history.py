@@ -365,3 +365,32 @@ def test_last_assistant_step_tokens_reads_prior_turn(harness_workspace) -> None:
         0,
         0,
     )
+
+
+def test_history_replay_keeps_skills_with_their_messages(
+    harness_workspace: Any,
+) -> None:
+    """Later turns see each selection where it was made, and nowhere else."""
+    session = _session(harness_workspace)
+    _message(session, 0, role="user", content="review", skill_context="Read all.\n\n")
+    answer = _message(session, 1, role="assistant")
+    _part(answer, 0, type="text", output="Reviewing")
+    _part(
+        answer,
+        1,
+        type="steer",
+        output="shorter",
+        meta={"skill_ids": ["s1"], "skill_context": "Be brief.\n\n"},
+    )
+    _part(answer, 2, type="steer", output="thanks")
+    _message(session, 2, role="user", content="next")
+
+    history = async_to_sync(ProviderHistoryService().build)(session)
+
+    assert [(row.content, row.skill_context) for row in history] == [
+        ("review", "Read all.\n\n"),
+        ("Reviewing", ""),
+        ("shorter", "Be brief.\n\n"),
+        ("thanks", ""),
+        ("next", ""),
+    ]

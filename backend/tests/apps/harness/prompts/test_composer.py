@@ -214,22 +214,6 @@ async def test_shared_chat_paths_stay_workspace_relative_from_a_subdirectory() -
     assert composed.system.count("OpenCuria chat renders") == 1
 
 
-async def test_composer_renders_selected_skills_only_when_provided() -> None:
-    """Selected skills render only when provided (empty by default)."""
-    base = await compose_system_prompt(
-        PromptInputs(agent=get_agent("plan"), mode="plan")
-    )
-    assert "Skills" not in base.system
-    extended = await compose_system_prompt(
-        PromptInputs(
-            agent=get_agent("plan"),
-            mode="plan",
-            skills=["python-expert"],
-        )
-    )
-    assert "python-expert" in extended.system
-
-
 async def test_plan_general_prompt_follows_its_own_agent_permissions() -> None:
     """Delegated general agents do not acquire the root Plan edit restriction."""
     for native_tool_contracts in (False, True):

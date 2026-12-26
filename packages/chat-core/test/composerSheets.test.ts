@@ -39,7 +39,12 @@ function makeTodo(id: string): HarnessTodo {
 }
 
 function makeSteer(id: string): HarnessSteer {
-  return { id, content: `Steer ${id}`, created_at: "2026-10-16T10:00:00Z" };
+  return {
+    id,
+    content: `Steer ${id}`,
+    skill_ids: [],
+    created_at: "2026-10-16T10:00:00Z",
+  };
 }
 
 function makeScheduled(id: string, sendAt: string): HarnessScheduledMessage {

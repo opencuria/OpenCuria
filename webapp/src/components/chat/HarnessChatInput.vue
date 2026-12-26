@@ -195,7 +195,6 @@ const canManageFiles = computed(
 
 const mentions = useComposerMentions(mentionProps, {
   isScheduledTask,
-  steering,
   editor: textareaRef,
   prompt,
   addSkill,

@@ -376,7 +376,8 @@ _DISPLAYS: dict[str, Callable[[_Fields], dict[str, Any]]] = {
     "compaction": _compaction_display,
     "text": lambda fields: {"step": fields.meta.get("step")},
     "steer": lambda fields: {
-        "steer_id": str(fields.meta.get("steer_id") or fields.call_id or "")
+        "steer_id": str(fields.meta.get("steer_id") or fields.call_id or ""),
+        "skill_ids": fields.meta.get("skill_ids") or [],
     },
 }
 

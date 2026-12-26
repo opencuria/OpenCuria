@@ -293,15 +293,16 @@ function ComposerTimePicker({
 /** Sending and scheduling, with their failure messages. */
 function useComposerSubmits(
   props: ChatComposerProps,
-  deps: Omit<SubmitDeps, "state"> & {
+  deps: Omit<SubmitDeps, "state" | "setSkillIds"> & {
     inputRef: React.RefObject<TextInput | null>;
   },
 ) {
-  const { editing, onSend, onSchedule } = props;
+  const { editing, onSend, onSchedule, onSelectedSkillIdsChange } = props;
   const flags = composerFlags(props);
   const { steering } = flags;
   const submit = useSubmit({
     ...deps,
+    setSkillIds: (ids) => onSelectedSkillIdsChange?.(ids),
     state: { ...flags, selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS },
   });
   const { inputRef } = deps;
@@ -359,7 +360,6 @@ function useChatComposer(props: ChatComposerProps) {
     ...props,
     skills: props.skills ?? NO_SKILL_LIST,
     selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS,
-    steering: props.steering ?? false,
     editingId: props.editing?.id,
     clearError: () => {
       setError(null);

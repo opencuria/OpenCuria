@@ -13,6 +13,7 @@ import type {
 } from "@opencuria/chat-core/harness";
 import { ThemeProvider } from "../../ui/theme";
 import { MessageRow } from "./MessageRow";
+import { SkillsContext } from "./transcriptShared";
 
 type Fixtures = typeof import("../../ui/testing.fixtures");
 
@@ -279,6 +280,28 @@ describe("MessageRow prompts", () => {
     expect(
       screen.queryByRole("button", { name: "Message details" }),
     ).toBeNull();
+  });
+
+  it("names the skills the prompt was sent with, and none without", () => {
+    const shown = (message: HarnessMessage) => (
+      <ThemeProvider>
+        <SkillsContext.Provider value={[{ id: "sk1", name: "Review" }]}>
+          <MessageRow
+            message={message}
+            streaming={false}
+            mediaVisible
+            editing={false}
+          />
+        </SkillsContext.Provider>
+      </ThemeProvider>
+    );
+    const view = render(shown(prompt({ skill_ids: ["sk1"] })));
+    expect(screen.getByTestId("chat-message-skills-u1")).toHaveTextContent(
+      "Review",
+    );
+    expect(screen.getByLabelText("Skill Review")).toBeTruthy();
+    view.rerender(shown(prompt()));
+    expect(screen.queryByTestId("chat-message-skills-u1")).toBeNull();
   });
 
   it("notes that editing the prompt restarts the chat", () => {

@@ -66,8 +66,8 @@ describe('HarnessChatPanel queues', () => {
       return { wrapper, store, input: wrapper.findComponent(HarnessChatInputStub) }
     }
 
-    function makeSteer(id: string, content = `Steer ${id}`) {
-      return { id, content, created_at: '2026-10-16T10:00:00Z' }
+    function makeSteer(id: string, content = `Steer ${id}`, skill_ids: string[] = []) {
+      return { id, content, skill_ids, created_at: '2026-10-16T10:00:00Z' }
     }
 
     it('sends a busy-session message as a steer, never as a new turn', async () => {
@@ -137,15 +137,22 @@ describe('HarnessChatPanel queues', () => {
       expect(input.emitted('prefill')).toBeUndefined()
     })
 
-    it('restores queued messages into the composer after stopping', async () => {
+    it('restores queued messages with their skills into the composer after stopping', async () => {
       const { store, input } = await mountBusyRoot()
-      const abort = vi.spyOn(store, 'abortSession').mockResolvedValue(['first', 'second'])
+      const abort = vi
+        .spyOn(store, 'abortSession')
+        .mockResolvedValue([
+          makeSteer('a', 'first', ['k1']),
+          makeSteer('b', 'second', ['k1', 'k2']),
+        ])
 
       input.vm.$emit('stop')
       await flushPromises()
 
       expect(abort).toHaveBeenCalledWith('session-root')
-      expect(input.emitted('prefill')).toEqual([['first\n\nsecond', { append: true }]])
+      expect(input.emitted('prefill')).toEqual([
+        ['first\n\nsecond', { append: true, skillIds: ['k1', 'k2'] }],
+      ])
     })
 
     it('does not touch the composer when the steer was already delivered', async () => {

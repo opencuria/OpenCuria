@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import structlog
@@ -39,6 +39,7 @@ from apps.harness.agents.definitions import (
 )
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts import engine as engine_contracts
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.media.budget import AuthorizeRead
 from apps.harness.media.context import hydrate_image_messages
 from apps.harness.native.provider_steps import ModelBinding, NativeProviderSteps
@@ -54,8 +55,7 @@ from apps.harness.tools.invocation import (
     PermissionAsk,
     ToolCallOutcome,
 )
-from apps.harness.tools.skill import selected_skill_documents
-from apps.plugins.services.skill_documents import as_skill_package
+from apps.harness.tools.skill import deliver_message_skills
 
 log = structlog.get_logger(__name__)
 
@@ -320,12 +320,6 @@ class HarnessRunner(NativeProviderSteps):
     async def _open_turn(self, turn: NativeTurn, prompt: str) -> None:
         """Compose the opening messages and the turn's tool scope."""
         catalog = turn.opts.skill_catalog
-        selected = list(turn.opts.skills or [])
-        skills = (
-            await selected_skill_documents(self.accessor, selected)
-            if selected and self.accessor is not None
-            else [as_skill_package(item).markdown for item in selected]
-        )
         composed = await compose_system_prompt(
             PromptInputs(
                 agent=turn.agent,
@@ -334,7 +328,6 @@ class HarnessRunner(NativeProviderSteps):
                 subagents=subagent_descriptions(),
                 accessor=self.accessor,
                 cwd=turn.cwd,
-                skills=skills,
                 skill_catalog=[
                     (entry.identifier, entry.description) for entry in catalog.entries()
                 ]
@@ -345,19 +338,15 @@ class HarnessRunner(NativeProviderSteps):
         turn.messages = [
             LLMMessage(role="system", content=composed.system),
             *list(turn.opts.history or []),
-            LLMMessage(
-                role="user",
-                content=prompt,
+            replace(
+                await self._user_message(prompt, turn.opts.message_skills),
                 message_id=turn.opts.current_user_message_id or "",
             ),
         ]
         turn.authorize_read = turn.opts.authorize_file_read or self._image_authorizer(
             turn
         )
-        if self.accessor is not None:
-            turn.messages = await hydrate_image_messages(
-                turn.messages, self.accessor, authorize_read=turn.authorize_read
-            )
+        turn.messages = await self._hydrated(turn.messages, turn.authorize_read)
         turn.scope = DispatchScope(
             ctx=self._tool_context(turn),
             agent=turn.agent,
@@ -365,6 +354,34 @@ class HarnessRunner(NativeProviderSteps):
             opts=turn.opts,
             depth=turn.depth,
             max_depth=turn.max_depth,
+        )
+
+    async def _user_message(self, text: str, skills: MessageSkills) -> LLMMessage:
+        """Return a user message with the instructions of its selected skills."""
+        context = (
+            skills.context
+            if self.accessor is None
+            else await deliver_message_skills(self.accessor, skills)
+        )
+        return LLMMessage(role="user", content=text, skill_context=context)
+
+    async def _hydrated(
+        self, messages: list[LLMMessage], authorize_read: AuthorizeRead | None
+    ) -> list[LLMMessage]:
+        """Merge skills and authorized images into the message contents."""
+        if self.accessor is None:
+            return [
+                replace(
+                    message,
+                    content=f"{message.skill_context}{message.content}",
+                    skill_context="",
+                )
+                if message.skill_context
+                else message
+                for message in messages
+            ]
+        return await hydrate_image_messages(
+            messages, self.accessor, authorize_read=authorize_read
         )
 
     def _image_authorizer(self, turn: NativeTurn) -> AuthorizeRead:
@@ -516,18 +533,14 @@ class HarnessRunner(NativeProviderSteps):
         """Deliver queued steers and return them as user messages."""
         if opts.steering is None:
             return []
-        entries = await opts.steering.take()
         steered: list[LLMMessage] = []
-        for entry in entries:
-            content: Any = entry.content
-            if self.accessor is not None:
-                hydrated = await hydrate_image_messages(
-                    [LLMMessage(role="user", content=content)],
-                    self.accessor,
-                    authorize_read=authorize_read or opts.authorize_file_read,
+        for entry in await opts.steering.take():
+            message = await self._user_message(entry.content, entry.skills)
+            steered.extend(
+                await self._hydrated(
+                    [message], authorize_read or opts.authorize_file_read
                 )
-                content = hydrated[0].content
-            steered.append(LLMMessage(role="user", content=content))
+            )
         return steered
 
     async def _reject_last_step_tools(

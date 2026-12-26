@@ -14,6 +14,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.runs import EditOptions, StartRunOptions
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.providers.base import (
@@ -28,6 +29,8 @@ from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.todos.models import Todo
 from apps.harness.todos.repositories import TodoRepository
+from apps.plugins.models import PluginSkill
+from tests.apps.harness.engines.claude.service_fixtures import personal_skill
 from tests.apps.harness.support.fakes import FakeProvider, text_step
 from tests.apps.harness.support.helpers import (
     acreate_session,
@@ -621,6 +624,46 @@ async def test_edit_applies_mode_model_effort(harness_workspace) -> None:
     assert assistant.reasoning_effort == "low"
 
 
+async def test_an_edit_keeps_or_replaces_the_skills_of_its_message(
+    harness_workspace,
+) -> None:
+    """Without a new choice the message keeps those that are still usable."""
+    service, _, _ = make_service()
+    session = await acreate_session(harness_workspace, title="svc")
+    owner = harness_workspace.created_by_id
+    first, second, gone = [
+        await sync_to_async(personal_skill)(harness_workspace, name, f"{name} body.")
+        for name in ("First", "Second", "Gone")
+    ]
+    await service.start_run(
+        session,
+        "original",
+        StartRunOptions(user_id=owner, skill_ids=[str(first.id), str(gone.id)]),
+    )
+    await finish_run(service, session.id)
+    await sync_to_async(PluginSkill.objects.filter(id=gone.id).delete)()
+
+    async def edited(skill_ids: list[str] | None) -> HarnessMessage:
+        user = HarnessMessageRepository.list_for_session(session.id)[0]
+        await service.edit_user_message(
+            session.id,
+            message_id=user.id,
+            prompt="edited",
+            options=EditOptions(user_id=owner, skill_ids=skill_ids),
+        )
+        await finish_run(service, session.id)
+        return HarnessMessageRepository.list_for_session(session.id)[0]
+
+    kept = await edited(None)
+    assert kept.skill_ids == [str(first.id)]
+    assert "First body." in kept.skill_context
+    assert "Gone body." not in kept.skill_context
+    replaced = await edited([str(second.id)])
+    assert replaced.skill_ids == [str(second.id)]
+    assert "First body." not in replaced.skill_context
+    assert "Second body." in replaced.skill_context
+
+
 async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
     """The rerun history is built from the truncated prefix + edit prompt."""
     seen: list[list[str]] = []
@@ -653,13 +696,11 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
 
 
 async def test_fork_preserves_session_config(harness_workspace) -> None:
-    """Forks inherit mode/agent/model/effort/skill ids of the source."""
+    """Forks inherit mode/agent/model/effort of the source."""
     session = await acreate_session(harness_workspace, title="svc")
     await sync_to_async(HarnessSessionRepository.set_mode)(session, "plan")
     await sync_to_async(HarnessSessionRepository.set_model)(session, "m-1")
     await sync_to_async(HarnessSessionRepository.set_reasoning_effort)(session, "high")
-    skill_id = str(uuid.uuid4())
-    await sync_to_async(HarnessSessionRepository.set_skill_ids)(session, [skill_id])
     session.refresh_from_db()
 
     forked = await ConversationService().fork_session(session.id)
@@ -667,4 +708,3 @@ async def test_fork_preserves_session_config(harness_workspace) -> None:
     assert forked.agent_name == "plan"
     assert forked.model == "m-1"
     assert forked.reasoning_effort == "high"
-    assert list(forked.skill_ids or []) == [skill_id]

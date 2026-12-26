@@ -171,7 +171,7 @@ def _full(ctx: ToolContext, task: ScheduledTask, runs: int) -> dict[str, Any]:
                 "model": task.model or "default",
                 "reasoning_effort": task.reasoning_effort,
                 "mode": task.mode,
-                "skills": resolve.skill_names(ctx, task.skill_ids),
+                "skills": list(resolve.skill_names(ctx, task.skill_ids).values()),
                 "created_at": task.created_at,
             }
         )

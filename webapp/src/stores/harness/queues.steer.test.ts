@@ -54,7 +54,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
 }
 
 function makeSteer(id: string, content = `Steer ${id}`): HarnessSteer {
-  return { id, content, created_at: '2026-10-16T10:00:00Z' }
+  return { id, content, skill_ids: [], created_at: '2026-10-16T10:00:00Z' }
 }
 
 function makeAssistant(overrides: Partial<HarnessMessage> = {}): HarnessMessage {
@@ -130,9 +130,11 @@ describe('harness store steering: steerSession', () => {
     const store = ready()
     steerMock.mockResolvedValueOnce(makeSteer('a', 'Use pnpm'))
 
-    await expect(store.steerSession('session-1', 'Use pnpm')).resolves.toBe(true)
+    await expect(
+      store.steerSession('session-1', 'Use pnpm', { model: 'm2', skillIds: ['sk'] }),
+    ).resolves.toBe(true)
 
-    expect(steerMock).toHaveBeenCalledWith('session-1', 'Use pnpm')
+    expect(steerMock).toHaveBeenCalledWith('session-1', { prompt: 'Use pnpm', skill_ids: ['sk'] })
     expect(store.activeQueuedSteers).toEqual([makeSteer('a', 'Use pnpm')])
     expect(sendMock).not.toHaveBeenCalled()
   })
@@ -193,12 +195,12 @@ describe('harness store steering: steerSession', () => {
 })
 
 describe('harness store steering: withdrawSteer', () => {
-  it('removes the entry and returns its text for the composer', async () => {
+  it('removes the entry and returns it for the composer', async () => {
     const store = ready()
     store.handleSteerQueue('session-1', [makeSteer('a', 'first'), makeSteer('b', 'second')])
     withdrawMock.mockResolvedValueOnce(makeSteer('a', 'first'))
 
-    await expect(store.withdrawSteer('session-1', 'a')).resolves.toBe('first')
+    await expect(store.withdrawSteer('session-1', 'a')).resolves.toEqual(makeSteer('a', 'first'))
 
     expect(withdrawMock).toHaveBeenCalledWith('session-1', 'a')
     expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['b'])
@@ -226,12 +228,15 @@ describe('harness store steering: abortSession', () => {
     expect(store.stoppingSessionIds).toEqual([])
   })
 
-  it('hands the queued texts back after a successful abort and clears the queue', async () => {
+  it('hands the queued steers back after a successful abort and clears the queue', async () => {
     const store = ready()
     store.handleSteerQueue('session-1', [makeSteer('a', 'first'), makeSteer('b', 'second')])
     abortMock.mockResolvedValueOnce(makeSession({ status: 'idle' }))
 
-    await expect(store.abortSession('session-1')).resolves.toEqual(['first', 'second'])
+    await expect(store.abortSession('session-1')).resolves.toEqual([
+      makeSteer('a', 'first'),
+      makeSteer('b', 'second'),
+    ])
 
     expect(store.activeQueuedSteers).toEqual([])
     expect(store.sessions[0]?.status).toBe('idle')
@@ -251,7 +256,7 @@ describe('harness store steering: abortSession', () => {
       return Promise.resolve(makeSession({ status: 'idle' }))
     })
 
-    await expect(store.abortSession('session-1')).resolves.toEqual(['second'])
+    await expect(store.abortSession('session-1')).resolves.toEqual([makeSteer('b', 'second')])
   })
 
   it('keeps the queue and returns nothing when the abort fails', async () => {
@@ -266,7 +271,7 @@ describe('harness store steering: abortSession', () => {
     expect(store.stoppingSessionIds).toEqual([])
 
     abortMock.mockResolvedValueOnce(makeSession({ status: 'idle' }))
-    await expect(store.abortSession('session-1')).resolves.toEqual(['Steer a'])
+    await expect(store.abortSession('session-1')).resolves.toEqual([makeSteer('a')])
     expect(abortMock).toHaveBeenCalledTimes(2)
   })
 })

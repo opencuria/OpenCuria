@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from common.exceptions import ConflictError
 
 #: Machine-readable ``ConflictError.code`` when no run can take a steer.
@@ -39,6 +40,8 @@ class SteerEntry:
     content: str
     created_at: datetime
     user_id: int | None = None
+    #: Skills the user selected for this message only.
+    skills: MessageSkills = NO_MESSAGE_SKILLS
 
     def to_payload(self) -> dict[str, Any]:
         """Return the secret-free wire shape shared by REST and Socket.IO."""
@@ -46,6 +49,7 @@ class SteerEntry:
             "id": self.id,
             "content": self.content,
             "created_at": self.created_at.isoformat(),
+            "skill_ids": list(self.skills.ids),
         }
 
 
@@ -74,7 +78,13 @@ class SteeringChannel:
         """Return a snapshot of entries not yet taken by the engine."""
         return list(self._pending)
 
-    def submit(self, content: str, *, user_id: int | None = None) -> SteerEntry:
+    def submit(
+        self,
+        content: str,
+        *,
+        user_id: int | None = None,
+        skills: MessageSkills = NO_MESSAGE_SKILLS,
+    ) -> SteerEntry:
         """Queue *content*; raises :class:`ConflictError` when the run is over."""
         text = (content or "").strip()
         if not text:
@@ -93,6 +103,7 @@ class SteeringChannel:
             content=text,
             created_at=datetime.now(UTC),
             user_id=user_id,
+            skills=skills,
         )
         self._pending.append(entry)
         self._wakeup.set()

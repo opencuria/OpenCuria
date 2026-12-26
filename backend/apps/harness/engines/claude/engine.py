@@ -469,7 +469,7 @@ class ClaudeEngine(
         return _RunFiles(directory, root, config, f"{root}/settings.json")
 
     async def _write_prompt_files(self, scope: _RunScope, root: str) -> ComposedPrompt:
-        """Write the selected skills and the composed system prompt."""
+        """Write the plugin skills and the composed system prompt."""
         skill_names = await self._runtime_state.write_skills_plugin(root, scope.skills)
         self.managed_skill_names = set(skill_names)
         if scope.agent.name == "explore":

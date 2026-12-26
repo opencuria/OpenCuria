@@ -54,16 +54,18 @@ class FakeDelivery:
         self.steer_error = steer_error
         self.start_error = start_error
         self.steers: list[tuple[str, int | None]] = []
+        self.steered_skills: list[list[str] | None] = []
         self.starts: list[tuple[HarnessSession, str, StartRunOptions]] = []
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         return self.running
 
-    async def steer_run(self, session, prompt, *, user_id=None):
+    async def steer_run(self, session, prompt, *, user_id=None, skill_ids=None):
         if self.steer_error is not None:
             error, self.steer_error = self.steer_error, None
             raise error
         self.steers.append((prompt, user_id))
+        self.steered_skills.append(skill_ids)
 
     async def start_run(self, session, prompt, options):
         if self.start_error is not None:

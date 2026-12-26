@@ -29,30 +29,10 @@ from tests.apps.harness.engines.claude.cli_fixtures import (
     api_final_message,
     api_tool_message,
     run_local_cli_fixture,
+    system_text,
+    tool_schemas,
 )
 from tests.apps.harness.support.fakes import TINY_PNG
-
-
-def _system_text(request: dict[str, Any]) -> str:
-    """Flatten the system prompt as sent to Anthropic by the real CLI."""
-    system = request.get("system")
-    if isinstance(system, str):
-        return system
-    if isinstance(system, list):
-        return "\n".join(
-            str(block.get("text") or "") for block in system if isinstance(block, dict)
-        )
-    return ""
-
-
-def _tool_schemas(request: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the provider-facing schemas captured by the local endpoint."""
-    tools = request.get("tools")
-    return (
-        [item for item in tools if isinstance(item, dict)]
-        if isinstance(tools, list)
-        else []
-    )
 
 
 def _assert_cli_permission_mode(accessor: Any, mode: str) -> None:
@@ -139,7 +119,7 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     uuid.UUID(external_id)
     _assert_cli_permission_mode(build.accessor, "build")
     assert not any(
-        "BUILD_CONTEXT_MARKER" in _system_text(item) for item in build.requests
+        "BUILD_CONTEXT_MARKER" in system_text(item) for item in build.requests
     )
 
     context_path.write_text("PLAN_CONTEXT_MARKER: revised project rules\n")
@@ -206,19 +186,19 @@ def _assert_resumed_from_one_store(
 def _assert_plan_resume_prompt(build: CliRun, plan: CliRun) -> None:
     """Resumed history carries the turns, not composed OpenCuria project context."""
 
-    system_text = "\n".join(_system_text(item) for item in plan.requests)
-    assert "# Available tools" not in system_text
-    assert "PLAN_CONTEXT_MARKER" not in system_text
-    assert "BUILD_CONTEXT_MARKER" not in system_text
-    assert "Remember the build-history marker" not in system_text
+    resumed_system = "\n".join(system_text(item) for item in plan.requests)
+    assert "# Available tools" not in resumed_system
+    assert "PLAN_CONTEXT_MARKER" not in resumed_system
+    assert "BUILD_CONTEXT_MARKER" not in resumed_system
+    assert "Remember the build-history marker" not in resumed_system
     assert "ORIGINAL_USER_TURN" in json.dumps(plan.requests)
     assert "Continue the build-history marker" in json.dumps(plan.requests)
     root_requests = [
-        request for request in build.requests + plan.requests if _tool_schemas(request)
+        request for request in build.requests + plan.requests if tool_schemas(request)
     ]
     assert root_requests
     for request in root_requests:
-        system = _system_text(request)
+        system = system_text(request)
         assert system.count(opencuria_context(get_agent("build"), LINUX_GUEST)) == 1
         assert "Claude Code" in system
         assert get_agent("build").system_prompt not in system
@@ -405,7 +385,7 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     user_requests = [request for request in run.requests if _has_document(request)]
     assert len(user_requests) == 1
     media_names = [
-        str(item.get("name") or "") for item in _tool_schemas(user_requests[0])
+        str(item.get("name") or "") for item in tool_schemas(user_requests[0])
     ]
     assert "Read" in media_names
     assert len(media_names) == len(set(media_names))
@@ -475,7 +455,7 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     }
     run, child_request = await _delegated_child_run(tmp_path, task_args, mode)
     assert run.result.output == "fixture answer"
-    system = _system_text(child_request)
+    system = system_text(child_request)
     task_calls = [
         event
         for event in run.events
@@ -491,7 +471,7 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     assert "# OpenCuria tools" not in system
     assert "# Environment" not in system
 
-    names = [str(item.get("name") or "") for item in _tool_schemas(child_request)]
+    names = [str(item.get("name") or "") for item in tool_schemas(child_request)]
     assert "Read" in names
     # The todo list belongs to the main agent.
     assert not any("todo" in name.lower() for name in names)

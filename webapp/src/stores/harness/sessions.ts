@@ -4,6 +4,7 @@ import type {
   HarnessPermissionResponse,
   HarnessQuestionRequest,
   HarnessSession,
+  HarnessSteer,
   HarnessSessionMode,
 } from '@opencuria/chat-core/harness'
 import { hasDeliveredSteer } from '@opencuria/chat-core/harnessReducer'
@@ -480,11 +481,11 @@ function createSessionEdits(state: HarnessState, harness: HarnessActions) {
   }
 
   /**
-   * Stop the running turn. The server drops queued steers on abort; the texts
-   * that were queued (and not delivered meanwhile) are returned so the
-   * composer can restore them. Resolves empty when the abort failed.
+   * Stop the running turn. The server drops queued steers on abort; those
+   * not delivered meanwhile are returned so the composer can restore them.
+   * Resolves empty when the abort failed.
    */
-  async function abortSession(sessionId: string): Promise<string[]> {
+  async function abortSession(sessionId: string): Promise<HarnessSteer[]> {
     if (harness.sessionTransitioning(sessionId) || stoppingSessionIds.value.includes(sessionId))
       return []
     const notifications = useNotificationStore()
@@ -494,9 +495,7 @@ function createSessionEdits(state: HarnessState, harness: HarnessActions) {
       harness.upsertSession(await abortHarnessSession(sessionId))
       if (queuedSteers.value[sessionId]) harness.setQueuedSteers(sessionId, [])
       const messages = messagesBySession.value[sessionId] ?? []
-      return queued
-        .filter((steer) => !hasDeliveredSteer(messages, steer.id))
-        .map((steer) => steer.content)
+      return queued.filter((steer) => !hasDeliveredSteer(messages, steer.id))
     } catch (e: unknown) {
       notifications.error('Abort failed', errorMessage(e))
       return []

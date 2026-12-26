@@ -1,7 +1,7 @@
 """Saved session settings and engine-specific validation, independent of live runs.
 
 REST, MCP and run admission share this service. Repositories own persistence,
-skills own visibility, and conversation events publish root feed invalidations.
+and conversation events publish root feed invalidations.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -51,13 +50,11 @@ class SessionSettingsService:
         self,
         *,
         sessions: type[HarnessSessionRepository] | None = None,
-        skills: PluginSkillService | None = None,
         events: ConversationEvents | None = None,
         workspace_admission: WorkspaceAdmissionService | None = None,
     ) -> None:
-        """Inject persistence, skills, notifications and the workspace fence."""
+        """Inject persistence, notifications and the workspace fence."""
         self.sessions = sessions or HarnessSessionRepository
-        self.skills = skills or PluginSkillService()
         self.events = events or ConversationEvents()
         self.workspace_admission = workspace_admission or WorkspaceAdmissionService()
 
@@ -198,22 +195,3 @@ class SessionSettingsService:
             self.events.emit_sync(updated.workspace_id)
             self.events.renamed(updated.id)
         return updated
-
-    def update_skill_ids(
-        self,
-        session_id: uuid.UUID,
-        skill_ids: list[str],
-        *,
-        user_id: int,
-        organization_id: uuid.UUID,
-    ) -> HarnessSession:
-        """Persist skill selection after validating visibility."""
-        session = self._editable_session(session_id)
-        normalized = PluginSkillService.normalize_ids(skill_ids)
-        if normalized:
-            self.skills.resolve_bodies(
-                normalized,
-                user_id=user_id,
-                organization_id=organization_id,
-            )
-        return self.sessions.set_skill_ids(session, normalized)

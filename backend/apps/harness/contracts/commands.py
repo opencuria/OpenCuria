@@ -53,6 +53,7 @@ class SteerCommand(TypedDict):
     session_id: uuid.UUID
     prompt: str
     user_id: NotRequired[int | None]
+    skill_ids: NotRequired[list[str]]
 
 
 @with_config(_PAYLOAD_CONFIG)

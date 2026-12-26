@@ -70,7 +70,10 @@ describe("steering and send later", () => {
     });
     expect(mockController.send).not.toHaveBeenCalled();
 
-    mockController.stop.mockResolvedValueOnce(["Use pnpm", "Add tests"]);
+    mockController.stop.mockResolvedValueOnce([
+      { content: "Use pnpm" },
+      { content: "Add tests" },
+    ]);
     fireEvent.press(screen.getByTestId("test-stop"));
     await waitFor(() => {
       expect(screen.getByTestId("composer-draft")).toHaveTextContent(

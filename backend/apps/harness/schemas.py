@@ -82,6 +82,7 @@ class HarnessSteerIn(Schema):
     """Request schema for a message sent into a running turn."""
 
     prompt: str
+    skill_ids: list[str] = []
 
 
 class HarnessSteerOut(Schema):
@@ -89,6 +90,7 @@ class HarnessSteerOut(Schema):
 
     id: uuid.UUID
     content: str
+    skill_ids: list[str] = []
     created_at: datetime
 
 
@@ -133,7 +135,10 @@ class HarnessForkIn(Schema):
 
 
 class HarnessMessageEditIn(Schema):
-    """Request schema for editing a user message and rerunning."""
+    """Request schema for editing a user message and rerunning.
+
+    Without ``skill_ids`` the message keeps the skills it was sent with.
+    """
 
     prompt: str
     mode: str = ""
@@ -186,6 +191,7 @@ class HarnessSessionOut(Schema):
     status: HarnessSessionStatus
     cost: float
     tokens: dict[str, int] = {}
+    #: Always empty: skills belong to messages. Released mobile apps copy it.
     skill_ids: list[str] = []
     unread: bool = False
     manual_unread: bool = False

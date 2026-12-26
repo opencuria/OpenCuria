@@ -46,25 +46,23 @@ async function withdrawn<T>(request: Promise<T>): Promise<T | null> {
  */
 export class ChatController extends ChatTurns {
   /**
-   * Stop the running turn. The server drops queued steers on stop; their
-   * texts (unless delivered meanwhile) are returned for the composer.
+   * Stop the running turn. The server drops queued steers on stop; those
+   * not delivered meanwhile are returned for the composer.
    */
-  async stop(sessionId = this.activeSessionId): Promise<string[]> {
+  async stop(sessionId = this.activeSessionId): Promise<HarnessSteer[]> {
     if (!sessionId) return [];
     const queued = [...(this.steersBySession.get(sessionId) ?? [])];
     const updated = await this.abort(sessionId);
     if (!updated || this.disposed) return [];
     if (this.steersBySession.has(sessionId)) this.setSteers(sessionId, []);
     const messages = this.messagesBySession.get(sessionId) ?? [];
-    return queued
-      .filter((steer) => !hasDeliveredSteer(messages, steer.id))
-      .map((steer) => steer.content);
+    return queued.filter((steer) => !hasDeliveredSteer(messages, steer.id));
   }
 
   /**
-   * Send a message into the running turn ("steering"). The server queues it
-   * for the turn's next step; when the run already ended it is sent as a
-   * regular turn with `options` instead.
+   * Send a message into the running turn ("steering") with the skills of
+   * `options`. The server queues it for the turn's next step; when the run
+   * already ended it is sent as a regular turn with all `options` instead.
    */
   async steer(prompt: string, options: ChatRunOptions = {}): Promise<void> {
     const { sessionId, context } = this.openChatFor(
@@ -73,7 +71,10 @@ export class ChatController extends ChatTurns {
     );
     const revision = this.steerRevisions.get(sessionId) ?? 0;
     try {
-      const steer = await this.client.harness.steer(sessionId, prompt);
+      const steer = await this.client.harness.steer(sessionId, {
+        prompt,
+        skill_ids: options.skillIds ?? [],
+      });
       // The socket snapshot normally lands first; only fill the gap.
       if (
         this.selectionIsCurrent(context) &&
@@ -116,11 +117,11 @@ export class ChatController extends ChatTurns {
     if (!known) this.setSteers(sessionId, [...queue, steer]);
   }
 
-  /** Withdraw a queued steer; its text, or `null` once it was delivered. */
+  /** Withdraw a queued steer; `null` once it was delivered. */
   async withdrawSteer(
     steerId: string,
     sessionId = this.activeSessionId,
-  ): Promise<string | null> {
+  ): Promise<HarnessSteer | null> {
     if (!sessionId) return null;
     const steer = await withdrawn(
       this.client.harness.withdraw(sessionId, steerId),
@@ -131,7 +132,7 @@ export class ChatController extends ChatTurns {
         sessionId,
         queue.filter((item) => item.id !== steerId),
       );
-    return steer?.content ?? null;
+    return steer;
   }
 
   /** Schedule a message for the open chat; it is sent at `sendAt`. */

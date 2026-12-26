@@ -9,14 +9,19 @@ from typing import Any
 
 import pytest
 
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.plugins.services.skill_documents import SkillPackage
+from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.engines.codex.codex_fixtures import (
+    RESUME_PROMPT,
     QueueStream,
     fixture_cancelled_run,
     fixture_run,
     no_server_requests,
 )
+from tests.apps.harness.support.helpers import poll_until
 
 
 async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
@@ -34,6 +39,48 @@ async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
     assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
     assert all(s.process.returncode is not None for s in accessor.streams)
     assert any("function_call_output" in json.dumps(r) for r in requests)
+
+
+def _user_texts(request: dict[str, Any]) -> list[str]:
+    """Return the texts of a model request's user messages, one per message."""
+    return [
+        "".join(part.get("text", "") for part in item["content"])
+        for item in request["input"]
+        if item.get("role") == "user"
+    ]
+
+
+async def test_real_codex_gets_skills_only_with_the_message_that_selected_them(
+    tmp_path,
+):
+    """A prompt and a steer carry their own skill; the next turn adds none."""
+    review = MessageSkills(("s1",), (SkillPackage("REVIEW_SKILL: read every file."),))
+    brief = MessageSkills(("s2",), (SkillPackage("BRIEF_SKILL: one sentence."),))
+    channel, delivered = recording_channel()
+
+    async def steer_first_step(body: dict[str, Any]) -> None:
+        if body.get("model") == "~test/model" and not channel.pending():
+            if not delivered:
+                channel.submit("STEERED_TEXT", skills=brief)
+            await poll_until(lambda: bool(delivered))
+
+    _, _, _, requests, _, _ = await fixture_run(
+        tmp_path,
+        prompt="FIRST_PROMPT",
+        message_skills=review,
+        steering=channel,
+        request_hook=steer_first_step,
+        resume=True,
+    )
+
+    turns = [request for request in requests if request.get("model") == "~test/model"]
+    assert f"{review.context}FIRST_PROMPT" in _user_texts(turns[0])
+    last = _user_texts(turns[-1])
+    assert last.count(f"{review.context}FIRST_PROMPT") == 1
+    assert last.count(f"{brief.context}STEERED_TEXT") == 1
+    assert last.count(RESUME_PROMPT) == 1
+    assert sum("_SKILL" in text for text in last) == 2
+    assert all("_SKILL" not in str(turn.get("instructions")) for turn in turns)
 
 
 async def test_real_codex_plan_managed_write_denied(tmp_path):

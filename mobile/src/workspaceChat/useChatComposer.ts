@@ -13,6 +13,10 @@ import {
   mentionFileSearchQuery,
 } from "@opencuria/chat-core/harnessMentions";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
+import {
+  restoredDraft,
+  type UnsentMessage,
+} from "@opencuria/chat-core/restoredDraft";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ComposerSubmission } from "../components/composer/ChatComposer.types";
 import type {
@@ -198,23 +202,20 @@ function useMentionSearch(
   );
 }
 
-/** Puts withdrawn text back below what the user is typing. */
+/** Puts unsent messages back below what the user is typing, with their skills. */
 function restoreDraft(
   input: Pick<ComposerInput, "setDraft" | "setSkillIds">,
-  texts: string[],
-  skills?: string[],
+  messages: readonly UnsentMessage[],
 ): void {
-  const restored = texts.filter((text) => text.trim()).join("\n\n");
-  if (restored)
+  const { text, skillIds } = restoredDraft(messages);
+  if (text)
     input.setDraft((current) =>
-      current.trim()
-        ? `${current.replace(/\s+$/, "")}\n\n${restored}`
-        : restored,
+      current.trim() ? `${current.replace(/\s+$/, "")}\n\n${text}` : text,
     );
-  if (skills?.length)
+  if (skillIds.length)
     input.setSkillIds((current) => [
       ...current,
-      ...skills.filter((id) => !current.includes(id)),
+      ...skillIds.filter((id) => !current.includes(id)),
     ]);
 }
 
@@ -238,7 +239,7 @@ async function queueAction(
 function outgoingQueue(
   controller: ComposerInputController,
   input: ComposerInput,
-  restoreToDraft: (texts: string[], skills?: string[]) => void,
+  restoreToDraft: (messages: readonly UnsentMessage[]) => void,
 ): ComposerQueue {
   return {
     steers: input.chat.steers,
@@ -246,8 +247,8 @@ function outgoingQueue(
     canSendNow: !input.chatUnavailable,
     onWithdrawSteer: (id) =>
       queueAction("Couldn’t withdraw the message", async () => {
-        const text = await controller.withdrawSteer(id);
-        if (text) restoreToDraft([text]);
+        const steer = await controller.withdrawSteer(id);
+        if (steer) restoreToDraft([steer]);
       }),
     onSendNow: (id) =>
       queueAction("Couldn’t send the message", () =>
@@ -260,7 +261,7 @@ function outgoingQueue(
     onEdit: (id) =>
       queueAction("Couldn’t edit the message", async () => {
         const message = await controller.withdrawScheduled(id);
-        if (message) restoreToDraft([message.content], message.skill_ids);
+        if (message) restoreToDraft([message]);
       }),
     onDelete: (id) =>
       queueAction("Couldn’t delete the message", async () => {
@@ -281,7 +282,7 @@ function sameNotice(
 /** The queue and the run notice above the composer, once the chat is shown. */
 function useQueueAndNotice(
   input: ComposerInput,
-  restoreToDraft: (texts: string[], skills?: string[]) => void,
+  restoreToDraft: (messages: readonly UnsentMessage[]) => void,
 ): { outgoing?: ComposerQueue; notice?: ComposerNotice } {
   const { controller, navigationReady, offline } = input;
   // Failed and stopped runs show above the composer, as in the webapp.
@@ -338,8 +339,8 @@ export function useChatComposer(input: ComposerInput) {
     [context],
   );
   const restoreToDraft = useCallback(
-    (texts: string[], skills?: string[]) => {
-      restoreDraft(latest(), texts, skills);
+    (messages: readonly UnsentMessage[]) => {
+      restoreDraft(latest(), messages);
     },
     [latest],
   );

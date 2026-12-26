@@ -34,7 +34,12 @@ def test_copy_preserves_message_fields_and_appends_after_existing_positions(
     )
     completed = timezone.now() - timedelta(days=1)
     first = HarnessMessage.objects.create(
-        session=source, position=4, role="user", content="prompt", skill_ids=["skill"]
+        session=source,
+        position=4,
+        role="user",
+        content="prompt",
+        skill_ids=["skill"],
+        skill_context="Be terse.",
     )
     second = HarnessMessage.objects.create(
         session=source,
@@ -83,6 +88,7 @@ def test_copy_preserves_message_fields_and_appends_after_existing_positions(
             "finish",
             "error",
             "skill_ids",
+            "skill_context",
             "harness_id",
             "engine_meta",
             "completed_at",

@@ -292,7 +292,6 @@ class ScheduledTaskService:
             harness_id=harness_id,
             model=model,
             reasoning_effort=effort,
-            skill_ids=skills,
         )
         return harness_id, model, effort, skills
 

@@ -10,7 +10,7 @@ command payloads' configuration (unknown keys are refused).
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -23,8 +23,8 @@ class StartRunOptions:
     workspace_id: str = ""
     #: Who starts the run (skills, provider accounts); None for system runs.
     user_id: int | None = None
-    #: Explicit skill selection; None keeps the session's.
-    skill_ids: list[str] | None = None
+    #: Skills selected for this prompt only.
+    skill_ids: list[str] = field(default_factory=list[str])
     #: A scheduled launch: needs an idle running workspace.
     scheduled: bool = False
     #: Provider accounts per provider; None resolves the user's defaults.
@@ -42,6 +42,7 @@ class EditOptions:
     mode: str | None = None
     model: str | None = None
     reasoning_effort: str | None = None
+    #: Skills of the edited message; None keeps the ones it was sent with.
     skill_ids: list[str] | None = None
     #: Organization of the rerun (None: the session's).
     organization_id: uuid.UUID | None = None
@@ -76,7 +77,6 @@ class NewSession:
     title: str = ""
     #: Parent of a subagent session (scope and engine are inherited).
     parent_id: uuid.UUID | None = None
-    skill_ids: list[str] | None = None
     #: Creator; None for system sessions.
     user_id: int | None = None
     #: Engine id ("native", "claude", "codex").

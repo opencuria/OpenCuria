@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, TypedDict, Unpack
 from aiohttp import web
 
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.shared.observers import EngineObservers
@@ -146,6 +147,7 @@ class CliFixtureOptions(TypedDict, total=False):
     #: Seconds each emitted event takes to persist (production fan-out).
     emit_delay: float
     history: list[LLMMessage]
+    message_skills: MessageSkills
     refresh_plugins: Callable[[], Awaitable[object]]
 
 
@@ -307,6 +309,7 @@ async def run_local_cli_fixture(
         workspace_id=accessor.workspace_id,
         cwd=options.get("cwd") or "/workspace",
         history=options.get("history", []),
+        message_skills=options.get("message_skills", NO_MESSAGE_SKILLS),
         on_question=observers.on_question,
         on_permission=observers.on_permission,
         steering=options.get("steering"),
@@ -338,3 +341,25 @@ async def run_local_cli_fixture(
 
 
 DEFAULT_CLI_PROMPT = "Use the available test tool, then answer fixture."
+
+
+def system_text(request: dict[str, Any]) -> str:
+    """Flatten the system prompt as sent to Anthropic by the real CLI."""
+    system = request.get("system")
+    if isinstance(system, str):
+        return system
+    if isinstance(system, list):
+        return "\n".join(
+            str(block.get("text") or "") for block in system if isinstance(block, dict)
+        )
+    return ""
+
+
+def tool_schemas(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the provider-facing schemas captured by the local endpoint."""
+    tools = request.get("tools")
+    return (
+        [item for item in tools if isinstance(item, dict)]
+        if isinstance(tools, list)
+        else []
+    )

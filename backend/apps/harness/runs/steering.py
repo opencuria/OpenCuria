@@ -24,10 +24,12 @@ from apps.harness.contracts.steering import (
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.commands import SteeringSnapshotRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.runs.skill_selection import resolve_message_skills
 from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART, RunTimeline
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
+from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
 
@@ -48,6 +50,7 @@ class SteeringPorts:
     is_running: Callable[[uuid.UUID], bool]
     parts: type[HarnessPartRepository]
     run_registry: RunRegistry
+    skills: PluginSkillService
     spawn_background: Callable[..., Any]
     start_run: Callable[..., Awaitable[Any]]
     timeline: RunTimeline
@@ -71,16 +74,28 @@ class SteeringService:
         return channel.pending() if channel is not None else []
 
     async def submit(
-        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+        self,
+        session: HarnessSession,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
     ) -> SteerEntry:
         """Queue *prompt* so the active run receives it at its next boundary.
 
         Raises:
             ConflictError: ``no_active_run`` when nothing can take the message
                 (idle, stopping, or already settled).
-            ValueError: For empty/oversized prompts and subagent sessions.
+            ValueError: For empty/oversized prompts, unusable skills and
+                subagent sessions.
         """
         SessionAccessService.require_user_promptable(session.parent_id)
+        skills = await sync_to_async(resolve_message_skills)(
+            self.ports.skills,
+            skill_ids or [],
+            user_id=user_id,
+            organization_id=session.organization_id,
+        )
         channel = self.channel(session.id)
         if (
             self.ports.closing()
@@ -93,7 +108,7 @@ class SteeringService:
                 f"Harness session '{session.id}' has no active run to steer",
                 code=NO_ACTIVE_RUN_CODE,
             )
-        entry = channel.submit(prompt, user_id=user_id)
+        entry = channel.submit(prompt, user_id=user_id, skills=skills)
         await self.emit_queue(session)
         log.info("harness_steer_queued", session_id=str(session.id), steer_id=entry.id)
         return entry
@@ -159,7 +174,11 @@ class SteeringService:
                     state="completed",
                     call_id=entry.id,
                     output=entry.content,
-                    meta={"steer_id": entry.id},
+                    meta={
+                        "steer_id": entry.id,
+                        "skill_ids": list(entry.skills.ids),
+                        "skill_context": entry.skills.context,
+                    },
                 )
                 await self.ports.emit_frontend(
                     FRONTEND_EVENT_PART,
@@ -167,7 +186,11 @@ class SteeringService:
                         "workspace_id": workspace_id,
                         "session_id": session_id,
                         "message_id": str(assistant.id),
-                        "delta": {"steer": entry.content, "steer_id": entry.id},
+                        "delta": {
+                            "steer": entry.content,
+                            "steer_id": entry.id,
+                            "skill_ids": list(entry.skills.ids),
+                        },
                         "part_id": str(part.id),
                     },
                     workspace_id,
@@ -187,6 +210,17 @@ class SteeringService:
             return
         self.ports.spawn_background(self._start_followup(session, entries))
 
+    async def _followup_skill_ids(
+        self, session: HarnessSession, entries: list[SteerEntry], user_id: int | None
+    ) -> list[str]:
+        """Return the entries' skills; one deleted meanwhile must not lose them."""
+        selected = [skill_id for entry in entries for skill_id in entry.skills.ids]
+        if not selected or user_id is None:
+            return []
+        return await sync_to_async(self.ports.skills.filter_available_ids)(
+            selected, user_id=user_id, organization_id=session.organization_id
+        )
+
     async def _start_followup(
         self, session: HarnessSession, entries: list[SteerEntry]
     ) -> None:
@@ -195,13 +229,15 @@ class SteeringService:
             fresh = await sync_to_async(self.ports.conversations.get_session)(
                 session.id
             )
+            user_id = entries[-1].user_id
             await self.ports.start_run(
                 fresh,
                 "\n\n".join(entry.content for entry in entries),
                 StartRunOptions(
                     organization_id=fresh.organization_id,
                     workspace_id=str(fresh.workspace_id),
-                    user_id=entries[-1].user_id,
+                    user_id=user_id,
+                    skill_ids=await self._followup_skill_ids(fresh, entries, user_id),
                 ),
             )
         except Exception:

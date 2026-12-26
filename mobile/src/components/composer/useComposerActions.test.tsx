@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, renderHook } from "@testing-library/react-native";
 import { sendLaterOptions } from "@opencuria/chat-core/sendLater";
 import type { ComposerAttachment } from "../../platform/pickers";
@@ -313,12 +314,15 @@ function renderSubmit(options: SubmitOptions = {}) {
   const clearQuery = jest.fn();
   const dismissKeyboard = jest.fn();
   const onAttachmentsChange = jest.fn();
+  const setSkillIds = jest.fn();
   const view = renderHook(() => {
     const operations = useComposerOperations("chat-1");
-    const attachments = useAttachmentList(
-      options.files ?? [],
-      onAttachmentsChange,
-    );
+    // Like the host, which owns the picked skills and files.
+    const [skillIds, changeSkillIds] = useState(["review"]);
+    setSkillIds.mockImplementation(changeSkillIds);
+    const [files, changeFiles] = useState(options.files ?? []);
+    onAttachmentsChange.mockImplementation(changeFiles);
+    const attachments = useAttachmentList(files, onAttachmentsChange);
     const submit = useSubmit({
       operations,
       attachments,
@@ -326,13 +330,14 @@ function renderSubmit(options: SubmitOptions = {}) {
       replaceDraft,
       clearQuery,
       dismissKeyboard,
+      setSkillIds,
       state: {
         disabled: false,
         canSend: true,
         missingModel: false,
         busy: false,
         steering: false,
-        selectedSkillIds: ["review"],
+        selectedSkillIds: skillIds,
         ...options.state,
       },
     });
@@ -345,6 +350,7 @@ function renderSubmit(options: SubmitOptions = {}) {
     clearQuery,
     dismissKeyboard,
     onAttachmentsChange,
+    setSkillIds,
   };
 }
 
@@ -365,6 +371,7 @@ describe("useSubmit", () => {
     expect(view.model.draft).toBe("");
     expect(view.clearQuery).toHaveBeenCalled();
     expect(view.onAttachmentsChange).toHaveBeenLastCalledWith([]);
+    expect(view.setSkillIds).toHaveBeenLastCalledWith([]);
     expect(view.dismissKeyboard).toHaveBeenCalledWith({ revealLatest: true });
     expect(view.result.current.operations.sending).toBe(true);
 
@@ -427,6 +434,7 @@ describe("useSubmit", () => {
     });
     act(() => {
       view.result.current.attachments.setAttachments([file("b")]);
+      view.setSkillIds(["deploy"]);
     });
     await act(async () => {
       sent.reject(new Error("offline"));
@@ -439,6 +447,7 @@ describe("useSubmit", () => {
       file("a"),
       file("b"),
     ]);
+    expect(view.setSkillIds).toHaveBeenLastCalledWith(["review", "deploy"]);
     expect(view.result.current.operations.error).toBe("Not sent.");
     expect(view.result.current.operations.sending).toBe(false);
   });

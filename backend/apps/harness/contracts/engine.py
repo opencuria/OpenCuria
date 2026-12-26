@@ -12,9 +12,10 @@ from typing import Any, Protocol
 
 from apps.harness.access.base import HARNESS_WORKSPACE_ROOT
 from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.providers.base import LLMMessage, Usage
-from apps.plugins.services.skill_documents import SkillDocumentLike
+from apps.plugins.services.skill_documents import SkillPackage
 
 EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
 PermissionCallback = Callable[..., Awaitable[str]]
@@ -32,8 +33,10 @@ class RunOptions:
     organization_id: str = ""
     cwd: str = HARNESS_WORKSPACE_ROOT
     small_model: str = ""
-    #: Skills applied in full: SKILL.md texts or folders with their files.
-    skills: list[SkillDocumentLike] = field(default_factory=list[SkillDocumentLike])
+    #: Skills the user selected for this prompt (``contracts.message_skills``).
+    message_skills: MessageSkills = NO_MESSAGE_SKILLS
+    #: Plugin skills an external engine offers its agent to load on demand.
+    skills: list[SkillPackage] = field(default_factory=list[SkillPackage])
     permission_timeout: float | None = None
     question_timeout: float | None = None
     auto_approve: bool = False

@@ -28,6 +28,7 @@ from apps.harness.access.base import (
 from apps.harness.access.file_types import FileContent
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.runs import NewSession
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
@@ -48,6 +49,7 @@ from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.files import WriteTool
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.support.fakes import FakeAccessor
 
 PINNED = Path(
@@ -376,7 +378,9 @@ class FixtureOptions(TypedDict, total=False):
     resume_modes: Sequence[tuple[str, str]]
     fail_checkpoint: bool
     fixture_files: dict[str, bytes]
-    skills: Sequence[str]
+    skills: Sequence[SkillPackage]
+    #: Skills of the first prompt; resumed prompts select none.
+    message_skills: MessageSkills
     registry: ToolRegistry
     code_mode_only: bool
     prompt: str
@@ -557,6 +561,7 @@ class _FixtureRun:
         engine = self.engine(options.get("registry") or extension_registry())
         run_options = self.run_options(options.get("history", []))
         run_options.steering = options.get("steering")
+        run_options.message_skills = options.get("message_skills", NO_MESSAGE_SKILLS)
         self.owner = asyncio.create_task(
             engine.run(
                 options.get("prompt", DEFAULT_PROMPT),

@@ -241,7 +241,6 @@ class ConversationService:
             "agent_name": session.agent_name,
             "model": session.model or "",
             "reasoning_effort": session.reasoning_effort or "",
-            "skill_ids": list(session.skill_ids or []),
         }
         if getattr(session, "harness_id", "native") != "native":
             fork_kwargs.update(

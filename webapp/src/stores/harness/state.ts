@@ -196,7 +196,7 @@ export function createHarnessGetters(state: HarnessState) {
   }
 }
 
-/** Run options of a new user turn (a steer falls back to them when the run ended). */
+/** Options of a user message. A steer takes the skills, and the rest when its run had ended. */
 export interface SendOptions {
   mode?: HarnessSessionMode | undefined
   model?: string | undefined

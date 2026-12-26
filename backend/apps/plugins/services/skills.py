@@ -4,8 +4,8 @@ Skills only exist as components of plugins. A skill has a name, a
 description that tells agents when to use it, and Markdown instructions.
 Agents see the name and description of every skill of the plugins enabled
 in their workspace and load the instructions on demand (progressive
-disclosure). Users can also select skills explicitly for a chat or a
-scheduled task; those are always applied in full.
+disclosure). Users can also select skills explicitly for a message or a
+scheduled task; that prompt then carries their full instructions.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from apps.plugins.repositories.skill_files import (
     SkillBlobRepository,
 )
 from apps.plugins.services.skill_documents import (
-    SkillDocumentLike,
     SkillFileRef,
     SkillPackage,
     render_skill_markdown,
@@ -31,7 +30,7 @@ from apps.plugins.services.skill_documents import (
 
 
 class PluginSkillService:
-    """Selection and resolution of plugin skills for chats and runs.
+    """Selection and resolution of plugin skills for messages and tasks.
 
     A skill is *usable* by a user in an organization when its plugin is one
     of the user's personal plugins, or a built-in/organization plugin that
@@ -129,9 +128,8 @@ class PluginSkillService:
     ) -> list[str]:
         """Return the normalized *skill_ids* that are still usable, in order.
 
-        Persisted selections outlive their skills: a skill deleted (or no
-        longer released) after it was chosen drops out instead of failing
-        every later run that inherits the selection.
+        A message outlives its skills: one deleted (or no longer released)
+        after it was chosen drops out instead of failing the rerun.
         """
         normalized = self.normalize_ids(skill_ids)
         if not normalized:
@@ -151,25 +149,6 @@ class PluginSkillService:
             if key in usable:
                 result.append(raw)
         return result
-
-    @staticmethod
-    def merge_bodies(
-        explicit: Iterable[SkillDocumentLike] | None,
-        plugin_bodies: Iterable[SkillDocumentLike] | None,
-    ) -> list[SkillDocumentLike]:
-        """Merge plugin skills before explicit selections (deduped by content)."""
-        merged: list[SkillDocumentLike] = []
-        seen: set[str] = set()
-        for document in [*(plugin_bodies or []), *(explicit or [])]:
-            if isinstance(document, SkillPackage):
-                key, empty = document.digest, not document.markdown.strip()
-            else:
-                key, empty = str(document or ""), not str(document or "").strip()
-            if empty or key in seen:
-                continue
-            seen.add(key)
-            merged.append(document)
-        return merged
 
     @staticmethod
     def read_blobs(hashes: Iterable[str]) -> dict[str, bytes]:

@@ -58,8 +58,6 @@ class ForkFields(TypedDict):
     model: NotRequired[str]
     #: Reasoning effort; absent: "".
     reasoning_effort: NotRequired[str]
-    #: Selected skills; absent or None: [].
-    skill_ids: NotRequired[list[str] | None]
     #: Engine id; absent or "": "native".
     harness_id: NotRequired[str]
     #: Creator; absent: None.
@@ -87,7 +85,6 @@ def _session_columns(fields: ForkFields) -> dict[str, object]:
         "agent_name": fields.get("agent_name", "build"),
         "model": fields.get("model") or "",
         "reasoning_effort": fields.get("reasoning_effort") or "",
-        "skill_ids": list(fields.get("skill_ids") or []),
         "harness_id": (fields.get("harness_id") or "native").strip(),
         "created_by_id": fields.get("created_by_id"),
         "external_session_id": (fields.get("external_session_id") or "").strip(),
@@ -449,13 +446,6 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
-    def set_skill_ids(session: HarnessSession, skill_ids: list[str]) -> HarnessSession:
-        """Persist selected skill IDs for subsequent runs."""
-        session.skill_ids = list(skill_ids or [])
-        session.save(update_fields=["skill_ids", "updated_at"])
-        return session
-
-    @staticmethod
     def commit_message_edit(
         session: HarnessSession,
         *,
@@ -486,7 +476,6 @@ class HarnessSessionRepository:
                 "agent_name": session.agent_name,
                 "model": options.model,
                 "reasoning_effort": options.reasoning_effort,
-                "skill_ids": list(session.skill_ids or []),
                 "summary": "",
                 "updated_at": now,
             }

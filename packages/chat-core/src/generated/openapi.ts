@@ -5695,6 +5695,8 @@ export interface components {
         /**
          * HarnessMessageEditIn
          * @description Request schema for editing a user message and rerunning.
+         *
+         *     Without ``skill_ids`` the message keeps the skills it was sent with.
          */
         HarnessMessageEditIn: {
             /**
@@ -6060,6 +6062,11 @@ export interface components {
         HarnessSteerIn: {
             /** Prompt */
             prompt: string;
+            /**
+             * Skill Ids
+             * @default []
+             */
+            skill_ids?: string[];
         };
         /**
          * HarnessSteerOut
@@ -6078,6 +6085,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Skill Ids
+             * @default []
+             */
+            skill_ids: string[];
         };
         /**
          * HarnessTodoOut

@@ -9,7 +9,7 @@ import type { HarnessPart } from '@opencuria/chat-core/harness'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
-function makeSteerPart(output: string): HarnessPart {
+function makeSteerPart(output: string, skillIds?: string[]): HarnessPart {
   return {
     id: 'steer-part-1',
     session_id: 'session-1',
@@ -17,7 +17,7 @@ function makeSteerPart(output: string): HarnessPart {
     state: 'completed',
     title: '',
     output,
-    meta: { steer_id: 'steer-1' },
+    meta: { steer_id: 'steer-1', ...(skillIds ? { skill_ids: skillIds } : {}) },
   }
 }
 
@@ -34,6 +34,15 @@ describe('HarnessSteerRow', () => {
     const wrapper = mountRow(makeSteerPart('hello'))
     expect(wrapper.find('button').exists()).toBe(false)
     expect(wrapper.find('[data-testid="message-edit"]').exists()).toBe(false)
+  })
+
+  it('names the skills it was sent with, and none without', () => {
+    const wrapper = mountRow(makeSteerPart('hello', ['0f1e2d3c-skill']))
+    // The list of skills is not loaded here, so the pill keeps the short id.
+    expect(wrapper.get('[data-testid="message-skill-pill"]').text()).toBe('0f1e2d3c')
+    expect(mountRow(makeSteerPart('hello')).find('[data-testid="message-skills"]').exists()).toBe(
+      false,
+    )
   })
 
   it('renders mention badges and image thumbnails like a user message', async () => {

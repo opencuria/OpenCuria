@@ -47,7 +47,10 @@ describe("harness routes", () => {
       before: 12,
     });
     await harness.timeline("session-id", undefined, { since: 7 });
-    await harness.steer("session-id", "Use pnpm");
+    await harness.steer("session-id", {
+      prompt: "Use pnpm",
+      skill_ids: ["skill-id"],
+    });
     await harness.withdraw("session-id", "steer-id");
     await harness.scheduleMessage("session-id", {
       prompt: "Check CI",
@@ -88,7 +91,10 @@ describe("harness routes", () => {
       answers: ["yes"],
       reject: false,
     });
-    expect(calls[6]?.body).toEqual({ prompt: "Use pnpm" });
+    expect(calls[6]?.body).toEqual({
+      prompt: "Use pnpm",
+      skill_ids: ["skill-id"],
+    });
     expect(calls[8]?.body).toEqual({
       prompt: "Check CI",
       send_at: "2026-11-17T08:00:00.000Z",

@@ -602,6 +602,12 @@
         "steer_id": {
           "type": "string"
         },
+        "skill_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "state": {
           "$ref": "#/$defs/HarnessPartState"
         },
@@ -681,6 +687,12 @@
         },
         "overflow": {
           "type": "boolean"
+        },
+        "skill_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": {
@@ -1114,6 +1126,12 @@
         "content": {
           "type": "string"
         },
+        "skill_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "created_at": {
           "type": "string"
         }
@@ -1121,6 +1139,7 @@
       "required": [
         "id",
         "content",
+        "skill_ids",
         "created_at"
       ]
     },

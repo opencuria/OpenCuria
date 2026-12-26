@@ -4,8 +4,8 @@ The skill tool syncs the folder of a skill with supporting files to
 ``/workspace/.opencuria/skills/<name>`` (pruning nothing else there) and
 names that path and the files in its output; a skill without files opens
 no process and a folder that cannot be written fails the call.
-``selected_skill_documents`` writes the folders of skills selected at chat
-start and falls back to the bare instructions when that fails.
+``deliver_message_skills`` writes the folders of the skills selected for a
+message and still returns their instructions when that fails.
 ``load_skill_blobs`` reads stored file bytes by content hash.
 """
 
@@ -23,17 +23,17 @@ from typing_extensions import override
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.skill_trees import NATIVE_SKILLS_ROOT
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.skill import (
     SkillCatalog,
     SkillTool,
+    deliver_message_skills,
     load_skill_blobs,
-    selected_skill_documents,
     write_native_folder,
 )
 from apps.plugins.services.runtime_snapshot import SkillEntry
 from apps.plugins.services.skill_documents import (
-    SkillDocumentLike,
     SkillFileRef,
     SkillPackage,
 )
@@ -255,47 +255,55 @@ RELEASE = (
 )
 
 
-@pytest.mark.parametrize(
-    ("skill", "folder"),
-    [
-        (RELEASE, None),
-        (SkillPackage(markdown=RELEASE), None),
+async def test_the_folders_of_a_messages_skills_are_written_before_it() -> None:
+    accessor = FolderAccessor()
+    accessor.digests["other"] = "written-earlier"
+    skills = MessageSkills(
+        ("s1", "s2"),
         (
             SkillPackage(markdown=RELEASE, files=(_ref("template.md", b"t"),)),
-            "/workspace/.opencuria/skills/release-notes",
+            SkillPackage(markdown="---\nname: Plain\n---\nBe terse."),
         ),
-        (
-            SkillPackage(markdown="Untitled steps.\n", files=(_ref("t.md", b"t"),)),
-            "/workspace/.opencuria/skills/skill",
-        ),
-    ],
-)
-async def test_selected_skills_name_their_written_folder(
-    skill: SkillDocumentLike, folder: str | None
-) -> None:
-    accessor = FolderAccessor()
-    [document] = await selected_skill_documents(accessor, [skill], load=Blobs(b"t"))
-    package = skill if isinstance(skill, SkillPackage) else SkillPackage(skill)
-    if folder is None:
-        assert document == package.markdown.strip()
-        assert accessor.launches == []
-        return
-    files = ", ".join(ref.path for ref in package.files)
-    assert document == (
-        f"{package.markdown.strip()}\n\nThis skill's folder is {folder}; resolve "
-        f"its relative paths there.\nFiles: {files}"
     )
+
+    text = await deliver_message_skills(accessor, skills, load=Blobs(b"t"))
+
+    folder = "/workspace/.opencuria/skills/release-notes"
+    assert text == skills.context
+    assert f'path="{folder}"' in text
+    # Only skills with files need a folder; folders of other skills stay.
     assert set(accessor.folders) == {folder}
+    assert accessor.requests[0]["prune"] == ""
 
 
-async def test_a_selected_skill_whose_folder_fails_keeps_its_instructions() -> None:
+async def test_messages_without_skill_files_open_no_process() -> None:
+    accessor = FolderAccessor()
+    plain = MessageSkills(("s1",), (SkillPackage(markdown=RELEASE),))
+
+    assert await deliver_message_skills(accessor, plain, load=Blobs()) == plain.context
+    assert await deliver_message_skills(accessor, NO_MESSAGE_SKILLS, load=Blobs()) == ""
+    assert accessor.launches == []
+
+
+@pytest.mark.parametrize("failure", ["program", "runner"])
+async def test_a_messages_skill_whose_folder_fails_keeps_its_instructions(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     accessor = FolderAccessor(exit_code=1)
-    failing = SkillPackage(markdown=RELEASE, files=(_ref("template.md", b"t"),))
-    documents = await selected_skill_documents(
-        accessor, [failing, "Plain skill.\n"], load=Blobs(b"t")
+    if failure == "runner":
+
+        async def offline(launch: ProcessStreamLaunch) -> WorkspaceByteStream:
+            raise ConnectionError("runner offline")
+
+        monkeypatch.setattr(accessor, "open_process", offline)
+    skills = MessageSkills(
+        ("s1",), (SkillPackage(markdown=RELEASE, files=(_ref("t.md", b"t"),)),)
     )
-    assert documents == [RELEASE.strip(), "Plain skill."]
-    assert len(accessor.requests) == 1
+
+    text = await deliver_message_skills(accessor, skills, load=Blobs(b"t"))
+
+    assert "Use template.md." in text
+    assert accessor.folders == {}
 
 
 @pytest.mark.django_db(transaction=True)

@@ -11,6 +11,7 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.session_store import (
@@ -20,6 +21,7 @@ from apps.harness.engines.codex.session_store import (
 )
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.tools.base import ToolRegistry
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import (
     QueueStream,
     auth,
@@ -338,3 +340,32 @@ async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pend
     await engine._steer(RejectRPC())
     assert channel.pending() == [second]
     assert delivered == [first]
+
+
+async def test_steered_messages_carry_only_their_own_skills():
+    """The prompt's skills are not repeated in a message into the running turn."""
+    from apps.harness.contracts.steering import SteeringChannel
+
+    async def deliver(entries):
+        assert entries
+
+    channel = SteeringChannel(deliver)
+    prompt_skills = MessageSkills(("s1",), (SkillPackage("Read all."),))
+    steer_skills = MessageSkills(("s2",), (SkillPackage("Be brief."),))
+    channel.submit("plain")
+    channel.submit("with a skill", skills=steer_skills)
+    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
+    engine.opts = RunOptions(steering=channel, message_skills=prompt_skills)
+    engine.thread_id, engine.turn_id = "thread", "turn"
+    sent = []
+
+    class RPC:
+        async def request(self, method, params, **kwargs):
+            sent.append("".join(item["text"] for item in params["input"]))
+            if len(sent) == 2:
+                engine.terminal.set()
+            return {"turnId": "turn"}
+
+    await engine._steer(RPC())
+
+    assert sent == ["plain", f"{steer_skills.context}with a skill"]

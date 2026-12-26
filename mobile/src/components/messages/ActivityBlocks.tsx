@@ -104,8 +104,7 @@ export const BlockView = memo(function BlockView({
   if (block.kind === "steer")
     return (
       <SteerBubble
-        partId={block.part.id}
-        markdown={block.part.output}
+        part={block.part}
         mediaScopeKey={mediaScopeKey}
         mediaVisible={mediaVisible}
         resolveMedia={resolveMedia}
