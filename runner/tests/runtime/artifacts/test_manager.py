@@ -77,30 +77,49 @@ async def test_cache_hash_mismatch_triggers_a_verified_redownload(setup_manager)
 
 
 @pytest.mark.asyncio
-async def test_a_verification_that_takes_too_long_falls_back_to_the_installer(
-    setup_manager, monkeypatch
-):
-    """An antivirus scan can delay the first launch beyond the verify limit."""
+async def test_a_check_that_takes_too_long_uploads_nothing(setup_manager, monkeypatch):
+    """A busy guest is slow to read an intact runtime; an upload would slow it more."""
     manager, runtime, _info, _payload, _digest = setup_manager
     runtime.installed = True
-    guest_command = manager._guest_command
     limits: list[float] = []
 
-    async def slow_once(target, command, timeout):
+    async def too_slow(target, command, timeout):
         limits.append(timeout)
-        if len(limits) == 1:
-            raise asyncio.TimeoutError
-        return await guest_command(target, command, timeout)
+        raise asyncio.TimeoutError
 
-    monkeypatch.setattr(manager, "_guest_command", slow_once)
+    monkeypatch.setattr(manager, "_guest_command", too_slow)
 
-    result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "claude-agent", "2.1.354"
-    )
+    with pytest.raises(ArtifactProvisionError, match="provisioning failed"):
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
 
-    assert result["ok"] is True
-    assert limits == [30, 30]
-    runtime.archives.assert_awaited_once()
+    assert limits == [180]
+    runtime.archives.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_checking_a_runtime_may_take_as_long_as_installing_it(
+    setup_manager, monkeypatch
+):
+    """An antivirus scan can delay the first launch, whichever command it is in."""
+    manager, _runtime, _info, _payload, _digest = setup_manager
+    limits: list[float] = []
+
+    def noting(name: str) -> None:
+        original = getattr(manager, name)
+
+        async def noted(target, command, timeout):
+            limits.append(timeout)
+            return await original(target, command, timeout)
+
+        monkeypatch.setattr(manager, name, noted)
+
+    noting("_guest_command")
+    noting("_settled_guest_command")
+
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.354")
+
+    # Not there, installed, checked again.
+    assert limits == [180, 180, 180]
 
 
 @pytest.mark.asyncio

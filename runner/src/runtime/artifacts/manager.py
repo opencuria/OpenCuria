@@ -108,6 +108,11 @@ class _ComputerUsePackage:
         ]
 
 
+#: Seconds a guest has to check or to install an agent runtime: a busy workspace takes
+#: long to read its up to 240 MB, and a first launch can wait for an antivirus scan
+#: (Windows guests).
+_NATIVE_COMMAND_LIMIT = 180
+
 #: ``invalid <reason> <file> <found sha256>``; ``-`` names no file or hash.
 _INVALID_REPORT = re.compile(r"invalid ([a-z_]+) ([A-Za-z0-9._/-]+) (-|[0-9a-f]{64})")
 
@@ -549,9 +554,9 @@ class RuntimeArtifactManager(ArtifactTransfers):
     ) -> None:
         """Run the installer; remove the upload when it fails."""
         try:
-            # A first launch of a large native binary can wait for an
-            # antivirus scan (Windows guests), so both share one bound.
-            result = await self._settled_guest_command(target, install.command, 180)
+            result = await self._settled_guest_command(
+                target, install.command, _NATIVE_COMMAND_LIMIT
+            )
             if not self._installed(
                 target, (pin.artifact_id, pin.version), result, install.expected
             ):
@@ -581,16 +586,14 @@ class RuntimeArtifactManager(ArtifactTransfers):
             return self._native_command(action, target, pin, source)
 
         async def verified() -> bool:
-            result = await self._guest_command(target, command("verify", "-"), 30)
+            result = await self._guest_command(
+                target, command("verify", "-"), _NATIVE_COMMAND_LIMIT
+            )
             return result[0] == 0 and result[1].strip() == pin.version
 
-        try:
-            installed = await verified()
-        except asyncio.TimeoutError:
-            # A first launch can wait for an antivirus scan (Windows guests);
-            # the installer allows for it.
-            installed = False
-        if installed:
+        # A check that takes too long fails: it does not say that the runtime is missing,
+        # and an upload would keep a guest that is too busy for it even busier.
+        if await verified():
             self._check_unchanged(target)
             return self._native_result(target, pin)
         binary = await self._cached_native(target, pin)
