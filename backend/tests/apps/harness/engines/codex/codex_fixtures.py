@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -163,14 +164,33 @@ class ByteStream(WorkspaceByteStream):
     async def wait_closed(self) -> int | None:
         return await self.process.wait()
 
+    def _group(self) -> list[int]:
+        """Return the living processes of the group that the program leads."""
+        members: list[int] = []
+        for status in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                state, _, group = status.read_text().rpartition(")")[2].split()[:3]
+            except OSError:
+                continue  # It ended meanwhile.
+            if state != "Z" and int(group) == self.process.pid:
+                members.append(int(status.parent.name))
+        return members
+
     @override
     async def aclose(self) -> None:
+        """End the program and, like a guest, everything that it started.
+
+        Codex leaves a Git behind that still writes its plugins into the home.
+        """
         self._stdin.close()
-        try:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.process.wait(), 5)
-        except TimeoutError:
-            os.killpg(self.process.pid, signal.SIGKILL)
-            await self.process.wait()
+        while members := self._group():
+            for member in members:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(member, signal.SIGKILL)
+            await asyncio.sleep(0.01)
+        await self.process.wait()
         await self.stderr
 
 
