@@ -187,6 +187,8 @@ def test_input_is_applied_once_and_in_order(guest: LocalGuest) -> None:
         client.send("write", b"three", seq=3)
         refused = client.receive_until("error")[-1]
         client.send("write", b"two ", seq=2)
+        # What is not confirmed yet may be lost with the connection.
+        confirmed = client.receive_until("written")[-1]
 
     # The next client repeats what it does not know to be accepted.
     with RawClient(control) as client:
@@ -199,6 +201,7 @@ def test_input_is_applied_once_and_in_order(guest: LocalGuest) -> None:
         frames = client.receive_until("exit")
 
     assert refused.header == {"op": "error", "code": "gap", "seq": 3}
+    assert confirmed.header["seq"] == 2
     assert output_of(frames) == b"one two three"
     assert frames[-1].header["code"] == 0
 
