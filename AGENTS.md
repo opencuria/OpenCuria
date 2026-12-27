@@ -14,6 +14,8 @@ OpenCuria provisions, manages and monitors AI coding agents.
 - `push-proxy/` (Python, Starlette): stateless relay to APNs/FCM, the only way
   mobile pushes leave a server. It relays ciphertext only; keep it content-blind.
 - `packages/chat-core/`, `packages/client/`: shared chat rules and REST/Socket.IO client.
+- `install.sh`, `installer/` (Bash; `sudo opencuria` on a host): installs and updates
+  OpenCuria. `scripts/release/`: what CI does to publish a release.
 
 Flow: client → REST + Socket.IO `/frontend` → backend → `harness:*` RPC → runner → workspace.
 
@@ -65,6 +67,53 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 - No dependency without justification. Never bypass todo or permission gates.
 - Never commit directly to `main`.
 
+## Releases and compatibility
+
+Every green push to `dev` or `main` is released, and installations update while agents
+work, so two versions run side by side. Within a major version (`hauptversion` in
+`compatibility.toml`) every release works with every other one at these boundaries:
+backend and runner, two execution workers (database, Redis messages, handover states),
+runner and guest broker, backend and mobile app, push proxy, stored data, runner state,
+installer. Open webapp tabs only need to last until they reload.
+
+- **Contracts, tables and state files only grow:** new fields are optional, nothing is
+  removed, renamed, narrowed or given another meaning. A runner's registration,
+  heartbeat and update and the push proxy's API stay across major versions too.
+- **Change a contract:** REST in the Ninja schemas, then `manage.py export_openapi` and
+  `npm run generate:openapi`; realtime in `contracts/realtime/`, then
+  `backend/.venv/bin/python scripts/contracts/realtime.py`; the push proxy in its models,
+  then `python -m push_proxy.contract`; broker and handover in `contracts/` by hand,
+  tests hold the code to them.
+- **New behavior of a runner** is a capability it reports
+  (`runner/src/interfaces/websocket/updates.py`); the backend never looks at the version.
+- **Migrations** run while the old version works: a new column is nullable or has a
+  `db_default`. A column goes in two steps: the last release before a new major version
+  no longer has it in its models, the new one drops it. Never rename or remove a released
+  migration, not even with its release: a rollback keeps the schema.
+- **An old path stays** only if an installation, an older release of the same major
+  version, stored data or an app on a phone needs it. Give it an entry in
+  `compatibility.toml` (its head explains the fields; at most 15 may be open) and put its
+  id as a marker, such as `LEGACY(runner-directory)`, into a comment at every place that
+  serves it and into a test in the same part of the repository. Away from these
+  boundaries change code directly, without old paths.
+- **It goes** with the major version of its entry: raise `hauptversion`, and the check
+  lists every place to delete (`python3 -m repo_rules.compatibility --major 2` shows them
+  before). What a contract loses with it has to stand in `vertrag` in the last release
+  before that major version.
+
+What CI refuses, and what to do:
+
+- *Contract drift*, "… to break 1.43": keep the old field or message and add a new one
+  beside it.
+- *Test backend*, `test_migration_rules.py` names the column: make it nullable or give it
+  a `db_default`; a removal waits for the next major version.
+- *Test with the runner and worker of earlier releases*: a meaning changed. Ask for a
+  capability, or keep the old path with an entry.
+- *Repository rules*: a marker without entry or test, an entry nothing serves, or one
+  that expired.
+- *Test updates and failures under load*: `live-update-logs` holds the logs of every
+  part; repeat the run with its `--seed`.
+
 ## Docs
 
 READMEs cover only setup, operation, orientation and invariants that code cannot
@@ -112,7 +161,10 @@ relevant to your change:
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 (cd scripts && ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python)
-push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+push-proxy/.venv/bin/python -m pytest scripts -n 2 -q   # needs oasdiff 1.46.0 (.github/actions/oasdiff)
+(cd scripts && python3 -m repo_rules.compatibility)   # what older versions still need, and until when
+(cd scripts && python3 -m contracts)                  # contracts vs the last release; needs oasdiff
+(cd scripts && python3 -m release.mixed_versions)     # runner and worker of earlier releases with this backend
 (cd scripts && python3 -m repo_rules.ratchets)  # vs the merge base with main; a deliberate loosening needs "RATCHET-RELAX: <reason>" in the PR body
 npm run lint                   # ESLint and Prettier
 npm run type-check             # tsc/vue-tsc: every workspace and tsconfig.node.json
@@ -125,11 +177,22 @@ backend/.venv/bin/python scripts/contracts/realtime.py --check
 (cd push-proxy && .venv/bin/python -m push_proxy.contract --check)
 node mobile/scripts/sync-app-runtime.mjs --check
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace
+(cd scripts && sudo python3 -m live_update --throwaway)   # updates and failures under load, see below; only on a throwaway machine
 npm audit --package-lock-only --audit-level=critical
-python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1
+python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1; runner/*.lock too
+scripts/lock-runner.sh         # after a change of runner/requirements*.txt: what runner hosts install (--upgrade: newer versions)
 npm run test:mutation          # nightly, like each Python project's README command
 # Android native modules: mobile/README.md
 ```
+
+`scripts/live_update` is the only gate in which everything is real except the model: it
+installs a release with `install.sh`, starts a workspace and runs of every engine in it,
+updates the installation while they work, then breaks it in every way it knows and checks
+that nothing was lost, done twice or left behind. It needs root, Docker, `/dev/kvm`, 15 GB
+of disk and a machine nobody needs afterwards: an Ubuntu 24.04 virtual machine, never your
+own computer (it refuses where OpenCuria is installed). Run it after changes to the
+installer, the runner, the execution worker or what they say to each other. `--seed`
+repeats a failed run with the same chances, `--only update` leaves out the failures.
 
 Install npm dependencies with `npm ci` at the repository root only. Fresh clone:
 `./scripts/setup-dev.sh`. Mobile device checks: `mobile/README.md`. After

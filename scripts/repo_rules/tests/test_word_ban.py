@@ -61,7 +61,7 @@ def test_clean_wording_passes(line):
 
 
 def test_deprecated_annotations_pass_only_on_overrides():
-    ban = WordBan(allowlist=())
+    ban = WordBan((), allowlist=())
     text = "\n".join(
         [
             '  @Deprecated("Forwarded to the app\'s React instance")',
@@ -77,7 +77,7 @@ def test_deprecated_annotations_pass_only_on_overrides():
 
 
 def test_the_path_itself_is_judged():
-    ban = WordBan(allowlist=())
+    ban = WordBan((), allowlist=())
 
     ban.check("backend/common/compat.py", "VALUE = 1\n")
 
@@ -87,7 +87,7 @@ def test_the_path_itself_is_judged():
 
 
 def test_hits_carry_path_line_and_column():
-    ban = WordBan(allowlist=())
+    ban = WordBan((), allowlist=())
 
     ban.check("webapp/src/a.ts", "const a = 1;\n// a legacy write\n")
 
@@ -97,7 +97,7 @@ def test_hits_carry_path_line_and_column():
 
 
 def test_binary_files_are_judged_by_path_only():
-    ban = WordBan(allowlist=())
+    ban = WordBan((), allowlist=())
 
     ban.check("mobile/assets/icon.png", None)
 
@@ -115,16 +115,55 @@ def test_patch_files_are_judged_by_their_added_lines():
             "+  // our legacy addition",
         ]
     )
-    ban = WordBan(allowlist=())
+    ban = WordBan((), allowlist=())
 
     ban.check("patches/x+1.0.0.patch", patch)
 
     assert [(hit.line, hit.text) for hit in ban.hits] == [(6, "legacy")]
 
 
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("# LEGACY(old-frames): the first broker sent none.", []),
+        ('"""LEGACY(old-frames): it has no positions."""', []),
+        ("}  // LEGACY(old-frames), LEGACY(old-rows)", []),
+        ("# LEGACY(other-frames): nobody registered it", ["LEGACY"]),
+        ("# LEGACY(old-frames) keeps the legacy path", ["legacy"]),
+        ("# LEGACY: the first broker sent none", ["LEGACY"]),
+        ("# LEGACY (old-frames)", ["LEGACY"]),
+        ("# legacy(old-frames)", ["legacy"]),
+        ("# LEGACY(old-frames, old-rows)", ["LEGACY"]),
+        ("# IS_LEGACY(old-frames)", ["LEGACY"]),
+        ("[legacy.old-frames]", ["legacy"]),
+    ],
+)
+def test_only_the_marker_of_a_registered_entry_is_accepted(line, found):
+    ban = WordBan({"old-frames", "old-rows"}, allowlist=())
+
+    ban.check("runner/src/frames.py", line + "\n")
+
+    assert [hit.text for hit in ban.hits] == found
+
+
+def test_the_register_names_its_entries_in_headers_only():
+    ban = WordBan({"old-frames"}, allowlist=())
+
+    ban.check(
+        "compatibility.toml",
+        "[legacy.old-frames]\n[legacy.other]\n# a legacy path\n# LEGACY(old-frames)\n",
+    )
+
+    assert [(hit.line, hit.text) for hit in ban.hits] == [
+        (2, "legacy"),
+        (3, "legacy"),
+        (4, "LEGACY"),
+    ]
+
+
 def test_an_allowlist_entry_covers_only_its_files_and_text():
     entry = AllowEntry("mobile/**", r"\bViewCompat\b", "AndroidX class name")
-    ban = WordBan(allowlist=(entry,))
+    ban = WordBan((), allowlist=(entry,))
 
     ban.check("mobile/a/View.kt", "ViewCompat.getRootWindowInsets(view)\n")
     ban.check("mobile/a/Own.kt", "val fooCompat = ViewCompat.x\n")
@@ -139,7 +178,7 @@ def test_an_allowlist_entry_covers_only_its_files_and_text():
 
 def test_a_stale_allowlist_entry_fails():
     entry = AllowEntry("mobile/**", r"\bViewCompat\b", "AndroidX class name")
-    ban = WordBan(allowlist=(entry,))
+    ban = WordBan((), allowlist=(entry,))
 
     ban.check("mobile/a/View.kt", "val view = 1\n")
 
@@ -150,7 +189,7 @@ def test_a_stale_allowlist_entry_fails():
 
 def test_an_allowlist_entry_without_a_reason_fails():
     entry = AllowEntry("mobile/**", r"\bViewCompat\b", "")
-    ban = WordBan(allowlist=(entry,))
+    ban = WordBan((), allowlist=(entry,))
 
     ban.check("mobile/a/View.kt", "ViewCompat.x\n")
 

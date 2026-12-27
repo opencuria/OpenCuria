@@ -1,1 +1,1 @@
-"""Code generators for the contracts in contracts/."""
+"""The contracts in contracts/: their generators and what they promise older releases."""

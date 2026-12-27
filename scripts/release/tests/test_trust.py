@@ -1,0 +1,131 @@
+"""Tests for the way of an installation past a replaced key, with real signatures."""
+
+import pytest
+
+from release.tests.conftest import git
+from release.tools import ReleaseError
+from release.trust import Trust
+from release.versions import required
+from release.withdraw import withdraw
+
+
+@pytest.fixture
+def reserve(world):
+    """Return the private key an installation knows besides the active one."""
+    return (world.folder / "reserve.key").read_text()
+
+
+@pytest.fixture
+def rotated(world, reserve):
+    """Replace the active key as release-keys/README.md says; the new one signs 1.2."""
+    world.release("main")
+    new = world.keys(active=False, new=True)["new"]
+    world.release("main", key=reserve)
+    world.release("main", key=new)
+    return new
+
+
+def trust(world, *names):
+    releases = {
+        required(name): world.project.github.published(required(name)) for name in names
+    }
+    return Trust(world.project, releases, world.project.git.released())
+
+
+def test_an_installation_accepts_what_one_of_its_own_keys_signed(world, rotated):
+    known = trust(world, "1.0", "1.1", "1.2")
+
+    accepted = {
+        (str(older), str(newer))
+        for older in map(required, ("1.0", "1.1", "1.2"))
+        for newer in map(required, ("1.0", "1.1", "1.2"))
+        if known.accepts(older, newer)
+    }
+
+    # 1.0 was signed by a key that is gone, and lacks the one of 1.2.
+    assert accepted == {
+        *[("1.0", "1.0"), ("1.0", "1.1"), ("1.1", "1.1"), ("1.1", "1.2")],
+        *[("1.2", "1.1"), ("1.2", "1.2")],
+    }
+
+
+def test_the_pointers_lead_over_the_release_with_the_new_key(world, rotated):
+    assert world.pointer("main")["stops"] == ["1.1"]
+
+    world.release("dev", key=rotated)
+
+    assert world.pointer("dev")["version"] == "1.3-dev.1"
+    assert world.pointer("dev")["stops"] == ["1.1"]
+
+
+def test_without_a_replaced_key_no_signature_is_read(world):
+    world.release("main")
+    world.programs.failing = {"releases/assets": 99}
+
+    assert trust(world, "1.0").accepts(required("1.0"), required("1.0"))
+
+
+def test_a_key_the_installations_lack_signs_no_release(world):
+    """The secret was replaced before a release brought the key along."""
+    world.release("main")
+    new = world.keys(new=True)["new"]
+
+    with pytest.raises(
+        ReleaseError, match=r"No installation of 1\.0 would accept 1\.1"
+    ):
+        world.release("main", key=new)
+    assert list(world.visible()) == ["v1.0"]
+
+    # With the old secret the same release brings the key; then it may sign.
+    world.release("main")
+    world.release("main", key=new)
+    assert world.pointer("main")["version"] == "1.3"
+    assert world.pointer("main")["stops"] == ["1.2"]
+
+
+def test_a_key_that_only_one_channel_has_signs_nothing_on_the_other(world, reserve):
+    world.release("dev")
+    new = world.keys(new=True)["new"]
+    world.release("dev", key=reserve)
+    git(world.root, "rm", "-q", "release-keys/new.pem")
+    world.release("main", key=reserve)
+    git(world.root, "checkout", "-q", "HEAD~1", "--", "release-keys")
+
+    with pytest.raises(ReleaseError, match=r"1\.0 does not contain the key"):
+        world.release("dev", key=new)
+
+
+def test_withdrawing_the_release_with_the_new_key_names_who_is_stranded(
+    world, rotated, reserve, capsys
+):
+    withdraw(world.project, required("1.1"), "Broken")
+
+    assert "::warning::Installations of 1.1 and older cannot verify" not in (
+        text := capsys.readouterr().out
+    )
+    assert "::warning::Installations of 1.0 and older cannot verify 1.2" in text
+
+    # The way out the warning names.
+    world.release("main", key=reserve)
+    assert world.pointer("main")["stops"] == []
+
+
+def test_a_release_no_key_of_its_own_signed_is_an_error(world):
+    world.release("main")
+    world.keys(active=False, new=True)
+    commit = world.commit()
+    git(world.origin, "update-ref", "refs/tags/v1.0", commit)
+
+    broken = trust(world, "1.0")
+
+    with pytest.raises(ReleaseError, match=r"None of the keys of 1\.0 signed it"):
+        broken._signer(required("1.0"))
+
+
+def test_a_release_without_its_tag_is_an_error(world):
+    world.release("main")
+    release = world.project.github.published(required("1.0"))
+    assert release is not None
+
+    with pytest.raises(ReleaseError, match=r"The tag of 1\.0 is gone"):
+        Trust(world.project, {release.version: release}, {})

@@ -79,6 +79,20 @@ def test_floors_may_only_rise_and_a_group_goes_only_with_its_source():
     ]
 
 
+def test_the_floor_of_a_folder_s_modules_goes_with_the_last_of_them():
+    """Its module became a package, which has a floor of its own."""
+    pair = change(
+        {COVERAGE: as_json({"floors": {"apps/c": 90, "apps/c/*": 91}})},
+        {
+            COVERAGE: as_json({"floors": {"apps/c": 90, "apps/c/x": 97}}),
+            "backend/apps/c/__init__.py": "",
+            "backend/apps/c/x/manager.py": "",
+        },
+    )
+
+    assert floor_problems(pair, "coverage", ["backend.json"]) == []
+
+
 def test_mutation_floors_of_a_workspace_follow_its_files():
     path = "scripts/repo_rules/mutation/client.json"
     pair = change(

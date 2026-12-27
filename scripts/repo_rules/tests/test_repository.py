@@ -1,11 +1,13 @@
 """Apply every repository rule to the files git tracks."""
 
+import dataclasses
 import functools
 import re
 
 import pytest
 
 from repo_rules import (
+    compatibility,
     declaration_files,
     duplicates,
     eslint_owners,
@@ -35,12 +37,19 @@ from repo_rules.repository import (
     read_text,
     tracked_files,
 )
-from repo_rules.word_ban import WordBan
+from repo_rules.word_ban import REGISTER, WordBan
 
 
 @functools.cache
 def _texts() -> dict[str, str | None]:
     return {path: read_text(REPO_ROOT / path) for path in tracked_files()}
+
+
+@functools.cache
+def _register() -> compatibility.Register:
+    return compatibility.parse_register(
+        (REPO_ROOT / REGISTER).read_text(encoding="utf-8")
+    )
 
 
 def _report(problems: list[str]) -> str:
@@ -201,8 +210,25 @@ def test_keyword_option_types_document_every_key_and_default():
     assert not problems, _report(problems)
 
 
+def test_what_is_kept_for_older_versions_is_registered_tested_and_due():
+    problems = compatibility.problems_of(_register(), _texts())
+
+    assert not problems, _report(problems)
+
+
+def test_the_next_major_version_would_list_every_place_to_clean_up():
+    register = _register()
+    trial = dataclasses.replace(register, major=register.major + 1)
+    problems = "\n".join(compatibility.problems_of(trial, _texts()))
+    due = [e for e in register.entries if e.removed_in == trial.major]
+
+    assert due
+    for spot in compatibility.find_spots(_texts()):
+        assert (str(spot) in problems) == any(e.name == spot.name for e in due)
+
+
 def test_tracked_files_use_no_banned_wording():
-    ban = WordBan()
+    ban = WordBan(_register().names)
     for path, text in _texts().items():
         if scope.in_scope(path):
             ban.check(path, text)

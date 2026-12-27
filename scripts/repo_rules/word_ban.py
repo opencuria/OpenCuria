@@ -20,12 +20,16 @@ API we must implement), Pyright's ``reportDeprecated`` rule, typescript-eslint's
 ``-Wdeprecated-implementations``. Generated and vendored files are out of scope
 (``scope.py``); patch files are judged by their added lines only. Anything else
 needs an ``ALLOWLIST`` entry with a reason, and an entry nothing uses fails.
+
+Code kept for older versions has one accepted form: the marker ``LEGACY(<id>)``
+with an id that ``compatibility.toml`` registers (its ``[legacy.<id>]`` table).
+``compatibility.py`` checks markers and register against each other.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 
 from repo_rules.repository import matches
@@ -47,6 +51,19 @@ SYNTAX = (
     re.compile(r"(?<![\w-])no-deprecated\b"),  # @typescript-eslint/no-deprecated
     re.compile(r"(?<![\w-])-W(?:no-)?deprecated[\w-]*"),  # compiler warning flags
 )
+
+#: The register of what is kept for older versions, and its table of entries.
+REGISTER = "compatibility.toml"
+REGISTER_TABLE = "legacy"
+_ENTRY_ID = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+ENTRY_ID = re.compile(_ENTRY_ID)
+MARKER = re.compile(rf"(?<![A-Za-z0-9_])LEGACY\((?P<id>{_ENTRY_ID})\)")
+_REGISTER_HEADER = re.compile(rf"^\[legacy\.(?P<id>{_ENTRY_ID})\]$")
+
+
+def marker(entry_id: str) -> str:
+    """Return the marker of a registered entry as it stands in the code."""
+    return f"LEGACY({entry_id})"
 
 
 @dataclass(frozen=True)
@@ -81,6 +98,8 @@ ALLOWLIST: tuple[AllowEntry, ...] = (
         "The rule defines the banned words; its tests hold synthetic violations.",
     ),
 )
+#: The files of this rule, which hold banned words and synthetic markers.
+OWN_FILES = ALLOWLIST[-1].path
 
 
 @dataclass(frozen=True)
@@ -157,8 +176,13 @@ def _judged_lines(path: str, text: str) -> Iterator[tuple[int, str, str]]:
 class WordBan:
     """Collects hits over many files and tracks which allowlist entries are used."""
 
-    def __init__(self, allowlist: tuple[AllowEntry, ...] = ALLOWLIST) -> None:
-        """Compile the allowlist."""
+    def __init__(
+        self,
+        registered: Collection[str],
+        allowlist: tuple[AllowEntry, ...] = ALLOWLIST,
+    ) -> None:
+        """Compile the allowlist; markers of the *registered* ids are accepted."""
+        self._registered = frozenset(registered)
         self._allowlist = [(entry, re.compile(entry.pattern)) for entry in allowlist]
         self._used: set[AllowEntry] = set()
         self.hits: list[Hit] = []
@@ -174,7 +198,11 @@ class WordBan:
     def _check_line(
         self, path: str, number: int, line: str, following: str = ""
     ) -> None:
-        spans = find_banned(line, following)
+        spans = [
+            span
+            for span in find_banned(line, following)
+            if not _covered(span, self._markers(path, line))
+        ]
         if not spans:
             return
         entries = [(e, rx) for e, rx in self._allowlist if matches(path, e.path)]
@@ -185,6 +213,13 @@ class WordBan:
                 self._used.update(covering)
             else:
                 self.hits.append(Hit(path, number, span[0], line[span[0] : span[1]]))
+
+    def _markers(self, path: str, line: str) -> Iterator[tuple[int, int]]:
+        """Yield the spans of registered markers (in the register: its headers)."""
+        form = _REGISTER_HEADER if path == REGISTER else MARKER
+        for match in form.finditer(line):
+            if match["id"] in self._registered:
+                yield match.span()
 
     def allowlist_problems(self) -> list[str]:
         """Return entries without a reason and entries no occurrence used (stale)."""

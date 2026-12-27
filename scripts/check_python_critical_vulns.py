@@ -10,13 +10,14 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from repo_rules.repository import run_program
 
 GHSA_ALIAS_PATTERN = re.compile(
     r"^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$"
@@ -52,33 +53,22 @@ def parse_args() -> argparse.Namespace:
 
 def run_pip_audit(requirements_file: Path) -> dict[str, Any]:
     """Return pip-audit's JSON report of *requirements_file*."""
-    result = subprocess.run(  # noqa: S603 -- this interpreter's pip-audit, no shell
-        [
-            sys.executable,
-            "-m",
-            "pip_audit",
-            "--progress-spinner",
-            "off",
-            "-r",
-            str(requirements_file),
-            "-f",
-            "json",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    options = ["--progress-spinner", "off", "-f", "json"]
+    result = run_program(
+        [sys.executable, "-m", "pip_audit", *options, "-r", str(requirements_file)],
+        Path.cwd(),
     )
     if result.returncode not in (0, 1):
         raise RuntimeError(
             f"pip-audit failed for {requirements_file} with exit code "
-            f"{result.returncode}.\n{result.stderr.strip()}"
+            f"{result.returncode}.\n{result.stderr.decode('utf-8', 'replace').strip()}"
         )
 
     stdout = result.stdout.strip()
     if not stdout:
         raise RuntimeError(
             f"pip-audit produced no JSON output for {requirements_file}.\n"
-            f"{result.stderr.strip()}"
+            f"{result.stderr.decode('utf-8', 'replace').strip()}"
         )
 
     try:

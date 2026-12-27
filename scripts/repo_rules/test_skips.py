@@ -61,7 +61,9 @@ RUNNER_SKIPS = (
     ),
 )
 EXPECTED: Mapping[str, tuple[Expected, ...]] = {
-    "backend": (),
+    "backend": (
+        Expected(r"^needs OLDER_RELEASE ", "the job mixed-versions runs these"),
+    ),
     "runner": RUNNER_SKIPS,
     "push-proxy": (),
 }
