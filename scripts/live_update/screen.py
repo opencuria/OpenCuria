@@ -1,0 +1,267 @@
+"""What a user sees who has every chat and a terminal open the whole time.
+
+The copy is kept the way the apps keep theirs: pieces of text say where they start, a
+new connection reads the chats again, and a terminal goes on from the byte it needs.
+Everything that does not fit together is a finding.
+"""
+
+from __future__ import annotations
+
+import base64
+import threading
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import cast
+
+from live_update.api import Api, Json
+from live_update.realtime import Realtime
+from live_update.tools import CheckError, expect, wait_for
+
+#: The parts whose text the timeline holds.
+_SPOKEN = "text"
+
+
+@dataclass
+class Streamed:
+    """A text that arrives in pieces and as whole copies, in any order."""
+
+    text: str = ""
+    #: Pieces whose beginning is still missing, by where they start.
+    early: dict[int, str] = field(default_factory=dict[int, str])
+
+    def piece(self, start: int, text: str) -> str:
+        """Add a piece; returns what does not fit to the text, normally nothing."""
+        if start > len(self.text):
+            self.early[start] = text
+            return ""
+        known = self.text[start : start + len(text)]
+        if known != text[: len(known)]:
+            return f"{text!r} at {start} instead of {known!r}"
+        self.text += text[len(known) :]
+        return self._catch_up()
+
+    def whole(self, text: str) -> str:
+        """Take over a copy of the server; returns what contradicts it."""
+        shorter, longer = sorted((self.text, text), key=len)
+        if not longer.startswith(shorter):
+            return f"{text[-80:]!r} instead of {self.text[-80:]!r}"
+        self.text = longer
+        return self._catch_up()
+
+    def _catch_up(self) -> str:
+        ready = [start for start in self.early if start <= len(self.text)]
+        problems = [self.piece(start, self.early.pop(start)) for start in sorted(ready)]
+        return "; ".join(filter(None, problems))
+
+
+@dataclass
+class Chat:
+    """What is on the screen of one chat."""
+
+    texts: dict[str, Streamed] = field(default_factory=dict[str, Streamed])
+    #: The state of every part.
+    states: dict[str, str] = field(default_factory=dict[str, str])
+    status: str = ""
+    #: When something new appeared.
+    seen_at: list[float] = field(default_factory=list[float])
+
+    def show(self, timeline: Mapping[str, object]) -> list[str]:
+        """Take over what the server has; returns what contradicts the screen."""
+        problems: list[str] = []
+        session = cast("Json", timeline["session"])
+        self.status = str(session["status"])
+        for part in parts_of(timeline):
+            name = str(part["id"])
+            self.states[name] = str(part["state"])
+            if part["type"] == _SPOKEN:
+                text = self.texts.setdefault(name, Streamed())
+                problems.append(text.whole(str(part["output"])))
+        return [problem for problem in problems if problem]
+
+    def update(self, event: Mapping[str, object]) -> str:
+        """Take over a change of a part; returns what does not fit."""
+        name = str(event.get("part_id") or "")
+        delta = cast("Json", event.get("delta") or {})
+        self.seen_at.append(time.time())
+        if not name:
+            return ""
+        if _SPOKEN in delta:
+            text = self.texts.setdefault(name, Streamed())
+            start = event.get("text_offset")
+            if start is None:
+                return "a piece of text without its place"
+            return text.piece(int(cast("int", start)), str(delta[_SPOKEN]))
+        for key, state in _ENDS.items():
+            if key in delta:
+                self.states[name] = state
+        return ""
+
+
+_ENDS = {
+    "tool_started": "running",
+    "tool_completed": "completed",
+    "tool_error": "error",
+}
+
+
+def parts_of(timeline: Mapping[str, object]) -> list[Json]:
+    """Return the parts of all messages of a timeline."""
+    messages = cast("list[Json]", timeline["messages"])
+    return [part for m in messages for part in cast("list[Json]", m["parts"])]
+
+
+class Terminal:
+    """A shell and everything it printed."""
+
+    def __init__(self, terminal_id: str, position: int) -> None:
+        self.id = terminal_id
+        self.output = b""
+        #: Where the output begins that this screen has.
+        self._began = position
+        self.closed = ""
+        #: Seconds between two pieces of output, the longest first.
+        self.pauses: list[float] = []
+        self._last = time.time()
+
+    @property
+    def position(self) -> int:
+        """The next byte the screen needs."""
+        return self._began + len(self.output)
+
+    def print(self, start: int, data: bytes) -> bool:
+        """Add output; False when bytes before it are missing."""
+        if start > self.position:
+            return False
+        fresh = data[self.position - start :]
+        if fresh:
+            now = time.time()
+            self.pauses.append(now - self._last)
+            self.output, self._last = self.output + fresh, now
+        return True
+
+
+class Screen:
+    """All chats and terminals of a workspace, as a browser shows them."""
+
+    def __init__(self, api: Api, workspace: str) -> None:
+        self.api, self.workspace = api, workspace
+        self.chats: dict[str, Chat] = {}
+        self.terminal: Terminal | None = None
+        #: What did not fit together.
+        self.problems: list[str] = []
+        #: The requests of agents that wait for the user, by session.
+        self.requests: dict[str, Json] = {}
+        self._started: dict[str, Json] = {}
+        self._lock = threading.RLock()
+        self.connection = Realtime(api, self._event, self._connected)
+
+    def open(self) -> None:
+        """Connect and stay connected."""
+        self.connection.open()
+
+    def close(self) -> None:
+        """Close the browser."""
+        self.connection.close()
+
+    def _connected(self) -> None:
+        """Subscribe, go on with the terminal and read the chats again."""
+        self.connection.emit(
+            "frontend:subscribe_workspace", {"workspace_id": self.workspace}
+        )
+        self._attach()
+        threading.Thread(target=self._reload, daemon=True).start()
+
+    def _reload(self) -> None:
+        for session in list(self.chats):
+            try:
+                self.reload(session)
+            except CheckError as problem:
+                self.problems.append(f"The chat {session} could not be read: {problem}")
+
+    def reload(self, session: str) -> Json:
+        """Read a chat from the server and return it."""
+        timeline = self.api.get(f"/harness/sessions/{session}/timeline")
+        with self._lock:
+            chat = self.chats.setdefault(session, Chat())
+            self._note(session, *chat.show(timeline))
+        return timeline
+
+    def _note(self, session: str, *problems: str) -> None:
+        self.problems += [f"{session}: {problem}" for problem in problems if problem]
+
+    def _event(self, name: str, data: Json) -> None:
+        with self._lock:
+            session = str(data.get("session_id") or "")
+            if name == "harness.part_updated":
+                chat = self.chats.setdefault(session, Chat())
+                self._note(session, chat.update(data))
+            elif name == "harness.session_status":
+                chat = self.chats.setdefault(session, Chat())
+                chat.status = str(data["status"])
+                chat.seen_at.append(time.time())
+            elif name in {"harness.permission_required", "harness.question_required"}:
+                if (
+                    "decision" not in data
+                    and data.get("status", "pending") == "pending"
+                ):
+                    self.requests[session] = data
+            elif name.startswith("terminal:"):
+                self._shell(name, data)
+
+    # -- the terminal ------------------------------------------------------------
+
+    def open_terminal(self) -> Terminal:
+        """Start a shell in the workspace and return it."""
+        task = str(self.api.post(f"/workspaces/{self.workspace}/terminal/")["task_id"])
+        event = wait_for("a shell", lambda: self._started.get(task), 60)
+        with self._lock:
+            position = int(cast("int", event["position"]))
+            self.terminal = Terminal(str(event["terminal_id"]), position)
+        self._attach()
+        return self.terminal
+
+    def type(self, text: str) -> None:
+        """Type into the terminal."""
+        shell = self.terminal
+        expect(shell, "an open terminal")
+        self.connection.emit("frontend:terminal_input", self._of_shell(text=text))
+
+    def _of_shell(self, *, text: str = "", position: int | None = None) -> Json:
+        shell = cast("Terminal", self.terminal)
+        event: Json = {"workspace_id": self.workspace, "terminal_id": shell.id}
+        if text:
+            event["data"] = base64.b64encode(text.encode()).decode()
+        if position is not None:
+            event["position"] = position
+        return event
+
+    def _attach(self) -> None:
+        if self.terminal is not None and not self.terminal.closed:
+            self.connection.emit(
+                "frontend:terminal_attach",
+                self._of_shell(position=self.terminal.position),
+            )
+
+    def _shell(self, name: str, data: Json) -> None:
+        if name == "terminal:started":
+            self._started[str(data["task_id"])] = data
+        shell = self.terminal
+        if shell is None or data.get("terminal_id") != shell.id:
+            return
+        if name == "terminal:output":
+            content = base64.b64decode(str(data["data"]))
+            if not shell.print(int(cast("int", data["position"])), content):
+                self._attach()
+        elif name == "terminal:attached":
+            if int(cast("int", data["position"])) > shell.position:
+                self.problems.append(
+                    f"The terminal goes on at {data['position']}, not {shell.position}"
+                )
+        elif name == "terminal:closed":
+            shell.closed = str(data.get("reason") or "closed")
+        elif name == "terminal:error":
+            # Not possible at the moment: the app asks again a little later.
+            timer = threading.Timer(1, self._attach)
+            timer.daemon = True
+            timer.start()
