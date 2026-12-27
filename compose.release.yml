@@ -1,0 +1,136 @@
+# One release of the control plane, its own Compose project (opencuria-<release>).
+# install.sh starts a new release beside the running one, moves the gateway
+# (compose.yml) over and lets the old one finish its work. The settings come from
+# the .env of the installation; install.sh passes the image digests and the
+# OPENCURIA_* names. Change .env, then apply it with: sudo opencuria update
+# Look around with: docker compose -p opencuria-<release> ps|logs
+# Every health check starts new processes, so they run only every 30 seconds.
+# During start_period Docker 27 and newer check every 5 seconds without
+# start_interval, which Compose refuses on Docker before 25.
+services:
+  backend:
+    image: ${OPENCURIA_BACKEND_IMAGE:?set by install.sh}
+    restart: unless-stopped
+    # The API finishes running requests for up to 30 seconds (entrypoint.sh).
+    stop_grace_period: 45s
+    labels: &labels
+      opencuria.version: ${OPENCURIA_VERSION:?set by install.sh}
+      opencuria.release: ${OPENCURIA_RELEASE:?set by install.sh}
+    logging: &logging
+      # Bounded on disk: Docker's default keeps every line for good.
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    environment: &backend_environment
+      DJANGO_ENV: production
+      # A release is one build of a version; workers of two releases overlap
+      # during an update and tell each other apart by it.
+      OPENCURIA_VERSION: ${OPENCURIA_VERSION:?set by install.sh}
+      OPENCURIA_RELEASE: ${OPENCURIA_RELEASE:?set by install.sh}
+      EXECUTION_HANDOVER_AFTER_SECONDS: ${EXECUTION_HANDOVER_AFTER_SECONDS:-600}
+      # Where instance admins' hint at a newer release comes from; empty: GitHub.
+      OPENCURIA_RELEASE_POINTERS: ${OPENCURIA_RELEASE_POINTERS:-}
+      MEDIA_ROOT: /var/lib/opencuria/backend/media
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
+      # End-to-end encrypted push proxy for the mobile app; empty turns push off.
+      PUSH_PROXY_URL: ${PUSH_PROXY_URL-https://push.opencuria.dev}
+      # Production settings add localhost, the name health checks and the gateway
+      # use.
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL is required}
+      # Web previews (README "Web previews"): a domain whose subdomains are
+      # previews or a port range; neither turns them off.
+      PREVIEW_DOMAIN: ${PREVIEW_DOMAIN:-}
+      PREVIEW_PORTS: ${PREVIEW_PORTS:-}
+      DB_NAME: ${DB_NAME:-opencuria}
+      DB_USER: ${DB_USER:-opencuria}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_HOST: db
+      DB_PORT: "5432"
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
+      # Web app and API share one origin (PUBLIC_URL) behind the proxy.
+      CSRF_TRUSTED_ORIGINS: ${PUBLIC_URL:?PUBLIC_URL is required}
+      CORS_ALLOWED_ORIGINS: ${PUBLIC_URL}
+      SIO_CORS_ALLOWED_ORIGINS: ${PUBLIC_URL}
+      MCP_OAUTH_CALLBACK_URL: ${PUBLIC_URL}/api/v1/mcp-oauth/callback/
+      MCP_OAUTH_FRONTEND_RETURN_URL: ${PUBLIC_URL}/?settings=credentials
+      CREDENTIAL_ENCRYPTION_KEY:
+        ${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY
+        is required}
+      PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-}
+      # Optional Keycloak SSO and auth backend; empty values keep the defaults.
+      AUTH_BACKEND_CLASS: ${AUTH_BACKEND_CLASS:-}
+      SSO_ENABLED: ${SSO_ENABLED:-}
+      SSO_PROVIDER: ${SSO_PROVIDER:-}
+      SSO_KEYCLOAK_BASE_URL: ${SSO_KEYCLOAK_BASE_URL:-}
+      SSO_KEYCLOAK_REALM: ${SSO_KEYCLOAK_REALM:-}
+      SSO_KEYCLOAK_CLIENT_ID: ${SSO_KEYCLOAK_CLIENT_ID:-}
+      SSO_KEYCLOAK_CLIENT_SECRET: ${SSO_KEYCLOAK_CLIENT_SECRET:-}
+      SSO_KEYCLOAK_SCOPE: ${SSO_KEYCLOAK_SCOPE:-}
+      # Optional outgoing email (password resets, invitations); no host: off.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SENDER: ${SMTP_SENDER:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+    volumes: &backend_volumes
+      - backend-runtime:/var/lib/opencuria/backend
+    networks:
+      opencuria-net:
+        aliases:
+          - backend-${OPENCURIA_SLUG:?set by install.sh}
+    healthcheck:
+      test:
+        - CMD
+        - bash # starting Python costs many times the CPU
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8000 &&
+          printf 'GET /api/v1/health/ HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
+          read -r answer <&3 && [[ $$answer == *' 200 '* ]]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 120s
+  webapp:
+    image: ${OPENCURIA_WEBAPP_IMAGE:?set by install.sh}
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    networks:
+      opencuria-net:
+        aliases:
+          - webapp-${OPENCURIA_SLUG}
+  recovery:
+    image: ${OPENCURIA_BACKEND_IMAGE}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    labels: *labels
+    logging: *logging
+    entrypoint: [python, manage.py, recover_lifecycle]
+    environment: *backend_environment
+    volumes: *backend_volumes
+    networks: [opencuria-net]
+  execution:
+    image: ${OPENCURIA_BACKEND_IMAGE}
+    restart: unless-stopped
+    # A stopped worker brings its runs to a point where the next one continues
+    # them.
+    stop_grace_period: 150s
+    labels: *labels
+    logging: *logging
+    entrypoint: [python, manage.py, execute_harness]
+    environment: *backend_environment
+    volumes: *backend_volumes
+    networks: [opencuria-net]
+# Shared by all releases; they belong to the infrastructure project.
+volumes:
+  backend-runtime:
+    name: ${OPENCURIA_PROJECT:?set by install.sh}_backend-runtime
+    external: true
+networks:
+  opencuria-net:
+    name: ${OPENCURIA_PROJECT}_opencuria-net
+    external: true

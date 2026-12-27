@@ -1,0 +1,9 @@
+# The bundled HTTPS proxy: the gateway also serves PUBLIC_URL on ports 80 and 443.
+# install.sh adds this file to COMPOSE_FILE while .env holds COMPOSE_PROFILES=proxy;
+# without it your own reverse proxy forwards to BACKEND_PORT and WEBAPP_PORT.
+services:
+  gateway:
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp

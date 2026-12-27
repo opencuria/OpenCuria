@@ -10,7 +10,7 @@ test_fresh_without_terminal_needs_action() {
 }
 
 test_fresh_full_install() {
-  install_full
+  make_full
   expect_fully_installed
   expect_out "OpenCuria is ready."
   [[ "$(env_of /opt/opencuria/runner/.env RUNNER_BACKEND_URL)" == http://127.0.0.1:8000 ]] ||
@@ -25,6 +25,54 @@ test_fresh_full_install() {
   [[ "$(env_of /opt/opencuria/.env PUSH_PROXY_URL)" == https://push.opencuria.dev ]] ||
     fail "push proxy URL missing from .env"
   expect_no_path /opt/opencuria/secrets
+}
+
+# The installer that checks the next release is the one of the installed release: nothing
+# from a branch runs on the host any more.
+test_the_command_on_the_host_updates_it() {
+  install_server
+  expect_command /opt/opencuria/releases/1.43
+  pointer main 1.45 '["1.44"]'
+  run_command update
+  expect_status 0
+  expect_out "Update it: sudo opencuria update"
+  expect_serving 1.45
+  expect_not_called "archive/"
+  expect_not_called "opencuria.dev"
+  run_command uninstall --yes
+  expect_status 0
+  expect_out "Files: /opt/opencuria"
+  expect_no_path "${COMMAND}"
+  expect_no_path /opt/opencuria
+}
+
+test_a_command_of_another_program_stays() {
+  local text="sudo /opt/opencuria/releases/1.43/install.sh"
+  echo "another program" >"${COMMAND}"
+  run server --domain opencuria.example.com --admin-email admin@example.com -y
+  expect_status 0
+  expect_out "${COMMAND} belongs to something else and stays as it is."
+  expect_out "The installer on this host: ${text}"
+  expect_out "Update it: ${text} update"
+  run uninstall --yes
+  expect_status 0
+  [[ "$(cat "${COMMAND}")" == "another program" ]] || fail "the other program is gone"
+}
+
+test_a_command_that_cannot_be_written_stops_nothing() {
+  install_server
+  rm "${COMMAND}"
+  pointer main 1.44
+  printf '%s\n' '[[ "$*" != */usr/local/sbin/* ]] || exit 1' "exec $(command -v ln) \"\$@\"" |
+    replace_command ln
+  run update
+  expect_status 0
+  expect_out "Could not create ${COMMAND}."
+  expect_out "Update it: sudo /opt/opencuria/releases/1.44/install.sh update"
+  rm "${BIN}/ln"
+  run update
+  expect_status 0
+  expect_serving 1.44
 }
 
 test_update_keeps_a_chosen_push_proxy_url() {
@@ -46,7 +94,7 @@ test_rerun_without_terminal_updates_and_keeps_config() {
   run
   expect_status 0
   expect_out "updating it"
-  expect_out "OpenCuria is up to date (latest)."
+  expect_out "OpenCuria 1.43 is installed: apply the settings in /opt/opencuria/.env"
   expect_no_out "What should this host run?"
   [[ "$(env_of /opt/opencuria/.env DB_PASSWORD)" == "${db_password}" ]] || fail "DB password changed"
   [[ "$(env_of /opt/opencuria/runner/.env RUNNER_API_TOKEN)" == "${token}" ]] || fail "token changed"
@@ -60,12 +108,12 @@ test_rerun_menu_offers_update_and_uninstall() {
   run_tty '1\n\n'
   expect_status 0
   expect_out "OpenCuria is installed on this host:"
-  expect_out "1) Update to the latest version"
+  expect_out "1) Update to version 1.43 again (applies a changed .env, repairs)"
   expect_out "2) Uninstall OpenCuria completely"
   expect_out "Workspaces     2 VMs, 1 running"
   expect_no_out "What should this host run?"
   expect_no_out "Runner token"
-  expect_out "OpenCuria is up to date"
+  expect_out "OpenCuria 1.43 is installed."
   expect_fully_installed
 }
 
@@ -107,7 +155,8 @@ test_uninstall_after_manual_stops() {
   install_full
   rm -f "${FAKE}/docker/up" "${FAKE}/libvirt/up"
   echo inactive >"${FAKE}/systemd/opencuria-runner"
-  sed -i '1s/.*/exited/' "${FAKE}/docker/containers/opencuria_backend"
+  sed -i 's/"running": true, "status": "running"/"running": false, "status": "exited"/' \
+    "${FAKE}/docker/containers/opencuria-1-43-backend-1"
   touch "${FAKE}/manual_runner" "${FAKE}/old_virsh"
   run uninstall --yes
   expect_status 0
@@ -223,13 +272,13 @@ test_update_rejects_incomplete_env() {
   expect_out "/opt/opencuria/.env has no DB_PASSWORD"
 }
 
-test_update_refuses_pre_1_0_control_plane() {
+test_update_refuses_a_control_plane_without_a_redis_password() {
   install_full
   sed -i '/^REDIS_PASSWORD=/d' /opt/opencuria/.env
   run update
   expect_status 1
-  expect_out "This control plane predates OpenCuria 1.0 and cannot be updated"
-  expect_out "-s -- uninstall) and install fresh."
+  expect_out "This control plane is from before 29 November 2026 and cannot be updated"
+  expect_out "uninstall it (sudo opencuria uninstall) and install fresh."
   expect_not_called "docker compose"
 }
 
@@ -266,120 +315,123 @@ test_update_recovers_interrupted_swap() {
 
 test_update_pull_failure_is_reported() {
   install_full
-  touch "${FAKE}/pull_fails"
+  breaks pull
+  pointer main 1.44
+  watch_outages
   run update
   expect_status 1
-  expect_out "Could not pull the OpenCuria images (latest)"
+  expect_out "Could not pull ghcr.io/opencuria/backend (1.44): Error response from daemon: pull access denied"
+  expect_out "OpenCuria 1.43 keeps running; the update was taken back."
+  expect_serving 1.43
+  expect_no_outage
 }
 
 test_dev_install_and_updates_stay_on_dev() {
   run full --dev --domain opencuria.example.com --admin-email admin@example.com \
     --admin-password correct-horse -y
   expect_status 0
-  expect_called "archive/dev.tar.gz"
+  expect_called "releases/dev.json"
+  expect_serving 1.45-dev.7
   [[ "$(env_of /opt/opencuria/.env OPENCURIA_TAG)" == dev ]] || fail "control plane not on dev"
   [[ "$(env_of /opt/opencuria/runner/.env OPENCURIA_TAG)" == dev ]] || fail "runner not on dev"
   : >"${FAKE}/calls"
+  pointer dev 1.46-dev.1
   run update
   expect_status 0
-  expect_out "OpenCuria is up to date (dev)."
-  expect_called "archive/dev.tar.gz"
-  expect_not_called "archive/main.tar.gz"
+  expect_out "OpenCuria 1.46-dev.1 is installed."
+  expect_serving 1.46-dev.1
+  expect_called "releases/dev.json"
+  expect_not_called "releases/main.json"
   [[ "$(env_of /opt/opencuria/.env OPENCURIA_TAG)" == dev ]] || fail "update left dev"
   run_tty '1\n\n'
   expect_status 0
-  expect_out "1) Update to the latest dev build"
-  expect_no_out "Leaving dev"
+  expect_out "1) Update to version 1.46-dev.1 again"
 }
 
 test_runner_only_stays_on_dev() {
-  run runner --dev --url https://cp.example.com --token abcdefghijklmnop1234 -y
+  echo 1.45-dev.7 >"${FAKE}/control_plane"
+  run runner --url https://cp.example.com --token abcdefghijklmnop1234 -y
   expect_status 0
+  [[ "$(cat /opt/opencuria/runner/VERSION)" == 1.45-dev.7 ]] || fail "the runner is $(cat /opt/opencuria/runner/VERSION)"
   : >"${FAKE}/calls"
   run update
   expect_status 0
-  expect_called "archive/dev.tar.gz"
+  expect_called "releases/dev.json"
 }
 
-test_leaving_dev_warns() {
+test_leaving_dev_needs_a_newer_release() {
   run full --dev --domain opencuria.example.com --admin-email admin@example.com \
     --admin-password correct-horse -y
   run update --version latest
+  expect_status 1
+  expect_out "OpenCuria 1.45-dev.7 is installed, newer than 1.43. Downgrades are not supported; nothing was changed."
+  expect_serving 1.45-dev.7
+  pointer main 1.45
+  run update --version latest
   expect_status 0
-  expect_out "Leaving dev for latest"
-  expect_called "archive/main.tar.gz"
+  expect_serving 1.45
   [[ "$(env_of /opt/opencuria/.env OPENCURIA_TAG)" == latest ]] || fail "still on dev"
 }
 
 test_installer_of_target_version_does_the_work() {
-  touch "${FAKE}/alt_source"
+  pointer dev 1.60-dev.1
   run server --dev --domain oc.example.com --admin-email admin@example.com -y
   expect_status 0
-  expect_out "archive installer: server --dir /opt/opencuria --version dev --domain oc.example.com --admin-email admin@example.com --yes"
+  expect_out "release installer: server --dev --domain oc.example.com --admin-email admin@example.com -y --dir /opt/opencuria --release ${INSTALL_TMP}/"
   expect_no_out "OpenCuria is ready."
   expect_no_path /opt/opencuria/.env
-  local src
-  src="$(out_value 'archive source')"
-  [[ -n "${src}" ]] || fail "archive installer got no source directory"
-  expect_no_path "${src}"
   # sudo-rs resumes only the process it started when a terminal read stops it.
-  expect_replaced yes
+  expect_replaced
 }
 
 test_target_installer_on_a_terminal_replaces_the_bootstrap() {
-  touch "${FAKE}/alt_source"
+  pointer dev 1.60-dev.1
   run_tty '' server --dev --domain oc.example.com --admin-email admin@example.com
   expect_status 0
-  expect_replaced yes
-  expect_no_path "$(out_value 'archive source')"
-  expect_no_out "cannot remove its download"
-}
-
-test_older_target_installer_without_terminal_runs_as_child() {
-  touch "${FAKE}/old_source"
-  run server --dev --domain oc.example.com --admin-email admin@example.com -y
-  expect_status 0
-  expect_out "archive installer: server --dir /opt/opencuria --version dev"
-  expect_replaced no
-  expect_no_path "$(out_value 'archive source')"
-}
-
-test_older_target_installer_on_a_terminal_keeps_its_download() {
-  touch "${FAKE}/old_source"
-  run_tty '' server --dev --domain oc.example.com --admin-email admin@example.com
-  expect_status 0
-  expect_replaced yes
-  local src
-  src="$(out_value 'archive source')"
-  expect_out "The installer of dev cannot remove its download; delete ${src} when it is done."
-  expect_path "${src}"
-  rm -rf "${src}"
+  expect_replaced
 }
 
 test_interrupt_removes_the_download() {
-  touch "${FAKE}/pull_interrupted"
+  echo "SIGINT pull ghcr.io" >"${FAKE}/kill_at"
   run server --domain oc.example.com --admin-email admin@example.com -y
   expect_status 1
-  expect_out "Interrupted during: Pulling images."
+  expect_out 'The installation failed in step "prepare": the installer was interrupted'
   expect_no_out "OpenCuria is ready."
 }
 
 test_full_commit_sha_selects_the_short_sha_image() {
-  touch "${FAKE}/alt_source"
+  touch "${FAKE}/unsigned"
   run server --version 0123456789abcdef0123456789abcdef01234567 --domain oc.example.com \
     --admin-email admin@example.com -y
   expect_status 0
   expect_called "archive/0123456.tar.gz"
-  expect_out "archive installer: server --dir /opt/opencuria --version 0123456 "
+  expect_called "docker pull ghcr.io/opencuria/backend:0123456"
 }
 
 test_unexpected_failure_is_reported() {
   install_full
-  touch "${FAKE}/daemon_reload_fails"
+  pointer main 1.44
+  # shellcheck disable=SC2016
+  printf '%s\n' '[[ "$*" != *releases/1.44.partial ]] || exit 7' "exec $(command -v cp) \"\$@\"" |
+    replace_command cp
   run update
   expect_status 1
-  expect_out 'Installing the runner in /opt/opencuria/runner failed: "systemctl daemon-reload" exited with status 1'
-  expect_out "run the installer again"
+  expect_out 'Preparing OpenCuria 1.44 failed: "cp -a "${RELEASE_DIR}" "${dir}.partial"" exited with status 7 (release.sh line'
+  expect_serving 1.43
+}
+
+test_runner_service_failure_keeps_the_new_control_plane() {
+  install_full
+  pointer main 1.44
+  touch "${FAKE}/daemon_reload_fails"
+  run update
+  expect_status 4
+  expect_out "OpenCuria 1.44 serves, but not everything worked: runner: Could not start opencuria-runner."
+  expect_serving 1.44
+  rm "${FAKE}/daemon_reload_fails"
+  run update
+  expect_status 0
+  expect_fully_installed
 }
 
 test_update_nothing_installed() {

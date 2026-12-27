@@ -64,11 +64,6 @@ KINDS: Mapping[str, Callable[[str], bool]] = {
 
 EXCEPTIONS: tuple[SizeException, ...] = (
     SizeException(
-        "install.sh",
-        "installer",
-        "Single-file installer run as `curl ... | sh`; it cannot source helpers.",
-    ),
-    SizeException(
         "mobile/modules/*/Vendor/**",
         "vendored",
         "Upstream native sources and headers (highlights, simde, libghostty).",

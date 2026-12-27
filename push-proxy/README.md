@@ -37,9 +37,10 @@ updates it with the rest of the installation:
 curl -fsSL https://opencuria.dev/install.sh | sudo bash -s -- --proxy
 ```
 
-It asks for the domain and the APNs key and/or the Firebase service account
-(`--help` lists the flags). Next to a control plane, that one's Caddy serves the
-proxy's domain too (`compose.colocated.yml`) and the server sends through it.
+On a host that already runs OpenCuria it is `sudo opencuria --proxy`. The installer asks
+for the domain and the APNs key and/or the Firebase service account (`--help` lists the
+flags). Next to a control plane, that one's Caddy serves the proxy's domain too
+(`compose.colocated.yml`) and the server sends through it.
 
 By hand:
 

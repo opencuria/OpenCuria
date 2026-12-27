@@ -5,7 +5,8 @@
 name: opencuria-push
 services:
   push-proxy:
-    image: ghcr.io/opencuria/push-proxy:${PUSH_PROXY_TAG:-latest}
+    # install.sh writes the digest of its release to .env (PUSH_PROXY_IMAGE).
+    image: ${PUSH_PROXY_IMAGE:-ghcr.io/opencuria/push-proxy:${PUSH_PROXY_TAG:-latest}}
     build: .
     container_name: opencuria_push_proxy
     restart: unless-stopped
@@ -56,7 +57,8 @@ services:
       retries: 5
       start_period: 30s # Docker 27 and newer check every 5 seconds until then
   caddy:
-    image: caddy:2-alpine
+    # install.sh writes the version of the control plane's compose.yml to .env.
+    image: ${CADDY_IMAGE:-caddy}
     container_name: opencuria_push_caddy
     restart: unless-stopped
     profiles:

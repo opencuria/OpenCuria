@@ -1,7 +1,7 @@
 # Web previews on a port range of this host (install.sh --preview-ports): the
-# bundled Caddy publishes PREVIEW_PORTS. Use it with
-# COMPOSE_FILE=compose.yml:compose.preview-ports.yml (install.sh sets it).
+# bundled HTTPS proxy publishes PREVIEW_PORTS too. install.sh adds this file to
+# COMPOSE_FILE next to compose.public.yml.
 services:
-  proxy:
+  gateway:
     ports:
       - ${PREVIEW_PORTS:?PREVIEW_PORTS is required}:${PREVIEW_PORTS}

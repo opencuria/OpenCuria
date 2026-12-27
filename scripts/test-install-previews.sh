@@ -5,7 +5,7 @@
 # load is compressed.
 preview_directives() {
   printf '%s' '@code header_regexp Sec-Fetch-Dest ^(script|style|worker)$' \
-    'encode @code zstd gzip' 'reverse_proxy backend:8000'
+    'encode @code zstd gzip' 'import backend'
 }
 
 test_previews_on_a_domain_get_certificates_on_demand() {
@@ -16,19 +16,19 @@ test_previews_on_a_domain_get_certificates_on_demand() {
   expect_out "Previews need the DNS record *.preview.opencuria.example.com pointing here"
   [[ "$(env_of /opt/opencuria/.env PREVIEW_DOMAIN)" == preview.opencuria.example.com &&
     -z "$(env_of /opt/opencuria/.env PREVIEW_PORTS)" &&
-    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml ]] ||
+    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml ]] ||
     fail "preview domain not written"
   # Each preview host gets its certificate on its first visit, if the backend
   # knows it.
-  grep -qF 'ask http://backend:8000/api/v1/previews/tls/' /opt/opencuria/Caddyfile ||
+  grep -qF 'ask http://localhost:8000/api/v1/previews/tls/' /opt/opencuria/gateway/Caddyfile ||
     fail "Caddy does not ask the backend before it gets a certificate"
-  [[ "$(sed -n '/^\*\.preview\.opencuria\.example\.com {$/,/^}$/p' /opt/opencuria/Caddyfile |
+  [[ "$(sed -n '/^\*\.preview\.opencuria\.example\.com {$/,/^}$/p' /opt/opencuria/gateway/Caddyfile |
     tr -d '\t\n')" == '*.preview.opencuria.example.com {tls {on_demand}header Strict-Transport-Security "max-age=31536000"'"$(preview_directives)"'}' ]] ||
     fail "Caddy does not serve the preview domain with on-demand certificates"
   # Updates keep the previews.
   run update
   expect_status 0
-  [[ "$(grep -cxF '*.preview.opencuria.example.com {' /opt/opencuria/Caddyfile)" -eq 1 ]] ||
+  [[ "$(grep -cxF '*.preview.opencuria.example.com {' /opt/opencuria/gateway/Caddyfile)" -eq 1 ]] ||
     fail "update lost or duplicated the preview site"
   run uninstall -y
   expect_status 0
@@ -51,9 +51,9 @@ test_previews_on_plain_http_get_no_certificates() {
   sed -i 's|^PUBLIC_URL=.*|PUBLIC_URL=http://oc.example.lan|' /opt/opencuria/.env
   run update --preview-domain preview.oc.example.lan
   expect_status 0
-  grep -qxF 'http://*.preview.oc.example.lan {' /opt/opencuria/Caddyfile ||
+  grep -qxF 'http://*.preview.oc.example.lan {' /opt/opencuria/gateway/Caddyfile ||
     fail "Caddy does not serve the preview domain over HTTP"
-  ! sed -n '/^http:\/\/\*\.preview/,/^}$/p' /opt/opencuria/Caddyfile | grep -qF on_demand ||
+  ! sed -n '/^http:\/\/\*\.preview/,/^}$/p' /opt/opencuria/gateway/Caddyfile | grep -qF on_demand ||
     fail "plain HTTP previews ask for certificates"
 }
 
@@ -62,11 +62,11 @@ test_previews_on_ports_publish_the_range() {
     --preview-ports 8100-8102 -y
   expect_status 0
   [[ "$(env_of /opt/opencuria/.env PREVIEW_PORTS)" == 8100-8102 ]] || fail "ports not written"
-  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.preview-ports.yml ]] ||
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.preview-ports.yml ]] ||
     fail "the ports are not published"
-  grep -qxF 'http://:8100, http://:8101, http://:8102 {' /opt/opencuria/Caddyfile ||
+  grep -qxF 'http://:8100, http://:8101, http://:8102 {' /opt/opencuria/gateway/Caddyfile ||
     fail "Caddy does not listen on every preview port"
-  [[ "$(sed -n '/^http:\/\/:8100/,/^}$/p' /opt/opencuria/Caddyfile | tail -n +2 |
+  [[ "$(sed -n '/^http:\/\/:8100/,/^}$/p' /opt/opencuria/gateway/Caddyfile | tail -n +2 |
     tr -d '\t\n')" == "$(preview_directives)}" ]] ||
     fail "Caddy does not hand the preview ports to the backend"
   expect_out "Previews:  ports 8100-8102 of this host"
@@ -74,8 +74,9 @@ test_previews_on_ports_publish_the_range() {
   run update --no-previews
   expect_status 0
   [[ -z "$(env_of /opt/opencuria/.env PREVIEW_PORTS)" &&
-    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml ]] || fail "previews still on"
-  ! grep -qF 'http://:8100' /opt/opencuria/Caddyfile || fail "Caddy still serves preview ports"
+    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml ]] ||
+    fail "previews still on"
+  ! grep -qF 'http://:8100' /opt/opencuria/gateway/Caddyfile || fail "Caddy still serves preview ports"
 }
 
 test_invalid_preview_settings_are_refused() {
