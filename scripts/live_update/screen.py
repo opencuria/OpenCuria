@@ -32,13 +32,7 @@ class Streamed:
 
     def piece(self, start: int, text: str) -> str:
         """Add a piece; returns what does not fit to the text, normally nothing."""
-        if start > len(self.text):
-            self.early[start] = text
-            return ""
-        known = self.text[start : start + len(text)]
-        if known != text[: len(known)]:
-            return f"{text!r} at {start} instead of {known!r}"
-        self.text += text[len(known) :]
+        self.early[start] = text
         return self._catch_up()
 
     def whole(self, text: str) -> str:
@@ -50,9 +44,16 @@ class Streamed:
         return self._catch_up()
 
     def _catch_up(self) -> str:
-        ready = [start for start in self.early if start <= len(self.text)]
-        problems = [self.piece(start, self.early.pop(start)) for start in sorted(ready)]
-        return "; ".join(filter(None, problems))
+        """Add the pieces whose beginning is there; returns what does not fit."""
+        problems: list[str] = []
+        while self.early and (start := min(self.early)) <= len(self.text):
+            text = self.early.pop(start)
+            known = self.text[start : start + len(text)]
+            if known == text[: len(known)]:
+                self.text += text[len(known) :]
+            else:
+                problems.append(f"{text!r} at {start} instead of {known!r}")
+        return "; ".join(problems)
 
 
 @dataclass

@@ -21,6 +21,23 @@ def test_pieces_and_copies_make_one_text_in_any_order():
     assert text.text == "hello world! And more"
 
 
+def test_a_copy_that_holds_several_early_pieces_takes_them_all():
+    text = Streamed()
+    text.piece(4, "two ")
+    text.piece(8, "three ")
+    text.piece(14, "four")
+    assert text.whole("one two three ") == ""
+    assert (text.text, text.early) == ("one two three four", {})
+
+
+def test_many_early_pieces_wait_for_the_first_one():
+    text = Streamed()
+    for start in range(1, 2000):
+        text.piece(start, "x")
+    assert text.piece(0, "x") == ""
+    assert (text.text, text.early) == ("x" * 2000, {})
+
+
 def test_a_copy_fills_what_was_lost_on_the_way():
     text = Streamed("one ")
     text.piece(8, "three")
