@@ -67,10 +67,33 @@ test_server_only_install_and_docker_bootstrap() {
 }
 
 test_fresh_install_refuses_busy_ports() {
-  touch "${FAKE}/port_busy"
-  run server --domain oc.example.com --admin-email admin@example.com -y
+  local port
+  for port in 80 443; do
+    echo "${port}" >"${FAKE}/port_busy"
+    run server --domain oc.example.com --admin-email admin@example.com -y
+    expect_status 1
+    expect_out "Port ${port} is already in use"
+  done
+}
+
+test_plain_http_leaves_port_443_to_others() {
+  echo 443 >"${FAKE}/port_busy"
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml &&
+    "$(fake_docker container port opencuria_gateway)" != *443* ]] || fail "the gateway holds port 443"
+  run update
+  expect_status 0
+  # HTTPS comes with an address that has it, once the port is free.
+  sed -i 's|^PUBLIC_URL=.*|PUBLIC_URL=https://oc.example.com|' /opt/opencuria/.env
+  run update
   expect_status 1
-  expect_out "Port 80 is already in use"
+  expect_out "Something else on this host listens on port 443, which the control plane needs."
+  rm "${FAKE}/port_busy"
+  run update
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml &&
+    "$(fake_docker container port opencuria_gateway)" == *443* ]] || fail "the gateway serves no HTTPS"
 }
 
 test_custom_dir_is_found_from_the_unit() {

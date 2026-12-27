@@ -142,7 +142,7 @@ test_takeover_keeps_web_previews() {
   unversioned_proxy 8100 8101 8102
   run update
   expect_taken_over 1.43
-  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.preview-ports.yml ]] ||
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml:compose.preview-ports.yml ]] ||
     fail "COMPOSE_FILE names $(env_of /opt/opencuria/.env COMPOSE_FILE)"
   fake_docker container port opencuria_gateway | grep -q 8102 || fail "the previews are gone"
   grep -q 'https://opencuria.example.com:8100' /opt/opencuria/gateway/Caddyfile || fail "no preview sites"

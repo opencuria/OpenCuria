@@ -287,10 +287,10 @@ test_http_proxy_of_the_host_is_not_asked_for_this_host() {
 test_compose_files_of_the_admin() {
   install_server
   printf 'services:\n  gateway:\n    labels:\n      mine: "1"\n' | tee /srv/mine.yml >/opt/opencuria/compose.mine.yml
-  change_env COMPOSE_FILE=compose.yml:compose.public.yml:compose.mine.yml:/srv/mine.yml
+  change_env COMPOSE_FILE=compose.yml:compose.public.yml:compose.https.yml:compose.mine.yml:/srv/mine.yml
   pointer main 1.50
   updates_to 1.50
-  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.mine.yml:/srv/mine.yml ]] ||
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml:compose.mine.yml:/srv/mine.yml ]] ||
     fail "the admin's files are gone: $(env_of /opt/opencuria/.env COMPOSE_FILE)"
 }
 

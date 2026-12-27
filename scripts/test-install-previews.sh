@@ -16,7 +16,7 @@ test_previews_on_a_domain_get_certificates_on_demand() {
   expect_out "Previews need the DNS record *.preview.opencuria.example.com pointing here"
   [[ "$(env_of /opt/opencuria/.env PREVIEW_DOMAIN)" == preview.opencuria.example.com &&
     -z "$(env_of /opt/opencuria/.env PREVIEW_PORTS)" &&
-    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml ]] ||
+    "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml ]] ||
     fail "preview domain not written"
   # Each preview host gets its certificate on its first visit, if the backend
   # knows it.

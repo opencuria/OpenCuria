@@ -26,7 +26,7 @@ LIBVIRT_PIN_COMMENT="# Set by the OpenCuria installer: works next to Docker."
 # "opencuria update" on the host: the installer of the release in use.
 COMMAND="/usr/local/sbin/opencuria"
 
-COMPOSE_FILES=(compose.yml compose.public.yml compose.preview-ports.yml)
+COMPOSE_FILES=(compose.yml compose.public.yml compose.https.yml compose.preview-ports.yml)
 # What the installer creates inside the installation directory.
 INSTALL_ENTRIES=(.env .bootstrapped active.json "${COMPOSE_FILES[@]}" Caddyfile gateway releases
   runners runner runner.next runner.new runner.old push-proxy secrets backups update)

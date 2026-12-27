@@ -193,6 +193,13 @@ server_caddy() {
 
 proxy_behind_server_caddy() { proxy_colocated && server_caddy; }
 
+# push_proxy_here: a push proxy is installed on this host, or this run adds it.
+push_proxy_here() { [[ "${WITH_PROXY}" -eq 1 || -f "${PUSH_DIR}/.env" ]]; }
+
+# server_https: whether the bundled proxy has an HTTPS site, the control plane's own or
+# that of the push proxy next to it. Plain HTTP needs no port 443.
+server_https() { server_caddy && { [[ "$(server_public_url)" == https://* ]] || push_proxy_here; }; }
+
 # Workspace VMs, networks or storage without an installed runner.
 has_leftovers() {
   [[ "${#VM_DOMAINS[@]}" -gt 0 || "${#VM_NETWORKS[@]}" -gt 0 || "${#LEFTOVER_PATHS[@]}" -gt 0 ]]

@@ -336,6 +336,7 @@ check_ports_free() {
   local port hint="run the control plane behind your own reverse proxy (README)"
   with_server || hint="run the push proxy behind your own reverse proxy (push-proxy/README.md)"
   for port in 80 443; do
+    [[ "${port}" == 80 ]] || ! with_server || server_https || continue
     if [[ -n "$(ss -Hltn "( sport = :${port} )")" ]]; then
       die "Port ${port} is already in use. Free it, or ${hint}."
     fi

@@ -25,7 +25,7 @@ MIRROR_KEYS=(OPENCURIA_RELEASE_POINTERS OPENCURIA_RELEASE_FILES OPENCURIA_RELEAS
   OPENCURIA_SOURCE_IMAGES)
 # What a release needs of the source tree.
 RELEASE_ENTRIES=(install.sh installer compose.yml compose.release.yml compose.public.yml
-  compose.preview-ports.yml Caddyfile runner push-proxy/compose.yml
+  compose.https.yml compose.preview-ports.yml Caddyfile runner push-proxy/compose.yml
   push-proxy/compose.colocated.yml push-proxy/Caddyfile)
 RELEASE_ENTRIES_OPTIONAL=(backend/systemd release-keys compatibility.toml)
 

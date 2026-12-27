@@ -145,11 +145,30 @@ test_proxy_next_to_a_control_plane_without_its_caddy() {
 }
 
 test_proxy_only_refuses_busy_ports() {
+  local port
   make_push_keys
-  touch "${FAKE}/port_busy"
-  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  for port in 80 443; do
+    echo "${port}" >"${FAKE}/port_busy"
+    run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+    expect_status 1
+    expect_out "Port ${port} is already in use. Free it, or run the push proxy behind your own reverse proxy"
+  done
+}
+
+test_proxy_brings_https_to_a_control_plane_without_it() {
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
+  expect_status 0
+  make_push_keys
+  echo 443 >"${FAKE}/port_busy"
+  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
   expect_status 1
-  expect_out "Port 80 is already in use. Free it, or run the push proxy behind your own reverse proxy"
+  expect_out "Something else on this host listens on port 443, which the control plane needs."
+  expect_no_path "${PUSH_ENV}"
+  rm "${FAKE}/port_busy"
+  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml &&
+    "$(fake_docker container port opencuria_gateway)" == *443* ]] || fail "the gateway serves no HTTPS"
 }
 
 test_update_updates_an_installed_proxy() {

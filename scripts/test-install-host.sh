@@ -306,7 +306,10 @@ EOF
 
 stub ss <<'EOF'
 #!/usr/bin/env bash
-[[ ! -f "${FAKE}/port_busy" ]] || echo "LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*"
+# port_busy holds the port that another program of the host listens on.
+busy="$(cat "${FAKE}/port_busy" 2>/dev/null)"
+[[ -z "${busy}" || ( "$*" == *sport* && "$*" != *":${busy} "* ) ]] ||
+  echo "LISTEN 0 4096 127.0.0.2:${busy} 0.0.0.0:*"
 [[ "$*" != *sport* ]] || exit 0
 docker ports 2>/dev/null | sed 's/.*/LISTEN 0 4096 0.0.0.0:& 0.0.0.0:*/'
 EOF

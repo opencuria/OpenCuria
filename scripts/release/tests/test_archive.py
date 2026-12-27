@@ -30,6 +30,7 @@ def test_the_archive_holds_what_a_host_needs_and_no_tests(world):
         "compose.yml",
         "compose.release.yml",
         "compose.public.yml",
+        "compose.https.yml",
         "compose.preview-ports.yml",
         "Caddyfile",
         "backend/systemd/install-recovery-service.sh",
@@ -47,7 +48,12 @@ def test_the_archive_holds_what_a_host_needs_and_no_tests(world):
     assert {name.partition("/")[0] for name in files} == {
         re.sub(r"^:\(glob\)compose\*\.yml$", "compose.yml", entry).partition("/")[0]
         for entry in CONTENT
-    } | {"compose.release.yml", "compose.public.yml", "compose.preview-ports.yml"}
+    } | {
+        "compose.release.yml",
+        "compose.public.yml",
+        "compose.https.yml",
+        "compose.preview-ports.yml",
+    }
     assert not [name for name in files if "/tests/" in name or name.endswith(".pyc")]
 
 

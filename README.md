@@ -40,9 +40,9 @@ The installer asks what the host should run:
 
 Runners need an x86_64 host with KVM running Debian 12+ or Ubuntu 22.04+. The control
 plane needs a domain pointing at the server with ports 80 and 443 open (HTTPS with
-HSTS). Plain HTTP on the server IP, or a runner connecting to an `http://` URL,
-sends passwords and tokens unencrypted and needs `--insecure-http` or an explicit
-confirmation.
+HSTS). Plain HTTP on the server IP (port 80 only), or a runner connecting to an
+`http://` URL, sends passwords and tokens unencrypted and needs `--insecure-http` or an
+explicit confirmation.
 
 Unattended: `… | sudo bash -s -- runner --url URL --token TOKEN` (`--help` lists all
 options). `… -s -- --dev` installs the latest build of the `dev` branch, `… -s -- --proxy`

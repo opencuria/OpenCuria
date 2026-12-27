@@ -51,6 +51,7 @@ compose_file_value() {
   local value=compose.yml entry entries=()
   if server_caddy; then
     value+=:compose.public.yml
+    ! server_https || value+=:compose.https.yml
     [[ -z "${PREVIEW_PORTS}" ]] || value+=:compose.preview-ports.yml
   fi
   IFS=: read -ra entries <<<"$(env_value "${INSTALL_DIR}/.env" COMPOSE_FILE)"

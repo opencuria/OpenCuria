@@ -58,7 +58,7 @@ preview_site() {
 push_site() {
   local domain="${PROXY_DOMAIN}"
   [[ -n "${domain}" ]] || domain="$(env_value "${PUSH_DIR}/.env" PUSH_PROXY_DOMAIN)"
-  if [[ "${WITH_PROXY}" -eq 0 && ! -f "${PUSH_DIR}/.env" ]] || [[ -z "${domain}" ]]; then return 0; fi
+  push_proxy_here && [[ -n "${domain}" ]] || return 0
   printf '\n# Push proxy on this host (%s), added by install.sh.\n' "${PUSH_DIR}"
   sed -e '/^#/d' -e "s/{\$PUSH_PROXY_DOMAIN}/${domain}/" "$1/push-proxy/Caddyfile"
 }
@@ -166,7 +166,8 @@ gateway_ports() { # the ports the gateway publishes by .env, one per line
     printf '%s\n' "${value##*:}"
   done
   server_caddy || return 0
-  printf '80\n443\n'
+  printf '80\n'
+  ! server_https || printf '443\n'
   value="${PREVIEW_PORTS:-$(env_value "${INSTALL_DIR}/.env" PREVIEW_PORTS)}"
   [[ -n "${value}" ]] || return 0
   for ((port = ${value%-*}; port <= ${value#*-}; port++)); do printf '%s\n' "${port}"; done
