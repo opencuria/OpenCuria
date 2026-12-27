@@ -23,12 +23,6 @@ INCARNATION = {"runtime": "qemu", "resource_id": "guest"}
 SECRET_PATH = "/var/lib/opencuria/secret-token"
 
 
-@pytest.fixture(autouse=True)
-def isolated_helper_observation(monkeypatch):
-    """Keep journal inspection independent of unrelated host disk helpers."""
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
-
-
 @pytest.fixture
 def stopped(tmp_path):
     """A stopped, scrubbed guest behind the production command graph."""

@@ -35,11 +35,6 @@ def _current_task() -> asyncio.Task[Any]:
     return task
 
 
-@pytest.fixture(autouse=True)
-def no_foreign_helpers(monkeypatch):
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
-
-
 @pytest.mark.asyncio
 async def test_inspect_request_seals_quiescent_missing_identity(tmp_path):
     executor, socket, _ = executor_for(tmp_path)

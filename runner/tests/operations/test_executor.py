@@ -187,7 +187,7 @@ async def test_terminal_inspection_keeps_target_fenced_but_allows_other_targets(
 
 @pytest.mark.asyncio
 async def test_recovery_retries_transient_inspection_and_continues_other_records(
-    tmp_path, monkeypatch
+    tmp_path,
 ):
     journal = Journal(str(tmp_path), defer_recovery=True)
     for operation_id in ("first", "second"):
@@ -195,7 +195,6 @@ async def test_recovery_retries_transient_inspection_and_continues_other_records
     socket = Socket(AsyncMock())
     reconciler = AsyncMock(side_effect=[OSError("runtime unavailable"), None, None])
     executor = make_executor(socket, journal, reconciler=reconciler)
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     await executor.replay()
     assert _result(journal, "first") is None
     second = _result(journal, "second")
@@ -314,7 +313,7 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["restart", "failed_cleanup"])
 async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
-    tmp_path, monkeypatch, stage
+    tmp_path, stage
 ):
     snapshot: JsonObject = {
         "complete": True,
@@ -341,7 +340,6 @@ async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
     if stage == "restart":
         journal.begin("task:build_image", data)
     executor = make_executor(socket, journal, observer=observer)
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     if stage == "failed_cleanup":
         await socket.handlers["/"]["task:build_image"](data)
     await executor.replay()

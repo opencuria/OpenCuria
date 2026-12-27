@@ -78,9 +78,7 @@ async def test_workspace_absence_never_hides_unavailable_observation(tmp_path, f
         await r.workspace_removed("removed-guest")
 
 
-async def test_restarted_partial_create_can_be_recovered_and_removed(
-    builder, tmp_path, monkeypatch
-):
+async def test_restarted_partial_create_can_be_recovered_and_removed(builder, tmp_path):
     from src.service import WorkspaceService
     from src.services.operation_journal import Journal
     from tests.support.interface import Socket, command
@@ -103,7 +101,6 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
         observer=service,
         reconciler=service.publication_evidence,
     )
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     service.lifecycle._confirm_workspace_ended = AsyncMock()
     try:
         await executor.replay()

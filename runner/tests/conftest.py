@@ -46,6 +46,17 @@ def guest_control_root(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.fixture(autouse=True)
+def no_foreign_disk_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep recovery from waiting for the disk helpers of other tests and programs.
+
+    The runner looks for them (``qemu-img`` and the like) among all processes of the
+    host. A test of that wait replaces the answer itself.
+    """
+    for module in ("src.operations.executor", "src.service"):
+        monkeypatch.setattr(f"{module}.disk_helpers_active", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def operation_journals_closed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Close the operation journals a test opened, as the runner's stop does.
 

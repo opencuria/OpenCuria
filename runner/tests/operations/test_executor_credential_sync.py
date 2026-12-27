@@ -72,7 +72,7 @@ async def test_inspection_does_not_recover_while_disk_helpers_are_active(
 
 @pytest.mark.parametrize("finished", [False, True])
 async def test_inspection_reports_only_typed_publication_ownership_conflicts(
-    tmp_path, monkeypatch, finished
+    tmp_path, finished
 ):
     from src.runtime.recovery import RecoveryConflictError
 
@@ -92,7 +92,6 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
     observer.recover_interrupted_operation = AsyncMock(
         side_effect=RecoveryConflictError("Publication staging file ownership changed")
     )
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     evidence = await executor.inspect(payload)
     assert evidence["identity"]["operation_id"] == payload["operation_id"]
     assert evidence["instance_id"] == executor.journal.instance_id

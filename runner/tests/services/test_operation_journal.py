@@ -22,12 +22,6 @@ def _quiescent_observer() -> SimpleNamespace:
     )
 
 
-@pytest.fixture(autouse=True)
-def isolated_helper_observation(monkeypatch):
-    """Keep synthetic inventories independent of unrelated host disk helpers."""
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
-
-
 def command():
     return {
         "task_id": "task",
