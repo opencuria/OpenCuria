@@ -22,6 +22,8 @@ pythonpath = ["../scripts"]
 branch = true
 source = ["src"]
 relative_files = true
+# The tests also run the daemon as a process of its own, which ends at once.
+patch = ["subprocess", "_exit"]
 
 [tool.coverage.report]
 # Lines only the type checker reads.
@@ -54,7 +56,7 @@ layers = [
   "service",
   "services",
   "runtime",
-  "config | models | realtime",
+  "config | models | realtime | versions",
   "generated",
 ]
 
@@ -102,6 +104,7 @@ forbidden_modules = [
   "src.operations",
   "src.runtime",
   "src.service",
+  "src.services.control_files",
   "src.services.credentials",
   "src.services.editor_protocol",
   "src.services.files",
@@ -109,8 +112,18 @@ forbidden_modules = [
   "src.services.harness_exec",
   "src.services.images",
   "src.services.operation_journal",
+  "src.services.process_adoption",
+  "src.services.process_endings",
+  "src.services.request_store",
+  "src.services.releases",
+  "src.services.runner_identity",
+  "src.services.self_update",
   "src.services.sessions",
+  "src.services.state_database",
+  "src.services.steady_clock",
   "src.services.system_metrics",
+  "src.services.systemd",
+  "src.services.update_state",
   "src.services.windows_activation",
   "src.services.workspace_helpers",
   "src.services.workspace_lifecycle",
@@ -136,6 +149,7 @@ forbidden_modules = [
   "src.runtime",
   "src.service",
   "src.services.capture_fence",
+  "src.services.control_files",
   "src.services.credentials",
   "src.services.editor_protocol",
   "src.services.files",
@@ -143,7 +157,17 @@ forbidden_modules = [
   "src.services.harness_exec",
   "src.services.images",
   "src.services.operation_journal",
+  "src.services.process_adoption",
+  "src.services.process_endings",
+  "src.services.request_store",
+  "src.services.releases",
+  "src.services.runner_identity",
+  "src.services.self_update",
   "src.services.sessions",
+  "src.services.state_database",
+  "src.services.steady_clock",
+  "src.services.systemd",
+  "src.services.update_state",
   "src.services.windows_activation",
   "src.services.workspace_helpers",
   "src.services.workspace_lifecycle",
@@ -166,7 +190,7 @@ name = "runner operations layers"
 type = "layers"
 containers = ["src.operations"]
 exhaustive = true
-layers = ["executor", "commands", "evidence", "context"]
+layers = ["control", "executor", "commands", "evidence", "context | observers | records"]
 
 [[tool.importlinter.contracts]]
 # Lifecycle orchestration over Git, harness exec and sessions, which share
@@ -180,8 +204,8 @@ layers = [
   "git | harness_exec | sessions",
   "credentials",
   "files | images",
-  "capture_fence",
-  "editor_protocol | operation_journal | system_metrics | windows_activation | workspace_helpers | workspace_registry | workspace_targets",
+  "capture_fence | operation_journal | process_endings | request_store | self_update",
+  "control_files | editor_protocol | process_adoption | releases | runner_identity | state_database | steady_clock | system_metrics | systemd | update_state | windows_activation | workspace_helpers | workspace_registry | workspace_targets",
 ]
 
 [[tool.importlinter.contracts]]
@@ -208,17 +232,21 @@ layers = [
 
 [[tool.importlinter.contracts]]
 # The QEMU runtime and the artifact manager implement the runtime contract
-# (base) over the managed process supervisor and shared runtime helpers.
+# (base) over the managed processes' guest programs (guest_launcher with
+# guest_agent_env, guest_broker with guest_channels, guest_relay), their client
+# and shared runtime helpers.
 name = "runner runtime layers"
 type = "layers"
 containers = ["src.runtime"]
 exhaustive = true
 layers = [
   "artifacts | qemu",
-  "base",
+  "base | broker_client",
   "managed_process",
   "agent_env | diagnostics | display_stream | fencing | recovery | stream_wrapper",
-  "guest_paths | json_values",
+  "guest_broker | guest_paths | guest_relay | json_values",
+  "guest_launcher",
+  "guest_agent_env | guest_channels",
 ]
 
 [[tool.importlinter.contracts]]
@@ -234,12 +262,13 @@ layers = [
   "lifecycle",
   "display",
   "guest_tcp",
+  "guest_process",
   "guest_exec",
   "ssh",
   "disks | inventory | network",
   "guest_isolation",
   "host",
-  "host_input_guard | windows_media",
+  "host_input_guard | verified_digests | windows_media",
   "downloads | guest_os | host_commands | network_filter | storage",
 ]
 

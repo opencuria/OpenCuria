@@ -20,7 +20,7 @@ from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from src.services.workspace_lifecycle import LifecycleServices, WorkspaceLifecycle
 from src.services.workspace_registry import WorkspaceRegistry
-from tests.support.runtime import FakeRuntime, runtime_with
+from tests.support.runtime import GUEST_TOKEN, FakeRuntime, runtime_with
 
 
 class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +58,7 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> DesktopManager:
         manager = DesktopManager(
             get_cached=lambda _: WorkspaceInfo(self.ws, "guest", "running"),
+            get_runtime=lambda _: FakeRuntime(),
             lease_store=self.store,
             epoch="epoch",
             close_owner_streams=close or AsyncMock(return_value=True),
@@ -89,9 +90,7 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(3600)
 
         runtime = runtime_with(
-            probe_managed_token=AsyncMock(
-                return_value={"boot_id": "boot-1", "init_starttime": "123"}
-            ),
+            probe_managed_token=AsyncMock(return_value=dict(GUEST_TOKEN)),
             spawn_process=AsyncMock(return_value=object()),
             close_managed_process=AsyncMock(return_value=True),
             process_close=AsyncMock(return_value=True),

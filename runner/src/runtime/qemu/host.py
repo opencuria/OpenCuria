@@ -19,6 +19,7 @@ from typing import BinaryIO
 import libvirt
 import structlog
 from defusedxml.ElementTree import fromstring as parse_xml
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.runtime.base import RuntimeBackend
@@ -37,6 +38,7 @@ from .host_commands import host_program, run_host_program, run_tool_status
 from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
 from .storage import ensure_directory, restrict_tree, sha256_digest
+from .verified_digests import PublicationDigest, VerifiedDigests
 from .windows_media import WindowsMedia
 
 logger = structlog.get_logger(__name__)
@@ -114,22 +116,14 @@ def _file_signature(value: os.stat_result) -> tuple[int, ...]:
     )
 
 
-@dataclass(frozen=True)
-class _PublicationDigest:
-    """A publication's SHA-256 as hashed for one file identity."""
-
-    signature: tuple[int, ...]
-    sha256: str
-    #: Hashed after dropping the file's clean pages: the bytes storage holds.
-    stored: bool
-
-
-def _hash_publication(stream: BinaryIO, *, stored: bool) -> str:
+def _hash_publication(
+    stream: BinaryIO, stopped: threading.Event, *, stored: bool
+) -> str:
     """Hash an opened publication; ``stored`` reads past the page cache."""
     if stored:
         # Clean pages only: publications are flushed and read-only.
         os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-    return sha256_digest(stream)
+    return sha256_digest(stream, stopped)
 
 
 @dataclass(frozen=True)
@@ -247,9 +241,11 @@ class QemuHost(RuntimeBackend):
     #: Publication path sent by the control plane; distinct from the cloud
     #: image cache.
     _build_image_dir: Path = Path("/var/lib/opencuria/base-images")
+    _verified_digests: VerifiedDigests | None = None
 
     def __init__(self, settings: RunnerSettings) -> None:
-        self._publication_hash_cache: dict[str, _PublicationDigest] = {}
+        self._verified_digests = VerifiedDigests(settings.state_dir)
+        self._publication_hash_cache = self._verified_digests.known()
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
         self._conn: libvirt.virConnect | None = None
@@ -368,6 +364,16 @@ class QemuHost(RuntimeBackend):
         """Windows installation media of this runner."""
         return WindowsMedia(self._settings)
 
+    @cached_property
+    def _inspections_stopped(self) -> threading.Event:
+        """Set once the runner stops: no image is hashed any more."""
+        return threading.Event()
+
+    @override
+    def stop_inspections(self) -> None:
+        """Let go of the images that an inventory hashes."""
+        self._inspections_stopped.set()
+
     def _serial_log_path(self, instance_id: str) -> Path:
         """Path of the guest's COM1 log (Windows bootstrap and generalize results)."""
         return self._disk_dir / f"{instance_id}-serial.log"
@@ -378,8 +384,11 @@ class QemuHost(RuntimeBackend):
 
     def _workspace_owned_paths(self, instance_id: str) -> tuple[Path, ...]:
         """Every host file a workspace owns besides libvirt-managed state."""
+        disk = self._disk_path(instance_id)
         return (
-            self._disk_path(instance_id),
+            disk,
+            # A hard stop while the disk was created leaves another link to it.
+            *disk.parent.glob(f"{disk.name}.tmp-*"),
             self._cloud_init_iso_path(instance_id),
             self._disk_dir / f"{instance_id}-cloud-init",
             self._host_key_file(instance_id),
@@ -448,7 +457,7 @@ class QemuHost(RuntimeBackend):
 
     def _cached_publication_digest(
         self, key: str, signature: tuple[int, ...], *, stored: bool
-    ) -> _PublicationDigest | None:
+    ) -> PublicationDigest | None:
         """Return the cached digest of an unchanged file that answers the request."""
         cached = self._publication_hash_cache.get(key)
         if cached is None or cached.signature != signature:
@@ -484,8 +493,10 @@ class QemuHost(RuntimeBackend):
                 ):
                     raise ValueError("Publication changed during inspection")
                 if entry is None:
-                    digest = _hash_publication(stream, stored=stored)
-                    entry = _PublicationDigest(signature, digest, stored)
+                    digest = _hash_publication(
+                        stream, self._inspections_stopped, stored=stored
+                    )
+                    entry = PublicationDigest(signature, digest, stored)
                 if (
                     _file_signature(os.fstat(stream.fileno())) != signature
                     or _file_signature(path.stat(follow_symlinks=False)) != signature
@@ -548,7 +559,15 @@ class QemuHost(RuntimeBackend):
                 f"Publication sha256 {digest} differs from its marker "
                 f"{manifest.get('sha256')}"
             )
+        self._keep_verified_digest(str(path.absolute()))
         return manifest
+
+    def _keep_verified_digest(self, key: str) -> None:
+        """Spare the runner's next process the hashing of an intact image."""
+        with self._publication_hash_lock:
+            digest = self._publication_hash_cache.get(key)
+            if self._verified_digests is not None and digest is not None:
+                self._verified_digests.keep(key, digest)
 
     def _get_domain(self, instance_id: str) -> libvirt.virDomain:
         """Look up a libvirt domain by instance_id."""

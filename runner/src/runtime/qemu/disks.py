@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 import structlog
+from typing_extensions import override
 
 from src.runtime.diagnostics import (
     DISK_BELOW_IMAGE_MINIMUM,
@@ -140,6 +141,19 @@ class QemuDisks(QemuHost):
             "Unsupported QEMU base distro "
             f"'{base_distro or 'unknown'}'. Use ubuntu:<version>."
         )
+
+    @override
+    async def prepare_host(self) -> None:
+        """Remove the downloads that a hard stop of the last process interrupted."""
+        await super().prepare_host()
+        await asyncio.to_thread(self._remove_partial_downloads)
+
+    def _remove_partial_downloads(self) -> None:
+        images = Path(self._settings.qemu_image_cache_dir)
+        for directory in (images, self._windows.cache_dir):
+            for partial in directory.glob("*.tmp"):
+                partial.unlink(missing_ok=True)
+                logger.info("qemu_partial_download_removed", path=str(partial))
 
     def _ensure_ubuntu_cloud_image(self, version: str) -> Path:
         """Return a cached Ubuntu cloud image, downloading it on first use."""

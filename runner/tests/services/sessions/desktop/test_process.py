@@ -20,7 +20,7 @@ from typing_extensions import override
 from src.models import DesktopSession
 from src.runtime.base import GuestCommand, GuestLifecycleChangedError, RuntimeBackend
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import MANAGED_CODE
+from src.runtime.managed_process import LAUNCHER
 from src.services.sessions.desktop.process import (
     DESKTOP_SESSION_COMMAND,
     DESKTOP_STOP_COMMAND,
@@ -83,7 +83,7 @@ async def test_desktop_cleanup_preserves_agent_wrappers_and_other_displays(
             sys.executable,
             "-c",
             "import time; time.sleep(30)",
-            MANAGED_CODE,
+            LAUNCHER,
         )
         processes.append(agent)
         processes.extend(

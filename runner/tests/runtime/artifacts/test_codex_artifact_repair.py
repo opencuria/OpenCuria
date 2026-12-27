@@ -282,9 +282,10 @@ def _install_request(manager, tmp_path: Path) -> codex._GuestRequest:
     )
 
 
+@pytest.mark.parametrize("prefix", [codex.SET_ASIDE_PREFIX, codex.STAGE_PREFIX])
 @pytest.mark.asyncio
-async def test_leftover_set_aside_trees_go_on_the_next_run_unfollowed(
-    setup_codex, tmp_path
+async def test_leftover_trees_go_on_the_next_run_unfollowed(
+    setup_codex, tmp_path, prefix
 ):
     manager, _runtime, _info = setup_codex
     installed = await _installed(manager)
@@ -294,8 +295,8 @@ async def test_leftover_set_aside_trees_go_on_the_next_run_unfollowed(
     outside.mkdir()
     (outside / "keep").write_text("keep")
     outside.chmod(0o555)
-    (parent / (codex.SET_ASIDE_PREFIX + "old")).symlink_to(outside)
-    earlier = parent / (codex.SET_ASIDE_PREFIX + "tree")
+    (parent / (prefix + "old")).symlink_to(outside)
+    earlier = parent / (prefix + "tree")
     (earlier / "bin").mkdir(parents=True)
     (earlier / "bin" / "file").write_text("x")
     (earlier / "bin").chmod(0o555)
@@ -304,7 +305,7 @@ async def test_leftover_set_aside_trees_go_on_the_next_run_unfollowed(
     with structlog.testing.capture_logs() as logs:
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
-    assert not set_aside(installed)
+    assert not list(parent.glob(prefix + "*"))
     assert installed.stat().st_ino == inode
     assert not _warnings(logs)
     assert (outside / "keep").read_text() == "keep"

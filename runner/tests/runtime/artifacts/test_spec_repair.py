@@ -19,6 +19,8 @@ from tests.runtime.artifacts.claude_fixtures import (
 )
 from tests.support.local_runtime import run_guest_command, run_guest_command_sync
 
+GUEST_PATH = "/usr/bin:/bin"
+
 
 def _install(
     tmp_path: Path, binary: str = "claude", token: str = ""
@@ -56,7 +58,7 @@ def _refusing_tool(tmp_path: Path, name: str, refused: str) -> Path:
     """A PATH directory whose *name* fails for arguments matching *refused*."""
     tools = tmp_path / "tools"
     tools.mkdir(exist_ok=True)
-    real = shutil.which(name)
+    real = shutil.which(name, path=GUEST_PATH)
     assert real is not None
     tool = tools / name
     tool.write_text(
@@ -233,7 +235,7 @@ def test_a_binary_that_cannot_be_renamed_aside_fails_cleanly(tmp_path):
             str(tmp_path / "guest" / "runtimes"),
             "claude",
         ],
-        env={"PATH": f"{tools}:/usr/bin:/bin"},
+        env={"PATH": f"{tools}:{GUEST_PATH}"},
     )
 
     assert (result.returncode, result.stdout) == (
@@ -268,7 +270,7 @@ def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_pa
             str(tmp_path / "guest" / "runtimes"),
             "claude",
         ],
-        env={"PATH": f"{tools}:/usr/bin:/bin"},
+        env={"PATH": f"{tools}:{GUEST_PATH}"},
     )
 
     assert (result.returncode, result.stdout) == (
@@ -294,15 +296,19 @@ def test_a_set_aside_copy_that_cannot_be_deleted_yet_goes_on_the_next_run(tmp_pa
     assert final.stat().st_ino == inode
 
 
-def test_a_leftover_set_aside_link_is_deleted_without_following_it(tmp_path):
+@pytest.mark.parametrize("prefix", [".claude-corrupt-", ".claude-stage-"])
+def test_what_earlier_attempts_left_is_deleted_without_following_links(
+    tmp_path, prefix
+):
     assert _install(tmp_path) == (0, "2.1.354\n")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep").write_text("keep")
     version_dir = _version_dir(tmp_path)
-    (version_dir / ".claude-corrupt-link").symlink_to(outside)
-    (version_dir / ".claude-corrupt-tree").mkdir()
-    (version_dir / ".claude-corrupt-tree" / "claude").write_text("old")
+    (version_dir / f"{prefix}link").symlink_to(outside)
+    (version_dir / f"{prefix}file").write_text("cut o")
+    (version_dir / f"{prefix}tree").mkdir()
+    (version_dir / f"{prefix}tree" / "claude").write_text("old")
 
     assert _install(tmp_path) == (0, "2.1.354\n")
 

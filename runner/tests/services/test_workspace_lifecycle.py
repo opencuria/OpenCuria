@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
@@ -431,3 +433,40 @@ async def test_transitions_run_inside_the_lifecycle_and_respect_a_capture() -> N
             await rig.lifecycle.inject_credentials(WORKSPACE, CREDENTIALS)
     assert rig.registry.lifecycle_mark(WORKSPACE).epoch == epoch
     assert marks == [True]
+
+
+async def test_live_work_that_waits_for_a_credential_sync_goes_on_after_it() -> None:
+    """A stop makes the same work stale: its process ended with the guest."""
+    rig = Rig()
+    rig.cached()
+    fence = CaptureFence(rig.registry)
+    rig.lifecycle.capture_fence = fence
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def effect(*args: object, **kwargs: object) -> bool:
+        entered.set()
+        await release.wait()
+        return True
+
+    async def read_a_stream() -> str:
+        async with fence.interaction(WORKSPACE):
+            return "read"
+
+    async def read_during(operation: Awaitable[bool]) -> str:
+        entered.clear()
+        release.clear()
+        running = asyncio.ensure_future(operation)
+        await entered.wait()
+        reading = asyncio.create_task(read_a_stream())
+        await asyncio.sleep(0)
+        assert not reading.done()
+        release.set()
+        await running
+        return await asyncio.wait_for(reading, 1)
+
+    rig.credentials.inject_workspace_credentials = effect
+    synced = rig.lifecycle.inject_credentials(WORKSPACE, CREDENTIALS)
+    assert await read_during(synced) == "read"
+    rig.streams.close_workspace_streams = effect
+    with pytest.raises(RuntimeError, match="lifecycle changed while waiting"):
+        await read_during(rig.lifecycle.stop_workspace(WORKSPACE))

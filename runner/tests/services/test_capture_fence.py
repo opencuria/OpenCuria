@@ -169,6 +169,17 @@ async def test_admitted_work_made_stale_by_a_lifecycle_is_rejected(registry):
         fence.check_current(WORKSPACE)
 
 
+async def test_work_stays_valid_through_an_operation_that_keeps_the_guest(registry):
+    fence = CaptureFence(registry)
+    async with fence.interaction(WORKSPACE):
+        async with registry.lifecycle(WORKSPACE, keeps_guest=True):
+            queued = asyncio.create_task(_admit(fence, WORKSPACE))
+            await asyncio.sleep(0)
+            assert not queued.done()
+        fence.check_current(WORKSPACE)
+    await asyncio.wait_for(queued, 1)
+
+
 async def test_stale_work_on_a_removed_workspace_reports_it_missing(registry):
     fence = CaptureFence(registry)
     async with fence.interaction(WORKSPACE):

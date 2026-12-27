@@ -62,6 +62,7 @@ FILES = frozenset(
 EXIT_DAMAGED = 9
 #: Name prefix of an invalid runtime renamed aside until it is deleted.
 SET_ASIDE_PREFIX = ".cua-corrupt-"
+STAGE_PREFIX = ".cua-stage-"
 ASSET = (
     Path(__file__).parents[1] / "assets" / f"computer-use-{VERSION}.tar.gz"
     if "__file__" in globals()
@@ -468,8 +469,8 @@ def _discard(path: Path) -> None:
         path.unlink()
 
 
-def _discard_set_aside(paths: Iterable[Path]) -> None:
-    """Delete set-aside runtimes; one that cannot go yet stays for the next run."""
+def _discard_all(paths: Iterable[Path]) -> None:
+    """Delete these runtimes; one that cannot go yet stays for the next run."""
     for path in paths:
         with contextlib.suppress(OSError):
             _discard(path)
@@ -494,18 +495,20 @@ def _set_aside(
     try:
         yield
     finally:
-        _discard_set_aside([aside])
+        _discard_all([aside])
 
 
 def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Keep an intact runtime, else publish one verified fresh copy.
 
     An invalid runtime is set aside first and deleted once the attempt ends,
-    like any set-aside copy an earlier attempt could not delete. A fresh copy
+    like anything an earlier attempt left behind: a set-aside copy it could not
+    delete, or its unfinished copy after a power loss or a kill. A fresh copy
     that fails verification raises :class:`DamagedInstallationError`; there is
     no second attempt.
     """
-    _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
+    for prefix in (SET_ASIDE_PREFIX, STAGE_PREFIX):
+        _discard_all(sorted(parent.glob(prefix + "*")))
     if not os.path.lexists(final):
         _publish_fresh_copy(request, parent, final)
         return
@@ -517,7 +520,7 @@ def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
 
 def _publish_fresh_copy(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Publish and reverify one fresh copy where no runtime is."""
-    stage = Path(tempfile.mkdtemp(prefix=".cua-stage-", dir=parent))
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=parent))
     try:
         _fill_stage(stage, final, request)
         _publish(stage, final)

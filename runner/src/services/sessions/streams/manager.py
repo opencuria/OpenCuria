@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterable
 
 import structlog
 from typing_extensions import override
 
 from src.runtime.base import RuntimeBackend
 
+from .adoption import StreamAdoption
 from .intents import StreamIntentRow
 from .session import STREAM_SETTLE_TIMEOUT, StreamCloseResult, StreamSession
-from .start import StreamStarts
 
 logger = structlog.get_logger(__name__)
 
-#: Runtime states that prove the bound guest incarnation is gone.
-_ENDED_STATES = frozenset({"stopped", "exited", "dead", "removed"})
+
+def _give_up(session: StreamSession) -> None:
+    """Take no more calls for *session* and stop attaching to its process."""
+    session.closed = True
+    if session.adoption is not None:
+        session.adoption.cancel()
 
 
 async def _settle(session: StreamSession | None) -> None:
@@ -36,7 +39,7 @@ async def _instance_absent(runtime: RuntimeBackend, instance_id: str) -> bool:
         return False
 
 
-class StreamManager(StreamStarts):
+class StreamManager(StreamAdoption):
     """Own workspace process and TCP streams and their verified cleanup."""
 
     @override
@@ -57,7 +60,7 @@ class StreamManager(StreamStarts):
             closed = await self._close_intent(record, None)
         else:
             if session.closing is None or session.closing.done():
-                session.closed = True
+                _give_up(session)
                 session.closing = asyncio.create_task(
                     self._close_intent(record, session)
                 )
@@ -148,13 +151,6 @@ class StreamManager(StreamStarts):
             return True
         return await runtime.process_close(session.handle) is True
 
-    async def _forget(self, sessions: Iterable[StreamSession]) -> None:
-        """Drop the given sessions unless a newer one took their connection id."""
-        async with self._streams_guard:
-            for session in sessions:
-                if self._streams.get(session.connection_id) is session:
-                    del self._streams[session.connection_id]
-
     @staticmethod
     async def _incarnation_gone(runtime: RuntimeBackend, instance_id: str) -> bool:
         """Accept only successful, explicit old-incarnation death evidence.
@@ -168,7 +164,7 @@ class StreamManager(StreamStarts):
         except Exception:
             logger.debug("stream_instance_status_unknown", exc_info=True)
             return await _instance_absent(runtime, instance_id)
-        return status.instance_id == instance_id and status.status in _ENDED_STATES
+        return status.instance_id == instance_id and status.is_off
 
     async def confirm_workspace_ended(
         self,
@@ -194,7 +190,7 @@ class StreamManager(StreamStarts):
                 if r["connection_id"] in self._streams
             ]
             for session in sessions:
-                session.closed = True
+                _give_up(session)
                 await _settle(session)
             runtime = self._bound_runtime(workspace_id)
             if rows and not await self._incarnation_gone(runtime, instance_id):
@@ -290,18 +286,29 @@ class StreamManager(StreamStarts):
             )
         return closed
 
-    async def close_all_streams(self, *, reason: str = "") -> int:
-        """Close every tracked stream (shutdown/disconnect path)."""
-        closed = await self._close_managed(
-            [s.connection_id for s in self._streams.values() if s.owner]
-        )
+    async def detach_all(self) -> None:
+        """Leave managed streams to the runner's next process, close the others."""
+        self._detached = True
+        for session in self._streams.values():
+            if session.adoption is not None:
+                session.adoption.cancel()
         async with self._streams_guard:
-            sessions = [s for s in self._streams.values() if not s.owner]
-            for session in sessions:
+            unmanaged = [s for s in self._streams.values() if s.owner is None]
+            for session in unmanaged:
                 self._streams.pop(session.connection_id)
-        closed += await self._close_unmanaged(
-            sessions, "stream_close_all_failed", reason
+        handles = [
+            (s.runtime, s.handle)
+            for s in self._streams.values()
+            if s.handle is not None
+        ]
+        failures = await asyncio.gather(
+            *(runtime.process_detach(handle) for runtime, handle in handles),
+            return_exceptions=True,
         )
-        if sessions:
-            logger.info("all_streams_closed", count=closed, reason=reason)
-        return closed
+        for failure in failures:
+            if failure is not None:
+                logger.warning("stream_detach_failed", exc_info=failure)
+        closed = await self._close_unmanaged(
+            unmanaged, "stream_close_all_failed", "runner_shutdown"
+        )
+        logger.info("streams_detached", detached=len(handles), closed=closed)

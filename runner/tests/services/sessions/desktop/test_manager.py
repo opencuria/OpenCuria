@@ -434,7 +434,7 @@ def service(tmp_path) -> WorkspaceService:
     svc = WorkspaceService(
         runtime=runtime, settings=RunnerSettings(state_dir=str(tmp_path))
     )
-    svc.configure_desktop_leases(str(tmp_path), "desktop-test-epoch")
+    svc.configure_state(str(tmp_path), "desktop-test-epoch")
     workspace_id = uuid.uuid4()
     svc.registry._cache[workspace_id] = WorkspaceInfo(
         workspace_id=workspace_id,

@@ -29,8 +29,8 @@ from typing_extensions import override
 from src.config import RunnerSettings
 from src.runtime.base import ProcessHandle, TcpForwardingRefusedError
 
-from .guest_exec import QemuGuestExec
 from .guest_os import WINDOWS
+from .guest_process import QemuGuestProcess
 from .ssh import open_channel
 
 logger = structlog.get_logger(__name__)
@@ -143,7 +143,7 @@ async def _dial(
     )
 
 
-class QemuGuestTcp(QemuGuestExec):
+class QemuGuestTcp(QemuGuestProcess):
     """Open TCP connections in guests; they are driven like process streams."""
 
     def __init__(self, settings: RunnerSettings) -> None:
@@ -189,11 +189,13 @@ class QemuGuestTcp(QemuGuestExec):
             return b""
 
     @override
-    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
+    async def process_write(
+        self, handle: ProcessHandle, data: bytes, sequence: int | None = None
+    ) -> None:
         """Send raw bytes to the process or the connection's peer."""
         connection = handle.handle
         if not isinstance(connection, _GuestConnection):
-            await super().process_write(handle, data)
+            await super().process_write(handle, data, sequence)
             return
         if handle.closed or not data:
             return
@@ -203,11 +205,13 @@ class QemuGuestTcp(QemuGuestExec):
             raise RuntimeError(f"stream write failed: {exc}") from exc
 
     @override
-    async def process_write_eof(self, handle: ProcessHandle) -> None:
+    async def process_write_eof(
+        self, handle: ProcessHandle, sequence: int | None = None
+    ) -> None:
         """Half-close the process stdin or the connection."""
         connection = handle.handle
         if not isinstance(connection, _GuestConnection):
-            await super().process_write_eof(handle)
+            await super().process_write_eof(handle, sequence)
         elif not handle.closed:
             with contextlib.suppress(asyncssh.Error, OSError):
                 connection.writer.write_eof()

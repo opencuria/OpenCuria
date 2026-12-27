@@ -386,7 +386,12 @@ async def test_invalid_paths_never_start_or_reattach(
     else:
         candidate[field] = invalid
     await interface._sio.handlers["/"]["harness:process_start"](
-        {**candidate, "workspace_id": str(workspace_id), "command": "sleep 60"}
+        {
+            **candidate,
+            "workspace_id": str(workspace_id),
+            "request_id": "r1",
+            "command": "sleep 60",
+        }
     )
     assert "error" in _last_emit(interface)[1]
     result = await service.background.verify_and_reattach_background_processes(

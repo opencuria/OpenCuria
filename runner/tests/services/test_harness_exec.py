@@ -5,24 +5,34 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import dataclasses
 import hashlib
+import sqlite3
 import tracemalloc
 import uuid
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.models import WorkspaceInfo
-from src.runtime.base import CommandOutputLimitError, RuntimeBackend
-from src.runtime.guest_paths import GUEST_TMP
+from src.runtime.base import CommandOutputLimitError
+from src.runtime.guest_paths import GUEST_TMP, guest_control_path
+from src.runtime.managed_process import ProcessLaunch
 from src.services.harness_exec import (
     HARNESS_OUTPUT_LIMIT,
     HARNESS_STREAM_LIMIT,
+    CommandInterruptedError,
+    HarnessCommand,
     HarnessExecService,
 )
+from src.services.request_store import RequestStore
 from src.services.workspace_targets import WorkspaceTargets
-from tests.support.local_runtime import LocalFileRuntime
+from tests.support.guest import RawClient, is_running, kill, pid_of, process_state
+from tests.support.streams import ManagedProcessRuntime
+from tests.support.waiting import eventually
+
+WORKSPACE = uuid.UUID(int=1)
 
 
 def _frame(stdout: bytes, stderr: bytes, code: int = 0) -> str:
@@ -179,36 +189,52 @@ def test_partial_and_reordered_markers(frame: str, expected: tuple[str, str]) ->
     assert HarnessExecService._parse_harness_exec_output(frame) == expected
 
 
-def _service(
-    runtime: RuntimeBackend, tmp_path: Path
-) -> tuple[HarnessExecService, uuid.UUID]:
-    workspace_id = uuid.uuid4()
-    info = WorkspaceInfo(workspace_id, "local", "running")
-    return (
-        HarnessExecService(
-            WorkspaceTargets(lambda _: info, lambda _: runtime),
-            credential_env_file=str(tmp_path / "absent-credentials"),
-        ),
-        workspace_id,
+@pytest.fixture
+def runtime() -> ManagedProcessRuntime:
+    return ManagedProcessRuntime()
+
+
+@pytest.fixture
+def service(tmp_path: Path, runtime: ManagedProcessRuntime) -> HarnessExecService:
+    return _service_of_a_new_process(tmp_path, runtime)
+
+
+def _service_of_a_new_process(
+    tmp_path: Path, runtime: ManagedProcessRuntime, instance_id: str = "guest"
+) -> HarnessExecService:
+    info = WorkspaceInfo(WORKSPACE, instance_id, "running")
+    service = HarnessExecService(
+        WorkspaceTargets(lambda _: info, lambda _: runtime),
+        credential_env_file=str(tmp_path / "credentials"),
     )
+    service.requests = RequestStore(tmp_path / "state")
+    return service
+
+
+def _command(command: list[str] | str, workdir: Path, **fields) -> HarnessCommand:
+    return HarnessCommand(
+        fields.pop("request_id", "r1"), command, str(workdir), **fields
+    )
+
+
+async def _status(request_id: str = "r1") -> str:
+    path = guest_control_path(f"command:{request_id}")
+    return (await process_state(path)).status
 
 
 @pytest.mark.parametrize("code", [0, 7])
 async def test_real_wrapper_preserves_large_streams_and_exit(
-    tmp_path: Path, code: int
+    service: HarnessExecService, tmp_path: Path, code: int
 ) -> None:
     """Use the actual sh/mktemp/base64 wrapper with independent large streams."""
-    runtime = LocalFileRuntime()
-    service, workspace_id = _service(runtime, tmp_path)
     stdout = b"build progress\n" * 65_000 + "完成 🌍".encode()
     stderr = b"diagnostic\n" * 90_000 + b"\xff"
     (tmp_path / "out").write_bytes(stdout)
     (tmp_path / "err").write_bytes(stderr)
+    script = 'cat out; cat err >&2; exit "$1"'
 
     result = await service.exec_harness_command(
-        workspace_id,
-        ["sh", "-c", 'cat out; cat err >&2; exit "$1"', "test", str(code)],
-        workdir=str(tmp_path),
+        WORKSPACE, _command(["sh", "-c", script, "test", str(code)], tmp_path)
     )
 
     assert result == (
@@ -216,27 +242,66 @@ async def test_real_wrapper_preserves_large_streams_and_exit(
         stdout.decode("utf-8", errors="replace"),
         stderr.decode("utf-8", errors="replace"),
     )
-    assert len(runtime.calls) == 1
-    assert all(process.returncode is not None for process in runtime.processes)
 
 
-async def test_concurrent_results_stay_independent(tmp_path: Path) -> None:
+async def test_the_guest_keeps_a_result_until_it_is_settled(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    await service.exec_harness_command(WORKSPACE, _command("echo hello", tmp_path))
+    [record] = await service.adopt_commands()
+    assert (record.request_id, record.ending) == ("r1", False)
+    resumed = await service.resume_command(WORKSPACE, record)
+    assert resumed == (0, "hello\n", "")
+
+    await service.settle_command("r1")
+    assert await service.adopt_commands() == []
+    # Control directories lie in the guest's memory: this one is not needed again.
+    assert await _status() == "absent"
+    with pytest.raises(CommandInterruptedError):
+        await service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
+    await service.settle_command("r1")
+
+
+async def test_a_result_that_cannot_be_settled_does_not_keep_the_guest_busy(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    await service.exec_harness_command(WORKSPACE, _command("echo hello", tmp_path))
+    control = Path(guest_control_path("command:r1"))
+    full = AsyncMock(side_effect=sqlite3.OperationalError("disk is full"))
+    with (
+        patch.object(service.requests, "settle_command", full),
+        pytest.raises(sqlite3.OperationalError),
+    ):
+        await service.settle_command("r1")
+
+    # Nobody is attached, so the broker leaves by itself; until then the next
+    # process of the runner still gets the result.
+    def is_attached() -> object:
+        with RawClient(control) as client:
+            client.send("status")
+            return client.receive_until("status")[-1].header["attached"]
+
+    await eventually(lambda: is_attached() is False)
+    [record] = await service.adopt_commands()
+    resumed = await service.resume_command(WORKSPACE, record)
+    assert resumed == (0, "hello\n", "")
+    await service.settle_command("r1")
+
+
+async def test_concurrent_results_stay_independent(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
     """Decoding retains no state shared by concurrent commands."""
-    runtime = LocalFileRuntime()
-    service, workspace_id = _service(runtime, tmp_path)
+    script = 'printf "%s" "$1"; printf "%s" "$2" >&2'
     results = await asyncio.gather(
         *(
             service.exec_harness_command(
-                workspace_id,
-                [
-                    "sh",
-                    "-c",
-                    'printf "%s" "$1"; printf "%s" "$2" >&2',
-                    "test",
-                    str(i),
-                    f"err-{i}",
-                ],
-                workdir=str(tmp_path),
+                WORKSPACE,
+                _command(
+                    ["sh", "-c", script, "test", str(i), f"err-{i}"],
+                    tmp_path,
+                    request_id=f"r{i}",
+                ),
             )
             for i in range(8)
         )
@@ -244,83 +309,266 @@ async def test_concurrent_results_stay_independent(tmp_path: Path) -> None:
     assert results == [(0, str(i), f"err-{i}") for i in range(8)]
 
 
-async def test_rejected_workdir_never_executes(tmp_path: Path) -> None:
-    runtime = AsyncMock()
-    service, workspace_id = _service(runtime, tmp_path)
+async def test_a_command_gets_its_environment_and_the_workspace_credentials(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    (tmp_path / "credentials").write_text("export TOKEN=from-file\n")
+    command = _command('echo "$TOKEN $EXTRA"', tmp_path, env={"EXTRA": "from-request"})
+    result = await service.exec_harness_command(WORKSPACE, command)
+    assert result.stdout == "from-file from-request\n"
+    assert "from-request" not in repr(command)
+
+
+async def test_what_cannot_run_is_not_recorded(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
     with pytest.raises(ValueError, match="Invalid workdir"):
         await service.exec_harness_command(
-            workspace_id, "true", workdir=GUEST_TMP + "\nfalse"
+            WORKSPACE, HarnessCommand("r1", "true", GUEST_TMP + "\nfalse")
         )
-    runtime.exec_command_wait.assert_not_called()
+    with pytest.raises(ValueError, match="must not be empty"):
+        await service.exec_harness_command(WORKSPACE, _command([], tmp_path))
+    assert await service.adopt_commands() == []
+    result = await service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
+    assert result.exit_code == 0
 
 
-async def test_runtime_failure_propagates(tmp_path: Path) -> None:
-    runtime = AsyncMock()
-    runtime.exec_command_wait.side_effect = RuntimeError("transport failed")
-    service, workspace_id = _service(runtime, tmp_path)
-    with pytest.raises(RuntimeError, match="transport failed"):
-        await service.exec_harness_command(workspace_id, "true")
+async def test_a_command_the_guest_refuses_is_over(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    with pytest.raises(RuntimeError, match=r"working directory: No such file"):
+        await service.exec_harness_command(
+            WORKSPACE, _command("true", tmp_path / "missing")
+        )
+    assert await service.adopt_commands() == []
+    with pytest.raises(CommandInterruptedError):
+        await service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
 
 
-async def test_runtime_cancellation_propagates(tmp_path: Path) -> None:
-    entered = asyncio.Event()
+async def test_a_start_without_an_answer_is_looked_up_in_the_guest(
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
+) -> None:
+    """The command may run although the connection broke while it started."""
+    launch = runtime._launch
 
-    async def wait(*args: object, **kwargs: object) -> tuple[int, str]:
-        entered.set()
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
+    async def lose_answer(instance_id: str, launched: ProcessLaunch) -> None:
+        await launch(instance_id, launched)
+        raise ConnectionError("cut")
 
-    runtime = AsyncMock()
-    runtime.exec_command_wait.side_effect = wait
-    service, workspace_id = _service(runtime, tmp_path)
-    task = asyncio.create_task(service.exec_harness_command(workspace_id, "true"))
-    await entered.wait()
-    task.cancel()
+    with patch.object(runtime, "_launch", lose_answer):
+        result = await service.exec_harness_command(
+            WORKSPACE, _command("echo x >> counter; echo done", tmp_path)
+        )
+    assert result.stdout == "done\n"
+    assert (tmp_path / "counter").read_text() == "x\n"
+
+
+async def test_a_cancelled_wait_leaves_the_command_alone(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    command = _command("echo x > started; exec sleep 60", tmp_path)
+    waiting = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    await eventually((tmp_path / "started").exists)
+    waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await waiting
+    assert await _status() == "running"
+
+    await service.cancel_command("r1")
+    assert await _status() != "running"
+    assert await service.adopt_commands() == []
+    await service.cancel_command("r1")
 
 
-async def test_timeout_ends_the_wait_for_the_guest_command(tmp_path: Path) -> None:
-    """Expiry cancels the runtime wait, which closes the command's channel."""
-    cancelled = asyncio.Event()
-
-    async def wait(*args: object, **kwargs: object) -> tuple[int, str]:
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
-        raise AssertionError("unreachable")
-
-    runtime = AsyncMock()
-    runtime.exec_command_wait.side_effect = wait
-    service, workspace_id = _service(runtime, tmp_path)
+async def test_a_command_is_ended_when_its_time_is_over(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    command = _command("echo x > started; exec sleep 60", tmp_path, timeout=1.5)
     with pytest.raises(asyncio.TimeoutError):
-        await service.exec_harness_command(workspace_id, "true", timeout=0.01)
-    assert cancelled.is_set()
+        await service.exec_harness_command(WORKSPACE, command)
+    assert (tmp_path / "started").exists()
+    assert await _status() != "running"
+    assert await service.adopt_commands() == []
+
+
+@pytest.mark.parametrize("how", ["finished", "cancelled", "timed out"])
+async def test_a_command_leaves_no_temporary_files(
+    service: HarnessExecService, tmp_path: Path, how: str
+) -> None:
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    command = _command(
+        "echo output; echo x > started; "
+        + ("exit 3" if how == "finished" else "sleep 60"),
+        tmp_path,
+        env={"TMPDIR": str(temporary)},
+        timeout=1.5 if how == "timed out" else 60,
+    )
+    running = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    if how == "cancelled":
+        await eventually((tmp_path / "started").exists)
+        assert len(list(temporary.iterdir())) == 2
+        running.cancel()
+        await service.cancel_command("r1")
+    results = await asyncio.gather(running, return_exceptions=True)
+
+    if how == "finished":
+        assert results == [(3, "output\n", "")]
+    assert await _status() == "ended"
+    assert list(temporary.iterdir()) == []
+
+
+async def test_a_command_without_its_broker_is_over(
+    service: HarnessExecService, tmp_path: Path
+) -> None:
+    """What it did stays unknown, and nothing of it runs on."""
+    command = _command("echo $$ > started; sleep 600", tmp_path)
+    running = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    await eventually((tmp_path / "started").exists)
+    kill(pid_of(Path(guest_control_path("command:r1"))))
+
+    with pytest.raises(RuntimeError, match="result is lost"):
+        await running
+    assert not is_running(int((tmp_path / "started").read_text()))
+    assert await service.adopt_commands() == []
+
+
+async def test_a_command_the_guest_lost_track_of_is_ended_when_it_is_taken_up(
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
+) -> None:
+    command = _command("echo $$ > started; sleep 600", tmp_path)
+    running = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    await eventually((tmp_path / "started").exists)
+    pid = int((tmp_path / "started").read_text())
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    await service.detach()
+    kill(pid_of(Path(guest_control_path("command:r1"))))
+    assert is_running(pid)
+
+    successor = _service_of_a_new_process(tmp_path, runtime)
+    [record] = await successor.adopt_commands()
+    with pytest.raises(CommandInterruptedError):
+        await successor.resume_command(WORKSPACE, record)
+
+    assert not is_running(pid), "it ran on although its caller was told otherwise"
+    assert await successor.adopt_commands() == []
+
+
+async def test_a_guest_that_does_not_answer_yet_is_asked_again(
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
+) -> None:
+    await service.exec_harness_command(WORKSPACE, _command("echo hello", tmp_path))
+    await service.detach()
+    successor = _service_of_a_new_process(tmp_path, runtime)
+    [record] = await successor.adopt_commands()
+    attached = await runtime.attach_process("guest", record.control_path)
+    answers = AsyncMock(side_effect=[ConnectionError("away"), attached])
+
+    with patch.object(runtime, "attach_process", answers):
+        resumed = await successor.resume_command(WORKSPACE, record)
+    assert resumed == (0, "hello\n", "")
+    await successor.settle_command("r1")
+
+
+@pytest.mark.parametrize(
+    ("why", "error"),
+    [
+        ("its time is over", asyncio.TimeoutError),
+        ("the workspace has another guest", CommandInterruptedError),
+        ("the workspace has none", CommandInterruptedError),
+    ],
+)
+async def test_a_command_that_cannot_be_taken_up_is_ended(
+    service: HarnessExecService,
+    runtime: ManagedProcessRuntime,
+    tmp_path: Path,
+    why: str,
+    error: type[Exception],
+) -> None:
+    command = _command("echo x > started; exec sleep 600", tmp_path)
+    running = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    await eventually((tmp_path / "started").exists)
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    await service.detach()
+    [record] = await service.adopt_commands()
+    guest = {"its time is over": "guest", "the workspace has none": ""}
+    successor = _service_of_a_new_process(tmp_path, runtime, guest.get(why, "other"))
+    away = AsyncMock(side_effect=ConnectionError("away"))
+
+    with patch.object(runtime, "attach_process", away), pytest.raises(error):
+        await successor.resume_command(
+            WORKSPACE, dataclasses.replace(record, deadline=0)
+        )
+
+    assert away.await_count == (error is asyncio.TimeoutError)
+    assert await _status() != "running"
+    assert await successor.adopt_commands() == []
+
+
+@pytest.mark.parametrize("booted", [False, True])
+async def test_only_the_same_guest_boot_can_tell_that_a_command_never_started(
+    service: HarnessExecService,
+    runtime: ManagedProcessRuntime,
+    tmp_path: Path,
+    *,
+    booted: bool,
+) -> None:
+    """After a boot nothing is left of a command that may have run until then."""
+    lost = AsyncMock(side_effect=asyncio.CancelledError)
+    with patch.object(runtime, "start_command", lost):
+        starting = asyncio.create_task(
+            service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
+        )
+        await asyncio.gather(starting, return_exceptions=True)
+    [record] = await service.adopt_commands()
+
+    if booted:
+        token = AsyncMock(return_value={**record.guest_token, "boot_id": "later"})
+        with (
+            patch.object(runtime, "probe_managed_token", token),
+            pytest.raises(CommandInterruptedError),
+        ):
+            await service.resume_command(WORKSPACE, record)
+        with pytest.raises(CommandInterruptedError):
+            await service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
+    else:
+        assert await service.resume_command(WORKSPACE, record) is None
+        result = await service.exec_harness_command(
+            WORKSPACE, _command("echo now", tmp_path)
+        )
+        assert result.stdout == "now\n"
+
+
+async def test_a_release_that_fails_is_left_to_the_guest(
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
+) -> None:
+    await service.exec_harness_command(WORKSPACE, _command("true", tmp_path))
+    release = AsyncMock(side_effect=ConnectionError("away"))
+    with patch.object(runtime, "process_release", release):
+        await service.settle_command("r1")
+    assert await service.adopt_commands() == []
 
 
 async def test_oversized_streams_keep_their_tail_and_report_the_cut(
-    tmp_path: Path,
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
 ) -> None:
     """A command printing gigabytes returns the last MiB per stream, marked."""
-    runtime = LocalFileRuntime()
-    service, workspace_id = _service(runtime, tmp_path)
     extra = 4096
-
-    code, stdout, stderr = await service.exec_harness_command(
-        workspace_id,
-        [
-            "sh",
-            "-c",
-            (
-                'head -c "$1" /dev/zero | tr "\\0" a; printf END; '
-                'head -c "$1" /dev/zero | tr "\\0" b >&2; exit 3'
-            ),
-            "test",
-            str(HARNESS_STREAM_LIMIT + extra),
-        ],
-        workdir=str(tmp_path),
+    script = (
+        'head -c "$1" /dev/zero | tr "\\0" a; printf END; '
+        'head -c "$1" /dev/zero | tr "\\0" b >&2; exit 3'
     )
+    sent = AsyncMock(side_effect=runtime.command_result)
+    with patch.object(runtime, "command_result", sent):
+        code, stdout, stderr = await service.exec_harness_command(
+            WORKSPACE,
+            _command(
+                ["sh", "-c", script, "test", str(HARNESS_STREAM_LIMIT + extra)],
+                tmp_path,
+            ),
+        )
 
     assert code == 3
     notice = f"[… {extra + 3} earlier bytes of output omitted]\n"
@@ -328,11 +576,12 @@ async def test_oversized_streams_keep_their_tail_and_report_the_cut(
     assert stderr == f"[… {extra} earlier bytes of output omitted]\n" + (
         "b" * HARNESS_STREAM_LIMIT
     )
-    assert runtime.output_bytes[0] <= HARNESS_OUTPUT_LIMIT
+    assert sent.await_args is not None
+    assert sent.await_args.args[1] == HARNESS_OUTPUT_LIMIT
 
 
 async def test_hostile_guest_tools_cannot_exceed_the_runner_bound(
-    tmp_path: Path,
+    service: HarnessExecService, tmp_path: Path
 ) -> None:
     """Replaced tail/base64 binaries flood output: the command fails instead."""
     tools = tmp_path / "bin"
@@ -341,12 +590,8 @@ async def test_hostile_guest_tools_cannot_exceed_the_runner_bound(
         tool = tools / name
         tool.write_text("#!/bin/sh\nexec yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")
         tool.chmod(0o755)
-    runtime = LocalFileRuntime(env={"PATH": f"{tools}:/usr/bin:/bin"})
-    service, workspace_id = _service(runtime, tmp_path)
+    command = _command(["true"], tmp_path, env={"PATH": f"{tools}:/usr/bin:/bin"})
 
     with pytest.raises(CommandOutputLimitError):
-        await asyncio.wait_for(
-            service.exec_harness_command(workspace_id, ["true"], workdir=str(tmp_path)),
-            30,
-        )
-    assert all(process.returncode is not None for process in runtime.processes)
+        await asyncio.wait_for(service.exec_harness_command(WORKSPACE, command), 30)
+    assert await _status() != "running"

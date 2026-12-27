@@ -22,8 +22,10 @@ from src.runtime.base import (
 )
 from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
-from tests.support.interface import make_interface
+from src.services.operation_journal import Journal
+from tests.support.interface import OPERATION, command, make_interface
 from tests.support.runtime import FakeRuntime
+from tests.support.waiting import eventually
 
 
 class LocalRuntime(FakeRuntime):
@@ -169,7 +171,7 @@ def _free_port() -> int:
 
 
 def _client(runtime: LocalRuntime, port: int, state_dir: str) -> WebSocketInterface:
-    """Build the production client with short ticks and fast reconnects."""
+    """Build the production client with short ticks."""
     settings = RunnerSettings(
         backend_url=f"http://127.0.0.1:{port}",
         state_dir=state_dir,
@@ -179,11 +181,7 @@ def _client(runtime: LocalRuntime, port: int, state_dir: str) -> WebSocketInterf
     # bypassing actual network connection/reconnection behavior.
     settings.heartbeat_interval = 0.05
     settings.desktop_lease_interval = 0.05
-    interface = make_interface(WorkspaceService(runtime, settings), settings)
-    interface._sio.reconnection_delay = 0.05
-    interface._sio.reconnection_delay_max = 0.1
-    interface._sio.randomization_factor = 0
-    return interface
+    return make_interface(WorkspaceService(runtime, settings), settings)
 
 
 async def _pending(interface: WebSocketInterface) -> list[tuple[str, JsonObject]]:
@@ -241,6 +239,65 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         assert runtime.calls == 1
     finally:
         runtime.release.set()
+        await interface.stop()
+        await asyncio.wait_for(running, 5)
+        await backend.close()
+
+
+@pytest.mark.parametrize("backend_there", [True, False])
+async def test_a_cancelled_start_leaves_the_connection_to_the_stop(
+    tmp_path, backend_there: bool
+) -> None:
+    """The entry point cancels the start on a signal, then stops in order."""
+    port = _free_port()
+    interface = _client(LocalRuntime(), port, str(tmp_path))
+    backend = _Backend(port, interface._settings.socketio_path)
+    await backend.start()
+    running = asyncio.create_task(interface.start())
+    try:
+        await asyncio.wait_for(backend.registered.get(), 8)
+        session = interface._sio.eio.http
+        if not backend_there:
+            signals = _observe(interface)
+            await backend.stop()
+            await asyncio.wait_for(signals.disconnected.wait(), 5)
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        assert interface._sio.connected is backend_there
+
+        await asyncio.wait_for(interface.stop(), 5)
+
+        assert running.cancelled()
+        assert (interface._sio.connected, session.closed) == (False, True)
+    finally:
+        await backend.close()
+        interface._operations.journal.close()
+
+
+async def test_what_a_kill_interrupted_is_settled_before_the_backend_is_there(
+    tmp_path,
+) -> None:
+    killed = Journal(str(tmp_path), defer_recovery=True)
+    killed.begin("task:remove_workspace", command())
+    killed.close()
+
+    port = _free_port()
+    interface = _client(LocalRuntime(), port, str(tmp_path))
+    backend = _Backend(port, interface._settings.socketio_path)
+    signals = _observe(interface)
+    running = asyncio.create_task(interface.start())
+    try:
+        journal = interface._operations.journal
+        await eventually(lambda: journal.unfinished() == [], timeout=10)
+        assert not interface._sio.connected
+        [(event, result)] = await _pending(interface)
+        assert (event, result["diagnostic_code"]) == ("workspace:error", "interrupted")
+
+        await backend.start()
+        await asyncio.wait_for(signals.acknowledged.wait(), 10)
+        assert list(backend.applied) == [OPERATION]
+        assert await _pending(interface) == []
+    finally:
         await interface.stop()
         await asyncio.wait_for(running, 5)
         await backend.close()

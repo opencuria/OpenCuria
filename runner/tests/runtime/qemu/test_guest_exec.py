@@ -147,6 +147,10 @@ class _Reader:
     async def read(self, size: int) -> bytes:
         return self._chunks.pop(0)[:size] if self._chunks else b""
 
+    async def readuntil(self, separator: bytes) -> bytes:
+        """Return the mark that the runner's command prints first."""
+        return separator
+
 
 def _exec_process(
     status: int | Exception | None, stdout: bytes = b"", stderr: bytes = b""

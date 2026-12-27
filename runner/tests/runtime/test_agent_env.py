@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import struct
 import sys
 import time
 import uuid
@@ -11,31 +10,25 @@ from pathlib import Path
 import pytest
 
 from src.models import WorkspaceInfo
+from src.runtime import agent_env
 from src.runtime.agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
+    ISOLATED_CODEX_CONFIG_ROOT,
     isolated_agent_env,
     isolated_agent_env_preamble,
+    isolated_agent_profile,
 )
-from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
+from src.runtime.guest_paths import guest_control_path, guest_temp_path
+from src.runtime.managed_process import ProcessLaunch
 from src.services.sessions.streams.manager import StreamManager
 from src.services.workspace_targets import WorkspaceTargets
-from tests.support.local_runtime import pipes
+from tests.support.guest import attach_client, start_process
 from tests.support.runtime import runtime_of
-from tests.support.streams import ManagedProcessRuntime, current_token, session_process
+from tests.support.streams import ManagedProcessRuntime, read_line, session_client
 from tests.support.waiting import eventually_in_thread
 
 #: Socket of X display :1, which the local host serves as the guest would.
 DISPLAY_1_SOCKET = Path(guest_temp_path(".X11-unix/X1"))
-
-
-@pytest.fixture(autouse=True)
-def local_control_root(tmp_path, monkeypatch):
-    """Use real scripts without requiring root guest-filesystem permissions."""
-    monkeypatch.setattr(
-        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
-        str(tmp_path / "guest-streams"),
-    )
 
 
 @pytest.mark.asyncio
@@ -112,18 +105,15 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
         },
         owner={"lease_id": lease_id, "epoch": epoch},
     )
-    handle = pipes(session_process(session))
+    client = session_client(session)
     argv = runtime.last_argv
     assert argv is not None
     config = argv[argv.index("start") + 1]
     assert "subscription-key" not in config
     assert "workspace-api-key" not in config
-    handle.stdin.write(b'{"type":"sdk-initialize"}\n')
-    await handle.stdin.drain()
-    handle.stdin.write(b'{"type":"sdk-next-turn"}\n')
-    await handle.stdin.drain()
-    output = await asyncio.wait_for(handle.stdout.readline(), 10)
-    values = json.loads(output)
+    await client.write(b'{"type":"sdk-initialize"}\n')
+    await client.write(b'{"type":"sdk-next-turn"}\n')
+    values = json.loads(await read_line(client))
     assert values["env"]["ANTHROPIC_API_KEY"] == "subscription-key"
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in values["env"]
     assert values["env"]["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"
@@ -246,90 +236,85 @@ def test_host_rejects_missing_or_changed_fixed_settings(key, value):
         isolated_agent_env(env)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("key", "value"), _FIXED_SETTING_VIOLATIONS)
-async def test_guest_supervisor_rejects_missing_or_changed_fixed_settings(
-    tmp_path, key, value
-):
-    config_root = tmp_path / "claude-root"
-    config = config_root / str(uuid.uuid4()) / "config"
-    config.mkdir(parents=True)
-    env = _claude_env(str(config))
-    if value is None:
-        env.pop(key)
-    else:
-        env[key] = value
-    marker = tmp_path / "child-ran"
-    home = guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex)
-    argv = managed_isolated_argv(
-        ProcessLaunch(
-            command=[
-                sys.executable,
-                "-c",
-                f"open({str(marker)!r}, 'w').write('executed')",
-            ],
-            workdir=str(tmp_path),
-            env=_claude_env(str(config)),
-            control_path=str(tmp_path / "control"),
-            expected_token=current_token(),
-            isolated_home=home,
-        ),
-        config_root=str(config_root),
-    )
-    payload = json.dumps(env).encode()
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await proc.communicate(struct.pack("!I", len(payload)) + payload)
-    assert proc.returncode == 125
-    assert not marker.exists()
-    assert not await asyncio.to_thread(Path(home).exists)
+@pytest.mark.parametrize("version", ["0.2.202", "1.0.0rc1", "2.0.1.post3"])
+def test_a_later_backend_may_have_a_newer_sdk(version: str) -> None:
+    env = _claude_env(_CONFIG_DIR, CLAUDE_AGENT_SDK_VERSION=version)
+    assert isolated_agent_env(env) == env
 
 
-@pytest.mark.asyncio
-async def test_guest_supervisor_forwards_fixed_settings(tmp_path):
-    config_root = tmp_path / "claude-root"
-    config = config_root / str(uuid.uuid4()) / "config"
-    config.mkdir(parents=True)
-    env = _claude_env(str(config))
-    marker = tmp_path / "child-env.json"
-    command = [
-        sys.executable,
-        "-c",
+def _codex_env(**extra: object) -> dict[str, object]:
+    session = "5f7d1f0e-4f86-4e5c-9d0e-0d6c37a1a0aa"
+    return {"CODEX_HOME": f"{ISOLATED_CODEX_CONFIG_ROOT}/{session}/config", **extra}
+
+
+_CONFIG_DIR = f"{ISOLATED_AGENT_CONFIG_ROOT}/session-0123456789ab/config"
+
+
+@pytest.mark.parametrize(
+    ("env", "problem"),
+    [
+        (["HOME"], "Invalid isolated agent environment"),
+        ({1: "x"}, "Invalid isolated agent environment"),
+        (_claude_env(_CONFIG_DIR, ANTHROPIC_API_KEY="x" * 8193), "agent environment"),
+        (_claude_env(_CONFIG_DIR, ANTHROPIC_API_KEY="a\0b"), "agent environment"),
+        (_claude_env(_CONFIG_DIR, ANTHROPIC_API_KEY=" "), "must not be empty"),
+        (_claude_env(f"{_CONFIG_DIR}/../../x"), "config directory"),
+        (_claude_env(_CONFIG_DIR, CLAUDE_AGENT_SDK_VERSION=""), "SDK version"),
+        (_claude_env(_CONFIG_DIR, CLAUDE_AGENT_SDK_VERSION="1.0\n"), "SDK version"),
         (
-            f"import json,os; open({str(marker)!r}, 'w').write("
-            "json.dumps(dict(os.environ)))"
+            {"ANTHROPIC_API_KEY": "private-key"},
+            "Claude config directory is required",
         ),
-    ]
-    proc = await asyncio.create_subprocess_exec(
-        *managed_isolated_argv(
-            ProcessLaunch(
-                command=command,
-                workdir=str(tmp_path),
-                env=env,
-                control_path=str(tmp_path / "control"),
-                expected_token=current_token(),
-                isolated_home=guest_temp_path(
-                    "opencuria-agent-home-" + uuid.uuid4().hex
-                ),
+        (
+            _claude_env(
+                _CONFIG_DIR, CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING="2"
             ),
-            config_root=str(config_root),
+            "feature flag",
         ),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    preamble = isolated_agent_env_preamble(env, config_root=str(config_root))
-    _stdout, stderr = await proc.communicate(preamble)
-    assert proc.returncode == 0, stderr.decode()
-    child_env = json.loads(marker.read_text())
-    assert child_env["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
-    assert child_env["CLAUDE_CODE_ENABLE_TASKS"] == "0"
-    assert child_env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
-    assert child_env["CLAUDE_AGENT_SDK_VERSION"] == "0.2.201"
+        (_claude_env(_CONFIG_DIR, MAX_CONCURRENT_SUBAGENTS="129"), "agent limit"),
+        (_claude_env(_CONFIG_DIR, MAX_CONCURRENT_SUBAGENTS="-1"), "agent limit"),
+        (_codex_env(ANTHROPIC_API_KEY="private-key"), "Unsupported environment"),
+        (_codex_env(OPENCURIA_CODEX_API_KEY=" "), "must not be empty"),
+        (_codex_env(OPENCURIA_CODEX_API_KEY=7), "environment"),
+        (
+            {"CODEX_HOME": f"{ISOLATED_CODEX_CONFIG_ROOT}/session-0123456789ab/config"},
+            "Codex config",
+        ),
+    ],
+)
+def test_an_invalid_environment_never_reaches_the_guest(
+    env: object, problem: str
+) -> None:
+    with pytest.raises((ValueError, TypeError), match=problem) as refused:
+        isolated_agent_env(env)
+
+    assert "private-key" not in str(refused.value)
+
+
+def test_a_profile_is_chosen_only_from_a_managed_config_directory() -> None:
+    claude, codex = _claude_env(_CONFIG_DIR), _codex_env()
+    assert isolated_agent_profile(claude) == ("claude", ISOLATED_AGENT_CONFIG_ROOT)
+    assert isolated_agent_profile(codex) == ("codex", ISOLATED_CODEX_CONFIG_ROOT)
+    helper = isolated_agent_profile({}, process_profile="helper")
+    assert helper == ("helper", ISOLATED_AGENT_CONFIG_ROOT)
+    assert isolated_agent_env({}, process_profile="helper") == {}
+    assert isolated_agent_env_preamble(None, process_profile="helper") == b"\0\0\0\2{}"
+
+    with pytest.raises(ValueError, match="Claude config directory"):
+        isolated_agent_profile({"CLAUDE_CONFIG_DIR": "/etc"})
+    with pytest.raises(ValueError, match="config root"):
+        isolated_agent_profile(claude, "relative/root")
+    with pytest.raises(TypeError, match="environment"):
+        isolated_agent_profile(None)
+    with pytest.raises(ValueError, match="empty environment"):
+        isolated_agent_profile(claude, process_profile="helper")
+
+
+def test_the_preamble_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_env, "ISOLATED_ENV_LIMIT", 64)
+
+    with pytest.raises(ValueError, match="too large"):
+        isolated_agent_env_preamble(_claude_env(_CONFIG_DIR))
 
 
 @pytest.mark.asyncio
@@ -365,31 +350,21 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
         f"result=subprocess.check_output(['/bin/bash','-c',{shell!r}]); "
         f"open({str(marker)!r},'w').write(json.dumps(result.decode()))"
     )
-    display = process = None
+    control = guest_control_path("shell")
+    launch = ProcessLaunch(
+        command=[sys.executable, "-c", script],
+        workdir=str(tmp_path),
+        env=env,
+        control_path=control,
+        process_profile="agent",
+        isolated_home=home,
+    )
+    display = None
     try:
-        argv = managed_isolated_argv(
-            ProcessLaunch(
-                command=[sys.executable, "-c", script],
-                workdir=str(tmp_path),
-                env=env,
-                control_path=str(tmp_path / "control"),
-                expected_token=current_token(),
-                isolated_home=home,
-            ),
-            config_root=str(config_root),
-        )
-        process = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        process_pipes = pipes(process)
-        process_pipes.stdin.write(
-            isolated_agent_env_preamble(env, config_root=str(config_root))
-        )
-        await process_pipes.stdin.drain()
-        assert await asyncio.wait_for(process_pipes.stdout.readline(), 5) == b"ready\n"
+        started = await start_process(launch, config_root=str(config_root))
+        assert started == {"ok": True}
+        client = await attach_client(control)
+        assert await read_line(client) == b"ready\n"
         # The agent already exists before the display starts. Its later native
         # Bash child must connect without changing the agent's environment.
         if real_display:
@@ -408,15 +383,15 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
             assert await eventually_in_thread(
                 DISPLAY_1_SOCKET.exists, timeout=2, interval=0.02
             )
-        _, stderr = await asyncio.wait_for(process.communicate(b"\n"), 10)
-        assert process.returncode == 0, stderr.decode()
+        await client.write(b"\n")
+        code = await asyncio.wait_for(client.wait(), 10)
+        assert code == 0, (await client.output("stderr", 65536)).data
         assert json.loads(marker.read_text()) == ":1|/root/.Xauthority"
+        await client.release()
     finally:
-        for child in (process, display):
-            if child is not None and child.returncode is None:
-                child.terminate()
-                await asyncio.wait_for(child.wait(), 5)
-        shutil.rmtree(home, ignore_errors=True)
+        if display is not None and display.returncode is None:
+            display.terminate()
+            await asyncio.wait_for(display.wait(), 5)
 
 
 @pytest.mark.parametrize("profile", ["claude", "codex"])

@@ -37,4 +37,4 @@ async def test_managed_stream_accepts_mcp_and_agent_leases(tmp_path, kind):
 
     assert session.owner == {"lease_id": "lease", "epoch": "epoch"}
     runtime.spawned.assert_awaited_once()
-    await manager.close_all_streams()
+    await manager.stream_close("agent-stream")

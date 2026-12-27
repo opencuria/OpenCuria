@@ -1,39 +1,37 @@
-"""Managed-process stream support: guest scripts run as local subprocesses."""
+"""Managed-process stream support: the guest programs run on this host."""
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 from pathlib import Path
 
 from typing_extensions import override
 
-from src.runtime.agent_env import (
-    ISOLATED_AGENT_CONFIG_ROOT,
-    isolated_agent_env_preamble,
-)
-from src.runtime.base import ProcessHandle
-from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
+from src.runtime.agent_env import ISOLATED_AGENT_CONFIG_ROOT
+from src.runtime.base import GuestCommand, ProcessHandle
+from src.runtime.broker_client import BrokerClient, BrokerConnection
+from src.runtime.managed_process import ProcessLaunch, managed_argv
+from src.runtime.qemu.guest_process import QemuGuestProcess, _check_started
 from src.services.sessions.streams.intents import StreamIntentRow, StreamIntentStore
 from src.services.sessions.streams.session import StreamSession, StreamSessions
+from tests.support.guest import (
+    connect_broker,
+    current_token,
+    run_program,
+    start_process,
+)
+from tests.support.qemu import without_processes
 from tests.support.runtime import FakeRuntime
 
 
-def current_token() -> dict[str, str]:
-    """Return this host's boot identity as the guest token probe would."""
-    return {
-        "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
-        "init_starttime": Path("/proc/1/stat")
-        .read_text()
-        .rsplit(")", 1)[1]
-        .split()[19],
-    }
-
-
-class ManagedProcessRuntime(FakeRuntime):
-    """Run the managed-process guest scripts as local subprocesses."""
+class ManagedProcessRuntime(QemuGuestProcess, FakeRuntime):
+    """The runner's managed processes in a guest that is this host, without SSH."""
 
     def __init__(self) -> None:
+        # Everything a real runtime prepares on its host is left out.
+        without_processes(self)
         self.managed = True
         self.fail_close = False
         self.gate: asyncio.Event | None = None
@@ -46,6 +44,10 @@ class ManagedProcessRuntime(FakeRuntime):
         return self.managed
 
     @override
+    async def workspace_exists(self, instance_id: str) -> bool:
+        return True
+
+    @override
     async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
         return current_token()
 
@@ -55,65 +57,52 @@ class ManagedProcessRuntime(FakeRuntime):
     ) -> ProcessHandle:
         if self.gate:
             await self.gate.wait()
-        launch = dataclasses.replace(
-            launch, expected_token=launch.expected_token or current_token()
-        )
-        argv = managed_argv(launch, config_root=self.config_root)
-        self.last_argv = argv
-        process = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        if launch.process_profile is not None:
-            assert process.stdin is not None
-            process.stdin.write(
-                isolated_agent_env_preamble(
-                    launch.env,
-                    config_root=self.config_root,
-                    process_profile=launch.process_profile,
-                )
-            )
-            await process.stdin.drain()
-        return ProcessHandle(
-            instance_id, process, {"control_path": launch.control_path}
-        )
+        return await super().spawn_process(instance_id, launch)
+
+    @override
+    async def _launch(self, instance_id: str, launch: ProcessLaunch) -> None:
+        token = launch.expected_token or await self.probe_managed_token(instance_id)
+        launch = dataclasses.replace(launch, expected_token=token)
+        self.last_argv = managed_argv(launch, config_root=self.config_root)
+        answer = await start_process(launch, config_root=self.config_root)
+        _check_started(json.dumps(answer).encode())
+
+    @override
+    async def _connect_broker(
+        self, instance_id: str, control_path: str
+    ) -> BrokerConnection:
+        return await connect_broker(control_path)
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        code, stdout, stderr = await run_program(command.argv)
+        return code, stdout + stderr
 
     @override
     async def close_managed_process(self, instance_id: str, control_path: str) -> bool:
         if self.fail_close:
             raise RuntimeError("offline")
-        proc = await asyncio.create_subprocess_exec(
-            *managed_close_argv(control_path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, error = await proc.communicate()
-        if proc.returncode:
-            raise RuntimeError(error.decode() or "unverified")
-        return True
-
-    @override
-    async def process_close(self, handle: ProcessHandle) -> bool | None:
-        control_path = handle.metadata["control_path"]
-        assert isinstance(control_path, str)
-        await self.close_managed_process(handle.instance_id, control_path)
-        await asyncio.wait_for(local_process(handle).wait(), 10)
-        return True
+        return await super().close_managed_process(instance_id, control_path)
 
 
-def local_process(handle: ProcessHandle) -> asyncio.subprocess.Process:
-    """Return the local subprocess behind a handle of a local test runtime."""
-    process = handle.handle
-    assert isinstance(process, asyncio.subprocess.Process)
-    return process
+def client_of(handle: ProcessHandle | None) -> BrokerClient:
+    """Return the broker client behind the handle of a managed process."""
+    assert handle is not None
+    assert isinstance(handle.handle, BrokerClient)
+    return handle.handle
 
 
-def session_process(session: StreamSession) -> asyncio.subprocess.Process:
-    """Return the local subprocess of a started process stream."""
-    assert session.handle is not None
-    return local_process(session.handle)
+async def read_line(client: BrokerClient, stream: str = "stdout") -> bytes:
+    """Return the next line of a process, or what came before its end."""
+    line = b""
+    while not line.endswith(b"\n"):
+        piece = await asyncio.wait_for(client.output(stream, 1), 10)
+        if not piece.data:
+            break
+        line += piece.data
+    return line
 
 
 def intents(manager: StreamSessions) -> StreamIntentStore:
@@ -132,3 +121,8 @@ async def stream_row(manager: StreamSessions, connection_id: str) -> StreamInten
 async def control_path(manager: StreamSessions, connection_id: str) -> Path:
     """Return the guest control directory recorded for *connection_id*."""
     return Path((await stream_row(manager, connection_id))["control_path"])
+
+
+def session_client(session: StreamSession) -> BrokerClient:
+    """Return the broker client of a started process stream."""
+    return client_of(session.handle)

@@ -17,7 +17,7 @@ from src.runtime.base import (
     TcpForwardingRefusedError,
 )
 from src.runtime.fencing import live_interaction
-from src.runtime.managed_process import ProcessLaunch
+from src.runtime.managed_process import ProcessExistsError, ProcessLaunch
 from src.services.workspace_helpers import sanitize_exec_workdir
 
 from .admission import (
@@ -27,7 +27,7 @@ from .admission import (
     process_profile,
     stream_owner,
 )
-from .session import StreamSession, StreamSessions
+from .session import StreamEndedError, StreamSession, StreamSessions
 from .tcp_relay import (
     TCP_RELAY_ARGV,
     needs_dns,
@@ -87,6 +87,16 @@ def _launch(
     )
 
 
+async def _spawn(
+    runtime: RuntimeBackend, instance_id: str, launch: ProcessLaunch
+) -> ProcessHandle:
+    """Start the process, or attach if an earlier attempt started it."""
+    try:
+        return await runtime.spawn_process(instance_id, launch)
+    except ProcessExistsError:
+        return await runtime.attach_process(instance_id, str(launch.control_path))
+
+
 def _relay_argv(
     host: str, port: int, *, tls: bool = False, server_hostname: str | None = None
 ) -> list[str]:
@@ -99,6 +109,50 @@ def _relay_argv(
 
 class StreamStarts(StreamSessions):
     """Admit and spawn process and TCP relay streams."""
+
+    async def stream_resume(
+        self, workspace_id: uuid.UUID, connection_id: str, owner: object
+    ) -> StreamSession | None:
+        """Return the stream that an earlier start with this id made, if any.
+
+        It may be over: then its end was, or will be, reported.
+
+        Raises:
+            ValueError: The id belongs to another stream or a closed one.
+        """
+        conn_id = self._sanitize_stream_connection_id(connection_id)
+        session = self._streams.get(conn_id)
+        if session is None or session.closed:
+            session = self._ended.get(conn_id) or await self._recorded_end(conn_id)
+        if session is None:
+            return None
+        expected = None if owner is None else stream_owner(owner)
+        if (session.workspace_id, session.owner) != (workspace_id, expected):
+            raise ValueError(f"Duplicate connection_id: {conn_id!r}")
+        if session.closed:
+            return session
+        await session.spawn_settled.wait()
+        return self._streams.get(conn_id)
+
+    async def _recorded_end(self, connection_id: str) -> StreamSession | None:
+        """Return a managed stream that ended; None if a start is still due."""
+        row = await self.stream_record(connection_id)
+        if row is None:
+            return None
+        if row["end"] is None:
+            if row["state"] == "starting":
+                return None
+            raise StreamEndedError(f"Stream was closed: {connection_id!r}")
+        workspace_id = uuid.UUID(row["workspace_id"])
+        return StreamSession(
+            connection_id=connection_id,
+            workspace_id=workspace_id,
+            kind="process",
+            handle=None,
+            runtime=self._bound_runtime(workspace_id),
+            owner={"lease_id": row["lease_id"], "epoch": row["epoch"]},
+            closed=True,
+        )
 
     @live_interaction
     async def stream_start_process(
@@ -210,16 +264,16 @@ class StreamStarts(StreamSessions):
         """Spawn the reserved process; hand it out unless a close won the race."""
         conn_id = reserved.connection_id
         runtime = reserved.runtime
-        spawn = asyncio.create_task(runtime.spawn_process(instance_id, launch))
+        spawn = asyncio.create_task(_spawn(runtime, instance_id, launch))
         try:
             # Cancellation must not turn an in-flight transport into an orphan.
             handle = await asyncio.shield(spawn) if managed else await spawn
         except BaseException:
-            if managed:
+            if not managed:
+                reserved.spawn_settled.set()
+                await self._forget([reserved])
+            elif not self._detached:
                 self._track(self._settle_abandoned_spawn(reserved, spawn))
-            else:
-                async with self._streams_guard:
-                    self._streams.pop(conn_id, None)
             raise
         reserved.handle = handle
         reserved.spawn_settled.set()
@@ -281,14 +335,14 @@ class StreamStarts(StreamSessions):
         )
         try:
             handle = await self._connect(reserved, info.instance_id, target, relay_argv)
+            reserved.handle = handle
         except BaseException:
-            async with self._streams_guard:
-                if self._streams.get(conn_id) is reserved:
-                    del self._streams[conn_id]
+            await self._forget([reserved])
             raise
+        finally:
+            reserved.spawn_settled.set()
         async with self._streams_guard:
             if self._streams.get(conn_id) is reserved:
-                reserved.handle = handle
                 return reserved
         try:
             await runtime.process_close(handle)

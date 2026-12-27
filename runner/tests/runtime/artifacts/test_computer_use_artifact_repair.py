@@ -126,21 +126,22 @@ def test_a_changed_file_is_set_aside_replaced_and_deleted(tmp_path, installed):
     assert not stages[0].exists()
 
 
-def test_leftover_set_aside_runtimes_go_on_the_next_run_unfollowed(tmp_path, installed):
+@pytest.mark.parametrize("prefix", [package.SET_ASIDE_PREFIX, package.STAGE_PREFIX])
+def test_leftover_runtimes_go_on_the_next_run_unfollowed(tmp_path, installed, prefix):
     final, stages = installed
     inode = final.stat().st_ino
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep").write_text("keep")
     outside.chmod(0o555)
-    final.with_name(package.SET_ASIDE_PREFIX + "link").symlink_to(outside)
-    earlier = final.with_name(package.SET_ASIDE_PREFIX + "tree")
+    final.with_name(prefix + "link").symlink_to(outside)
+    earlier = final.with_name(prefix + "tree")
     earlier.mkdir()
     _write_runtime(earlier)
 
     assert _install(tmp_path, final) == ""
 
-    assert not _set_aside(final)
+    assert not list(final.parent.glob(prefix + "*"))
     assert (final.stat().st_ino, stages) == (inode, [])
     assert (outside / "keep").read_text() == "keep"
     assert outside.stat().st_mode & 0o777 == 0o555

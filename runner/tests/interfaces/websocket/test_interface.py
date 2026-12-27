@@ -6,41 +6,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import aiohttp
 import pytest
 import socketio
 
 from src.config import RunnerSettings
+from src.operations.control import Reachability
 from tests.support.interface import FakeWorkspaceService, make_interface
-
-
-class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
-    async def test_reconnect_loop_survives_handshake_timeouts(self) -> None:
-        """A hanging backend must not kill the reconnect loop (and the runner)."""
-        interface = make_interface(
-            FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        sio = interface._sio
-        sio.reconnection_delay = sio.reconnection_delay_max = 0.01
-        sio.randomization_factor = 0
-        attempts = 0
-
-        async def failing_connect(*args, **kwargs) -> None:
-            nonlocal attempts
-            attempts += 1
-            if attempts < 3:
-                # aiohttp's handshake timeout, raised when the backend
-                # accepts TCP but never answers (e.g. during a restart).
-                raise asyncio.TimeoutError()
-            # The reconnect loop creates its abort event before connecting.
-            assert sio._reconnect_abort is not None
-            sio._reconnect_abort.set()
-            raise aiohttp.ClientConnectionError("refused")
-
-        sio.eio.connect = failing_connect
-        await asyncio.wait_for(sio._handle_reconnect(), 5)
-
-        assert attempts == 3
 
 
 @pytest.mark.asyncio
@@ -69,6 +40,38 @@ async def test_observation_leaves_credential_evidence_to_the_service(
     try:
         await asyncio.wait_for(heartbeat.wait(), timeout=2)
         assert order[:2] == ["credentials", "heartbeat"]
+    finally:
+        observation.cancel()
+        await asyncio.gather(observation, return_exceptions=True)
+        interface._operations.journal.close()
+
+
+@pytest.mark.asyncio
+async def test_a_new_connection_is_told_at_once_what_runs_here(tmp_path: Path) -> None:
+    """A backend process that just started knows no desktop until it is told."""
+    service = FakeWorkspaceService()
+    observed: asyncio.Queue[None] = asyncio.Queue()
+
+    async def statuses() -> list[dict[str, object]]:
+        observed.put_nowait(None)
+        return []
+
+    service.registry.get_workspace_heartbeat_statuses.side_effect = statuses
+    interface = make_interface(
+        service,
+        RunnerSettings(
+            state_dir=str(tmp_path), heartbeat_interval=3600, inventory_interval=10**12
+        ),
+    )
+    observation = asyncio.create_task(interface._observation_loop())
+    try:
+        await asyncio.wait_for(observed.get(), timeout=2)
+        await asyncio.sleep(0.05)
+        assert observed.empty()
+        interface._connection_ready()
+        await asyncio.wait_for(observed.get(), timeout=2)
+        await asyncio.sleep(0.05)
+        assert observed.empty()
     finally:
         observation.cancel()
         await asyncio.gather(observation, return_exceptions=True)
@@ -214,6 +217,34 @@ async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_p
         interface._sio.wait.assert_awaited_once()
     finally:
         interface._operations.journal.close()
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ({"message": "Invalid API token"}, "Invalid API token"),
+        ("Connection error", "Connection error"),
+        ("x" * 500, "x" * 200),
+        ({"message": None}, "Connection refused"),
+        (None, "Connection refused"),
+    ],
+)
+async def test_the_reason_for_a_missing_connection_is_kept_until_there_is_one(
+    tmp_path: Path, answer: object, reason: str
+) -> None:
+    interface = make_interface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
+    assert interface.reachability == Reachability(connected=False)
+    await interface._sio.handlers["/"]["connect_error"](answer)
+    assert interface.reachability == Reachability(connected=False, error=reason)
+
+    interface._sio.emit = AsyncMock()
+    await interface._sio.handlers["/"]["connect"]()
+    assert interface.reachability == Reachability(connected=True)
+    await interface._sio.handlers["/"]["disconnect"]()
+    assert interface.reachability.connected is False
+    await interface._cancel_running()
 
 
 @pytest.mark.asyncio

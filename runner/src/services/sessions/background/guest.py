@@ -97,6 +97,20 @@ def status_dict(
     return result
 
 
+def liveness_test(pid: str, exit_path: str) -> str:
+    """Return the shell test whether a PID still is the process of an exit file.
+
+    A PID is given to other programs once its process ended, above all after a
+    reboot, but every process started here names its exit file in its command line.
+    Where the guest shows none, the PID has to do. Both arguments are shell words.
+    """
+    line = f"/proc/{pid}/cmdline"
+    return (
+        f"kill -0 {pid} 2>/dev/null && "
+        f"{{ [ ! -r {line} ] || grep -qF -- {exit_path} {line} 2>/dev/null; }}"
+    )
+
+
 class BackgroundGuest:
     """Track background processes and drive them inside the guest."""
 
@@ -184,16 +198,14 @@ class BackgroundGuest:
             f" > {shlex.quote(log_path)} 2>&1 < /dev/null & echo $!"
         )
 
-    async def _probe_background_pid(
-        self,
-        runtime: RuntimeBackend,
-        instance_id: str,
-        pid: int,
+    async def _is_running(
+        self, runtime: RuntimeBackend, instance_id: str, process: BackgroundProcess
     ) -> bool:
-        """Return True when *pid* is still alive inside the workspace."""
+        """Return whether *process* is still alive inside the workspace."""
+        test = liveness_test(str(process.pid), shlex.quote(process.exit_path))
         exit_code, _ = await runtime.exec_command_wait(
             instance_id,
-            command=["sh", "-lc", f"kill -0 {int(pid)} 2>/dev/null"],
+            command=["sh", "-lc", test],
             workdir="/workspace",
             max_output=PROBE_OUTPUT_LIMIT,
         )
@@ -248,12 +260,12 @@ class BackgroundGuest:
         return await self._background_start_lock_map.get((workspace_id, process_id))
 
     async def _await_background_exit(
-        self, runtime: RuntimeBackend, instance_id: str, pid: int
+        self, runtime: RuntimeBackend, instance_id: str, process: BackgroundProcess
     ) -> bool:
-        """Poll until *pid* is gone or the stop grace ends; return whether gone."""
+        """Poll until *process* is gone or the grace ends; return whether gone."""
         elapsed = 0.0
         while elapsed <= BACKGROUND_STOP_GRACE_S:
-            if not await self._probe_background_pid(runtime, instance_id, pid):
+            if not await self._is_running(runtime, instance_id, process):
                 return True
             await asyncio.sleep(BACKGROUND_STOP_POLL_S)
             elapsed += BACKGROUND_STOP_POLL_S
@@ -263,16 +275,17 @@ class BackgroundGuest:
         self,
         runtime: RuntimeBackend,
         instance_id: str,
-        pid: int,
+        process: BackgroundProcess,
     ) -> None:
-        """Best-effort stop of one background PID (TERM -> grace -> KILL)."""
+        """Best-effort stop of one background process (TERM -> grace -> KILL)."""
+        pid = process.pid
         try:
-            if not await self._probe_background_pid(runtime, instance_id, pid):
+            if not await self._is_running(runtime, instance_id, process):
                 return
             await self._kill_background_pid(runtime, instance_id, pid, "TERM")
-            if await self._await_background_exit(runtime, instance_id, pid):
+            if await self._await_background_exit(runtime, instance_id, process):
                 return
-            if await self._probe_background_pid(runtime, instance_id, pid):
+            if await self._is_running(runtime, instance_id, process):
                 await self._kill_background_pid(runtime, instance_id, pid, "KILL")
         except Exception:
             logger.exception(

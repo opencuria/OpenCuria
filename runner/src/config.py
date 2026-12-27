@@ -62,6 +62,17 @@ class RunnerSettings(BaseSettings):
     api_token: str = ""
     socketio_path: str = "/ws/runner"
 
+    # Where the self-update gets signed releases. Only this host decides that; the
+    # installer uses the same variables.
+    release_pointers: str = Field(
+        default="https://raw.githubusercontent.com/opencuria/OpenCuria/releases",
+        validation_alias="OPENCURIA_RELEASE_POINTERS",
+    )
+    release_files: str = Field(
+        default="https://github.com/opencuria/OpenCuria/releases/download",
+        validation_alias="OPENCURIA_RELEASE_FILES",
+    )
+
     # QEMU/KVM settings
     qemu_image_cache_dir: str = "/var/lib/opencuria/images"
     qemu_disk_dir: str = "/var/lib/opencuria/disks"
@@ -104,10 +115,10 @@ class RunnerSettings(BaseSettings):
     desktop_lease_workers: int = 4
     stream_shutdown_timeout: float = 10
 
-    # Each interactive terminal holds one guest SSH session. The backend renews
-    # the lease of terminals with a connected client on every heartbeat; the
-    # runner closes unrenewed, idle (0 disables) and surplus terminals itself.
-    terminal_lease_timeout: float = Field(default=90, gt=0)
+    # Terminals outlive connections. The backend tells on every heartbeat which
+    # ones have a client; the runner closes those without one after a while, idle
+    # (0 disables) and surplus ones by itself.
+    terminal_detached_timeout: float = Field(default=900, gt=0)
     terminal_idle_timeout: float = Field(default=3600, ge=0)
     terminal_max_per_workspace: int = Field(default=4, gt=0)
     terminal_sweep_interval: float = Field(default=15, gt=0)

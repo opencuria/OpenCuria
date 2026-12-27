@@ -213,7 +213,7 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
             self.runtime,
             RunnerSettings.model_validate({"state_dir": self.state_dir.name}),
         )
-        self.service.configure_desktop_leases(self.state_dir.name, "windows-epoch")
+        self.service.configure_state(self.state_dir.name, "windows-epoch")
         self.workspace_id = uuid.uuid4()
         self.service.registry._cache[self.workspace_id] = WorkspaceInfo(
             self.workspace_id, "guest", "running"
@@ -277,24 +277,6 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_recording_is_refused(self):
         with pytest.raises(ValueError, match="Desktop recording is not available"):
             await self.desktop._managed_record_start(self.workspace_id, {})
-
-
-def test_isolated_windows_agents_keep_machine_variables() -> None:
-    """Native agents need SystemDrive & co.; the isolated home is their profile."""
-    from src.runtime.agent_env import WINDOWS_SYSTEM_ENV
-    from src.runtime.managed_process import MANAGED_CODE
-
-    for name in ("SYSTEMDRIVE", "SYSTEMROOT", "PROGRAMDATA", "PROGRAMFILES", "TEMP"):
-        assert name in WINDOWS_SYSTEM_ENV
-    assert not any(
-        marker in name
-        for name in WINDOWS_SYSTEM_ENV
-        for marker in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PATH")
-        if name != "PATHEXT"
-    )
-    assert f"WINDOWS_SYSTEM_ENV = {WINDOWS_SYSTEM_ENV!r}" in MANAGED_CODE
-    assert "child_env.update(USERPROFILE=profile_dir" in MANAGED_CODE
-    compile(MANAGED_CODE, "managed", "exec")
 
 
 @pytest.mark.asyncio

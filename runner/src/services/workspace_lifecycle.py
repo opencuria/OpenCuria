@@ -114,6 +114,22 @@ class LifecycleServices:
 def coordinated(
     method: Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]],
 ) -> Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]]:
+    """Fence an operation that may end the guest, and with it all live work."""
+    return _coordinated(method, keeps_guest=False)
+
+
+def coordinated_live(
+    method: Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]],
+) -> Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]]:
+    """Fence an operation on a guest whose live work goes on meanwhile and after."""
+    return _coordinated(method, keeps_guest=True)
+
+
+def _coordinated(
+    method: Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]],
+    *,
+    keeps_guest: bool,
+) -> Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]]:
     """Fence awaited lifecycle effects against stale registry observations.
 
     The operation holds the lifecycle lock, and its fenced calls reuse its
@@ -133,7 +149,7 @@ def coordinated(
         fence = self.capture_fence
         if fence is not None:
             fence.check_available(workspace_id)
-        async with self.registry.lifecycle(workspace_id):
+        async with self.registry.lifecycle(workspace_id, keeps_guest=keeps_guest):
             if fence is None:
                 return await method(self, workspace_id, *args, **kwargs)
             async with fence.interaction(workspace_id, coordinated=True):
@@ -427,7 +443,7 @@ class WorkspaceLifecycle:
         )
         return credentials_present
 
-    @coordinated
+    @coordinated_live
     async def inject_credentials(
         self, workspace_id: uuid.UUID, credentials: WorkspaceCredentials
     ) -> bool:

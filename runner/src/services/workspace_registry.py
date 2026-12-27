@@ -70,6 +70,8 @@ class LifecycleMark:
 
     epoch: int = 0
     active: bool = False
+    #: Counts only operations after which the guest may have ended or changed.
+    guest_epoch: int = 0
 
 
 class WorkspaceRegistry:
@@ -88,6 +90,7 @@ class WorkspaceRegistry:
         self._settings = settings
         self._cache: dict[uuid.UUID, WorkspaceInfo] = {}
         self._epochs: dict[uuid.UUID, int] = {}
+        self._guest_epochs: dict[uuid.UUID, int] = {}
         self._active: set[uuid.UUID] = set()
         self._lifecycle_locks: dict[uuid.UUID, asyncio.Lock] = {}
         self._refresh_lock = asyncio.Lock()
@@ -130,19 +133,24 @@ class WorkspaceRegistry:
     def lifecycle_mark(self, workspace_id: uuid.UUID) -> LifecycleMark:
         """Record the lifecycle fence of one workspace before observing it."""
         return LifecycleMark(
-            self._epochs.get(workspace_id, 0), workspace_id in self._active
+            self._epochs.get(workspace_id, 0),
+            workspace_id in self._active,
+            self._guest_epochs.get(workspace_id, 0),
         )
 
     def lifecycle_marks(self) -> dict[uuid.UUID, LifecycleMark]:
         """Record every workspace's fence before a scan; absent ids are unmarked."""
         return {
-            workspace_id: LifecycleMark(epoch, workspace_id in self._active)
-            for workspace_id, epoch in self._epochs.items()
+            workspace_id: self.lifecycle_mark(workspace_id)
+            for workspace_id in self._epochs
         }
 
-    def lifecycle_changed(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
-        """Return True when a lifecycle operation started or ended since *mark*."""
-        return mark.epoch != self._epochs.get(workspace_id, 0)
+    def guest_changed(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
+        """Return True when the guest may have ended or changed since *mark*.
+
+        That is after every lifecycle operation that does not keep the guest.
+        """
+        return mark.guest_epoch != self._guest_epochs.get(workspace_id, 0)
 
     def observation_current(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
         """Return True when an observation begun at *mark* may still be applied.
@@ -153,25 +161,35 @@ class WorkspaceRegistry:
         return (
             not mark.active
             and workspace_id not in self._active
-            and not self.lifecycle_changed(workspace_id, mark)
+            and mark.epoch == self._epochs.get(workspace_id, 0)
         )
 
+    def _advance_fence(self, workspace_id: uuid.UUID, *, keeps_guest: bool) -> None:
+        """Make what was observed or admitted until now stale."""
+        epochs = [self._epochs] if keeps_guest else [self._epochs, self._guest_epochs]
+        for each in epochs:
+            each[workspace_id] = each.get(workspace_id, 0) + 1
+
     @asynccontextmanager
-    async def lifecycle(self, workspace_id: uuid.UUID) -> AsyncGenerator[None, None]:
+    async def lifecycle(
+        self, workspace_id: uuid.UUID, *, keeps_guest: bool = False
+    ) -> AsyncGenerator[None, None]:
         """Serialize one resource, not heartbeats or unrelated workspaces.
 
         Epochs fence inventory which started before/during an awaited operation.
         Even failures advance the fence: their pre-operation snapshot is unsafe.
+        An operation that keeps the guest makes no live work stale: what waited
+        for its end goes on.
         """
         lock = self._lifecycle_locks.setdefault(workspace_id, asyncio.Lock())
         async with lock:
-            self._epochs[workspace_id] = self._epochs.get(workspace_id, 0) + 1
+            self._advance_fence(workspace_id, keeps_guest=keeps_guest)
             self._active.add(workspace_id)
             try:
                 yield
             finally:
                 self._active.remove(workspace_id)
-                self._epochs[workspace_id] += 1
+                self._advance_fence(workspace_id, keeps_guest=keeps_guest)
 
     @asynccontextmanager
     async def live_boundary(
@@ -185,7 +203,7 @@ class WorkspaceRegistry:
         mark = self.lifecycle_mark(workspace_id)
         lock = self._lifecycle_locks.setdefault(workspace_id, asyncio.Lock())
         async with lock:
-            if self.lifecycle_changed(workspace_id, mark):
+            if self.guest_changed(workspace_id, mark):
                 # Preserve the established missing-workspace error after remove.
                 self.get_cached(workspace_id)
                 raise RuntimeError("Workspace lifecycle changed while waiting")

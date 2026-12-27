@@ -22,6 +22,7 @@ from src.services.sessions.streams.session import (
     STREAM_MAX_PER_WORKSPACE,
     StreamSession,
 )
+from src.services.sessions.streams.start import ProcessStreamOptions
 from src.services.workspace_targets import WorkspaceTargets
 from tests.services.sessions.streams.stream_fixtures import (
     FakeStreamRuntime,
@@ -75,8 +76,9 @@ class StreamStartTests(unittest.IsolatedAsyncioTestCase):
         assert won.connection_id == "race"
         assert len(runtime.spawned) == 1
         assert len(runtime.closed) == 0
-        live = service.streams.get_stream("race")
-        assert live.handle is not None
+        live = service.streams.find_stream("race")
+        assert live is won
+        assert won.handle is not None
 
     async def test_failed_spawn_rolls_back_reservation(self) -> None:
         service, runtime, ws_id = stream_service()
@@ -87,7 +89,7 @@ class StreamStartTests(unittest.IsolatedAsyncioTestCase):
         # A retry after the failure can reuse the id.
         runtime.fail_spawn = False
         await service.streams.stream_start_process(ws_id, "gone", ["x"])
-        assert service.streams.get_stream("gone") is not None
+        assert service.streams.find_stream("gone") is not None
 
     async def test_per_workspace_limit(self) -> None:
         service, _rt, ws_id = stream_service()
@@ -266,23 +268,26 @@ async def test_a_managed_launch_is_fenced_and_committed_before_the_spawn(
     assert isinstance(row, dict)
     assert (row["state"], row["control_path"]) == ("starting", launch.control_path)
     assert session.owner == OWNER
-    await manager.close_all_streams()
+    await manager.stream_close("c1")
 
 
 @pytest.mark.parametrize(
-    ("profile", "env", "expected"),
-    [(None, {"A": "b"}, "agent"), ("helper", {}, "helper")],
+    ("options", "expected"),
+    [
+        ({"owner": OWNER, "env": {"A": "b"}}, "agent"),
+        ({"owner": OWNER, "process_profile": "helper"}, "helper"),
+    ],
 )
-async def test_agent_streams_run_isolated(tmp_path, profile, env, expected) -> None:
+async def test_agent_streams_run_isolated(
+    tmp_path, options: ProcessStreamOptions, expected: str
+) -> None:
     manager, runtime, _ = _managed(tmp_path, kind="agent")
-    await manager.stream_start_process(
-        WORKSPACE, "c1", ["agent"], env=env, owner=OWNER, process_profile=profile
-    )
+    await manager.stream_start_process(WORKSPACE, "c1", ["agent"], **options)
     launch = _launch_of(runtime)
     assert launch.process_profile == expected
     assert launch.isolated_home is not None
     assert "opencuria-agent-home-" in launch.isolated_home
-    await manager.close_all_streams()
+    await manager.stream_close("c1")
 
 
 async def test_a_process_profile_needs_an_agent_lease(tmp_path) -> None:

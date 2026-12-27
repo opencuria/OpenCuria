@@ -1,16 +1,15 @@
-"""Socket.IO client to the backend and the state its handlers share."""
+"""The state that the handlers of the backend connection share."""
 
 from __future__ import annotations
 
 import asyncio
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 
-import aiohttp
 import socketio
 import structlog
-from typing_extensions import Unpack, override
 
 from src.config import RunnerSettings
 from src.generated import realtime_runner as protocol
@@ -18,61 +17,30 @@ from src.interfaces.base import Interface
 from src.interfaces.desktop_proxy import DesktopLookups, DesktopProxy, QemuDisplays
 from src.interfaces.file_transfers import UploadTransfers
 from src.models import DesktopSession
+from src.operations.control import Reachability
 from src.operations.executor import OperationExecutor
-from src.realtime import PayloadContractError, accept, conform
+from src.realtime import PayloadContractError, accept, conform, json_object
 from src.runtime.display_stream import DisplayStream, novnc_file
+from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
+from src.services.self_update import SelfUpdate
 from src.services.system_metrics import SystemMetricsCollector
+from src.versions import runner_version
+
+from .request_ledger import RequestLedger
 
 logger = structlog.get_logger(__name__)
 
 P = TypeVar("P")
 A = TypeVar("A")
 
-#: Largest Socket.IO message (one WebSocket frame) between runner and backend
-#: in either direction, from the realtime contract; larger payloads travel as
-#: chunk events. Inbound it is aiohttp's ``max_msg_size`` (Engine.IO clients
-#: have no ``max_http_buffer_size``).
-SOCKETIO_MAX_FRAME_BYTES = protocol.SOCKETIO_MAX_FRAME_BYTES
+#: Seconds the backend gets to answer one call.
+_CALL_TIMEOUT = 15.0
+#: Pause before a call is repeated; it doubles up to the last.
+_FIRST_RETRY = 0.5
+_LONGEST_RETRY = 10.0
 #: Raw bytes one message carries as base64 beside its event envelope.
-MAX_RAW_BYTES_PER_FRAME = (SOCKETIO_MAX_FRAME_BYTES - 64 * 1024) // 4 * 3
-
-
-class BoundedPacket(socketio.packet.Packet):
-    """Socket.IO packet that refuses to encode beyond the shared frame limit.
-
-    The backend closes a connection on an oversized message, which would drop
-    every session of this runner. Encoding raises ``ValueError`` instead, so
-    only the emitting request fails and its handler reports the error.
-    """
-
-    @override
-    def encode(self) -> str | bytes | list[str | bytes]:
-        """Encode like python-socketio, then enforce the frame limit."""
-        encoded: str | bytes | list[str | bytes] = super().encode()
-        protocol.check_frame_size(encoded)
-        return encoded
-
-
-class ReconnectingAsyncClient(socketio.AsyncClient):
-    """Socket.IO client whose reconnect loop survives transport failures.
-
-    python-socketio only retries ``ConnectionError``; Engine.IO lets aiohttp
-    handshake timeouts and socket errors escape, which kills the reconnect
-    task and with it the runner. Normalise them so reconnects keep going.
-    """
-
-    @override
-    async def connect(
-        self, url: str, **options: Unpack[socketio.ConnectOptions]
-    ) -> None:
-        """Connect, reporting transport failures as ``ConnectionError``."""
-        try:
-            await super().connect(url, **options)
-        except (asyncio.TimeoutError, aiohttp.ClientError, OSError) as exc:
-            raise socketio.exceptions.ConnectionError(
-                f"Connection error: {type(exc).__name__}"
-            ) from exc
+MAX_RAW_BYTES_PER_FRAME = (protocol.SOCKETIO_MAX_FRAME_BYTES - 64 * 1024) // 4 * 3
 
 
 class Connection(Interface):
@@ -95,10 +63,28 @@ class Connection(Interface):
         self._desktop_epoch = self._inventory_epoch
         self._inventory_sequence: int = 0
         self._stopping = asyncio.Event()
+        #: What the backend repeats is left to the runner's next process.
+        self._leaving = False
+        #: Set, and replaced, whenever a connection is there again.
+        self._reconnected = asyncio.Event()
+        #: Whether the backend knows this process, for the installer.
+        self.reachability = Reachability(connected=False)
+        #: Calls to the backend that await its answer over this connection.
+        self._calls: set[asyncio.Future[object]] = set()
         self._last_inventory_at = 0.0
+        self._version = str(runner_version())
+        #: The runner's last update as the backend knows it.
+        self._self_update = SelfUpdate(settings)
+        self._update = self._self_update.state()
+        #: Whether a new one began that the backend heard nothing of yet.
+        self._update_begun = False
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
         self._desktop_lease_task: asyncio.Task[None] | None = None
         self._terminal_sweep_task: asyncio.Task[None] | None = None
+        #: One start at a time for each stream id.
+        self._stream_starts: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
         self._observation_task: asyncio.Task[None] | None = None
         self._inventory_lock = asyncio.Lock()
         self._cached_heartbeat_workspaces: list[dict[str, Any]] = []
@@ -119,6 +105,13 @@ class Connection(Interface):
             max_frame_bytes=MAX_RAW_BYTES_PER_FRAME,
         )
         self._uploads = UploadTransfers()
+        self._requests = RequestLedger()
+        #: Running requests of which a copy waits for the end.
+        self._waiting_copies: set[str] = set()
+        #: Requests that run and cannot go on without this process.
+        self._ending_requests: set[asyncio.Task[None]] = set()
+        #: Ids of the terminals that are being opened.
+        self._starting_terminals: set[str] = set()
 
     # Desktop lookups resolve the service's desktop manager on every call.
 
@@ -165,15 +158,68 @@ class Connection(Interface):
         return True
 
     async def _call_backend(
+        self, event: protocol.RunnerToBackendCall[P, Any], payload: P
+    ) -> JsonObject | None:
+        """Call the backend once; None without an answer over this connection."""
+        call = asyncio.ensure_future(
+            self._sio.call(event, payload, timeout=_CALL_TIMEOUT)
+        )
+        self._calls.add(call)
+        try:
+            await asyncio.wait({call})
+        finally:
+            self._calls.discard(call)
+            call.cancel()
+        if call.cancelled():
+            return None
+        try:
+            return json_object(call.result())
+        except (socketio.exceptions.SocketIOError, asyncio.TimeoutError, OSError):
+            return None
+
+    async def _call_until_settled(
         self,
         event: protocol.RunnerToBackendCall[P, Any],
         payload: P,
-        *,
-        ack_timeout: float,
-    ) -> object:
-        """Send a catalogue call and return the backend's raw acknowledgement."""
-        ack: object = await self._sio.call(event, payload, timeout=ack_timeout)
-        return ack
+        wanted: Callable[[], bool],
+    ) -> JsonObject | None:
+        """Repeat a call until the backend took it or knows its subject is over.
+
+        Nothing else is final: a backend that restarts, is overloaded or away
+        for a while gets it again. None once it is not *wanted* any more.
+        """
+        pause = _FIRST_RETRY
+        while wanted():
+            reconnected = self._reconnected
+            answer = await self._call_backend(event, payload)
+            if answer is not None and True in (answer.get("ok"), answer.get("closed")):
+                return answer
+            try:
+                await asyncio.wait_for(reconnected.wait(), pause)
+                pause = _FIRST_RETRY
+            except asyncio.TimeoutError:
+                pause = min(2 * pause, _LONGEST_RETRY)
+        return None
+
+    def _connection_ready(self) -> None:
+        """Repeat now what waited for a connection."""
+        self.reachability = Reachability(connected=True)
+        self._reconnected.set()
+        self._reconnected = asyncio.Event()
+
+    def _connection_lost(self) -> None:
+        """Stop waiting for answers that can come no more."""
+        self._connection_refused("Connection lost")
+        for call in self._calls:
+            call.cancel()
+
+    def _connection_refused(self, answer: object) -> None:
+        """Remember why there is no connection, in the backend's words if it said it."""
+        details = json_object(answer)
+        reason = answer if details is None else details.get("message")
+        if not isinstance(reason, str) or not reason:
+            reason = "Connection refused"
+        self.reachability = Reachability(connected=False, error=reason[:200])
 
     def _on(
         self,
@@ -197,7 +243,42 @@ class Connection(Interface):
                 return None if refuse is None else await refuse(data, str(exc))
             return await handler(payload)
 
+        self._on_unchecked(event, receive)
+
+    def _on_unchecked(
+        self,
+        event: protocol.BackendToRunnerEvent[Any]
+        | protocol.BackendToRunnerCall[Any, Any],
+        receive: Callable[[object], Awaitable[object]],
+    ) -> None:
+        """Handle *event* with a handler that checks the payload itself."""
         self._sio.on(event, receive)
+
+    def _on_repeated_call(
+        self,
+        event: protocol.BackendToRunnerCall[P, A],
+        handler: Callable[[P], Awaitable[A]],
+        refuse: Callable[[object, str], A],
+    ) -> None:
+        """Answer a call that the backend repeats until it has an answer.
+
+        While the runner leaves nobody answers, so its next process does.
+        """
+
+        async def answer(payload: P) -> A:
+            if not self._leaving:
+                result = await handler(payload)
+                if not self._leaving:
+                    return result
+            return await self._leave_unanswered()
+
+        self._on_call(event, answer, refuse)
+
+    @staticmethod
+    async def _leave_unanswered() -> NoReturn:
+        """Let a call wait for its answer until the runner has left."""
+        while True:
+            await asyncio.get_running_loop().create_future()
 
     def _on_call(
         self,
@@ -215,4 +296,4 @@ class Connection(Interface):
                 return refuse(data, str(exc))
             return await handler(payload)
 
-        self._sio.on(event, receive)
+        self._on_unchecked(event, receive)

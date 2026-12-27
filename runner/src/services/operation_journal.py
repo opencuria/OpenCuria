@@ -7,8 +7,6 @@ import contextlib
 import fcntl
 import hashlib
 import json
-import os
-import sqlite3
 import threading
 import uuid
 from collections.abc import Awaitable, Callable
@@ -18,6 +16,8 @@ from typing import Concatenate, ParamSpec, Protocol, TypeAlias, TypeVar
 
 from src.runtime.diagnostics import CODES, INTERRUPTED, failure_code
 from src.runtime.json_values import JsonObject
+
+from .state_database import open_state_file, raise_version
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -43,6 +43,10 @@ OperationRecord: TypeAlias = tuple[JsonObject, "str | None", "JsonObject | None"
 SECRET_FIELDS = frozenset(
     {"env_vars", "files", "ssh_keys", "init_script", "windows_activation"}
 )
+
+
+#: Additions to the file so far (see ``state_database``).
+_VERSION = 1
 
 
 def serialized(
@@ -95,11 +99,8 @@ class Journal:
         with contextlib.ExitStack() as opened:
             self._lock_file = opened.enter_context((path / "operations.lock").open("a"))
             fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.db = sqlite3.connect(
-                path / "operations.sqlite3", check_same_thread=False
-            )
+            self.db = open_state_file(path / "operations.sqlite3")
             opened.callback(self.db.close)
-            os.chmod(path / "operations.sqlite3", 0o600)
             self.instance_id = str(uuid.uuid4())
             self._create_schema()
             if not defer_recovery:
@@ -107,9 +108,7 @@ class Journal:
             opened.pop_all()
 
     def _create_schema(self) -> None:
-        """Enable WAL with full sync and create the tables once."""
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
+        """Create the tables once."""
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS operations "
             "(id TEXT PRIMARY KEY, fingerprint TEXT, identity TEXT, "
@@ -123,6 +122,7 @@ class Journal:
             "CREATE INDEX IF NOT EXISTS operations_pending "
             "ON operations(ack) WHERE result IS NOT NULL"
         )
+        raise_version(self.db, _VERSION)
 
     async def call(
         self, method: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
@@ -297,6 +297,14 @@ class Journal:
         return True
 
     @serialized
+    def withdraw(self, op_id: str) -> None:
+        """Forget an operation without a result: its next delivery is executed."""
+        with self.db:
+            self.db.execute(
+                "DELETE FROM operations WHERE id=? AND result IS NULL", (op_id,)
+            )
+
+    @serialized
     def finish(self, op_id: str, event: str, data: JsonObject) -> None:
         """Persist terminal evidence before emitting, with sanitized errors.
 
@@ -338,7 +346,8 @@ class Journal:
         """Persist only runtime identity and scrub/readiness evidence, never secrets."""
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)",
+                "INSERT OR REPLACE INTO checkpoints"
+                "(workspace_id,incarnation,proof) VALUES(?,?,?)",
                 (
                     workspace_id,
                     json.dumps(incarnation, sort_keys=True),

@@ -2,12 +2,15 @@
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.runtime.base import RuntimeStatus
+from src.services.steady_clock import CLOCK
 from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
+from tests.support.runtime import runtime_with
 
 
 class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
@@ -166,6 +169,84 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         blocked.set()
         await tick
         assert (await self.lease("second"))["state"] == "expired"
+
+    async def closing_attempts(self, close: AsyncMock, ticks: int) -> list[int]:
+        """Return after which of the ticks, 15 s apart, the owner was asked to end."""
+        manager = self.manager(close)
+        begun = CLOCK.now()
+        attempts = []
+        for tick in range(ticks):
+            before = close.await_count
+            with patch.object(CLOCK, "now", return_value=begun + 15 * tick):
+                await manager.maintain_workspace(self.ws)
+            if close.await_count > before:
+                attempts.append(tick)
+        return attempts
+
+    async def test_an_owner_that_does_not_end_is_asked_ever_less_often(self):
+        await self.reserve()
+        await self.store.mark_closing("one")
+        close = AsyncMock(return_value=False)
+        assert await self.closing_attempts(close, 32) == [0, 1, 3, 7, 15, 23, 31]
+        assert (await self.lease("one"))["state"] == "closing"
+
+    async def test_an_attempt_that_was_cut_off_counts_as_well(self):
+        await self.reserve()
+        await self.store.mark_closing("one")
+        asked = asyncio.Event()
+
+        async def close(_: str) -> bool:
+            asked.set()
+            await asyncio.Event().wait()
+            return True
+
+        manager = self.manager(close)
+        tick = asyncio.create_task(manager.maintain_workspace(self.ws))
+        await asyncio.wait_for(asked.wait(), 1)
+        tick.cancel()
+        await asyncio.gather(tick, return_exceptions=True)
+        asked.clear()
+        await manager.maintain_workspace(self.ws)
+        assert not asked.is_set()
+
+    async def test_who_opens_the_desktop_waits_for_no_pause(self):
+        await self.reserve(lease_id="left", kind="agent")
+        await self.store.mark_closing("left")
+        close = AsyncMock(return_value=False)
+        manager = self.manager(close)
+        await manager.maintain_workspace(self.ws)
+        await manager.maintain_workspace(self.ws)
+        assert close.await_count == 1
+        await manager.desktop_action(self.ws, "reserve", self.intent())
+        await manager.maintain_workspace(self.ws)
+        assert close.await_count == 2
+
+    async def test_a_desktop_that_may_still_run_keeps_its_last_owner(self):
+        manager = self.manager()
+        await manager.desktop_action(self.ws, "hold", self.intent())
+        stop = mocked(manager._stop_desktop_process)
+        ends, stop.side_effect = stop.side_effect, ConnectionError("away")
+
+        answer = await manager.desktop_action(self.ws, "release", self.intent())
+        assert (answer["ok"], answer["process_alive"]) == (False, True)
+        assert (await self.lease("one"))["state"] == "closing"
+
+        stop.side_effect = ends
+        await manager.maintain_workspace(self.ws)
+        assert (await self.lease("one"))["state"] == "expired"
+
+    async def test_an_owner_whose_streams_do_not_answer_ends_with_its_guest(self):
+        manager = self.manager(AsyncMock(side_effect=ConnectionError("away")))
+        guest = runtime_with(get_workspace_status=AsyncMock())
+        manager._get_runtime = lambda _: guest
+        await manager.desktop_action(self.ws, "hold", self.intent())
+        for status, ended in (("running", False), ("stopped", True)):
+            mocked(guest.get_workspace_status).return_value = RuntimeStatus(
+                instance_id="guest", status=status
+            )
+            answer = await manager.desktop_action(self.ws, "release", self.intent())
+            assert (answer["ok"], answer["process_alive"]) == (ended, not ended)
+        assert (await self.lease("one"))["state"] == "released"
 
     async def test_scoped_expiry_does_not_clean_other_workspace(self):
         await self.reserve()

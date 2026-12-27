@@ -9,57 +9,21 @@ import unittest
 import uuid
 from unittest.mock import AsyncMock, patch
 
-import structlog.testing
+from socketio.exceptions import BadNamespaceError
+from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 from typing_extensions import override
 
 from src.config import RunnerSettings
+from src.interfaces.websocket import connection, streams
 from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle
-from src.runtime.managed_process import ProcessLaunch
 from src.service import WorkspaceService
 from tests.support.interface import make_interface
-from tests.support.runtime import FakeRuntime
+from tests.support.runtime import SilentStreamRuntime
 
 
-class FakeStreamRuntime(FakeRuntime):
-    """Stream transport double: every stream is empty and exits at once."""
-
-    def __init__(self) -> None:
-        self.written: list[bytes] = []
-        self.eof = False
-
-    @override
-    async def spawn_process(
-        self, instance_id: str, launch: ProcessLaunch
-    ) -> ProcessHandle:
-        return ProcessHandle(instance_id=instance_id, handle=object())
-
-    @override
-    async def process_read(
-        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
-    ) -> bytes:
-        return b""
-
-    @override
-    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        self.written.append(bytes(data))
-
-    @override
-    async def process_write_eof(self, handle: ProcessHandle) -> None:
-        self.eof = True
-
-    @override
-    async def process_wait(self, handle: ProcessHandle) -> int | None:
-        return 0
-
-    @override
-    async def process_close(self, handle: ProcessHandle) -> bool | None:
-        handle.closed = True
-        return None
-
-
-class BlockingStreamRuntime(FakeStreamRuntime):
+class BlockingStreamRuntime(SilentStreamRuntime):
     """Stream transport double whose output stays open until the close."""
 
     def __init__(self) -> None:
@@ -95,8 +59,17 @@ def _called(interface: WebSocketInterface) -> AsyncMock:
     return call
 
 
-def _setup(runtime: FakeStreamRuntime | None = None):
-    runtime = runtime or FakeStreamRuntime()
+def _notices(interface: WebSocketInterface) -> list[dict[str, object]]:
+    """Return the ends the backend was told of, repeated ones included."""
+    return [
+        call.args[1]
+        for call in _called(interface).await_args_list
+        if call.args[0] == "workspace:stream_closed"
+    ]
+
+
+def _setup(runtime: SilentStreamRuntime | None = None):
+    runtime = runtime or SilentStreamRuntime()
     service = WorkspaceService(
         runtime=runtime, settings=RunnerSettings(state_dir=tempfile.mkdtemp())
     )
@@ -144,14 +117,10 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         task = interface._running_tasks.get("stream:eof-unverified")
         if task:
             await task
-        notices = [
-            call.args[1]
-            for call in _emitted(interface).await_args_list
-            if call.args[0] == "workspace:stream_closed"
-        ]
+        notices = _notices(interface)
         assert notices
         assert not notices[-1]["closed"]
-        assert "unverified" in notices[-1]["error"]
+        assert "unverified" in str(notices[-1]["error"])
 
     async def test_start_process_returns_ack(self) -> None:
         _svc, _rt, ws_id, interface, handlers = _setup()
@@ -189,19 +158,50 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert (relayed["ok"], relayed["direct"]) == (True, False)
         assert (connected["ok"], connected["direct"]) == (True, True)
 
-    async def test_start_duplicate_id_rejected(self) -> None:
-        _svc, _rt, ws_id, _if, handlers = _setup()
+    async def test_a_repeated_start_gets_the_stream_of_the_first(self) -> None:
+        svc, runtime, ws_id, _if, handlers = _setup(BlockingStreamRuntime())
         payload = {
             "connection_id": "dup",
             "workspace_id": str(ws_id),
             "kind": "process",
             "command": ["sleep", "1"],
         }
-        first = await handlers["workspace:stream_start"](payload)
-        assert first["ok"]
-        second = await handlers["workspace:stream_start"](payload)
-        assert not second["ok"]
-        assert "Duplicate" in second["error"]
+        with patch.object(
+            runtime, "spawn_process", wraps=runtime.spawn_process
+        ) as spawned:
+            first, second = await asyncio.gather(
+                handlers["workspace:stream_start"](payload),
+                handlers["workspace:stream_start"](payload),
+            )
+        assert (first["ok"], first.get("resumed")) == (True, None)
+        assert (second["ok"], second["resumed"]) == (True, True)
+        assert spawned.await_count == 1
+        svc.registry._cache[uuid.UUID(int=9)] = WorkspaceInfo(
+            uuid.UUID(int=9), "other", "running"
+        )
+        foreign = await handlers["workspace:stream_start"](
+            {**payload, "workspace_id": str(uuid.UUID(int=9))}
+        )
+        assert not foreign["ok"]
+        assert "Duplicate" in foreign["error"]
+
+    async def test_a_start_repeated_after_the_end_starts_nothing(self) -> None:
+        _svc, runtime, ws_id, interface, handlers = _setup()
+        payload = {
+            "connection_id": "over",
+            "workspace_id": str(ws_id),
+            "kind": "process",
+            "command": ["true"],
+        }
+        with patch.object(
+            runtime, "spawn_process", wraps=runtime.spawn_process
+        ) as spawned:
+            await handlers["workspace:stream_start"](payload)
+            await interface._running_tasks["stream:over"]
+            repeated = await handlers["workspace:stream_start"](payload)
+        assert (repeated["ok"], repeated["resumed"]) == (True, True)
+        assert spawned.await_count == 1
+        assert len(_notices(interface)) == 1
 
     async def test_start_unknown_kind_rejected(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
@@ -282,11 +282,17 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "data": good,
             }
         )
-        assert not mismatch["ok"]
+        assert (mismatch["ok"], mismatch["closed"]) == (False, True)
         empty = await handlers["workspace:stream_input"](
-            {"connection_id": "i1", "workspace_id": str(ws_id), "data": ""}
+            {
+                "connection_id": "i1",
+                "workspace_id": str(ws_id),
+                "data": "",
+                "sequence": 1,
+            }
         )
         assert empty["error"] == "data must be non-empty base64"
+        assert "closed" not in empty
         oversize = base64.b64encode(b"x" * (1024 * 1024 + 1)).decode()
         too_big = await handlers["workspace:stream_input"](
             {
@@ -332,14 +338,13 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         pump = interface._running_tasks.get("stream:o1")
         assert pump is not None
         await asyncio.wait_for(pump, timeout=5)
-        calls = [
-            c.args[0]
-            for c in _emitted(interface).await_args_list
-            if c.args[0] == "workspace:stream_closed"
-        ]
-        assert calls
-        closed_payload = _emitted(interface).await_args_list[-1].args[1]
-        assert closed_payload["connection_id"] == "o1"
+        [closed] = _notices(interface)
+        assert closed == {
+            "connection_id": "o1",
+            "workspace_id": str(ws_id),
+            "closed": True,
+            "exit_code": 0,
+        }
 
     async def test_disconnect_preserves_streams(self) -> None:
         _svc, _rt, ws_id, _interface, handlers = _setup()
@@ -354,7 +359,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert "d1" in _svc.streams._streams
         await handlers["disconnect"]()
         assert "d1" in _svc.streams._streams
-        await _svc.streams.close_all_streams(reason="test_shutdown")
+        await _svc.streams.detach_all()
 
     async def test_cancelled_pump_emits_plain_close_no_error(self) -> None:
         """Cancelled pump task cleans up silently (no spurious error)."""
@@ -379,14 +384,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             {"connection_id": "c1", "workspace_id": str(ws_id)}
         )
         assert result.get("ok")
-        errors = [
-            c.args[1]
-            for c in _emitted(interface).await_args_list
-            if c.args[0] == "workspace:stream_closed"
-            and isinstance(c.args[1], dict)
-            and "error" in c.args[1]
-        ]
-        assert errors == []
+        assert _notices(interface) == []
 
     async def test_full_close_mid_relay_answers_in_its_ack_without_a_notice(
         self,
@@ -421,8 +419,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert pump.cancelled()
         assert runtime.closed.is_set()
         assert "stream:c1" not in interface._running_tasks
-        events = [c.args[0] for c in _emitted(interface).await_args_list]
-        assert "workspace:stream_closed" not in events
+        assert _notices(interface) == []
 
 
 class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
@@ -516,17 +513,15 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         # Session removed and closed exactly once; task key popped.
         assert "ne1" not in _svc.streams._streams
         assert "stream:ne1" not in interface._running_tasks
-        closed_payloads = [
-            c.args[1]
-            for c in _emitted(interface).await_args_list
-            if c.args[0] == "workspace:stream_closed"
-        ]
-        assert closed_payloads
-        assert closed_payloads[-1]["connection_id"] == "ne1"
+        assert [notice["connection_id"] for notice in _notices(interface)] == ["ne1"]
 
-    async def test_output_nack_closes_runner_side(self) -> None:
-        """Backend {ok:false} ACK must fail the pump and close the session."""
-        _svc, _rt, ws_id, interface, handlers = _setup()
+    async def test_output_nobody_wants_closes_the_stream_without_a_notice(
+        self,
+    ) -> None:
+        """A backend that does not know the stream needs no report of its end."""
+        svc, rt, ws_id, interface, handlers = _setup(BlockingStreamRuntime())
+        assert isinstance(rt, BlockingStreamRuntime)
+        read = rt.process_read
         pending = [b"data"]
 
         async def _read(
@@ -534,10 +529,10 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         ) -> bytes:
             if pending and stream == "stdout":
                 return pending.pop(0)
-            return b""
+            return await read(handle, stream, size)
 
-        _rt.process_read = _read
-        interface._sio.call = AsyncMock(return_value={"ok": False})
+        rt.process_read = _read
+        interface._sio.call = AsyncMock(return_value={"ok": False, "closed": True})
         await handlers["workspace:stream_start"](
             {
                 "connection_id": "na1",
@@ -549,64 +544,114 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         pump = interface._running_tasks.get("stream:na1")
         assert pump is not None
         await asyncio.wait_for(pump, timeout=10)
-        assert "na1" not in _svc.streams._streams
-        errors = [
-            c.args[1]
-            for c in _emitted(interface).await_args_list
-            if c.args[0] == "workspace:stream_closed" and c.args[1].get("error")
-        ]
-        assert errors
+        assert "na1" not in svc.streams._streams
+        assert rt.closed.is_set()
+        assert _notices(interface) == []
 
-    async def test_a_failed_close_report_is_logged_and_the_pump_still_ends(
-        self,
-    ) -> None:
-        """PY-runner-1: a stream_closed report that cannot be sent is a warning."""
-        svc, rt, ws_id, interface, handlers = _setup()
-        pending = [b"data"]
+    async def test_output_is_repeated_until_the_backend_takes_it(self) -> None:
+        """Refusals, timeouts and broken connections lose and double nothing."""
+        _svc, rt, ws_id, interface, handlers = _setup()
+        pending = [b"one", b"two"]
 
         async def _read(
             handle: ProcessHandle, stream: str = "stdout", size: int = 65536
         ) -> bytes:
-            if pending and stream == "stdout":
-                return pending.pop(0)
-            return b""
+            return pending.pop(0) if pending and stream == "stdout" else b""
 
-        async def _emit(event: str, payload: object) -> None:
-            if event == "workspace:stream_closed":
-                raise ConnectionError("backend gone")
+        answers: list[object] = [
+            {"ok": False, "error": "unavailable"},
+            None,
+            SocketIOTimeoutError(),
+            BadNamespaceError("/ is not a connected namespace."),
+        ]
+        sent: list[tuple[str, object, object]] = []
+
+        async def _call(event: str, payload: dict[str, object], timeout: float):
+            sent.append((event, payload.get("position"), payload.get("data")))
+            answer = answers.pop(0) if answers else {"ok": True}
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
         rt.process_read = _read
-        interface._sio.call = AsyncMock(return_value={"ok": False})
-        _emitted(interface).side_effect = _emit
-        with structlog.testing.capture_logs() as logs:
+        interface._sio.call = AsyncMock(side_effect=_call)
+        with patch.object(connection, "_FIRST_RETRY", 0.001):
             await handlers["workspace:stream_start"](
                 {
-                    "connection_id": "cr1",
+                    "connection_id": "rp1",
                     "workspace_id": str(ws_id),
                     "kind": "process",
                     "command": ["yes"],
                 }
             )
-            pump = interface._running_tasks.get("stream:cr1")
-            assert pump is not None
-            await asyncio.wait_for(pump, timeout=10)
-        assert "cr1" not in svc.streams._streams
-        reports = [
-            c.args[1]
-            for c in _emitted(interface).await_args_list
-            if c.args[0] == "workspace:stream_closed"
+            await asyncio.wait_for(interface._running_tasks["stream:rp1"], timeout=10)
+        output = [
+            (position, data)
+            for event, position, data in sent
+            if event == "workspace:stream_output"
         ]
-        assert len(reports) == 1
-        assert reports[0]["error"]
-        failures = [
-            (e["event"], e["log_level"], e.get("exc_info"), e.get("connection_id"))
-            for e in logs
-            if e["event"] in {"stream_closed_report_failed", "stream_pump_failed"}
-        ]
-        assert failures == [
-            ("stream_closed_report_failed", "warning", True, "cr1"),
-            ("stream_pump_failed", "error", True, "cr1"),
-        ]
+        assert len(output) >= 5
+        assert len(set(output)) <= 2
+        assert output[:5] == [output[0]] * 5
+        taken = dict(output)
+        assert b"".join(
+            base64.b64decode(str(data)) for _, data in sorted(taken.items())
+        ) == (b"onetwo")
+        assert sent[-1][0] == "workspace:stream_closed"
+
+    async def test_a_reconnect_repeats_a_call_at_once(self) -> None:
+        """Neither the lost acknowledgement nor the pause is waited for."""
+        _svc, _rt, ws_id, interface, handlers = _setup()
+        asked = asyncio.Event()
+        refused = asyncio.Event()
+
+        async def _unanswered(*_args: object, **_options: object) -> None:
+            asked.set()
+            await asyncio.Event().wait()
+
+        async def _refused(*_args: object, **_options: object) -> dict[str, bool]:
+            refused.set()
+            return {"ok": False}
+
+        interface._sio.call = AsyncMock(side_effect=_unanswered)
+        with patch.object(connection, "_FIRST_RETRY", 60):
+            await handlers["workspace:stream_start"](
+                {
+                    "connection_id": "rc1",
+                    "workspace_id": str(ws_id),
+                    "kind": "process",
+                    "command": ["true"],
+                }
+            )
+            pump = interface._running_tasks["stream:rc1"]
+            await asyncio.wait_for(asked.wait(), 5)
+            await handlers["disconnect"]()
+            interface._sio.call = AsyncMock(side_effect=_refused)
+            interface._connection_ready()
+            await asyncio.wait_for(refused.wait(), 5)
+            interface._sio.call = AsyncMock(return_value={"ok": True})
+            await asyncio.sleep(0)
+            interface._connection_ready()
+            await asyncio.wait_for(pump, 5)
+        assert len(_notices(interface)) == 1
+
+    async def test_a_stream_without_an_owner_waits_only_so_long(self) -> None:
+        svc, _rt, ws_id, interface, handlers = _setup()
+        interface._sio.call = AsyncMock(return_value=None)
+        with (
+            patch.object(connection, "_FIRST_RETRY", 0.001),
+            patch.object(streams, "_UNOWNED_PATIENCE", 0.05),
+        ):
+            await handlers["workspace:stream_start"](
+                {
+                    "connection_id": "un1",
+                    "workspace_id": str(ws_id),
+                    "kind": "process",
+                    "command": ["true"],
+                }
+            )
+            await asyncio.wait_for(interface._running_tasks["stream:un1"], 5)
+        assert svc.streams._streams == {}
 
 
 class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):

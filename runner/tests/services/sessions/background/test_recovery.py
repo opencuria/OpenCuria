@@ -219,20 +219,19 @@ async def test_a_batch_above_the_limit_is_refused_before_any_probe() -> None:
 
 
 @pytest.mark.parametrize("instance_id", [None, ""])
-async def test_an_unreachable_workspace_reports_each_candidate_unknown(
+async def test_an_unreachable_workspace_tells_nothing_about_its_processes(
     instance_id,
 ) -> None:
+    """Regression: the backend took "unknown" as a proof that they had ended."""
     service, runtime, workspace_id = service_with_workspace()
     if instance_id is None:
         workspace_id = uuid.uuid4()
     else:
         service.registry._cache[workspace_id].instance_id = instance_id
-    results = await service.background.verify_and_reattach_background_processes(
-        workspace_id, [_candidate("p1", 100), "not an object", {"pid": 5}]
-    )
-    assert [r["process_id"] for r in results] == ["p1", "", ""]
-    assert {r["status"] for r in results} == {"unknown"}
-    assert all(r["error"] and r["pid"] is None for r in results)
+    with pytest.raises((ValueError, RuntimeError)):
+        await service.background.verify_and_reattach_background_processes(
+            workspace_id, [_candidate("p1", 100)]
+        )
     runtime.commands.assert_not_awaited()
 
 
@@ -283,7 +282,8 @@ async def test_a_pid_that_is_no_json_integer_is_unknown(pid) -> None:
     assert list(service.background._background_processes[workspace_id]) == ["p-good"]
 
 
-async def test_a_failing_guest_probe_fails_only_its_candidate() -> None:
+async def test_a_candidate_whose_probe_failed_is_left_out() -> None:
+    """The backend keeps what it hears nothing about and asks again."""
     service, runtime, workspace_id = service_with_workspace()
     runtime.alive[102] = True
     dispatch = runtime.commands.side_effect
@@ -297,14 +297,7 @@ async def test_a_failing_guest_probe_fails_only_its_candidate() -> None:
     results = await service.background.verify_and_reattach_background_processes(
         workspace_id, [_candidate("p1", 101), _candidate("p2", 102)]
     )
-    assert results[0] == {
-        "process_id": "p1",
-        "status": "unknown",
-        "exit_code": None,
-        "pid": 101,
-        "error": "guest agent restarting",
-    }
-    assert results[1]["status"] == "running"
+    assert [(r["process_id"], r["status"]) for r in results] == [("p2", "running")]
 
 
 async def test_a_tracked_process_reports_its_own_status() -> None:

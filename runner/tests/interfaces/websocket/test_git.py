@@ -67,7 +67,6 @@ async def _blocked_service(service: WorkspaceService) -> asyncio.Event:
 async def test_operation_result_echoes_the_request(transport) -> None:
     interface, _, _, workspace_id, handlers = transport
     await handlers["git:operation"](_request(workspace_id))
-    await interface._running_tasks["git:git-1"]
 
     event, payload = interface._sio.emit.await_args.args
     assert event == "git:operation_result"
@@ -77,7 +76,7 @@ async def test_operation_result_echoes_the_request(transport) -> None:
         True,
     )
     assert "diff" in payload
-    assert interface._running_tasks == {}
+    assert interface._requests.running() == {}
 
 
 @pytest.mark.parametrize(
@@ -110,7 +109,6 @@ async def test_invalid_envelopes_get_structured_errors(transport, fields, code) 
     )
     assert payload["request_id"] == "git-1"
     assert runtime.calls == []
-    assert interface._running_tasks == {}
 
 
 async def test_requests_without_request_id_are_only_logged(transport) -> None:
@@ -121,35 +119,29 @@ async def test_requests_without_request_id_are_only_logged(transport) -> None:
             del request["request_id"]
         await handlers["git:operation"](request)
     interface._sio.emit.assert_not_awaited()
-    assert interface._running_tasks == {}
 
 
-async def test_duplicate_request_id_conflicts_and_cancel_emits_nothing(
+async def test_a_repeated_operation_runs_once_and_a_cancelled_one_is_silent(
     transport,
 ) -> None:
     interface, service, _, workspace_id, handlers = transport
     started = await _blocked_service(service)
-    await handlers["git:operation"](
-        _request(workspace_id, "git-dup", operation="fetch")
-    )
-    first = interface._running_tasks["git:git-dup"]
+    request = _request(workspace_id, "git-dup", operation="fetch")
+    first = asyncio.create_task(handlers["git:operation"](request))
     await asyncio.wait_for(started.wait(), 1)
+    started.clear()
 
-    await handlers["git:operation"](
-        _request(workspace_id, "git-dup", operation="fetch")
-    )
-    assert interface._running_tasks["git:git-dup"] is first
-    _, payload = interface._sio.emit.await_args.args
-    assert (payload["code"], payload["operation"]) == ("conflict", "fetch")
-
+    copy = asyncio.create_task(handlers["git:operation"](request))
+    await asyncio.sleep(0)
     for empty in ({"request_id": ""}, {}):
         await handlers["harness:cancel"](empty)
-    assert interface._running_tasks["git:git-dup"] is first
+    assert list(interface._requests.running()) == ["git-dup"]
     await handlers["harness:cancel"]({"request_id": "git-dup"})
-    with pytest.raises(asyncio.CancelledError):
-        await first
-    assert interface._running_tasks == {}
-    interface._sio.emit.assert_awaited_once()
+    await asyncio.wait_for(asyncio.gather(first, copy), 1)
+
+    assert interface._requests.running() == {}
+    assert not started.is_set()
+    interface._sio.emit.assert_not_awaited()
 
 
 async def test_result_cannot_override_echo_keys(transport) -> None:
@@ -163,7 +155,6 @@ async def test_result_cannot_override_echo_keys(transport) -> None:
         }
     )
     await handlers["git:operation"](_request(workspace_id, "git-echo"))
-    await interface._running_tasks["git:git-echo"]
 
     _, payload = interface._sio.emit.await_args.args
     assert (payload["request_id"], payload["workspace_id"], payload["operation"]) == (

@@ -72,9 +72,7 @@ class CaptureFence:
         key = (workspace_id, asyncio.current_task())
         if self._registry is not None and key not in self._coordinated:
             mark = self._marks.get(key)
-            if mark is not None and self._registry.lifecycle_changed(
-                workspace_id, mark
-            ):
+            if mark is not None and self._registry.guest_changed(workspace_id, mark):
                 self._registry.get_cached(workspace_id)
                 raise RuntimeError("Workspace lifecycle changed while waiting")
 

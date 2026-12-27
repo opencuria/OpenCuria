@@ -38,10 +38,14 @@ setup_python_component() {
     python3 -m venv "$component_dir/.venv"
   fi
 
-  # Images and install.sh install requirements.txt; development venvs also get
-  # the test and lint tools of requirements-dev.txt.
+  # Images install requirements.txt; development venvs also get the test and lint
+  # tools of requirements-dev.txt.
   "$component_dir/.venv/bin/python" -m pip install --upgrade pip
   "$component_dir/.venv/bin/python" -m pip install -r "$component_dir/requirements-dev.txt"
+  # What install.sh installs: the exact packages of a release.
+  if [[ -f "$component_dir/requirements.lock" ]]; then
+    "$component_dir/.venv/bin/python" -m pip install --require-hashes -r "$component_dir/requirements.lock"
+  fi
 }
 
 install_node_deps() {

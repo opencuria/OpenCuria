@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import struct
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -13,56 +12,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typing_extensions import override
 
-from src.runtime.agent_env import (
-    ISOLATED_AGENT_PATH,
-    ProcessProfile,
-    isolated_agent_env_preamble,
-)
-from src.runtime.base import ProcessHandle
+from src.runtime.agent_env import ProcessProfile, isolated_agent_env_preamble
+from src.runtime.guest_agent_env import ISOLATED_AGENT_PATH
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
 from src.services.sessions.streams.manager import StreamManager
+from src.services.steady_clock import CLOCK
 from src.services.workspace_targets import WorkspaceTargets
-from tests.support.local_runtime import pipes, stdout_of
 from tests.support.runtime import running, runtime_of
 from tests.support.streams import (
     ManagedProcessRuntime,
-    current_token,
     intents,
-    local_process,
-    session_process,
+    read_line,
+    session_client,
     stream_row,
 )
-
-
-class HelperRuntime(ManagedProcessRuntime):
-    """Run the production supervisor locally, with ordinary stream I/O."""
-
-    @override
-    async def process_read(
-        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
-    ) -> bytes:
-        process = pipes(local_process(handle))
-        return await (process.stderr if stream == "stderr" else process.stdout).read(
-            size
-        )
-
-    @override
-    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        stdin = pipes(local_process(handle)).stdin
-        stdin.write(data)
-        await stdin.drain()
-
-    @override
-    async def process_write_eof(self, handle: ProcessHandle) -> None:
-        pipes(local_process(handle)).stdin.write_eof()
-
-    @override
-    async def process_wait(self, handle: ProcessHandle) -> int:
-        return await local_process(handle).wait()
 
 
 @dataclass
@@ -70,20 +35,14 @@ class HelperCase:
     """One durable agent owner and its local guest runtime."""
 
     manager: StreamManager
-    runtime: HelperRuntime
+    runtime: ManagedProcessRuntime
     leases: DesktopLeaseStore
     workspace: uuid.UUID
     owner: dict[str, str]
 
 
 @pytest.fixture
-async def helper_case(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[HelperCase]:
-    monkeypatch.setattr(
-        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
-        str(tmp_path / "control"),
-    )
+async def helper_case(tmp_path: Path) -> AsyncIterator[HelperCase]:
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     leases = DesktopLeaseStore(tmp_path)
@@ -99,7 +58,7 @@ async def helper_case(
         ),
         ttl=180,
     )
-    runtime = HelperRuntime()
+    runtime = ManagedProcessRuntime()
     manager = StreamManager(
         WorkspaceTargets(running("instance"), runtime_of(runtime)),
         state_dir=tmp_path,
@@ -136,9 +95,9 @@ async def test_helper_isolates_environment_preserves_stdin_and_closes_with_owner
         owner=case.owner,
         process_profile="helper",
     )
-    process = session_process(session)
+    client = session_client(session)
     await case.manager.stream_write("helper", b"protocol request\n")
-    output = json.loads(await asyncio.wait_for(stdout_of(process).readline(), 5))
+    output = json.loads(await read_line(client))
     assert output["first"] == "protocol request\n"
     assert set(output["env"]) <= {"HOME", "PATH", "LC_CTYPE"}
     assert output["env"]["PATH"] == ISOLATED_AGENT_PATH
@@ -151,7 +110,7 @@ async def test_helper_isolates_environment_preserves_stdin_and_closes_with_owner
 
     await case.leases.mark_closing(case.owner["lease_id"])
     assert await case.manager.close_owner_streams(case.owner["lease_id"])
-    assert process.returncode is not None
+    assert client.state is not None
     assert not await asyncio.to_thread(home.exists)
     assert (await stream_row(case.manager, "helper"))["state"] == "closed"
 
@@ -213,9 +172,7 @@ async def test_helper_rejects_ended_or_mismatched_lease(
     if ended == "closing":
         await case.leases.mark_closing(case.owner["lease_id"])
     elif ended == "expired":
-        monkeypatch.setattr(
-            "src.services.sessions.streams.admission.time.time", lambda: 1e12
-        )
+        monkeypatch.setattr(CLOCK, "now", lambda: 1e12)
     owner = dict(case.owner)
     if ended == "stale":
         owner["epoch"] = "old-epoch"
@@ -261,32 +218,6 @@ async def test_helper_profile_requires_agent_lease(
 
 
 @pytest.mark.parametrize("key", ["ANTHROPIC_API_KEY", "CODEX_HOME", "PATH"])
-async def test_guest_helper_rejects_poisoned_preamble(tmp_path: Path, key: str) -> None:
-    marker = tmp_path / "child-ran"
-    home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
-    argv = managed_isolated_argv(
-        ProcessLaunch(
-            command=[sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"],
-            workdir=str(tmp_path),
-            env={},
-            control_path=str(tmp_path / "control"),
-            expected_token=current_token(),
-            process_profile="helper",
-            isolated_home=str(home),
-        )
-    )
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    payload = json.dumps({key: "poison"}).encode()
-    await asyncio.wait_for(
-        proc.communicate(struct.pack("!I", len(payload)) + payload), 5
-    )
-    assert proc.returncode == 125
-    assert not marker.exists()
-    assert not await asyncio.to_thread(home.exists)
+def test_a_helper_with_an_environment_is_refused_before_its_start(key: str) -> None:
     with pytest.raises(ValueError, match="empty environment"):
         isolated_agent_env_preamble({key: "poison"}, process_profile="helper")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from typing import Protocol, TypeVar
@@ -61,6 +62,43 @@ async def open_channel(opening: Awaitable[_Opened]) -> _Opened:
 
         task.add_done_callback(close_once_open)
         raise
+
+
+class LoginShellError(RuntimeError):
+    """The guest's login shell ended without running the command."""
+
+    def __init__(self) -> None:
+        super().__init__("The guest's login shell did not run the command")
+
+
+class OutputMark:
+    """Tells a command's output from what its login shell printed before.
+
+    The guest's server runs commands with the user's login shell, and that one
+    reads files like ``.bashrc`` first, which may print anything.
+    """
+
+    def __init__(self) -> None:
+        self._mark = secrets.token_hex(16)
+
+    def before(self, command: str) -> str:
+        """Return *command* with the mark as first output on both streams."""
+        # Without the trace of a shell that prints its commands (``set -x``).
+        quiet = "{ set +x; } 2>/dev/null"
+        return f"{quiet}; printf {self._mark}; printf {self._mark} >&2; {command}"
+
+    async def skip_to(self, stream: asyncssh.SSHReader[bytes]) -> None:
+        """Drop what *stream* has up to the mark (64 KiB at most)."""
+        try:
+            await stream.readuntil(self._mark.encode())
+        except asyncio.IncompleteReadError:
+            # Raises the end of the transport instead, if that is the reason.
+            await stream.read(1)
+            raise LoginShellError from None
+
+    def after(self, output: str) -> str:
+        """Return what follows the mark in all of a stream's output."""
+        return output.partition(self._mark)[2]
 
 
 def _transient_transport_failure(exc: RuntimeError) -> bool:
@@ -313,10 +351,11 @@ class QemuSSH(QemuNetwork):
     ) -> bool:
         """Probe first-boot state once; an interrupted transport means not yet."""
         try:
-            result = await asyncio.wait_for(
-                self._run_first_boot_probe(instance_id, guest), timeout
+            state = guest.first_boot_state(
+                *await asyncio.wait_for(
+                    self._run_first_boot_probe(instance_id, guest), timeout
+                )
             )
-            state = guest.first_boot_state(result.exit_status, str(result.stdout or ""))
         except GuestBootstrapError as exc:
             raise RuntimeError(str(exc)) from exc
         except _TRANSPORT_ERRORS:
@@ -335,10 +374,13 @@ class QemuSSH(QemuNetwork):
 
     async def _run_first_boot_probe(
         self, instance_id: str, guest: GuestOS
-    ) -> asyncssh.SSHCompletedProcess:
+    ) -> tuple[int | None, str]:
         """Run the guest's read-only first-boot status command."""
         ssh = await self._get_ssh(instance_id)
-        return await self._run_guest(ssh, guest.first_boot_probe(), check=False)
+        mark = OutputMark()
+        command = mark.before(guest.first_boot_probe())
+        result = await self._run_guest(ssh, command, check=False)
+        return result.exit_status, mark.after(str(result.stdout or ""))
 
     @staticmethod
     async def _run_guest(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -15,21 +14,23 @@ from src.runtime.base import (
     CommandOutputLimitError,
     GuestCommand,
     ProcessHandle,
+    PtyHandle,
     PtyLaunch,
     RuntimeBackend,
     WorkspaceConfig,
     base64_output_limit,
 )
 from src.runtime.managed_process import (
-    TOKEN_PROBE_CODE,
     ProcessLaunch,
+    guest_token_argv,
     managed_close_argv,
+    managed_status_argv,
 )
 from tests.support.local_runtime import run_guest_command_sync
-from tests.support.runtime import FakeRuntime
+from tests.support.runtime import ProbedRuntime
 
 
-class ScriptedRuntime(FakeRuntime):
+class ScriptedRuntime(ProbedRuntime):
     """Answers every guest command with one prepared result and records it."""
 
     def __init__(self, code: int = 0, output: str = "") -> None:
@@ -74,12 +75,12 @@ async def test_the_managed_token_probe_reads_the_guest_incarnation() -> None:
     }
     [(instance_id, command)] = runtime.commands
     assert instance_id == "guest"
-    assert command.argv == ["python3", "-c", TOKEN_PROBE_CODE]
+    assert command.argv == guest_token_argv()
     assert command.max_output == PROBE_OUTPUT_LIMIT
 
 
 def test_the_token_probe_program_answers_a_valid_token_on_linux() -> None:
-    result = run_guest_command_sync([sys.executable, "-I", "-c", TOKEN_PROBE_CODE])
+    result = run_guest_command_sync(guest_token_argv())
     assert result.returncode == 0, result.stderr
     token = json.loads(result.stdout)
     assert set(token) == {"boot_id", "init_starttime"}
@@ -112,6 +113,16 @@ async def test_a_managed_close_is_true_only_when_the_guest_confirms_it() -> None
         await ScriptedRuntime(1).close_managed_process("guest", "/control/abc")
 
 
+async def test_what_the_guest_knows_about_a_process_is_told_or_an_error() -> None:
+    runtime = ScriptedRuntime(0, '{"state": "ended", "code": 3}\n')
+    state = await runtime.process_state("guest", "/control/abc")
+    assert (state.status, state.code) == ("ended", 3)
+    assert runtime.commands[0][1].argv == managed_status_argv("/control/abc")
+
+    with pytest.raises(RuntimeError, match="state unavailable"):
+        await ScriptedRuntime(1).process_state("guest", "/control/abc")
+
+
 async def test_optional_capabilities_default_to_safe_answers() -> None:
     runtime = ScriptedRuntime()
     assert runtime.supports_managed_process is False
@@ -130,6 +141,7 @@ async def test_optional_capabilities_default_to_safe_answers() -> None:
 
 def _unsupported(runtime: RuntimeBackend) -> list[Callable[[], Awaitable[object]]]:
     handle = ProcessHandle("guest", object())
+    pty = PtyHandle("guest", object())
     config = WorkspaceConfig("ws", "/images/base.qcow2")
     return [
         lambda: runtime.reconfigure_workspace(
@@ -137,12 +149,22 @@ def _unsupported(runtime: RuntimeBackend) -> list[Callable[[], Awaitable[object]
         ),
         lambda: runtime.exec_with_input("guest", ["cat"], b"x", max_output=1),
         lambda: runtime.spawn_process("guest", ProcessLaunch(["cat"], "/", {})),
+        lambda: runtime.attach_process("guest", "/control/abc"),
+        lambda: runtime.start_command(
+            "guest", GuestCommand(["true"], max_output=1), "/control/abc"
+        ),
+        lambda: runtime.command_result(handle, max_output=1),
         lambda: runtime.process_read(handle),
+        lambda: runtime.process_output(handle),
         lambda: runtime.process_write(handle, b"x"),
         lambda: runtime.process_write_eof(handle),
         lambda: runtime.process_wait(handle),
         lambda: runtime.process_detach(handle),
+        lambda: runtime.process_release(handle),
         lambda: runtime.process_close(handle),
+        lambda: runtime.attach_pty("guest", "/control/abc"),
+        lambda: runtime.pty_output(pty),
+        lambda: runtime.pty_detach(pty),
         lambda: runtime.create_image_instance("guest", "snapshot"),
         lambda: runtime.delete_image_instance("image-1"),
         lambda: runtime.create_workspace_from_image_instance("image-1", config),
@@ -156,7 +178,9 @@ async def test_unsupported_operations_fail_closed_without_guest_effects() -> Non
         with pytest.raises(NotImplementedError):
             await operation()
     assert runtime.commands == []
-    assert len(operations) == 12
+    with pytest.raises(NotImplementedError):
+        runtime.process_ack(ProcessHandle("guest", object()), "stdout", 1)
+    assert len(operations) == 20
 
 
 def test_launch_reprs_never_show_their_environment():
@@ -164,7 +188,7 @@ def test_launch_reprs_never_show_their_environment():
 
     for launch in (
         GuestCommand(["true"], max_output=1, env=env),
-        PtyLaunch(env=env),
+        PtyLaunch("/control/t", env=env),
     ):
         assert "sk-ant-repr-secret" not in repr(launch)
         assert launch.env == env

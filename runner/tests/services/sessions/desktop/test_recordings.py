@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.services.sessions.desktop.recordings import COMPUTER_USE_RECORD_DIR
 from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
 
@@ -19,6 +20,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
             mocked(runtime.spawn_process).call_args.args[1].control_path
             == row["control_path"]
         )
+        assert row["path"] == f"{COMPUTER_USE_RECORD_DIR}/run-1/session.mp4"
         restarted = self.manager()
         restarted.epoch = "restart"
         restarted._get_runtime = lambda _: runtime
@@ -53,15 +55,29 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
         assert (await self.store.recordings("one"))[0]["state"] == "closed"
         assert (await self.lease("one"))["state"] == "expired"
 
+    async def test_a_guest_that_does_not_answer_keeps_the_recording_open(self):
+        manager, runtime, intent = await self.recording_manager()
+        await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
+        mocked(runtime.close_managed_process).side_effect = ConnectionError("away")
+        with pytest.raises(RuntimeError, match="unverified"):
+            await manager.desktop_action(self.ws, "record_stop", {"run_id": "run-1"})
+        assert (await self.store.recordings("one"))[0]["state"] == "closing"
+        # Once the guest proved the end, a connection that is gone does not matter.
+        mocked(runtime.close_managed_process).side_effect = None
+        mocked(runtime.process_close).side_effect = ConnectionError("cut")
+        await manager.desktop_action(self.ws, "record_stop", {"run_id": "run-1"})
+        assert (await self.store.recordings("one"))[0]["state"] == "closed"
+        assert not manager._recording_handles
+        await manager.desktop_action(self.ws, "release", intent)
+
     async def test_hold_ack_loss_expiry_closes_record_attempt(self):
         manager, runtime, _intent = await self.recording_manager()
         # Client never sees hold/record acknowledgements, but guest effects exist.
         await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
-        await asyncio.to_thread(
-            self.store._run,
+        await self.store._db.call(
             lambda db: db.execute(
-                "UPDATE desktop_leases SET expires_at=0 WHERE lease_id='one'"
-            ),
+                "UPDATE desktop_leases SET expires_at=expires_at-3600 WHERE lease_id='one'"
+            )
         )
         await manager.maintain_workspace(self.ws)
         mocked(runtime.close_managed_process).assert_awaited_once()
@@ -107,6 +123,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
         manager, runtime, intent = await self.recording_manager()
         token = {"boot_id": "immutable-boot", "init_starttime": "987"}
         mocked(runtime.probe_managed_token).return_value = token
+        mocked(runtime.probe_managed_token).reset_mock()
 
         async def spawn(instance_id, launch):
             row = (await self.store.recordings("one"))[0]

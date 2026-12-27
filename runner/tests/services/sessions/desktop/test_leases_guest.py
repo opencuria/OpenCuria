@@ -1,7 +1,6 @@
 """Desktop leases across guest instances, viewers and input handover."""
 
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -71,7 +70,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         manager, runtime, intent = await self.recording_manager()
         await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
         runtime.get_workspace_status = AsyncMock(
-            return_value=SimpleNamespace(instance_id="guest", status="stopped")
+            return_value=RuntimeStatus("guest", "stopped")
         )
         mocked(runtime.close_managed_process).side_effect = RuntimeError(
             "no guest exec"

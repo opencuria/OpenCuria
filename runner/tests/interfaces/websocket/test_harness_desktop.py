@@ -320,10 +320,10 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await asyncio.wait_for(started.wait(), timeout=5)
-        assert "harness:d-record" in interface._running_tasks
+        assert list(interface._requests.running()) == ["d-record"]
         cancel = interface._sio.handlers["/"]["harness:cancel"]
         await cancel({"request_id": "d-record"})
-        assert "harness:d-record" not in interface._running_tasks
         await handler_task
+        assert interface._requests.running() == {}
         emitted_events = [call.args[0] for call in emit.await_args_list]
         assert "harness:desktop_action_result" not in emitted_events

@@ -76,7 +76,7 @@ def test_codex_target_table_layouts_entrypoints_and_limits():
 
 
 def test_isolated_codex_path_is_the_package_path_dir_of_every_target():
-    from src.runtime.agent_env import ISOLATED_CODEX_PATH
+    from src.runtime.guest_agent_env import ISOLATED_CODEX_PATH
 
     path_dir = ISOLATED_CODEX_PATH.split(":", 1)[0]
     assert path_dir == (

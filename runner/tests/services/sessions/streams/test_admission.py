@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 import uuid
 
 import pytest
 
+from src.runtime.guest_paths import guest_control_path
 from src.runtime.json_values import JsonObject
 from src.services.sessions.streams.admission import (
-    STREAM_CONTROL_ROOT,
     StreamBinding,
     StreamOwner,
     lease_admits,
@@ -84,9 +83,7 @@ def test_guest_paths_derive_from_the_validated_identity_only() -> None:
     identity = f"{WORKSPACE}\0instance-1\0lease-1\0epoch-1\0conn-1"
     other = StreamBinding(WORKSPACE, "instance-1", "conn-2", OWNER)
 
-    assert BINDING.control_path == (
-        f"{STREAM_CONTROL_ROOT}/{hashlib.sha256(identity.encode()).hexdigest()}"
-    )
+    assert BINDING.control_path == guest_control_path(identity)
     assert other.control_path != BINDING.control_path
     assert BINDING.isolated_home.rsplit("/", 1)[1].startswith("opencuria-agent-home-")
     assert len(BINDING.isolated_home.rsplit("-", 1)[1]) == 32

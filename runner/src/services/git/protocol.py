@@ -59,6 +59,17 @@ _NET_OPS = frozenset({"fetch", "pull", "push", "sync", "checkout_remote_branch"}
 #: The git operations the runner executes: the keys of the contract's
 #: per-operation argument map (``contracts/realtime/runner.schema.json``).
 GIT_OPERATIONS = tuple(GIT_OPERATION_ARGS)
+#: Those that change nothing.
+GIT_READ_OPERATIONS = frozenset(
+    {
+        "commit_details",
+        "file_content",
+        "list_repos",
+        "repo_history",
+        "repo_snapshot",
+        "working_diff",
+    }
+)
 
 
 def check_git_args_allowed(operation: str, params: Iterable[str]) -> None:

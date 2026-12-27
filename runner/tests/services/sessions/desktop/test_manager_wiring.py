@@ -61,14 +61,14 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             "kind": "viewer",
             "owner_id": "owner",
             "revision": 1,
-            "epoch": self.interface._inventory_epoch,
+            "epoch": self.interface._desktop_epoch,
             **extra,
         }
 
     async def test_production_composition_and_reserve_no_start(self):
         assert self.service.registry.desktop_manager is self.desktop
         assert self.service.streams.lease_store is self.desktop.lease_store
-        assert self.desktop.epoch == self.interface._inventory_epoch
+        assert self.desktop.epoch == self.interface._desktop_epoch
         intents = self.service.streams.intent_store
         assert intents is not None
         assert intents.path.parent == self.desktop.lease_store.path.parent
@@ -262,20 +262,19 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         assert joined.is_set()
         assert self.interface._desktop_lease_task is None
 
-    async def test_shutdown_close_timeout_keeps_protective_intent(self):
+    async def test_a_guest_that_does_not_let_go_delays_no_shutdown(self):
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
         await self.desktop.lease_store.mark_closing("one")
         self.settings.stream_shutdown_timeout = 0.01
         cancelled = asyncio.Event()
 
-        async def close(*, reason: str = "") -> int:
+        async def detach() -> None:
             try:
                 await asyncio.Event().wait()
             finally:
                 cancelled.set()
-            return 0
 
-        self.service.streams.close_all_streams = close
+        self.service.streams.detach_all = detach
         await asyncio.wait_for(self.interface.stop(), 2)
         assert cancelled.is_set()
         assert (await self.lease("one"))["state"] == "closing"

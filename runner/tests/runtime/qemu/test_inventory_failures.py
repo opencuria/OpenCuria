@@ -7,6 +7,10 @@ the callers' boundaries instead of passing for an ordinary storage problem.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -14,11 +18,13 @@ from unittest.mock import MagicMock
 
 import libvirt
 import pytest
+from structlog.testing import capture_logs
 
 from src.runtime.base import RuntimeInventory
 from src.runtime.json_values import JsonObject
 from src.runtime.qemu.inventory import disk_sources
 from tests.support.qemu import ScratchRuntime, make_runtime, qcow, source_domain
+from tests.support.waiting import eventually
 
 
 def domain_xml(*sources: str) -> str:
@@ -75,6 +81,31 @@ async def test_a_failed_listing_leaves_the_scan_incomplete(tmp_path, failure):
     assert scan.errors == ["Runtime/directory enumeration failed"]
     # What was listed before the failure is still inspected and reported.
     assert str(disk) in resource_ids(scan)
+
+
+async def test_guests_of_others_are_listed_with_their_state(tmp_path):
+    r, disk = scratch(tmp_path)
+    r.conn.listAllDomains.return_value = []
+    for name, state in (
+        ("runs", libvirt.VIR_DOMAIN_RUNNING),
+        ("rests", libvirt.VIR_DOMAIN_SHUTOFF),
+    ):
+        foreign = MagicMock()
+        foreign.name.return_value = name
+        foreign.XMLDesc.return_value = domain_xml(f"file='{disk}'")
+        foreign.state.return_value = (state, 0)
+        r.conn.listAllDomains.return_value.append(foreign)
+    scan = await r.inventory()
+    assert scan.complete
+    assert {
+        each.resource_id: (each.state, each.dependencies)
+        for each in scan.resources
+        if each.kind == "foreign_reference"
+    } == {
+        "foreign-domain:runs": ("running", [str(disk)]),
+        "foreign-domain:rests": ("stopped", [str(disk)]),
+    }
+    assert scan.foreign_resource_count == 2
 
 
 @pytest.mark.parametrize("failure", ["state answer", "connection bug"])
@@ -167,3 +198,27 @@ async def test_unexpected_image_inspection_errors_propagate(tmp_path):
     altered_info(r, disk, bug)
     with pytest.raises(AttributeError, match="inspector bug"):
         await r.inventory()
+
+
+async def test_a_stopping_runner_does_not_wait_for_large_images(tmp_path) -> None:
+    r, _disk = scratch(tmp_path)
+    for name in ("one", "two"):
+        image = (r._snapshot_dir / f"{name}.qcow2").absolute()
+        qcow(image)
+        # Sparse, but reading all of it takes longer than the test waits.
+        os.truncate(image, 1 << 36)
+        size = image.stat().st_size
+        marker = {"image_path": str(image), "size_bytes": size, "sha256": "0" * 64}
+        image.with_suffix(".manifest.json").write_text(json.dumps(marker))
+    scanning = asyncio.create_task(r.inventory())
+    lock = r._publication_hash_lock = threading.Lock()
+    r._publication_hash_cache = {}
+    await eventually(lock.locked, timeout=10)
+
+    scanning.cancel()
+    r.stop_inspections()
+
+    with capture_logs() as logs, pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(scanning, 10)
+    # Nothing was found out about the images.
+    assert not logs

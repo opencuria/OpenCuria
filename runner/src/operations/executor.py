@@ -5,12 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Protocol, runtime_checkable
 
 import structlog
 
 from src.generated import realtime_runner as protocol
-from src.realtime import PayloadContractError, conform, json_object
+from src.realtime import conform, json_object
 from src.runtime.base import TEMPORARY_GUEST_PREFIXES
 from src.runtime.json_values import JsonObject
 from src.runtime.recovery import RecoveryConflictError, disk_helpers_active
@@ -18,6 +17,24 @@ from src.services.operation_journal import Journal, OperationRecord
 
 from .commands import CommandHandler, CommandResult
 from .context import active_operation
+from .observers import (
+    IncarnationObserver,
+    InterruptionRecovery,
+    InventoryObserver,
+    Outcome,
+    PublicationEvidence,
+    Reconciler,
+    WorkspaceEvidenceObserver,
+)
+from .records import (
+    foreign_effects,
+    interrupted,
+    outcome_unknown,
+    public_identity,
+    result_payload,
+    terminal_response,
+    unfinished_publication,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -69,137 +86,13 @@ _RETRIED_COMMANDS = {
     "task:stop_workspace",
     "task:remove_workspace",
 }
-#: Publications whose unfinished record still needs effect recovery.
-_PUBLICATION_FAILURES = {"image:build_failed", "image_instance:failed"}
+#: Commands that produce an image: long, and never a reason to wait at a stop.
+_IMAGE_COMMANDS = {"task:build_image", "task:create_image_instance"}
+#: Commands without a lasting partial effect. An interrupted one is executed again
+#: when the backend, which knows its secrets, delivers it again.
+_REPEATED_COMMANDS = {"task:inject_credentials"}
 #: Workspace outcomes the executor checkpoints when the lifecycle does not.
 _CHECKPOINTED_EVENTS = {"workspace:created", "workspace:stopped", "workspace:resumed"}
-_INTERRUPTED_ERROR = "Operation interrupted; resources preserved for retry"
-
-#: A proven terminal outcome of an interrupted operation: event and result.
-Outcome = tuple[str, JsonObject]
-#: Prove an interrupted operation's outcome from published evidence.
-Reconciler = Callable[[JsonObject], Awaitable["Outcome | None"]]
-
-
-@runtime_checkable
-class InventoryObserver(Protocol):
-    """Collects the runtime inventory with explicit completeness."""
-
-    async def inventory_for_runner(self) -> JsonObject:
-        """Return the inventory snapshot."""
-        ...
-
-
-@runtime_checkable
-class IncarnationObserver(Protocol):
-    """Reads one workspace's exact runtime identity."""
-
-    async def workspace_incarnation(
-        self, workspace_id: str
-    ) -> tuple[JsonObject, str] | None:
-        """Return the identity and observed state, ``None`` when unproven."""
-        ...
-
-
-@runtime_checkable
-class InterruptionRecovery(Protocol):
-    """Quiesces the effects an interrupted operation may have left."""
-
-    async def recover_interrupted_operation(self, identity: JsonObject) -> str | None:
-        """Quiesce the exact interrupted guests."""
-        ...
-
-
-@runtime_checkable
-class WorkspaceEvidenceObserver(Protocol):
-    """Reports the physical state of an operation's target workspace."""
-
-    async def operation_workspace_evidence(
-        self, identity: JsonObject, snapshot: JsonObject
-    ) -> JsonObject:
-        """Return the target's status and proven credential presence."""
-        ...
-
-
-@runtime_checkable
-class PublicationEvidence(Protocol):
-    """Proves an interrupted operation's outcome from published evidence."""
-
-    async def publication_evidence(self, identity: JsonObject) -> Outcome | None:
-        """Return the proven outcome, if any."""
-        ...
-
-
-def _result_payload(event: str, data: JsonObject) -> protocol.OperationResult | None:
-    """Return a journaled outcome as its contract payload, ``None`` if off-contract.
-
-    The backend drops off-contract payloads, so such a record is logged and
-    skipped instead of blocking the delivery of the others.
-    """
-    try:
-        return conform(protocol.OPERATION_RESULT, {"event": event, "data": data})
-    except PayloadContractError:
-        logger.warning(
-            "operation_result_off_contract",
-            operation_id=data.get("operation_id"),
-            exc_info=True,
-        )
-        return None
-
-
-def _public_identity(identity: JsonObject) -> JsonObject:
-    """Return an identity without its internal failure event."""
-    return {k: v for k, v in identity.items() if k != "failure_event"}
-
-
-def _interrupted(identity: JsonObject) -> JsonObject:
-    """Return the terminal result of an interrupted, never-proven operation."""
-    return {
-        **identity,
-        "error": _INTERRUPTED_ERROR,
-        "diagnostic_code": "interrupted",
-        "outcome_known": False,
-        "execution_finished": True,
-    }
-
-
-def _unfinished_publication(record: OperationRecord | None) -> bool:
-    """Whether a publication's record never reached a terminal result."""
-    return bool(
-        record
-        and record[2] is None
-        and record[0].get("failure_event") in _PUBLICATION_FAILURES
-    )
-
-
-def _outcome_unknown(record: OperationRecord | None) -> bool:
-    """Whether the record's terminal result left the outcome unknown."""
-    return bool(record and record[2] and record[2].get("outcome_known") is False)
-
-
-def _foreign_effects(snapshot: JsonObject) -> bool:
-    """Whether live foreign references may still write to managed storage."""
-    return any(
-        resource.get("kind") == "foreign_reference"
-        and resource.get("state") in {"running", "unknown"}
-        for scan in snapshot.get("runtimes", [])
-        for resource in scan.get("resources", [])
-    )
-
-
-def _terminal_response(response: JsonObject, record: OperationRecord) -> JsonObject:
-    """Answer an inspection with the operation's journaled terminal result."""
-    result = record[2]
-    if not result:
-        return response
-    return {
-        **response,
-        "status": "terminal",
-        "execution_finished": result.get("execution_finished", False),
-        "outcome_known": result.get("outcome_known", "error" not in result),
-        "event": record[1],
-        "result": result,
-    }
 
 
 class OperationExecutor:
@@ -230,6 +123,12 @@ class OperationExecutor:
         self.emit = emit
         self.is_connected = is_connected
         self.running: dict[str, asyncio.Task[JsonObject | None]] = {}
+        #: Those of the running operations that produce an image.
+        self._images: set[str] = set()
+        #: Image commands that wait (see ``hold_images``), by operation.
+        self._waiting: dict[str, tuple[str, JsonObject]] = {}
+        self._holding = False
+        #: Identities of the running and waiting operations.
         self._bindings: dict[str, JsonObject] = {}
         self._unresolved = dict(journal.unfinished())
         self._admissions: set[asyncio.Task[JsonObject | None]] = set()
@@ -276,13 +175,51 @@ class OperationExecutor:
         """Commit backend receipt without blocking transport health on fsync."""
         await self.journal.call(self.journal.acknowledge, data)
 
-    async def drain(self) -> None:
-        """Fence new deliveries and join admitted work before runner shutdown."""
+    @property
+    def images_running(self) -> int:
+        """How many image builds and captures run now."""
+        return len(self._images)
+
+    @property
+    def others_running(self) -> bool:
+        """Whether an operation runs that a stop of the runner waits for."""
+        return len(self.running) > len(self._images)
+
+    async def hold_images(self, *, hold: bool) -> None:
+        """Start no image build or capture from now on, or those that waited.
+
+        They wait in memory, as their recipe must not be stored. The backend
+        hears that they are alive, and gives them to the runner's next process:
+        this one never took them into its journal.
+        """
+        async with self._admission_lock:
+            self._holding = hold
+            waiting = {} if hold else self._forget_waiting()
+        for event, data in waiting.values():
+            self._accept(event, data)
+
+    def _forget_waiting(self) -> dict[str, tuple[str, JsonObject]]:
+        """Return the commands that waited; they are no longer reported as alive."""
+        waiting, self._waiting = self._waiting, {}
+        for op_id in waiting:
+            self._bindings.pop(op_id, None)
+        return waiting
+
+    async def drain(self, timeout: float | None = None) -> None:
+        """Take nothing more and wait up to *timeout* seconds for what runs.
+
+        Image builds and captures are not waited for: an update does that before
+        it stops the runner. They, and what takes longer, are interrupted, and
+        the runner's next process settles them.
+        """
         self._closing = True
-        if self._admissions:
-            await asyncio.gather(*self._admissions, return_exceptions=True)
-        if self.running:
-            await asyncio.gather(*self.running.values(), return_exceptions=True)
+        async with self._admission_lock:
+            self._forget_waiting()
+        ending = [
+            task for op_id, task in self.running.items() if op_id not in self._images
+        ]
+        if ending:
+            await asyncio.wait(ending, timeout=timeout)
 
     def _target_running(self, target: str | None) -> bool:
         """Do not make unrelated long-running builds block target recovery."""
@@ -331,16 +268,16 @@ class OperationExecutor:
         self, response: JsonObject, record: OperationRecord | None, identity: JsonObject
     ) -> JsonObject | None:
         """Quiesce interrupted effects first; return a blocking answer if any."""
-        unfinished = _unfinished_publication(record)
+        unfinished = unfinished_publication(record)
         recoverable = identity.get("failure_event") is not None and (
-            unfinished or _outcome_unknown(record)
+            unfinished or outcome_unknown(record)
         )
         if not recoverable:
             return None
         if await asyncio.to_thread(disk_helpers_active):
             return {
                 **response,
-                "identity": _public_identity(identity),
+                "identity": public_identity(identity),
                 "diagnostic_code": "disk_helpers_active",
             }
         if isinstance(self.observer, InterruptionRecovery):
@@ -366,7 +303,7 @@ class OperationExecutor:
         response["quiescent"] = (
             snapshot.get("complete") is True
             and not helpers
-            and not _foreign_effects(snapshot)
+            and not foreign_effects(snapshot)
             and not self._live_build_guests(snapshot)
             and not self._target_running(identity.get("target"))
             and epoch == self._execution_epoch
@@ -398,7 +335,7 @@ class OperationExecutor:
             if record
             else {k: data.get(k) for k in ("operation_id", *_IDENTITY_FIELDS)}
         )
-        if data.get("operation_id") in self.running:
+        if data.get("operation_id") in self.running | self._waiting:
             return {**response, "status": "running"}
         if any(identity.get(k) != data.get(k) for k in _IDENTITY_FIELDS):
             return response
@@ -406,14 +343,14 @@ class OperationExecutor:
         if blocked is not None:
             return blocked
         await self._inventory_evidence(response, identity)
-        response["identity"] = _public_identity(identity)
+        response["identity"] = public_identity(identity)
         return self._inspection_answer(response, record, data["operation_id"])
 
     def _inspection_answer(
         self, response: JsonObject, record: OperationRecord | None, operation_id: str
     ) -> JsonObject:
         """Answer with the running, unrecorded or terminal status."""
-        if operation_id in self.running:
+        if operation_id in self.running | self._waiting:
             return {**response, "status": "running"}
         if not record:
             # Automatic recovery seals this identity before releasing a backend
@@ -423,7 +360,7 @@ class OperationExecutor:
                 "execution_finished": response.get("quiescent", False),
                 "diagnostic_code": "identity_not_recorded",
             }
-        return _terminal_response(response, record)
+        return terminal_response(response, record)
 
     @staticmethod
     def _recovery_blocked(
@@ -432,7 +369,7 @@ class OperationExecutor:
         """Report proven ownership contradiction without asserting quiescence."""
         return {
             **response,
-            "identity": _public_identity(identity),
+            "identity": public_identity(identity),
             "status": "unknown",
             "execution_finished": False,
             "quiescent": False,
@@ -461,7 +398,7 @@ class OperationExecutor:
             result.setdefault("outcome_known", True)
             return event, result
         event = identity.pop("failure_event")
-        return event, _interrupted(identity)
+        return event, interrupted(identity)
 
     async def _recover_one(self, interrupted_id: str, identity: JsonObject) -> bool:
         """Finish one interrupted operation; return whether it is resolved.
@@ -470,6 +407,10 @@ class OperationExecutor:
         it is logged, never raised, so the other operations are still resolved.
         """
         try:
+            if identity.get("command") in _REPEATED_COMMANDS:
+                async with self._admission_lock:
+                    await self._withdraw(interrupted_id)
+                return True
             outcome = await self._interrupted_outcome(identity)
             if outcome is None:
                 return False
@@ -481,7 +422,17 @@ class OperationExecutor:
         self._unresolved.pop(interrupted_id, None)
         return True
 
-    async def _recover_unfinished(self) -> None:
+    async def _withdraw(self, op_id: str) -> None:
+        """Forget an interrupted operation, so that its next delivery runs.
+
+        Nothing of it goes on in the guest for long: it was a script, whose
+        connection ended with the process that sent it.
+        """
+        if op_id in self._unresolved and op_id not in self.running:
+            await self.journal.call(self.journal.withdraw, op_id)
+            del self._unresolved[op_id]
+
+    async def recover_unfinished(self) -> None:
         """Resolve operations a crash interrupted, once per runner start."""
         async with self._recovery_lock:
             if self._recovered or await asyncio.to_thread(disk_helpers_active):
@@ -509,11 +460,11 @@ class OperationExecutor:
     async def replay(self, op_id: str | None = None, *, recover: bool = True) -> None:
         """Retry delivery until backend durably acknowledges."""
         if recover and not self._recovered:
-            await self._recover_unfinished()
+            await self.recover_unfinished()
         if op_id is None:
             await self.heartbeat()
         for event, data in await self.journal.call(self.journal.pending, op_id):
-            result = _result_payload(event, data)
+            result = result_payload(event, data)
             if result is None:
                 continue
             delivered = await self._emit_quietly(
@@ -665,10 +616,14 @@ class OperationExecutor:
             return None
         # Admission includes an uninterruptible fsync. A lost delivery waiter
         # must not strand a committed operation which never started.
+        return await asyncio.shield(self._accept(event, data))
+
+    def _accept(self, event: str, data: JsonObject) -> asyncio.Task[JsonObject | None]:
+        """Admit and execute a command in a task of its own."""
         task = asyncio.create_task(self._admit(event, data))
         self._admissions.add(task)
         task.add_done_callback(self._admissions.discard)
-        return await asyncio.shield(task)
+        return task
 
     async def _execute_with_retries(
         self, event: str, data: JsonObject
@@ -724,11 +679,20 @@ class OperationExecutor:
         finally:
             active_operation.reset(token)
             self.running.pop(op_id, None)
+            self._images.discard(op_id)
             self._bindings.pop(op_id, None)
             self._execution_epoch += 1
             if op_id in self._unresolved:
                 self._recovered = False
         return outcome.response
+
+    async def _must_wait(self, event: str, op_id: str) -> bool:
+        """Whether a command may not start now; a known one tells its result."""
+        return (
+            self._holding
+            and event in _IMAGE_COMMANDS
+            and await self.journal.call(self.journal.lookup, op_id) is None
+        )
 
     async def _admit(self, event: str, data: JsonObject) -> JsonObject | None:
         op_id = data["operation_id"]
@@ -742,9 +706,17 @@ class OperationExecutor:
                 for running_id, identity in (self._bindings | self._unresolved).items()
             ):
                 return None
+            if event in _REPEATED_COMMANDS:
+                await self._withdraw(op_id)
+            if await self._must_wait(event, op_id):
+                self._waiting[op_id] = event, data
+                self._bindings[op_id] = binding
+                return None
             if await self.journal.call(self.journal.begin, event, data):
                 task = asyncio.create_task(self._run(event, data, binding))
                 self.running[op_id] = task
+                if event in _IMAGE_COMMANDS:
+                    self._images.add(op_id)
                 self._bindings[op_id] = binding
                 self._unresolved[op_id] = binding
                 self._execution_epoch += 1

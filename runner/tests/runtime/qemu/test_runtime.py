@@ -14,7 +14,6 @@ import pytest
 from src.config import RunnerSettings
 from src.runtime.base import WorkspaceConfig
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import host_tools
@@ -353,57 +352,6 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         extract.wait.assert_awaited_once()
         mkdir.close.assert_called_once_with()
         extract.close.assert_called_once_with()
-
-
-class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
-    async def test_agent_bootstrap_frame_keeps_stdin_open_for_sdk_messages(
-        self,
-    ) -> None:
-        from src.runtime.agent_env import isolated_agent_env_preamble
-
-        runtime = object.__new__(QemuRuntime)
-        stdin = MagicMock()
-        stdin.drain = AsyncMock()
-        process = SimpleNamespace(stdin=stdin, close=MagicMock())
-        ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
-        runtime._get_ssh = AsyncMock(return_value=ssh)
-        runtime._stream_pidfile = MagicMock(return_value=guest_temp_path("stream.pid"))
-        env = {
-            "ANTHROPIC_API_KEY": "test-secret",
-            "CLAUDE_CONFIG_DIR": (
-                "/workspace/.opencuria/harness/claude/"
-                "12345678-1234-1234-1234-123456789abc/config"
-            ),
-            "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
-            "CLAUDE_AGENT_SDK_VERSION": "0.2.201",
-            "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
-            "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
-            "DISABLE_UPDATES": "1",
-            "DISABLE_TELEMETRY": "1",
-            "DISABLE_ERROR_REPORTING": "1",
-            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-            "CLAUDE_CODE_FORK_SUBAGENT": "0",
-            "CLAUDE_CODE_ENABLE_TASKS": "0",
-        }
-
-        await runtime.spawn_process(
-            "instance",
-            ProcessLaunch(
-                command=["/usr/bin/claude", "--input-format", "stream-json"],
-                workdir="/workspace",
-                env=env,
-                control_path="/var/lib/opencuria/streams/test",
-                expected_token={"boot_id": "boot", "init_starttime": "1"},
-                process_profile="agent",
-                isolated_home=guest_temp_path(
-                    "opencuria-agent-home-0123456789abcdef0123456789abcdef"
-                ),
-            ),
-        )
-
-        stdin.write.assert_called_once_with(isolated_agent_env_preamble(env))
-        stdin.drain.assert_awaited_once()
-        stdin.write_eof.assert_not_called()
 
 
 class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):

@@ -1,6 +1,5 @@
 """Minimal stubs for python-socketio, covering what the runner uses."""
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict, TypeVar
 
@@ -11,8 +10,7 @@ from . import packet as packet
 
 _H = TypeVar("_H", bound=Callable[..., Any])
 
-# Typing only: the keyword options of AsyncClient.connect (python-socketio's
-# reconnect loop passes them by keyword too).
+# Typing only: the keyword options of AsyncClient.connect.
 class ConnectOptions(TypedDict, total=False):
     headers: dict[str, str]
     auth: dict[str, str] | Callable[..., Any] | None
@@ -28,19 +26,10 @@ class AsyncClient:
     packet_class: type[packet.Packet]
     eio: Any
     handlers: dict[str, dict[str, Callable[..., Any]]]
-    reconnection_delay: float
-    reconnection_delay_max: float
-    randomization_factor: float
-    # Reconnect internals the runner's reconnect tests drive directly.
-    _reconnect_abort: asyncio.Event | None
-    async def _handle_reconnect(self) -> None: ...
     def __init__(
         self,
         reconnection: bool = True,
-        reconnection_attempts: int = 0,
-        reconnection_delay: float = 1,
-        reconnection_delay_max: float = 5,
-        randomization_factor: float = 0.5,
+        *,
         logger: bool = False,
         serializer: str | type[packet.Packet] = "default",
         json: object = None,
@@ -61,7 +50,6 @@ class AsyncClient:
     def on(self, event: str, handler: Callable[..., Awaitable[object]]) -> None: ...
     def event(self, handler: _H) -> _H: ...
     async def disconnect(self) -> None: ...
-    async def shutdown(self) -> None: ...
 
 # The test backend of the transport outage test (decorator registration only).
 class AsyncServer:

@@ -44,7 +44,7 @@ class ThirdParty:
 
 THIRD_PARTY: tuple[ThirdParty, ...] = (
     ThirdParty(
-        "runner/src/interfaces/websocket/connection.py",
+        "runner/src/interfaces/websocket/client.py",
         "socketio.ConnectOptions",
         "overrides python-socketio's AsyncClient.connect, whose keyword options "
         "the local stub types",

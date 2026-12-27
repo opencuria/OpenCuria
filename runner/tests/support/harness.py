@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 from src.config import RunnerSettings
 from src.interfaces.websocket.interface import WebSocketInterface
+from src.services.harness_exec import CommandResult, HarnessCommand
 from tests.support.interface import make_interface
 
 
@@ -29,14 +30,14 @@ class FakeHarnessService:
     """Minimal fake WorkspaceService for harness handler tests."""
 
     def __init__(self) -> None:
-        self.exec_calls: list[dict[str, object]] = []
+        self.exec_calls: list[tuple[uuid.UUID, HarnessCommand]] = []
         self.list_calls: list[tuple[str, str]] = []
         self.find_calls: list[tuple[object, str, object]] = []
         self.read_calls: list[tuple[str, str, object]] = []
         self.write_calls: list[tuple[str, str, str, int]] = []
         self.file_access_calls: list[tuple[str, str, bool]] = []
         self.desktop_action_calls: list[tuple[object, str, object]] = []
-        self.wait_result = (0, "out", "err")
+        self.wait_result = CommandResult(0, "out", "err")
         #: Editor reads and saves: awaited with the parsed arguments.
         self.read_editor = AsyncMock(return_value={"ok": True})
         self.save_editor = AsyncMock(return_value={"ok": True})
@@ -49,12 +50,14 @@ class FakeHarnessService:
         def __init__(self, outer: FakeHarnessService) -> None:
             self._outer = outer
 
+            self.settle_command = AsyncMock()
+            self.cancel_command = AsyncMock()
+
         async def exec_harness_command(
-            self, workspace_id, command, workdir="/workspace", env=None
-        ):
-            return await self._outer._exec_harness_command_impl(
-                workspace_id, command, workdir=workdir, env=env
-            )
+            self, workspace_id: uuid.UUID, command: HarnessCommand
+        ) -> CommandResult:
+            self._outer.exec_calls.append((workspace_id, command))
+            return self._outer.wait_result
 
     class _FakeFiles:
         def __init__(self, outer: FakeHarnessService) -> None:
@@ -205,21 +208,6 @@ class FakeHarnessService:
             "generation": session.generation,
             "epoch": "fake-desktop-epoch",
         }
-
-    async def _exec_harness_command_impl(
-        self, workspace_id, command, workdir="/workspace", env=None
-    ):
-        self.exec_calls.append(
-            {
-                "workspace_id": workspace_id,
-                "command": command,
-                "workdir": workdir,
-                "env": env,
-            }
-        )
-        if workdir != "/workspace" and "evil" in str(workdir):
-            raise ValueError("Path must be under /workspace")
-        return self.wait_result
 
     @staticmethod
     def _is_external_path(path) -> bool:

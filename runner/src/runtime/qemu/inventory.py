@@ -125,6 +125,7 @@ class _Scan:
                     "foreign-domain:" + domain.name,
                     "foreign_reference",
                     managed=False,
+                    state=workspace_status(domain.state),
                     dependencies=[str(path) for path in refs],
                 )
             )

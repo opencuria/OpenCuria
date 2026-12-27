@@ -27,12 +27,15 @@ from .services.files import FileManager
 from .services.git.service import GitService
 from .services.harness_exec import HarnessExecService
 from .services.images import ImageManager
+from .services.request_store import RequestStore
 from .services.sessions.background.manager import BackgroundProcessManager
 from .services.sessions.desktop.lease_store import DesktopLeaseStore
 from .services.sessions.desktop.manager import DesktopManager
 from .services.sessions.streams.intents import StreamIntentStore
 from .services.sessions.streams.manager import StreamManager
-from .services.sessions.terminals import TerminalManager, TerminalPolicy
+from .services.sessions.terminals.manager import TerminalManager, TerminalPolicy
+from .services.sessions.terminals.store import TerminalStore
+from .services.steady_clock import CLOCK
 from .services.windows_activation import WindowsActivationService
 from .services.workspace_lifecycle import (
     LifecycleServices,
@@ -185,6 +188,7 @@ class WorkspaceService:
 
     def __init__(self, runtime: RuntimeBackend, settings: RunnerSettings) -> None:
         self.journal: Journal | None = None
+        self.requests: RequestStore | None = None
         self._runtime = runtime
         self._settings = settings
         self.registry = WorkspaceRegistry(runtime, settings)
@@ -193,13 +197,13 @@ class WorkspaceService:
         self.credentials = CredentialManager(
             sync_timeout=settings.credential_sync_timeout
         )
+        targets = WorkspaceTargets(get_cached, get_runtime)
         self.terminal_manager = TerminalManager(
-            get_cached,
-            get_runtime,
+            targets,
             self.registry.evict,
             WORKSPACE_CREDENTIAL_ENV_FILE,
             policy=TerminalPolicy(
-                lease_timeout=settings.terminal_lease_timeout,
+                detached_timeout=settings.terminal_detached_timeout,
                 idle_timeout=settings.terminal_idle_timeout,
                 max_per_workspace=settings.terminal_max_per_workspace,
             ),
@@ -211,7 +215,6 @@ class WorkspaceService:
             self.credentials.inject_workspace_credentials,
         )
         self.images.lifecycle_context = self.registry.lifecycle
-        targets = WorkspaceTargets(get_cached, get_runtime)
         self.streams = StreamManager(targets, runtime=runtime)
         self.background = BackgroundProcessManager(
             targets, WORKSPACE_CREDENTIAL_ENV_FILE
@@ -267,6 +270,16 @@ class WorkspaceService:
         self.lifecycle.scrub_proof_hook = scrub_proof
         self.images.scrub_proof_hook = scrub_proof
         self.images.checkpoint_hook = checkpoint
+
+    async def prepare_host(self) -> None:
+        """Make the host ready and learn which guests it has; raises if it is not."""
+        await asyncio.to_thread(self.runtime_artifacts.remove_partial_downloads)
+        await self._runtime.prepare_host()
+        await self.registry.sync_from_runtime()
+
+    def stop_inspections(self) -> None:
+        """End a running inventory soon; hashing large images takes minutes."""
+        self._runtime.stop_inspections()
 
     async def inventory_for_runner(self) -> JsonObject:
         """Collect the QEMU storage inventory with explicit completeness."""
@@ -421,6 +434,9 @@ class WorkspaceService:
                 await runtime.recover_interrupted_build(identity["operation_id"])
             return None
         if failure not in {"workspace:error", "image_instance:failed"}:
+            return None
+        if identity.get("command") == "task:inject_credentials":
+            # Its script ended with the connection. The guest's work goes on.
             return None
         operation_id = identity.get("operation_id")
         if (
@@ -582,8 +598,11 @@ class WorkspaceService:
                 exc_info=True,
             )
 
-    def configure_desktop_leases(self, state_dir: str, epoch: str) -> None:
-        """Wire durable ownership after the transport acquires its writer lock."""
+    def configure_state(self, state_dir: str, epoch: str) -> None:
+        """Wire what outlives the process, after the journal's writer lock is held."""
+        CLOCK.go_on(state_dir)
+        self.requests = self.harness.requests = RequestStore(state_dir)
+        self.terminal_manager.store = TerminalStore(state_dir)
         store = DesktopLeaseStore(state_dir)
         self.streams.intent_store = StreamIntentStore(state_dir)
         self.streams.lease_store = store

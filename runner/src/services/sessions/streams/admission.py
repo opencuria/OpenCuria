@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-import time
 import uuid
 from dataclasses import dataclass
 from typing import Protocol, TypedDict, TypeGuard
 
 from src.runtime.agent_env import ProcessProfile
-from src.runtime.guest_paths import guest_temp_path
+from src.runtime.guest_paths import guest_control_path, guest_temp_path
 from src.runtime.json_values import JsonObject, is_dict
+from src.services.steady_clock import CLOCK
 
 from .intents import StreamIntent
 
-#: Persistent guest root; close tombstones must survive runner/guest restart.
-STREAM_CONTROL_ROOT = "/var/lib/opencuria/streams"
 _OWNER_KINDS = frozenset({"mcp", "computeruse", "agent"})
 _LIVE_STATES = frozenset({"reserved", "held"})
 _OWNER_FIELD_MAX = 128
@@ -92,7 +90,7 @@ class StreamBinding:
                 self.connection_id,
             )
         )
-        return f"{STREAM_CONTROL_ROOT}/{hashlib.sha256(identity.encode()).hexdigest()}"
+        return guest_control_path(identity)
 
     @property
     def isolated_home(self) -> str:
@@ -137,7 +135,7 @@ def lease_live(
     expires_at = lease.get("expires_at")
     return (
         isinstance(expires_at, (int, float))
-        and expires_at > time.time()
+        and expires_at > CLOCK.now()
         and _lease_binds(lease, binding)
     )
 

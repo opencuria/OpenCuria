@@ -106,7 +106,7 @@ INVALID_INSTALLATION_REASONS = frozenset(
 # same-directory hard-link, so it never overwrites a binary. An invalid binary
 # is renamed aside under the guest lock (running programs keep its inode),
 # replaced once and the set-aside copy deleted on exit; a copy still in use
-# (Windows) goes on the next run.
+# (Windows) goes on the next run, like the stage of an attempt that was killed.
 # The binary name is "claude" or, on Windows guests, "claude.exe": Windows only
 # executes native programs whose name ends in .exe, so the stage keeps it too.
 GUEST_VERIFY = r"""\
@@ -178,7 +178,8 @@ lock=$root/.install-lock
 exec 9>>"$lock"
 [ -f "$lock" ] && [ ! -L "$lock" ] || exit 3
 flock 9 || exit 3
-rm -rf -- "$version_dir"/.claude-corrupt-* 2>/dev/null || :
+rm -rf -- "$version_dir"/.claude-corrupt-* "$version_dir"/.claude-stage-* \
+    2>/dev/null || :
 final=$version_dir/$binary
 sha() { sha256sum "$1" | cut -d ' ' -f 1; }
 # Returns whether $1 is the pinned binary; else $reason (and $found) say why.

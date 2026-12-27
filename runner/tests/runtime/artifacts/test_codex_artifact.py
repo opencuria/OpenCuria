@@ -15,13 +15,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.runtime.agent_env import isolated_agent_env_preamble
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
-from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
+from src.runtime.guest_paths import guest_control_path, guest_temp_path
+from src.runtime.managed_process import ProcessLaunch
 from tests.runtime.artifacts.codex_fixtures import (
     LINUX_FILES,
     TARGET,
@@ -30,9 +29,9 @@ from tests.runtime.artifacts.codex_fixtures import (
     package_bytes,
     set_aside,
 )
-from tests.support.local_runtime import pipes
+from tests.support.guest import attach_client, start_process
 from tests.support.runtime import no_runtime, no_workspace, running, runtime_of
-from tests.support.streams import current_token
+from tests.support.streams import read_line
 
 REAL_PACKAGE = Path(
     os.environ.get(
@@ -311,53 +310,34 @@ async def _initialize_app_server(entrypoint: str, tmp_path: Path) -> Path:
     config_dir = Path(config_root) / str(uuid.uuid4()) / "config"
     config_dir.mkdir(parents=True)
     home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
-    env = {"CODEX_HOME": str(config_dir)}
-    control = str(tmp_path / "managed-control")
-    argv = managed_argv(
-        ProcessLaunch(
-            command=[entrypoint],
-            workdir=str(tmp_path),
-            env=env,
-            control_path=control,
-            expected_token=current_token(),
-            process_profile="agent",
-            isolated_home=str(home),
-        ),
-        config_root=config_root,
+    control = guest_control_path("app-server")
+    launch = ProcessLaunch(
+        command=[entrypoint],
+        workdir=str(tmp_path),
+        env={"CODEX_HOME": str(config_dir)},
+        control_path=control,
+        process_profile="agent",
+        isolated_home=str(home),
     )
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    assert await start_process(launch, config_root=config_root) == {"ok": True}
+    client = await attach_client(control)
     initialize = {
         "id": 1,
         "method": "initialize",
         "params": {"clientInfo": {"name": "runner_contract_test", "version": "1.0"}},
     }
-    process_pipes = pipes(process)
-    try:
-        process_pipes.stdin.write(
-            isolated_agent_env_preamble(env, config_root=config_root)
-        )
-        process_pipes.stdin.write((json.dumps(initialize) + "\n").encode())
-        await process_pipes.stdin.drain()
-        while True:
-            line = await asyncio.wait_for(process_pipes.stdout.readline(), 10)
-            assert line, "official app-server exited before initialization"
-            message = json.loads(line)
-            if message.get("id") == 1:
-                assert "result" in message
-                assert "error" not in message
-                break
-        process_pipes.stdin.close()
-        assert await asyncio.wait_for(process.wait(), 10) == 0
-    finally:
-        if process.returncode is None:
-            close = await asyncio.create_subprocess_exec(*managed_close_argv(control))
-            await close.wait()
-            await process.wait()
+    await client.write((json.dumps(initialize) + "\n").encode())
+    while True:
+        line = await read_line(client)
+        assert line, "official app-server exited before initialization"
+        message = json.loads(line)
+        if message.get("id") == 1:
+            assert "result" in message
+            assert "error" not in message
+            break
+    await client.write_eof()
+    assert await asyncio.wait_for(client.wait(), 10) == 0
+    await client.release()
     return home
 
 

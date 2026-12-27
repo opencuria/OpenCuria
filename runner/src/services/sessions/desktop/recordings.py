@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
-import time
 import uuid
 
 import structlog
 
 from src.runtime.base import ProcessHandle, RuntimeBackend
+from src.runtime.guest_paths import guest_control_path
 from src.runtime.json_values import JsonObject
-from src.runtime.managed_process import ProcessLaunch, validate_guest_token
+from src.runtime.managed_process import (
+    ProcessGoneError,
+    ProcessLaunch,
+    validate_guest_token,
+)
+from src.services.steady_clock import CLOCK
 from src.services.workspace_helpers import sanitize_path as _sanitize_path
 
 from .lease_store import LeaseRow
@@ -22,6 +27,11 @@ logger = structlog.get_logger(__name__)
 
 
 COMPUTER_USE_RECORD_DIR = "/workspace/.opencuria/computeruse"
+
+
+def _control_path(recording_id: str) -> str:
+    """Return the guest's control directory of a recording."""
+    return guest_control_path(f"recording:{recording_id}")
 
 
 class DesktopRecordings(DesktopProcesses):
@@ -61,12 +71,7 @@ class DesktopRecordings(DesktopProcesses):
             # Any lookup or transport failure is no proof of a stopped guest.
             logger.debug("desktop_instance_status_unknown", exc_info=True)
             return False
-        return status.instance_id == instance_id and status.status in {
-            "stopped",
-            "exited",
-            "dead",
-            "removed",
-        }
+        return status.instance_id == instance_id and status.is_off
 
     async def _recording_owner(
         self, workspace_id: uuid.UUID, payload: JsonObject
@@ -90,7 +95,7 @@ class DesktopRecordings(DesktopProcesses):
             owner
             and owner["epoch"] == self.epoch
             and owner["state"] in {"reserved", "held"}
-            and owner["expires_at"] > time.time()
+            and owner["expires_at"] > CLOCK.now()
         )
 
     async def _managed_record_start(
@@ -110,7 +115,13 @@ class DesktopRecordings(DesktopProcesses):
             if payload.get("path"):
                 existing = [r for r in existing if r["path"] == payload["path"]]
             if existing:
-                row = existing[0]
+                # A start of the runner's last process may not have come about.
+                await self._adopt_recording(existing[0])
+                row = next(
+                    each
+                    for each in await self.lease_store.recordings(owner["lease_id"])
+                    if each["recording_id"] == existing[0]["recording_id"]
+                )
                 if row["state"] != "starting":
                     raise ValueError("Recording attempt ended")
                 # ACK loss is idempotent, never a second guest launch.
@@ -139,7 +150,7 @@ class DesktopRecordings(DesktopProcesses):
             if self.capture_fence is not None:
                 self.capture_fence.check_current(workspace_id)
             recording_id = str(uuid.uuid4())
-            control_path = f"/workspace/.opencuria/managed-recordings/{recording_id}"
+            control_path = _control_path(recording_id)
             row: LeaseRow = {
                 "recording_id": recording_id,
                 "lease_id": owner["lease_id"],
@@ -175,16 +186,40 @@ class DesktopRecordings(DesktopProcesses):
                         expected_token=guest_token,
                     ),
                 )
-                self._recording_handles[recording_id] = (runtime, handle)
-                self._recording_waiters[recording_id] = asyncio.create_task(
-                    self._wait_recording_exit(runtime, handle)
-                )
+                self._watch_recording(recording_id, runtime, handle)
             except BaseException:
                 await asyncio.shield(
                     self.lease_store.recording_state(recording_id, "closing")
                 )
                 raise
             return {"ok": True, "path": record_path, "run_id": owner["owner_id"]}
+
+    def _watch_recording(
+        self, recording_id: str, runtime: RuntimeBackend, handle: ProcessHandle
+    ) -> None:
+        """Note when the recording ends."""
+        self._recording_handles[recording_id] = (runtime, handle)
+        self._recording_waiters[recording_id] = asyncio.create_task(
+            self._wait_recording_exit(runtime, handle)
+        )
+
+    async def _adopt_recording(self, row: LeaseRow) -> None:
+        """Watch a recording that runs on; one that does not has ended.
+
+        Caller holds the desktop lock.
+        """
+        recording_id = row["recording_id"]
+        if row["state"] != "starting" or recording_id in self._recording_handles:
+            return
+        runtime = self._get_runtime(uuid.UUID(row["workspace_id"]))
+        try:
+            handle = await runtime.attach_process(
+                row["instance_id"], row["control_path"]
+            )
+        except ProcessGoneError:
+            await self.lease_store.recording_state(recording_id, "closing")
+            return
+        self._watch_recording(recording_id, runtime, handle)
 
     async def _wait_recording_exit(
         self, runtime: RuntimeBackend, handle: ProcessHandle
@@ -263,7 +298,7 @@ class DesktopRecordings(DesktopProcesses):
                     "instance_id": owner["instance_id"],
                     "owner_id": owner["owner_id"],
                     "epoch": owner["epoch"],
-                    "control_path": f"/workspace/.opencuria/managed-recordings/{recording_id}",
+                    "control_path": _control_path(recording_id),
                     "path": f"{COMPUTER_USE_RECORD_DIR}/{owner['owner_id']}/session.mp4",
                     "state": "closing",
                 }

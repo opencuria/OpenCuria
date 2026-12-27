@@ -20,6 +20,7 @@ from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.runtime.json_values import JsonObject
 from src.services.operation_journal import Journal
+from src.services.sessions.streams.adoption import AdoptedStreams
 
 WORKSPACE = str(uuid.UUID(int=101))
 OPERATION = str(uuid.UUID(int=102))
@@ -145,11 +146,20 @@ class FakeWorkspaceService:
         self.inventory_for_runner = AsyncMock(
             side_effect=AssertionError("no inventory scan in this test")
         )
+        self.stop_inspections = Mock()
         # WebSocket terminal and image handlers call the managers directly.
-        self.terminal_manager = AsyncMock()
+        self.terminal_manager = AsyncMock(hold_output=Mock(), repeat_output=Mock())
+        self.terminal_manager.adopt_terminals.return_value = []
         self.images = AsyncMock()
         self.images.create_workspace_from_image_instance = AsyncMock(
             side_effect=self._create_workspace_from_image_instance
+        )
+        self.streams = SimpleNamespace(
+            adopt_streams=AsyncMock(return_value=AdoptedStreams([], [])),
+            detach_all=AsyncMock(),
+        )
+        self.harness = SimpleNamespace(
+            adopt_commands=AsyncMock(return_value=[]), detach=AsyncMock()
         )
         # WebSocket desktop handlers use the manager directly, as the real
         # WorkspaceService composition does.
@@ -160,6 +170,7 @@ class FakeWorkspaceService:
             self.epoch = "runner-desktop-epoch"
             self.sessions: dict[uuid.UUID, DesktopSession] = {}
             self.desktop_action = AsyncMock(side_effect=self._desktop_action)
+            self.detach = AsyncMock()
 
         async def _desktop_action(self, workspace_id, action, args=None):
             args = args or {}

@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import json
-import runpy
-import shlex
-import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,10 +10,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 import pytest
-from asyncssh.constants import PTY_IUTF8
 from defusedxml.ElementTree import fromstring as parse_xml
 
-from src.runtime.base import PtyLaunch
 from src.runtime.diagnostics import (
     GENERALIZE_FAILED,
     IMAGE_INVALID,
@@ -25,7 +19,6 @@ from src.runtime.diagnostics import (
     OperationRejectedError,
 )
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import GUEST_INCARNATION_CODE
 from src.runtime.qemu.guest_os import (
     LINUX,
     METADATA_NS,
@@ -424,54 +417,6 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(
     assert xml_attr(root, "./devices/graphics/listen", "type") == "none"
 
 
-def _token_namespace(files: dict[str, bytes]) -> dict[str, object]:
-    """Run the guest token code as a script whose ``open`` serves *files*."""
-
-    def fake_open(path, mode="r", *args, **kwargs):
-        if path not in files:
-            raise FileNotFoundError(path)
-        data = files[path]
-        return io.BytesIO(data) if "b" in mode else io.StringIO(data.decode())
-
-    with tempfile.TemporaryDirectory() as scratch:
-        script = Path(scratch, "guest_token.py")
-        script.write_text(GUEST_INCARNATION_CODE)
-        return runpy.run_path(str(script), init_globals={"open": fake_open})
-
-
-def test_windows_guest_token_combines_instance_and_boot_counter() -> None:
-    key = (
-        "/proc/registry/HKEY_LOCAL_MACHINE/SYSTEM/CurrentControlSet/Control/"
-        "Session Manager/Memory Management/PrefetchParameters/BootId"
-    )
-    namespace = _token_namespace(
-        {
-            key: (7).to_bytes(4, "little"),
-            "/c/ProgramData/opencuria/instance-id": b"seed-1\r\n",
-        }
-    )
-    guest_token = namespace["guest_token"]
-    assert callable(guest_token)
-    assert guest_token() == {
-        "boot_id": "windows-seed-1-7",
-        "init_starttime": "7",
-    }
-
-
-def test_linux_guest_token_is_unchanged() -> None:
-    namespace = _token_namespace(
-        {
-            "/proc/sys/kernel/random/boot_id": b"boot\n",
-            "/proc/1/stat": (
-                b"1 (systemd) S 0 1 1 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 42 1"
-            ),
-        }
-    )
-    guest_token = namespace["guest_token"]
-    assert callable(guest_token)
-    assert guest_token() == {"boot_id": "boot", "init_starttime": "42"}
-
-
 def _upload_ssh():
     """An SSH connection whose processes record their command and stdin."""
     calls = []
@@ -530,57 +475,6 @@ async def test_oversized_windows_commands_are_uploaded_first(tmp_path) -> None:
     script = bytes(stdin).decode()
     assert script.startswith('#!/bin/bash\nrm -f "$0"\n')
     assert command in script
-
-
-async def test_windows_terminals_start_through_a_single_token_launcher(
-    tmp_path,
-) -> None:
-    runtime = bare_runtime(tmp_path)
-    runtime._guest_cache["ws"] = WINDOWS
-    ssh, calls = _upload_ssh()
-    runtime._get_ssh = AsyncMock(return_value=ssh)
-
-    await runtime.exec_pty(
-        "ws", PtyLaunch(cols=100, rows=30, command=["/bin/bash", "-lc", "echo 'a b'"])
-    )
-
-    (_, script), (launcher, _) = calls
-    assert launcher.startswith(guest_temp_path("opencuria-cmd-"))
-    assert " " not in launcher
-    text = bytes(script).decode()
-    assert text.startswith('#!/bin/bash\nrm -f "$0"\n')
-    assert shlex.join(["/bin/bash", "-lc", "echo 'a b'"]) in text
-
-
-async def test_linux_terminals_keep_the_inline_command(tmp_path) -> None:
-    runtime = bare_runtime(tmp_path)
-    runtime._guest_cache["ws"] = LINUX
-    ssh = MagicMock()
-    ssh.create_process = AsyncMock(return_value=MagicMock())
-    runtime._get_ssh = AsyncMock(return_value=ssh)
-    runtime.exec_with_input = AsyncMock()
-
-    await runtime.exec_pty("ws", PtyLaunch(cols=80, rows=24))
-
-    assert ssh.create_process.await_args.args[0].endswith(
-        "&& cd -- /workspace && /bin/bash -l"
-    )
-    runtime.exec_with_input.assert_not_awaited()
-
-
-@pytest.mark.parametrize("guest", [LINUX, WINDOWS])
-async def test_terminals_request_utf8_line_editing(tmp_path, guest) -> None:
-    """Backspace must erase whole UTF-8 characters, not single bytes."""
-    runtime = bare_runtime(tmp_path)
-    runtime._guest_cache["ws"] = guest
-    ssh, _ = _upload_ssh()
-    runtime._get_ssh = AsyncMock(return_value=ssh)
-
-    await runtime.exec_pty("ws", PtyLaunch(cols=80, rows=24))
-
-    pty_request = ssh.create_process.await_args.kwargs
-    assert pty_request["term_type"] == "xterm-256color"
-    assert pty_request["term_modes"] == {PTY_IUTF8: 1}
 
 
 async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> None:

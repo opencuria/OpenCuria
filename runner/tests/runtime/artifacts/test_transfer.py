@@ -229,6 +229,16 @@ def _transfers(tmp_path: Path, **options: Any) -> RuntimeArtifactManager:
     )
 
 
+def test_a_start_removes_the_downloads_a_kill_interrupted(tmp_path) -> None:
+    transfers = _transfers(tmp_path)
+    transfers.remove_partial_downloads()  # Nothing was ever downloaded.
+    cache = transfers._safe_cache_dirs("linux-x64", "d" * 64)
+    (cache / "claude").touch()
+    (cache / ".download-x1y2").touch()
+    transfers.remove_partial_downloads()
+    assert [path.name for path in cache.iterdir()] == ["claude"]
+
+
 @pytest.mark.parametrize(
     "root",
     [
@@ -333,9 +343,19 @@ async def test_a_pinned_download_is_published_privately(tmp_path, monkeypatch) -
     )
     destination = tmp_path / "claude"
     digest = hashlib.sha256(b"release").hexdigest()
-    await _transfers(tmp_path)._download(_CLAUDE_URL, 7, digest, destination)
+    with structlog.testing.capture_logs() as logs:
+        await _transfers(tmp_path)._download(_CLAUDE_URL, 7, digest, destination)
     assert destination.read_bytes() == b"release"
     assert destination.stat().st_mode & 0o777 == 0o600
+    # A slow download is the longest wait of a first run: the log explains it.
+    [entry] = logs
+    assert entry.pop("seconds") >= 0
+    assert entry == {
+        "event": "runtime_artifact_downloaded",
+        "url": _CLAUDE_URL,
+        "size": 7,
+        "log_level": "info",
+    }
 
 
 @pytest.mark.parametrize(
@@ -437,7 +457,8 @@ async def test_uploads_stream_private_members_in_bounded_blocks(
         path.write_bytes(contents[name])
     upload = _Upload()
 
-    await RuntimeArtifactManager._put_files(upload, "guest", files)
+    with structlog.testing.capture_logs() as logs:
+        await RuntimeArtifactManager._put_files(upload, "guest", files)
 
     # Headers of long names take three TAR blocks; no file is ever read whole.
     assert max(upload.blocks) <= 3 * tarfile.BLOCKSIZE
@@ -449,6 +470,14 @@ async def test_uploads_stream_private_members_in_bounded_blocks(
             extracted = tar.extractfile(member)
             assert extracted is not None
             assert extracted.read() == contents[member.name]
+    [entry] = logs
+    assert entry.pop("seconds") >= 0
+    assert entry == {
+        "event": "runtime_artifact_uploaded",
+        "instance_id": "guest",
+        "files": sorted(contents),
+        "log_level": "info",
+    }
 
 
 async def test_a_cached_file_that_shrinks_during_its_upload_fails(

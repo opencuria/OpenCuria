@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -14,7 +13,10 @@ from src.models import DesktopSession
 from src.runtime.base import COMMAND_OUTPUT_LIMIT
 from src.runtime.fencing import live_interaction
 from src.runtime.json_values import JsonObject
+from src.services.steady_clock import CLOCK
 
+from .adoption import DesktopAdoption
+from .cleanup_pauses import CleanupPauses
 from .lease_store import DesktopLeaseStore, LeaseIntent, LeaseRow
 from .process import (
     DESKTOP_DISPLAY,
@@ -22,12 +24,12 @@ from .process import (
     DesktopState,
     WorkspaceEndedEvidence,
 )
-from .recordings import DesktopRecordings
 
 logger = structlog.get_logger(__name__)
 
-#: Seconds a reservation or renewal keeps a lease alive.
-_LEASE_TTL = 180
+#: Seconds a reservation or renewal keeps a lease alive: long enough for a
+#: restart of the backend or of the runner.
+_LEASE_TTL = 420
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,7 @@ class _Release:
     stopped: bool
 
 
-class DesktopLeases(DesktopRecordings):
+class DesktopLeases(DesktopAdoption):
     """Coordinate viewer and computer-use owners through the lease store."""
 
     async def _close_ended_recordings(
@@ -110,6 +112,7 @@ class DesktopLeases(DesktopRecordings):
                 if row["instance_id"] == instance_id:
                     await self.lease_store.mark_closing(row["lease_id"])
                     await self.lease_store.finish(row["lease_id"], "expired")
+            self._cleanup_pauses.pop(workspace_id, None)
             session = self._desktop_sessions.get(workspace_id)
             if session and session.instance_id == instance_id:
                 self._desktop_sessions.pop(workspace_id, None)
@@ -126,6 +129,10 @@ class DesktopLeases(DesktopRecordings):
         self._lease_store = lease_store
         self.epoch = epoch
         self.close_owner_streams = close_owner_streams
+        self._desktop_generations = {
+            uuid.UUID(workspace_id): generation
+            for workspace_id, generation in lease_store.desktop_generations().items()
+        }
 
     def binding(self) -> DesktopState:
         """Return the runner-owned X11 binding without activating a display."""
@@ -134,7 +141,7 @@ class DesktopLeases(DesktopRecordings):
             "display": DESKTOP_DISPLAY,
             "xauthority": DESKTOP_XAUTHORITY_PATH,
             "epoch": self.epoch,
-            "lease_ttl_seconds": 180,
+            "lease_ttl_seconds": _LEASE_TTL,
             "renew_interval_seconds": 45,
         }
 
@@ -202,7 +209,7 @@ class DesktopLeases(DesktopRecordings):
             and row["epoch"] == self.epoch
             and row["instance_id"] == self._get_cached(workspace_id).instance_id
             and row["state"] in {"reserved", "held"}
-            and row["expires_at"] > time.time()
+            and row["expires_at"] > CLOCK.now()
         )
         result: DesktopState = {
             **self.binding(),
@@ -240,6 +247,8 @@ class DesktopLeases(DesktopRecordings):
     async def _reserve_or_hold(self, call: _LeaseCall, *, hold: bool) -> LeaseRow:
         """Reserve the lease; a hold also activates it and starts the desktop."""
         workspace_id, payload = call.workspace_id, call.payload
+        # Somebody waits for the desktop: what is left over ends without a pause.
+        self._cleanup_pauses.pop(workspace_id, None)
         await self._check_unfinished_incarnations(workspace_id)
         info = self._get_cached(workspace_id)
         row = await self.lease_store.reserve(
@@ -256,6 +265,11 @@ class DesktopLeases(DesktopRecordings):
         )
         if not hold:
             return row
+        if await self._qemu_display(workspace_id) is None:
+            token = await self._get_runtime(workspace_id).probe_managed_token(
+                info.instance_id
+            )
+            await self.lease_store.bind_boot(call.lease_id, token)
         # Persist activation BEFORE guest effects: cancellation or failed start
         # must leave a protective owner for recovery.
         row = await self.lease_store.activate(
@@ -507,32 +521,20 @@ class DesktopLeases(DesktopRecordings):
     async def maintain_workspace(self, workspace_id: uuid.UUID) -> None:
         """Reconcile one workspace without guest starts or global head-of-line waits.
 
-        Bounded parallel owner cleanup and rotated admission keep a stuck owner
-        from starving later owners when the interface's outer timeout cancels a
+        Bounded parallel cleanup of the owners that wait longest keeps a stuck
+        owner from starving others when the interface's outer timeout cancels a
         tick. Duplicate overlapping ticks are harmless and skipped.
         """
         lock = self._maintenance_locks.setdefault(workspace_id, asyncio.Lock())
         if lock.locked():
             return
         async with lock:
+            await self._adopt_leases(workspace_id)
             rows = await self.lease_store.list_unfinished(str(workspace_id))
-            expired = {
-                r["lease_id"]
-                for r in await self.lease_store.list_expired(str(workspace_id))
-            }
-            if not rows and not await self.lease_store.unfinished_recordings(
-                str(workspace_id)
-            ):
-                return
-            instance = self._get_cached(workspace_id).instance_id
-            releases = {
-                r["lease_id"]: r
-                for r in rows
-                if r["lease_id"] in expired
-                or r["epoch"] != self.epoch
-                or r["instance_id"] != instance
-            }
             recordings = await self.lease_store.unfinished_recordings(str(workspace_id))
+            if not rows and not recordings:
+                return
+            releases = await self._overdue_leases(workspace_id, rows)
             recording_owners = {
                 r["lease_id"]
                 for r in recordings
@@ -542,34 +544,50 @@ class DesktopLeases(DesktopRecordings):
                     and self._recording_waiters[r["recording_id"]].done()
                 )
             }
-            jobs = [
-                (lease_id, releases.get(lease_id))
-                for lease_id in sorted(set(releases) | recording_owners)
-            ]
-            if jobs:
-                offset = self._maintenance_offsets.get(workspace_id, 0) % len(jobs)
-                jobs = jobs[offset:] + jobs[:offset]
-                self._maintenance_offsets[workspace_id] = offset + 8
-                slots = asyncio.Semaphore(8)
+            pauses = self._cleanup_pauses.setdefault(workspace_id, CleanupPauses())
+            slots = asyncio.Semaphore(8)
 
-                async def cleanup(lease_id: str, row: LeaseRow | None) -> None:
-                    async with slots:
-                        try:
-                            operation = (
-                                self._release_lease(
-                                    workspace_id, row, terminal_state="expired"
-                                )
-                                if row
-                                else self._cleanup_lease_recordings(lease_id)
-                            )
-                            await asyncio.wait_for(operation, timeout=8)
-                        except Exception:
-                            logger.exception(
-                                "desktop_maintenance_owner_pending", lease_id=lease_id
-                            )
+            async def cleanup(lease_id: str) -> None:
+                async with slots:
+                    pauses.begin(lease_id)
+                    await self._clean_up_owner(
+                        workspace_id, lease_id, releases.get(lease_id)
+                    )
 
-                await asyncio.gather(*(cleanup(*job) for job in jobs))
+            due = pauses.due(releases.keys() | recording_owners)
+            await asyncio.gather(*(cleanup(lease_id) for lease_id in due))
             await self._lease_projection(workspace_id)
+
+    async def _overdue_leases(
+        self, workspace_id: uuid.UUID, rows: list[LeaseRow]
+    ) -> dict[str, LeaseRow]:
+        """Return the unfinished leases that have to end, by their id."""
+        instance = self._get_cached(workspace_id).instance_id
+        expired = {
+            r["lease_id"]
+            for r in await self.lease_store.list_expired(str(workspace_id))
+        }
+        return {
+            r["lease_id"]: r
+            for r in rows
+            if r["lease_id"] in expired
+            or r["epoch"] != self.epoch
+            or r["instance_id"] != instance
+        }
+
+    async def _clean_up_owner(
+        self, workspace_id: uuid.UUID, lease_id: str, row: LeaseRow | None
+    ) -> None:
+        """End one overdue lease, or only what is left of its recordings."""
+        operation = (
+            self._release_lease(workspace_id, row, terminal_state="expired")
+            if row
+            else self._cleanup_lease_recordings(lease_id)
+        )
+        try:
+            await asyncio.wait_for(operation, timeout=8)
+        except Exception:
+            logger.exception("desktop_maintenance_owner_pending", lease_id=lease_id)
 
     @live_interaction
     async def release_workspace(self, workspace_id: uuid.UUID) -> None:

@@ -142,10 +142,12 @@ class UploadTransfers:
         total_chunks: int,
         max_size: int,
     ) -> None:
-        """Reserve a validated transfer in the shared 16-upload buffer budget."""
+        """Reserve a validated transfer in the shared 16-upload buffer budget.
+
+        The repeated start of an unfinished transfer begins it anew.
+        """
         key = (kind, request_id)
-        if key in self._uploads:
-            raise ValueError("write already in progress")
+        self._uploads.pop(key, None)
         if len(self._uploads) >= 16:
             raise ValueError("too many concurrent uploads")
         self._uploads[key] = _PendingUpload(
@@ -154,6 +156,10 @@ class UploadTransfers:
             max_size=max_size,
             created_at=time.monotonic(),
         )
+
+    def pending(self, kind: UploadKind, request_id: str) -> bool:
+        """Whether the transfer was started and is not finished."""
+        return (kind, request_id) in self._uploads
 
     def append(self, kind: UploadKind, request_id: str, chunk: UploadChunk) -> None:
         """Validate and buffer one chunk; callers discard on protocol errors."""
@@ -183,8 +189,11 @@ class UploadTransfers:
         workspace_id: str,
         path: str,
         announced: int | None,
-    ) -> tuple[UploadTarget, str]:
-        """Consume a complete upload, preserving namespace-specific wire errors."""
+    ) -> tuple[UploadTarget, str] | None:
+        """Consume an upload, preserving namespace-specific wire errors.
+
+        Returns None if parts of it got lost on the way.
+        """
         key = (kind, request_id)
         upload = self._uploads.get(key)
         label = "write"
@@ -194,13 +203,11 @@ class UploadTransfers:
         if announced is not None and announced != upload.total_chunks:
             raise ValueError(f"total_chunks mismatch for {label}")
         self._uploads.pop(key)
-        total = upload.total_chunks
-        missing = [i for i in range(total) if i not in upload.chunks]
-        if missing:
-            raise ValueError(
-                f"incomplete upload: missing {len(missing)} of {total} chunks"
-            )
-        return upload.target, "".join(upload.chunks[i] for i in range(total))
+        # Indices are unique and in range.
+        if len(upload.chunks) != upload.total_chunks:
+            return None
+        parts = (upload.chunks[index] for index in range(upload.total_chunks))
+        return upload.target, "".join(parts)
 
     @staticmethod
     def _chunk_index(upload: _PendingUpload, chunk: UploadChunk) -> int:
@@ -227,33 +234,33 @@ class UploadTransfers:
         """Drop one transfer after a malformed request or execution failure."""
         self._uploads.pop((kind, request_id), None)
 
-    def cancel(self, kind: UploadKind, request_id: str, workspace_id: object) -> None:
-        """Cancel only a transfer matching the namespace, request and workspace."""
+    def cancel(self, kind: UploadKind, request_id: str, workspace_id: object) -> bool:
+        """Drop a transfer; False if it belongs to another workspace."""
         upload = self._uploads.get((kind, request_id))
-        if upload and upload.target.workspace_id == workspace_id:
-            self.discard(kind, request_id)
+        if upload and upload.target.workspace_id != workspace_id:
+            return False
+        self.discard(kind, request_id)
+        return True
 
     def clear(self) -> None:
         """Drop connection-scoped partial uploads when the connection is lost."""
         self._uploads.clear()
 
 
-async def emit_chunked_read(
-    emit: protocol.RunnerToBackendEventEmitter, metadata: ReadMetadata, content: str
-) -> None:
-    """Emit an inline read result, or ordered chunks and a metadata-only result."""
+def chunk_read(
+    metadata: ReadMetadata, content: str
+) -> tuple[list[protocol.HarnessReadFileChunk], protocol.HarnessReadFileResult]:
+    """Return the ordered chunks of a large read and its result.
+
+    A small read has no chunks: its result carries the content.
+    """
     clean = normalize_base64(content or "")
     if not should_chunk(clean):
-        await emit(protocol.HARNESS_READ_FILE_RESULT, {**metadata, "content": clean})
-        return
-    chunks = split_base64_chunks(clean)
-    total = len(chunks)
-    for index, piece in enumerate(chunks):
-        await emit(
-            protocol.HARNESS_READ_FILE_CHUNK,
-            {**metadata, "index": index, "total_chunks": total, "content": piece},
-        )
-    await emit(
-        protocol.HARNESS_READ_FILE_RESULT,
-        {**metadata, "content": "", "chunked": True, "total_chunks": total},
-    )
+        return [], {**metadata, "content": clean}
+    pieces = split_base64_chunks(clean)
+    total = len(pieces)
+    chunks: list[protocol.HarnessReadFileChunk] = [
+        {**metadata, "index": index, "total_chunks": total, "content": piece}
+        for index, piece in enumerate(pieces)
+    ]
+    return chunks, {**metadata, "content": "", "chunked": True, "total_chunks": total}

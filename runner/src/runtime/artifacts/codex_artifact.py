@@ -32,6 +32,7 @@ RENAME_NOREPLACE = 1
 EXIT_DAMAGED = 9
 #: Name prefix of an invalid installation renamed aside until it is deleted.
 SET_ASIDE_PREFIX = ".codex-corrupt-"
+STAGE_PREFIX = ".codex-stage-"
 _MIB = 1024 * 1024
 
 
@@ -445,11 +446,21 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def _discard_set_aside(paths: Iterable[Path]) -> None:
-    """Delete set-aside installations; one still in use (Windows) stays for now."""
+def _discard_all(paths: Iterable[Path]) -> None:
+    """Delete these trees; one still in use (Windows) stays for the next run."""
     for path in paths:
         with contextlib.suppress(OSError):
             _remove_tree(path)
+
+
+def _discard_leftovers(parent: Path) -> None:
+    """Delete what earlier attempts left; the caller holds the guest lock.
+
+    A set-aside copy they could not delete, and the unfinished copy of an
+    attempt that a power loss or a kill ended.
+    """
+    for prefix in (SET_ASIDE_PREFIX, STAGE_PREFIX):
+        _discard_all(sorted(parent.glob(prefix + "*")))
 
 
 @contextlib.contextmanager
@@ -470,7 +481,7 @@ def _set_aside(
     try:
         yield
     finally:
-        _discard_set_aside([aside])
+        _discard_all([aside])
 
 
 @dataclass(frozen=True)
@@ -599,11 +610,10 @@ def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Keep an intact package, else publish one verified fresh copy.
 
     An invalid package is set aside first and deleted once the attempt ends,
-    like any set-aside copy an earlier attempt could not delete. A fresh copy
-    that fails verification raises :class:`DamagedInstallationError` without a
-    second try.
+    like anything an earlier attempt left behind. A fresh copy that fails
+    verification raises :class:`DamagedInstallationError` without a second try.
     """
-    _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
+    _discard_leftovers(parent)
     if not os.path.lexists(final):
         _publish_fresh_copy(request, parent, final)
         return
@@ -616,7 +626,7 @@ def _install(request: _GuestRequest, parent: Path, final: Path) -> None:
 def _publish_fresh_copy(request: _GuestRequest, parent: Path, final: Path) -> None:
     """Publish and reverify one fresh copy where no installation is."""
     _check_archive(request)
-    stage = Path(tempfile.mkdtemp(prefix=".codex-stage-", dir=parent))
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=parent))
     try:
         _fill_stage(stage, request)
         publish_directory(stage, final)
@@ -652,7 +662,7 @@ def guest_main() -> None:
         if install:
             _install(request, parent, final)
         else:
-            _discard_set_aside(sorted(parent.glob(SET_ASIDE_PREFIX + "*")))
+            _discard_leftovers(parent)
             verify_tree(final, request.hashes)
             _check_version(final, request.target)
         sys.stdout.write(VERSION + "\n")

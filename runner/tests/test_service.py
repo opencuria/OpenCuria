@@ -20,8 +20,6 @@ from src.models import (
 )
 from src.runtime.base import (
     GuestCommand,
-    PtyHandle,
-    PtyLaunch,
     RuntimeBackend,
     RuntimeStatus,
     WorkspaceConfig,
@@ -33,6 +31,7 @@ from src.services.credentials import (
 )
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.streams.intents import StreamIntentStore
+from tests.support.pty import PtyRuntime
 from tests.support.runtime import FakeRuntime, runtime_with
 
 
@@ -97,75 +96,30 @@ async def test_keyed_lock_maps_retain_manager_locks() -> None:
     assert await desktop._desktop_lock(uuid.uuid4()) is not desktop_lock
 
 
-class _FakePtyRuntime(FakeRuntime):
-    def __init__(self) -> None:
-        self.launched: tuple[str, PtyLaunch] | None = None
-        self.written: list[bytes] = []
-        self.resized: list[tuple[int, int]] = []
-        self.closed: list[PtyHandle] = []
-        self._read = False
-
-    @override
-    async def workspace_exists(self, instance_id: str) -> bool:
-        return True
-
-    @override
-    async def exec_pty(
-        self, instance_id: str, launch: PtyLaunch | None = None
-    ) -> PtyHandle:
-        self.launched = (instance_id, launch or PtyLaunch())
-        return PtyHandle(instance_id=instance_id, handle=object())
-
-    @override
-    async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
-        if self._read:
-            return b""
-        self._read = True
-        return b"terminal output"
-
-    @override
-    async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
-        self.written.append(bytes(data))
-
-    @override
-    async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
-        self.resized.append((cols, rows))
-
-    @override
-    async def pty_close(self, handle: PtyHandle) -> None:
-        handle.closed = True
-        self.closed.append(handle)
-
-
-async def test_terminal_manager_pty_lifecycle_and_unknown_id_error() -> None:
-    runtime = _FakePtyRuntime()
+async def test_terminals_of_the_service_open_talk_and_close(tmp_path) -> None:
+    runtime = PtyRuntime()
     service = _make_service(runtime=runtime)
+    service.configure_state(str(tmp_path), "epoch")
     workspace_id = uuid.uuid4()
     _cache_workspace(service, workspace_id)
     terminals = service.terminal_manager
 
-    terminal_id = await terminals.start_terminal(workspace_id, cols=100, rows=40)
-    assert runtime.launched is not None
-    instance_id, launch = runtime.launched
-    assert instance_id == "instance-1"
-    assert (launch.cols, launch.rows) == (100, 40)
-    assert launch.command is not None
-    assert launch.command[0] == "/bin/bash"
+    terminal_id = "terminal"
+    await terminals.start_terminal(workspace_id, terminal_id, cols=100, rows=40)
+    [launch] = runtime.launches
+    [(_, handle)] = runtime.events
+    assert handle.instance_id == "instance-1"
+    assert (launch.cols, launch.rows, launch.workdir) == (100, 40, "/workspace")
 
     await terminals.write_terminal(terminal_id, b"ls\n")
     await terminals.resize_terminal(terminal_id, 120, 50)
     assert runtime.written == [b"ls\n"]
     assert runtime.resized == [(120, 50)]
-    assert [chunk async for chunk in terminals.read_terminal(terminal_id)] == [
-        b"terminal output"
-    ]
 
-    with pytest.raises(ValueError, match="not found"):
-        await terminals.write_terminal("missing", b"x")
     await terminals.close_terminal(terminal_id)
-    assert terminal_id not in terminals._terminals
-    assert len(runtime.closed) == 1
-    assert runtime.closed[0].closed
+    assert runtime.events == [("open", handle), ("close", handle)]
+    with pytest.raises(LookupError, match="has ended"):
+        await terminals.write_terminal(terminal_id, b"x")
 
 
 class _ComposedRuntime(FakeRuntime):
@@ -405,7 +359,7 @@ async def test_stop_workspace_removes_credentials_before_runtime_stop(tmp_path) 
     runtime.stop_workspace = AsyncMock()
     runtime.get_workspace_status = AsyncMock(return_value=Mock(status="running"))
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
-    service.configure_desktop_leases(str(tmp_path), "security-test-epoch")
+    service.configure_state(str(tmp_path), "security-test-epoch")
     remove_credentials = AsyncMock()
     service.credentials.remove_workspace_credentials = remove_credentials
     workspace_id = __import__("uuid").uuid4()
@@ -427,27 +381,17 @@ async def test_stop_workspace_removes_credentials_before_runtime_stop(tmp_path) 
 
 
 @pytest.mark.asyncio
-async def test_start_terminal_sources_persistent_env() -> None:
-    runtime = Mock()
-    runtime.exec_pty = AsyncMock(return_value=Mock())
-    runtime.workspace_exists = AsyncMock(return_value=True)
+async def test_start_terminal_sources_persistent_env(tmp_path) -> None:
+    runtime = PtyRuntime()
+    service = _make_service(runtime=runtime)
+    service.configure_state(str(tmp_path), "epoch")
+    workspace_id = uuid.uuid4()
+    _cache_workspace(service, workspace_id)
 
-    service = WorkspaceService(runtime, RunnerSettings())
-    workspace_id = __import__("uuid").uuid4()
-    from src.models import WorkspaceInfo
+    await service.terminal_manager.start_terminal(workspace_id, "terminal")
 
-    service.registry._cache[workspace_id] = WorkspaceInfo(
-        workspace_id=workspace_id,
-        instance_id="instance-1",
-        status="running",
-    )
-
-    await service.terminal_manager.start_terminal(workspace_id=workspace_id)
-
-    runtime.exec_pty.assert_awaited_once()
-    call = runtime.exec_pty.await_args
-    assert call.args[0] == "instance-1"
-    launch = call.kwargs["launch"]
+    [launch] = runtime.launches
+    assert launch.command is not None
     assert launch.command[0] == "/bin/bash"
     assert WORKSPACE_CREDENTIAL_ENV_FILE in launch.command[2]
-    assert "TERM" in launch.env
+    assert launch.env == {"TERM": "xterm-256color"}

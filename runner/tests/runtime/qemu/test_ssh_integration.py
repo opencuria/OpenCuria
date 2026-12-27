@@ -24,6 +24,7 @@ from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu import guest_exec as qemu_guest_exec
 from src.runtime.qemu import ssh as qemu_ssh
 from src.runtime.qemu.runtime import QemuRuntime
+from tests.support.ssh_guest import mark_of
 from tests.support.waiting import eventually
 
 guest_exec_read_bounded = qemu_guest_exec._read_bounded
@@ -240,6 +241,8 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
         channel = self._channel
         assert channel is not None
         try:
+            channel.write(mark_of(self._command))
+            channel.write_stderr(mark_of(self._command))
             for marker in self._control.stream_releases:
                 if marker in self._command:
                     channel.write(f"{marker}:ready\n")
@@ -652,9 +655,9 @@ async def test_deadline_closes_a_hanging_guest_command(
     closed = await _warmed_up(runtime, control)
     reading = asyncio.Event()
 
-    async def read_bounded(process, max_output: int) -> tuple[bytes, bytes]:
+    async def read_bounded(process, *arguments) -> tuple[bytes, bytes]:
         reading.set()
-        return await guest_exec_read_bounded(process, max_output)
+        return await guest_exec_read_bounded(process, *arguments)
 
     monkeypatch.setattr(qemu_guest_exec, "_read_bounded", read_bounded)
     caller = _hang(runtime)

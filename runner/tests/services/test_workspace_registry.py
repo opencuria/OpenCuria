@@ -172,10 +172,10 @@ async def test_a_lifecycle_advances_the_fence_even_when_it_fails() -> None:
     with pytest.raises(RuntimeError, match="boom"):
         await failing_operation()
     [during] = seen
-    assert during == LifecycleMark(1, True)
+    assert during == LifecycleMark(1, True, 1)
     after = registry.lifecycle_mark(WORKSPACE)
-    assert after == LifecycleMark(2, False)
-    assert registry.lifecycle_changed(WORKSPACE, before)
+    assert after == LifecycleMark(2, False, 2)
+    assert registry.guest_changed(WORKSPACE, before)
     assert not registry.observation_current(WORKSPACE, during)
     assert registry.observation_current(WORKSPACE, after)
     assert registry.observation_current(OTHER, LifecycleMark())
@@ -199,7 +199,7 @@ async def test_lifecycles_serialize_one_workspace_only() -> None:
     assert registry.lifecycle_mark(WORKSPACE).epoch == 1
     release.set()
     await asyncio.gather(holder, second)
-    assert registry.lifecycle_mark(WORKSPACE) == LifecycleMark(4, False)
+    assert registry.lifecycle_mark(WORKSPACE) == LifecycleMark(4, False, 4)
 
 
 async def test_live_work_waiting_out_a_lifecycle_is_rejected() -> None:
@@ -242,6 +242,27 @@ async def test_live_work_waiting_out_a_lifecycle_is_rejected() -> None:
         with pytest.raises(error, match=message):
             await waiter
         assert not admitted
+
+
+async def test_live_work_goes_on_after_an_operation_that_keeps_the_guest() -> None:
+    """It waits for the end; an inventory of the time before is stale all the same."""
+    registry = WorkspaceRegistry()
+    registry.register_new_workspace(WorkspaceInfo(WORKSPACE, "guest", "running"))
+    before = registry.lifecycle_mark(WORKSPACE)
+    admitted: list[str] = []
+
+    async def admit() -> None:
+        async with registry.live_boundary(WORKSPACE):
+            admitted.append("live work")
+
+    async with registry.lifecycle(WORKSPACE, keeps_guest=True):
+        waiter = asyncio.create_task(admit())
+        await asyncio.sleep(0)
+        assert not admitted
+    await waiter
+    assert admitted == ["live work"]
+    assert not registry.guest_changed(WORKSPACE, before)
+    assert not registry.observation_current(WORKSPACE, before)
 
 
 async def test_inventory_needs_a_runtime_and_a_complete_listing() -> None:

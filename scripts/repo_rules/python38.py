@@ -75,6 +75,11 @@ PY38_BUILTINS = _names(
 
 PY38_STDLIB = {
     "__future__": _names("annotations"),
+    "_signal": _names(
+        "SIGCHLD SIGHUP SIGINT SIGKILL SIGPIPE SIGTERM SIGXFSZ SIG_DFL SIG_IGN "
+        "set_wakeup_fd signal"
+    ),
+    "_socket": _names("AF_UNIX SOCK_STREAM socket"),
     "asyncio": _names(
         "TimeoutError create_subprocess_exec create_task get_running_loop run sleep "
         "start_unix_server subprocess wait_for"
@@ -91,23 +96,26 @@ PY38_STDLIB = {
     "ctypes.util": _names("find_library"),
     "dataclasses": _names("dataclass field"),
     "errno": _names("EEXIST ENOSYS"),
-    "fcntl": _names("LOCK_EX LOCK_NB LOCK_UN flock"),
+    "fcntl": _names("FD_CLOEXEC F_SETFD LOCK_EX LOCK_NB LOCK_UN fcntl flock ioctl"),
     "functools": _names("partial"),
     "gzip": _names("open"),
     "hashlib": _names("sha256"),
     "io": _names("BytesIO RawIOBase"),
     "json": _names("dump dumps load loads"),
+    "marshal": _names("dump"),
     "math": _names("isfinite"),
     "os": _names(
         "O_CREAT O_DIRECTORY O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR O_WRONLY "
-        "chmod close dup dup2 environ fchmod fdopen fsencode fstat fsync getcwd "
-        "geteuid getpid getsid getuid killpg listdir lstat makedirs mkdir open read "
-        "rename replace rmdir scandir sep setsid stat strerror symlink umask unlink "
-        "urandom walk write"
+        "POSIX_SPAWN_DUP2 WEXITSTATUS WNOHANG WTERMSIG _exit chdir chmod "
+        "close dup dup2 environ execvpe fchmod fdopen fork fsencode fstat fsync getcwd "
+        "geteuid getpgid getpid getsid getuid kill killpg listdir lstat makedirs mkdir "
+        "open openpty pipe posix_spawn read rename replace rmdir scandir sep "
+        "set_blocking setsid stat strerror symlink ttyname umask unlink urandom "
+        "waitpid walk write"
     ),
     "os.path": _names(
-        "abspath basename commonpath dirname exists expanduser isdir islink join "
-        "lexists normpath realpath relpath"
+        "abspath basename commonpath dirname exists expanduser getmtime isdir islink "
+        "join lexists normpath realpath relpath"
     ),
     "pathlib": _names("Path"),
     "re": _names("I IGNORECASE compile escape finditer fullmatch search sub"),
@@ -124,9 +132,10 @@ PY38_STDLIB = {
     "subprocess": _names(
         "DEVNULL PIPE Popen SubprocessError TimeoutExpired check_output run"
     ),
-    "sys": _names("argv exit platform stderr stdin stdout"),
+    "sys": _names("argv byteorder executable exit platform stderr stdin stdout"),
     "tarfile": _names("open"),
     "tempfile": _names("TemporaryDirectory TemporaryFile gettempdir mkdtemp mkstemp"),
+    "termios": _names("TCSANOW TIOCSCTTY TIOCSWINSZ tcgetattr tcsetattr"),
     "threading": _names("Event Thread"),
     "time": _names("monotonic sleep time"),
     "typing": _names(

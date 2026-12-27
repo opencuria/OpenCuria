@@ -12,6 +12,7 @@ import asyncio
 import ipaddress
 
 import structlog
+from typing_extensions import override
 
 from .host import QemuHost
 from .host_commands import host_program, run_host_program
@@ -75,6 +76,8 @@ class QemuGuestIsolation(QemuHost):
         self._sync_workspace_filter()
         self._host_input_guard.apply()
 
+    @override
     async def prepare_host(self) -> None:
         """Assert the host-wide guest isolation (runner start, fail-closed)."""
+        await super().prepare_host()
         await asyncio.to_thread(self._sync_guest_isolation)

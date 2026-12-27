@@ -12,6 +12,7 @@ import os
 import stat
 import tarfile
 import tempfile
+import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing, asynccontextmanager
@@ -276,6 +277,11 @@ class ArtifactTransfers:
                         ) from None
         return current
 
+    def remove_partial_downloads(self) -> None:
+        """Remove what a hard stop of the last process interrupted (blocking)."""
+        for partial in self._state_dir.glob("artifacts/*/*/*/*/.download-*"):
+            partial.unlink(missing_ok=True)
+
     async def _download(
         self, url: str, expected_size: int, expected_digest: str, destination: Path
     ) -> None:
@@ -283,6 +289,7 @@ class ArtifactTransfers:
         codex = _approve_source(url, expected_size)
         fd, temp_name = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
         temp_path = Path(temp_name)
+        started = time.monotonic()
         try:
             with os.fdopen(fd, "wb") as output:
                 async with (
@@ -297,6 +304,12 @@ class ArtifactTransfers:
             os.chmod(temp_path, 0o600)
             os.replace(temp_path, destination)
             _fsync_directory(destination.parent)
+            logger.info(
+                "runtime_artifact_downloaded",
+                url=url,
+                size=expected_size,
+                seconds=round(time.monotonic() - started, 1),
+            )
         except ArtifactProvisionError:
             raise
         except Exception as exc:
@@ -371,10 +384,17 @@ class ArtifactTransfers:
         runtime: RuntimeBackend, instance_id: str, files: Mapping[str, Path]
     ) -> None:
         """Stream *files* into the guest's temporary directory by upload name."""
+        started = time.monotonic()
         async with aclosing(_archive_blocks(files)) as blocks:
             await asyncio.wait_for(
                 runtime.put_archive(instance_id, GUEST_TMP, blocks), timeout=600
             )
+        logger.info(
+            "runtime_artifact_uploaded",
+            instance_id=instance_id,
+            files=sorted(files),
+            seconds=round(time.monotonic() - started, 1),
+        )
 
     async def _complete_guest_operation(
         self, awaitable: Awaitable[_Result], timeout: float

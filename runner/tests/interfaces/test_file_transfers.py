@@ -10,8 +10,9 @@ import sys
 import tempfile
 import time
 import uuid
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import structlog.testing
@@ -51,6 +52,8 @@ class FakeChunkService:
         # directly. Mirror that surface so handler tests exercise the same
         # path; the underlying impls stay directly awaitable.
         self.files = self._FakeFiles(self)
+        self.harness = SimpleNamespace(cancel_command=AsyncMock())
+        self.terminal_manager = SimpleNamespace(hold_output=Mock())
 
     class _FakeFiles:
         def __init__(self, outer) -> None:
@@ -117,6 +120,18 @@ def _emits(interface: WebSocketInterface) -> list[tuple[str, dict[str, Any]]]:
 
 def _emits_of(interface: WebSocketInterface, event: str) -> list[dict[str, Any]]:
     return [p for name, p in _emits(interface) if name == event]
+
+
+async def _write(interface: WebSocketInterface, payload: dict[str, object]) -> str:
+    """Send a whole upload of two chunks like the backend; return its content."""
+    handlers = interface._sio.handlers["/"]
+    await handlers["harness:write_file_start"]({**payload, "total_chunks": 2})
+    for index, content in enumerate(("QUJD", "REVG")):
+        await handlers["harness:write_file_chunk"](
+            {**payload, "index": index, "total_chunks": 2, "content": content}
+        )
+    await handlers["harness:write_file_finish"](payload)
+    return "QUJDREVG"
 
 
 # ---------------------------------------------------------------------------
@@ -234,13 +249,13 @@ async def test_harness_write_out_of_order_happy(content: str) -> None:
     await handlers["harness:write_file_finish"](
         _payload(workspace_id, request_id, path=path)
     )
-    assert _emits_of(interface, "harness:write_file_result")[-1]["error"] == (
-        "unknown write transfer"
-    )
+    assert _emits_of(interface, "harness:write_file_result") == [results[-1]] * 2
+    assert len(service.write_calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_harness_write_unknown_chunk_errors_small() -> None:
+async def test_parts_of_an_upload_whose_start_got_lost_have_no_effect() -> None:
+    """The backend sends the whole upload again; an error would end it."""
     service = FakeChunkService()
     interface = _interface(service)
     workspace_id = uuid.uuid4()
@@ -254,11 +269,13 @@ async def test_harness_write_unknown_chunk_errors_small() -> None:
             content="QUJD",
         )
     )
-    results = _emits_of(interface, "harness:write_file_result")
-    assert len(results) == 1
-    assert results[0].get("error")
-    assert len(json.dumps(results[0])) < _SMALL_JSON
+    await interface._sio.handlers["/"]["harness:write_file_finish"](
+        _payload(workspace_id, "w-ghost", path="/workspace/a.txt")
+    )
+    assert _emits(interface) == []
     assert service.write_calls == []
+    content = await _write(interface, _payload(workspace_id, "w-ghost", path="/a"))
+    assert [call["content_b64"] for call in service.write_calls] == [content]
 
 
 @pytest.mark.asyncio
@@ -271,13 +288,13 @@ async def test_harness_write_cancel_is_scoped_to_workspace() -> None:
     await handlers["harness:write_file_start"]({**payload, "total_chunks": 0})
     await handlers["harness:cancel"]({**payload, "workspace_id": str(uuid.uuid4())})
     await handlers["harness:write_file_finish"](payload)
-    assert _emits_of(interface, "harness:write_file_result")[-1]["ok"] is True
-    await handlers["harness:write_file_start"]({**payload, "total_chunks": 0})
-    await handlers["harness:cancel"](payload)
-    await handlers["harness:write_file_finish"](payload)
-    assert _emits_of(interface, "harness:write_file_result")[-1]["error"] == (
-        "unknown write transfer"
-    )
+    [written] = _emits_of(interface, "harness:write_file_result")
+    assert written["ok"] is True
+    cancelled = {**payload, "request_id": "cancelled"}
+    await handlers["harness:write_file_start"]({**cancelled, "total_chunks": 0})
+    await handlers["harness:cancel"](cancelled)
+    await handlers["harness:write_file_finish"](cancelled)
+    assert _emits_of(interface, "harness:write_file_result") == [written]
     assert len(service.write_calls) == 1
 
 
@@ -331,16 +348,20 @@ async def test_harness_write_malformed_workspace_answers_small_error(
 ) -> None:
     service = FakeChunkService()
     interface = _interface(service)
-    await interface._sio.handlers["/"][f"harness:write_file_{stage}"](
-        {
-            "workspace_id": "bad",
-            "request_id": "w-bad",
-            "path": "/workspace/a.txt",
-            "index": 0,
-            "total_chunks": 1,
-            "content": "QUJD",
-        }
-    )
+    handlers = interface._sio.handlers["/"]
+    payload = {
+        "workspace_id": "bad",
+        "request_id": "w-bad",
+        "path": "/workspace/a.txt",
+        "index": 0,
+        "total_chunks": 1,
+        "content": "QUJD",
+    }
+    if stage != "start":
+        await handlers["harness:write_file_start"](
+            {**payload, "workspace_id": str(uuid.uuid4())}
+        )
+    await handlers[f"harness:write_file_{stage}"](payload)
     results = _emits_of(interface, "harness:write_file_result")
     assert len(results) == 1
     assert results[0]["workspace_id"] == "bad"
@@ -535,10 +556,8 @@ async def test_invalid_chunk_drops_transfer(
     # the error names the field.
     assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
-    label = "write" if prefix.startswith("harness:") else "upload"
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
-        f"unknown {label} transfer"
-    )
+    refused, repeated = _emits_of(interface, f"{prefix}_result")
+    assert refused == repeated
     assert service.write_calls == []
 
 
@@ -559,12 +578,10 @@ async def test_invalid_finish_count_drops_transfer(
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     await handlers[f"{prefix}_finish"]({**payload, "total_chunks": announced})
-    label = "write" if prefix.startswith("harness:") else "upload"
-    assert error in _emits_of(interface, f"{prefix}_result")[-1]["error"]
     await handlers[f"{prefix}_finish"](payload)
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
-        f"unknown {label} transfer"
-    )
+    refused, repeated = _emits_of(interface, f"{prefix}_result")
+    assert error in refused["error"]
+    assert refused == repeated
     assert service.write_calls == []
 
 
@@ -587,7 +604,7 @@ async def test_buffer_budget_counts_normalized_chunks(
             assert results == []
     assert results[-1]["error"] == "Upload exceeds maximum size of 3 bytes"
     await handlers[f"{prefix}_finish"](payload)
-    assert "unknown" in _emits_of(interface, f"{prefix}_result")[-1]["error"]
+    assert _emits_of(interface, f"{prefix}_result") == results * 2
     assert service.write_calls == []
 
 
@@ -611,77 +628,82 @@ async def test_write_capacity_and_completion_releases_a_slot() -> None:
     )
     await handlers["harness:write_file_finish"]({**payload, "request_id": "1"})
     await handlers["harness:write_file_start"](
-        {**payload, "request_id": "overflow", "total_chunks": 0}
+        {**payload, "request_id": "next", "total_chunks": 0}
     )
-    await handlers["harness:write_file_finish"]({**payload, "request_id": "overflow"})
+    await handlers["harness:write_file_finish"]({**payload, "request_id": "next"})
     assert "error" not in _emits_of(interface, "harness:write_file_result")[-1]
     assert len(service.write_calls) == 2
 
 
 @pytest.mark.asyncio
-async def test_expiry_uses_creation_time_and_strict_120_second_limit(
-    transfer: Transfer, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("age", "written"), [(120, 1), (120.001, 0)])
+async def test_a_start_drops_uploads_that_began_over_120_seconds_ago(
+    transfer: Transfer, monkeypatch: pytest.MonkeyPatch, age: float, written: int
 ) -> None:
-    """A chunk at 120 seconds survives; a later chunk expires the same upload."""
+    """An abandoned upload does not hold its slot for ever."""
     service, interface, prefix, payload = transfer
     # Use an exactly representable origin: adding 120 to an arbitrary float
     # can round the subtraction above the strict expiry boundary.
     now = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
     handlers = interface._sio.handlers["/"]
-    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 2})
-    now[0] += 120
-    await handlers[f"{prefix}_chunk"](
-        {**payload, "index": 0, "total_chunks": 2, "content": "QUJD"}
-    )
-    assert _emits_of(interface, f"{prefix}_result") == []
-    now[0] += 0.001
-    await handlers[f"{prefix}_chunk"](
-        {**payload, "index": 1, "total_chunks": 2, "content": "REVG"}
-    )
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
-        "unknown upload transfer"
-    )
-    assert service.write_calls == []
+    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
+    now[0] += age
+    other = {**payload, "request_id": "other"}
+    await handlers[f"{prefix}_start"]({**other, "total_chunks": 0})
+    await handlers[f"{prefix}_finish"](payload)
+    assert len(service.write_calls) == written
 
 
 @pytest.mark.asyncio
-async def test_disconnect_drops_both_upload_kinds(transfer: Transfer) -> None:
-    """Disconnect invalidates pending uploads without executing them."""
+async def test_an_upload_cut_by_a_disconnect_is_sent_again(
+    transfer: Transfer,
+) -> None:
+    """What arrives of it after the reconnect waits for a new start."""
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0})
     await handlers["disconnect"]()
     await handlers[f"{prefix}_finish"](payload)
-    label = "write" if prefix.startswith("harness:") else "upload"
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
-        f"unknown {label} transfer"
-    )
-    assert service.write_calls == []
+    assert _emits_of(interface, f"{prefix}_result") == []
+    content = await _write(interface, payload)
+    assert [call["content_b64"] for call in service.write_calls] == [content]
 
 
 @pytest.mark.asyncio
-async def test_duplicate_start_preserves_the_original_transfer(
+async def test_an_upload_that_lost_a_part_waits_for_its_repetition(
     transfer: Transfer,
 ) -> None:
-    """A rejected restart cannot replace the original chunks or file options."""
+    """Redis between the backend processes may lose messages, too."""
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
-    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 1, "mode": 0o640})
+    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 2})
     await handlers[f"{prefix}_chunk"](
-        {**payload, "index": 0, "total_chunks": 1, "content": "QUJD"}
-    )
-    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 0, "mode": 0o777})
-    label = "write" if prefix.startswith("harness:") else "upload"
-    assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == (
-        f"{label} already in progress"
+        {**payload, "index": 1, "total_chunks": 2, "content": "QUJD"}
     )
     await handlers[f"{prefix}_finish"](payload)
-    calls = service.write_calls
-    assert len(calls) == 1
-    assert calls[0]["content_b64"] == "QUJD"
-    if prefix.startswith("harness:"):
-        assert calls[0]["mode"] == 0o640
+    assert _emits_of(interface, f"{prefix}_result") == []
+    assert service.write_calls == []
+    content = await _write(interface, payload)
+    assert [call["content_b64"] for call in service.write_calls] == [content]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_start_begins_the_upload_anew(transfer: Transfer) -> None:
+    """The backend repeats an upload as a whole when a part of it may be lost."""
+    service, interface, prefix, payload = transfer
+    handlers = interface._sio.handlers["/"]
+    await handlers[f"{prefix}_start"]({**payload, "total_chunks": 2, "mode": 0o640})
+    await handlers[f"{prefix}_chunk"](
+        {**payload, "index": 0, "total_chunks": 2, "content": "QUJD"}
+    )
+    content = await _write(interface, {**payload, "mode": 0o640})
+    [call] = service.write_calls
+    assert (call["content_b64"], call["mode"]) == (content, 0o640)
+    assert await _write(interface, payload)
+    assert service.write_calls == [call]
+    # Its reply was sent again instead, for the start and for the finish.
+    assert len(_emits_of(interface, f"{prefix}_result")) == 3
 
 
 @pytest.mark.asyncio

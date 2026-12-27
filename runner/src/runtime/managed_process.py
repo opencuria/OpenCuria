@@ -1,57 +1,84 @@
-"""Guest-side fenced stream supervisor; no commands or secrets in control records."""
+"""Managed processes: how the guest's launcher starts, closes and inspects them.
+
+The programs that run in the guest are the modules ``guest_launcher``,
+``guest_broker`` and ``guest_relay``, each joined with the guest module it
+imports. Commands and environments travel on standard input, never in an argv or
+in the guest's control records.
+"""
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
+import struct
 from dataclasses import dataclass, field
+from types import ModuleType
+from typing import Literal
 
+from . import (
+    guest_agent_env,
+    guest_broker,
+    guest_channels,
+    guest_launcher,
+    guest_relay,
+)
 from .agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
-    ISOLATED_AGENT_PATH,
-    ISOLATED_CODEX_PATH,
-    WINDOWS_AGENT_PATH,
-    WINDOWS_SYSTEM_ENV,
     ProcessProfile,
     isolated_agent_env,
+    isolated_agent_env_preamble,
     isolated_agent_profile,
     validate_config_root,
 )
-from .guest_paths import GUEST_TMP
 from .json_values import is_dict
+from .stream_wrapper import validated_env
 
-#: Guest incarnation evidence, shared by the probe and the supervisor. Linux
-#: guests: kernel boot id and init's start time. Windows guests (MSYS2 Python):
-#: the bootstrap's per-seed instance id and the kernel boot counter, so a reboot,
-#: a reset or a clone always yields a different token.
-GUEST_INCARNATION_CODE = r"""
-def guest_token():
-    try:
-        boot = open('/proc/sys/kernel/random/boot_id').read().strip()
-        start = open('/proc/1/stat').read().rsplit(')', 1)[1].split()[19]
-        return {'boot_id': boot, 'init_starttime': start}
-    except FileNotFoundError:
-        pass
-    key = ('/proc/registry/HKEY_LOCAL_MACHINE/SYSTEM/CurrentControlSet/Control/'
-           'Session Manager/Memory Management/PrefetchParameters/BootId')
-    count = int.from_bytes(open(key, 'rb').read()[:4], 'little')
-    instance = open('/c/ProgramData/opencuria/instance-id').read().strip()
-    return {'boot_id': 'windows-%s-%d' % (instance[:64], count),
-            'init_starttime': str(count)}
-"""
+#: Empty lines, comments and the imports of what is joined.
+_LEFT_OUT = re.compile(
+    r"^(?: *(?:#.*)?|from __future__ .*|from \.\w+ import (?:\([^)]*\)|.*))\n",
+    re.MULTILINE,
+)
 
 
-#: Isolated homes the runner generates inside the guest (never on this host).
-_ISOLATED_HOME = re.compile(re.escape(GUEST_TMP) + "/opencuria-agent-home-[0-9a-f]{32}")
+def _program(*modules: ModuleType) -> str:
+    """Join guest modules to one program, each after those it imports.
+
+    It travels in an argv of limited length.
+    """
+    parts = [_LEFT_OUT.sub("", inspect.getsource(module)) for module in modules]
+    return "\n".join(["from __future__ import annotations", *parts])
+
+
+LAUNCHER = _program(guest_agent_env, guest_launcher)
+BROKER = _program(guest_channels, guest_broker)
+RELAY = _program(guest_relay)
+
+#: Bytes of output the guest holds until the runner confirms them; the process
+#: waits while there are more.
+OUTPUT_LIMIT = 4 * 1024 * 1024
+
+#: ``stream``: piped input, ends with its whole group. ``command``: no input,
+#: ends with its main process, like a command of an SSH session. ``terminal``:
+#: a pseudo terminal, whose oldest output is dropped instead of kept.
+ProcessKind = Literal["stream", "command", "terminal"]
+
+
+@dataclass(frozen=True)
+class TerminalSize:
+    """Columns and rows of a terminal."""
+
+    cols: int = 80
+    rows: int = 24
 
 
 @dataclass(frozen=True)
 class ProcessLaunch:
-    """A guest process stream to start: argv, environment and supervision.
+    """A guest process to start: argv, environment and supervision.
 
-    ``control_path`` makes the stream managed: a durable guest supervisor in
-    that directory fences it against ``expected_token`` (the guest incarnation
-    it was started in) and outlives runner restarts. ``process_profile`` with
+    ``control_path`` makes it managed: a broker in the guest holds it below
+    that directory, fenced against ``expected_token`` (the guest incarnation it
+    was started in), and it outlives runner restarts. ``process_profile`` with
     ``isolated_home`` runs it as an isolated agent or credential-free helper.
     """
 
@@ -63,270 +90,88 @@ class ProcessLaunch:
     expected_token: dict[str, str] | None = None
     process_profile: ProcessProfile | None = None
     isolated_home: str | None = None
+    kind: ProcessKind = "stream"
+    #: Of a process of the kind ``terminal``.
+    size: TerminalSize = TerminalSize()
+    output_limit: int = OUTPUT_LIMIT
 
 
-TOKEN_PROBE_CODE = (
-    "import json\n" + GUEST_INCARNATION_CODE + "print(json.dumps(guest_token()))\n"
-)
+#: What is known about a managed process: ``absent``: it never started in this boot
+#: of the guest; ``running``: a broker serves it; ``ended``: with its exit code;
+#: ``closed``: by a close; ``gone``: the guest was restarted; ``lost``: its broker
+#: died without a result, only a close can tell what is left; ``replaced``: another
+#: client took it over; ``detached``: this client left it.
+ProcessStatus = Literal[
+    "absent", "running", "ended", "closed", "gone", "lost", "replaced", "detached"
+]
+#: Those the guest reports.
+_GUEST_STATUS: dict[object, ProcessStatus] = {
+    "absent": "absent",
+    "running": "running",
+    "ended": "ended",
+    "closed": "closed",
+    "gone": "gone",
+    "lost": "lost",
+}
 
 
-# Executed inside the guest. flock serializes publish/fork with durable close.
-# An isolated agent gets a minimal HOME/PATH and its explicit environment over
-# stdin. Values never appear in argv, durable control JSON, or logs.
-MANAGED_CODE = (
-    r"""
-import fcntl, json, os, re, shutil, signal, subprocess, sys, time
-"""
-    + GUEST_INCARNATION_CODE
-    + f"""
-WINDOWS_AGENT_PATH = {WINDOWS_AGENT_PATH!r}
-WINDOWS_SYSTEM_ENV = {WINDOWS_SYSTEM_ENV!r}
-AGENT_PATH = {ISOLATED_AGENT_PATH!r}
-CODEX_PATH = {ISOLATED_CODEX_PATH!r}
-"""
-    + r"""
-path, action = sys.argv[1:3]
-os.umask(0o077)
-os.makedirs(path, mode=0o700, exist_ok=True)
-def save(name, value):
-    temp = path + '/' + name + '.tmp'
-    with open(temp, 'w') as f:
-        json.dump(value, f); f.flush(); os.fsync(f.fileno())
-    os.replace(temp, path + '/' + name)
-    fd = os.open(path, os.O_DIRECTORY); os.fsync(fd); os.close(fd)
-def stat(pid):
-    try:
-        text = open('/proc/%s/stat' % pid).read().rsplit(')', 1)[1].split()
-        return {'state': text[0], 'pgid': int(text[2]),
-                'sid': int(text[3]), 'starttime': text[19]}
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-def members(pgid):
-    result = []
-    for pid in os.listdir('/proc'):
-        if pid.isdigit():
-            s = stat(pid)
-            if s and s['pgid'] == pgid and s['state'] != 'Z':
-                result.append(int(pid))
-    return result
-def cleanup_home(identity):
-    home = identity.get('isolated_home')
-    if (isinstance(home, str) and
-            re.fullmatch(r'/tmp/opencuria-agent-home-[0-9a-f]{32}', home) and
-            os.path.isdir(home) and not os.path.islink(home)):
-        shutil.rmtree(home)
-token = guest_token()
-boot = token['boot_id']
-lock = open(path + '/lock', 'a')
-fcntl.flock(lock, fcntl.LOCK_EX)
-if action == 'start':
-    config = json.loads(sys.argv[3])
-    if config.get('expected_token') != token:
-        sys.exit(125)
-    if os.path.exists(path + '/closed') or os.path.exists(path + '/identity'):
-        sys.exit(125)
-    if os.getsid(0) != os.getpid(): os.setsid()
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    isolated = config.get('isolated_agent')
-    if isolated:
-        if os.environ.get('OPENCURIA_ISOLATED_AGENT') != '1': sys.exit(125)
-        os.environ.pop('OPENCURIA_ISOLATED_AGENT', None)
-        home = isolated.get('home')
-        if (not isinstance(home, str) or
-                not re.fullmatch(r'/tmp/opencuria-agent-home-[0-9a-f]{32}', home)):
-            sys.exit(125)
-        if config.get('env') != {}: sys.exit(125)
-        config_root = isolated.get('config_root')
-        if (
-            not isinstance(config_root, str)
-            or not config_root.startswith('/')
-            or '\x00' in config_root
-            or any(part in ('', '.', '..') for part in config_root.split('/')[1:])
-            or not all(c.isascii() and (c.isalnum() or c in '/_.-') for c in config_root)
-        ):
-            sys.exit(125)
-        header = bytearray()
-        while len(header) < 4:
-            chunk = os.read(0, 4 - len(header))
-            if not chunk: sys.exit(125)
-            header.extend(chunk)
-        length = int.from_bytes(header, 'big')
-        if length == 0 or length > 262144: sys.exit(125)
-        raw = bytearray()
-        while len(raw) < length:
-            chunk = os.read(0, min(65536, length - len(raw)))
-            if not chunk: sys.exit(125)
-            raw.extend(chunk)
-        explicit = json.loads(bytes(raw).decode('utf-8'))
-        if not isinstance(explicit, dict): sys.exit(125)
-        profile = isolated.get('profile', 'claude')
-        if profile not in ('claude', 'codex', 'helper'): sys.exit(125)
-        allowed = {
-            'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR',
-            'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_VERSION',
-            'CLAUDE_CODE_SDK_READS_SESSION_STATE',
-            'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'DISABLE_UPDATES',
-            'DISABLE_TELEMETRY', 'DISABLE_ERROR_REPORTING',
-            'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_FORK_SUBAGENT',
-            'CLAUDE_CODE_ENABLE_TASKS', 'DISABLE_AUTOUPDATER',
-            'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_MODEL_CALLS',
-            'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_TRAFFIC',
-            'ENABLE_CLAUDEAI_MCP_SERVERS',
-            'CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING',
-            'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH',
-            'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', 'MAX_CONCURRENT_SUBAGENTS',
-        }
-        desktop_env = {'DISPLAY': ':1', 'XAUTHORITY': '/root/.Xauthority'}
-        allowed.update(desktop_env)
-        if profile == 'codex': allowed = {'CODEX_HOME', 'OPENCURIA_CODEX_API_KEY', *desktop_env}
-        if profile == 'helper': allowed = set()
-        if any(not isinstance(k, str) or k not in allowed or
-               not isinstance(v, str) or len(v) > 8192 or '\x00' in v
-               for k, v in explicit.items()): sys.exit(125)
-        desktop_keys = set(explicit) & desktop_env.keys()
-        if desktop_keys and (desktop_keys != desktop_env.keys() or
-                any(explicit[key] != value for key, value in desktop_env.items())):
-            sys.exit(125)
-        if profile == 'claude':
-            auth_keys = set(explicit) & {'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'}
-            if len(auth_keys) != 1 or any(not explicit[key].strip() for key in auth_keys):
-                sys.exit(125)
-        if profile != 'helper':
-            prefix = config_root.rstrip('/') + '/'
-            config_key = 'CODEX_HOME' if profile == 'codex' else 'CLAUDE_CONFIG_DIR'
-            config_dir = explicit.get(config_key)
-            if not isinstance(config_dir, str) or not config_dir.startswith(prefix): sys.exit(125)
-            parts = config_dir[len(prefix):].split('/')
-            session_re = r'(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{1,40}-[0-9a-f]{12})'
-            if (len(parts) not in (2, 3) or not re.fullmatch(session_re, parts[0]) or
-                    parts[1] != 'config' or
-                    (len(parts) == 3 and not re.fullmatch(r'resume-[0-9a-f]{16}', parts[2]))):
-                sys.exit(125)
-            if profile == 'codex':
-                if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', parts[0]):
-                    sys.exit(125)
-                if 'OPENCURIA_CODEX_API_KEY' in explicit and not explicit['OPENCURIA_CODEX_API_KEY'].strip():
-                    sys.exit(125)
-            if profile == 'claude':
-                fixed = {
-                    'CLAUDE_CODE_ENTRYPOINT': 'sdk-py',
-                    'CLAUDE_AGENT_SDK_VERSION': '0.2.201',
-                    'CLAUDE_CODE_SDK_READS_SESSION_STATE': '1',
-                    'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS': '1',
-                    'DISABLE_UPDATES': '1', 'DISABLE_TELEMETRY': '1',
-                    'DISABLE_ERROR_REPORTING': '1', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
-                    'CLAUDE_CODE_FORK_SUBAGENT': '0', 'CLAUDE_CODE_ENABLE_TASKS': '0',
-                }
-                if any(explicit.get(key) != value for key, value in fixed.items()): sys.exit(125)
-                flags = ('DISABLE_AUTOUPDATER', 'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_MODEL_CALLS',
-                         'CLAUDE_CODE_DISABLE_NON_ESSENTIAL_TRAFFIC', 'ENABLE_CLAUDEAI_MCP_SERVERS',
-                         'CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING')
-                if any(explicit.get(key) not in ('0', '1') for key in flags if key in explicit):
-                    sys.exit(125)
-                limits = ('CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH',
-                          'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', 'MAX_CONCURRENT_SUBAGENTS')
-                if any(not explicit[key].isdigit() or len(explicit[key]) > 3 or
-                       int(explicit[key]) > 128 for key in limits if key in explicit):
-                    sys.exit(125)
-            current = '/'
-            for component in config_root.strip('/').split('/') + parts:
-                current = os.path.join(current, component)
-                try: os.lstat(current)
-                except OSError: sys.exit(125)
-                if os.path.islink(current) or not os.path.isdir(current): sys.exit(125)
-        expected_path = CODEX_PATH if profile == 'codex' else AGENT_PATH
-        if isolated.get('path') != expected_path: sys.exit(125)
-        try: os.mkdir(home, 0o700)
-        except FileExistsError: pass
-        if os.path.islink(home) or not os.path.isdir(home): sys.exit(125)
-        os.chmod(home, 0o700)
-        child_env = {'PATH': expected_path, 'HOME': home}
-        if sys.platform in ('cygwin', 'msys'):
-            # Windows guests: native agents also need the system directories
-            # (PowerShell, cmd) and machine variables, and Claude Code runs its
-            # Bash tool in MSYS2. The isolated home is their user profile, as
-            # HOME is on Linux guests.
-            child_env['PATH'] += WINDOWS_AGENT_PATH
-            system = {k.upper(): v for k, v in os.environ.items()}
-            child_env.update({k: system[k] for k in WINDOWS_SYSTEM_ENV if k in system})
-            profile_dir = subprocess.run(['/usr/bin/cygpath', '-w', home], capture_output=True,
-                                         text=True, check=True).stdout.strip()
-            for sub in ('AppData/Roaming', 'AppData/Local'):
-                os.makedirs(home + '/' + sub, mode=0o700, exist_ok=True)
-            child_env.update(USERPROFILE=profile_dir,
-                             APPDATA=profile_dir + '\\AppData\\Roaming',
-                             LOCALAPPDATA=profile_dir + '\\AppData\\Local')
-            if profile == 'claude':
-                child_env['CLAUDE_CODE_GIT_BASH_PATH'] = 'C:\\msys64\\usr\\bin\\bash.exe'
-        child_env.update(explicit)
-    else:
-        child_env = dict(os.environ, **config['env'])
-    pid = os.getpid(); identity = stat(pid)
-    identity.update(pid=pid, boot_id=boot, init_starttime=token['init_starttime'])
-    if isolated: identity['isolated_home'] = home
-    save('identity', identity)
-    # Child inherits the anchored group, but not the supervisor's TERM handler.
-    try:
-        child = subprocess.Popen(sys.argv[4:], cwd=config['workdir'] or None,
-                                 env=child_env,
-                                 preexec_fn=lambda: signal.signal(
-                                     signal.SIGTERM, signal.SIG_DFL))
-    except Exception:
-        if isolated: cleanup_home(identity)
-        sys.exit(125)
-    fcntl.flock(lock, fcntl.LOCK_UN)
-    if not isolated:
-        # Only isolated agent SDK streams read stdin.
-        os.close(0)
-    code = child.wait()
-    # Keep the identity anchor alive while any descendants still own the group.
-    while True:
-        while any(p != pid for p in members(pid)):
-            time.sleep(.05)
-        # Serialize natural anchor exit with close's identity-check/signals.
-        # Without this gate the PGID could be reused during close's TERM grace.
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not any(p != pid for p in members(pid)):
-            cleanup_home(identity)
-            sys.exit(code)
-        fcntl.flock(lock, fcntl.LOCK_UN)
-elif action == 'close':
-    save('closed', True)
-    if not os.path.exists(path + '/identity'):
-        # No publish is possible after this tombstone, even for a late transport.
-        sys.exit(0)
-    identity = json.load(open(path + '/identity'))
-    if (identity['boot_id'] != boot or
-            identity.get('init_starttime', token['init_starttime'])
-            != token['init_starttime']):
-        sys.exit(0)
-    pid = identity['pid']; current = stat(pid)
-    group = members(identity['pgid'])
-    if not group:
-        cleanup_home(identity)
-        sys.exit(0)
-    if not current or any(
-            current[k] != identity[k] for k in ('starttime','sid','pgid')):
-        sys.exit(126)  # Identity uncertain: never kill a reused PID/group.
-    os.killpg(identity['pgid'], signal.SIGTERM)
-    time.sleep(.2)
-    # The anchor ignores TERM and still owns the group identity until KILL.
-    current = stat(pid)
-    if current and all(current[k] == identity[k] for k in ('starttime','sid','pgid')):
-        try: os.killpg(identity['pgid'], signal.SIGKILL)
-        except ProcessLookupError: pass
-    elif members(identity['pgid']):
-        sys.exit(126)
-    for _ in range(100):
-        if not members(identity['pgid']):
-            cleanup_home(identity)
-            sys.exit(0)
-        time.sleep(.05)
-    sys.exit(126)
-else:
-    sys.exit(127)
-"""
-)
+def guest_number(value: object) -> int | None:
+    """Return a code or position a guest reported, None if it cannot be one.
+
+    The runner's state files hold no larger numbers.
+    """
+    return value if isinstance(value, int) and 0 <= value < 2**63 else None
+
+
+@dataclass(frozen=True)
+class ProcessState:
+    """What is known about a managed process, and its result once it ended."""
+
+    status: ProcessStatus
+    code: int | None = None
+    #: The positions after its last output.
+    stdout: int | None = None
+    stderr: int | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> ProcessState:
+        """Read the answer of :func:`managed_status_argv`."""
+        answer: object = json.loads(text)
+        if not is_dict(answer) or answer.get("state") not in _GUEST_STATUS:
+            raise ValueError("Invalid managed process state")
+        return cls(
+            _GUEST_STATUS[answer["state"]],
+            *(guest_number(answer.get(name)) for name in ("code", "stdout", "stderr")),
+        )
+
+
+class ProcessGoneError(RuntimeError):
+    """Nobody can be attached to the managed process (any more)."""
+
+    def __init__(self, state: ProcessState) -> None:
+        super().__init__(f"The process is not available: {state.status}")
+        self.state = state
+
+
+class ProcessExistsError(RuntimeError):
+    """This control path had a start before: attach to its process instead."""
+
+
+@dataclass(frozen=True)
+class ProcessOutput:
+    """A piece of an output stream; without data the stream ended."""
+
+    #: Of the first byte, counted from the start of the process.
+    position: int
+    data: bytes
+
+
+@dataclass(frozen=True)
+class OutputPositions:
+    """Where to continue each stream; None: with the oldest output there is."""
+
+    stdout: int | None = None
+    stderr: int | None = None
 
 
 def validate_guest_token(token: object) -> dict[str, str]:
@@ -348,34 +193,54 @@ def validate_guest_token(token: object) -> dict[str, str]:
 def managed_argv(
     launch: ProcessLaunch, *, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
 ) -> list[str]:
-    """Build an opaque argv launch with the predetermined durable control path."""
+    """Return the start command; :func:`managed_input` belongs on its input."""
+    config: dict[str, object] = {
+        "kind": launch.kind,
+        "workdir": launch.workdir,
+        "isolated_agent": None,
+        "expected_token": validate_guest_token(launch.expected_token),
+        "buffer": launch.output_limit,
+        "cols": launch.size.cols,
+        "rows": launch.size.rows,
+    }
+    marker: list[str] = []
     if launch.process_profile is not None:
-        return managed_isolated_argv(launch, config_root=config_root)
-    return [
-        "setsid",
-        "--wait",
-        "python3",
-        "-u",
-        "-c",
-        MANAGED_CODE,
-        _control_path(launch),
-        "start",
-        json.dumps(
-            {
-                "workdir": launch.workdir,
-                "env": launch.env or {},
-                "isolated_agent": None,
-                "expected_token": validate_guest_token(launch.expected_token),
-            }
-        ),
-        *launch.command,
-    ]
+        marker = ["env", "OPENCURIA_ISOLATED_AGENT=1"]
+        config["isolated_agent"] = _isolation(launch, config_root)
+    argv = ["python3", "-I", "-S", "-u", "-c", LAUNCHER, _control_path(launch)]
+    return [*marker, *argv, "start", json.dumps(config)]
 
 
-def managed_isolated_argv(
+def managed_input(
     launch: ProcessLaunch, *, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
-) -> list[str]:
-    """Build the isolated agent supervisor without secret values in argv."""
+) -> bytes:
+    """Return the start command's input: environment, argv and the broker."""
+    if launch.process_profile is not None:
+        environment = isolated_agent_env_preamble(
+            launch.env,
+            config_root=config_root,
+            process_profile=launch.process_profile,
+        )
+    else:
+        environment = _document(validated_env(launch.env))
+    return environment + _document(launch.command) + _document(BROKER)
+
+
+def _document(value: object) -> bytes:
+    """Encode a JSON document with its length in front."""
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    try:
+        encoded = text.encode()
+    except UnicodeEncodeError:
+        # Without its context: that one quotes the document.
+        raise ValueError("The command or environment is no valid text") from None
+    if len(encoded) > guest_launcher.LAUNCH_FRAME_LIMIT:
+        raise ValueError("The process has too long a command or environment")
+    return struct.pack("!I", len(encoded)) + encoded
+
+
+def _isolation(launch: ProcessLaunch, config_root: str) -> dict[str, object]:
+    """Return what the guest checks an isolated launch against."""
     _validate_isolated_launch(launch)
     process_profile = launch.process_profile or "agent"
     profile = "claude"
@@ -386,32 +251,16 @@ def managed_isolated_argv(
         profile, config_root = isolated_agent_profile(
             launch.env or {}, config_root, process_profile=process_profile
         )
-    config_root = validate_config_root(config_root)
-    config = {
-        "workdir": launch.workdir,
-        "env": {},
-        "isolated_agent": {
-            "home": launch.isolated_home,
-            "path": ISOLATED_CODEX_PATH if profile == "codex" else ISOLATED_AGENT_PATH,
-            "profile": profile,
-            "config_root": config_root,
-        },
-        "expected_token": validate_guest_token(launch.expected_token),
+    return {
+        "home": launch.isolated_home,
+        "path": (
+            guest_agent_env.ISOLATED_CODEX_PATH
+            if profile == "codex"
+            else guest_agent_env.ISOLATED_AGENT_PATH
+        ),
+        "profile": profile,
+        "config_root": validate_config_root(config_root),
     }
-    return [
-        "env",
-        "OPENCURIA_ISOLATED_AGENT=1",
-        "setsid",
-        "--wait",
-        "python3",
-        "-u",
-        "-c",
-        MANAGED_CODE,
-        _control_path(launch),
-        "start",
-        json.dumps(config),
-        *launch.command,
-    ]
 
 
 def _control_path(launch: ProcessLaunch) -> str:
@@ -424,7 +273,7 @@ def _control_path(launch: ProcessLaunch) -> str:
 def _validate_isolated_launch(launch: ProcessLaunch) -> None:
     """Require the runner-generated home, a NUL-free argv and an absolute workdir."""
     home = launch.isolated_home
-    if home is None or not _ISOLATED_HOME.fullmatch(home):
+    if home is None or not guest_agent_env.ISOLATED_HOME.match(home):
         raise ValueError("Invalid isolated agent home")
     if not launch.command or any(
         not argument or "\x00" in argument for argument in launch.command
@@ -437,4 +286,24 @@ def _validate_isolated_launch(launch: ProcessLaunch) -> None:
 
 def managed_close_argv(control_path: str) -> list[str]:
     """Return the fenced close command; nonzero means closure is unverified."""
-    return ["python3", "-u", "-c", MANAGED_CODE, control_path, "close"]
+    return ["python3", "-I", "-S", "-u", "-c", LAUNCHER, control_path, "close"]
+
+
+def managed_status_argv(control_path: str) -> list[str]:
+    """Return the command that prints what the guest knows about a process."""
+    return ["python3", "-I", "-S", "-u", "-c", LAUNCHER, control_path, "status"]
+
+
+def guest_token_argv() -> list[str]:
+    """Return the command that prints the guest's incarnation token."""
+    return ["python3", "-I", "-S", "-u", "-c", LAUNCHER, "", "token"]
+
+
+def broker_socket(control_path: str) -> str:
+    """Return the guest path of a managed process's socket."""
+    return f"{control_path}/socket"
+
+
+def relay_argv(control_path: str) -> list[str]:
+    """Return the command that connects its session with that socket."""
+    return ["python3", "-I", "-S", "-u", "-c", RELAY, broker_socket(control_path)]
