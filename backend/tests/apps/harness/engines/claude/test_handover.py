@@ -318,7 +318,7 @@ async def test_a_refused_call_the_model_drops_is_no_failure(tmp_path):
 @pytest.mark.parametrize("answer", ["once", "deny"])
 async def test_a_permission_is_waited_for_in_the_next_worker(tmp_path, mode, answer):
     """The call was asked for once; the answer decides it once."""
-    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "ls /workspace #ask"})]]))
+    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "ls . #ask"})]]))
     gate = _leaving(PauseLevel.WAITING)
     first = await turn.work(pause=gate, permission_hook=_wait_for_user(gate), mode=mode)
     assert first.result.finish_reason == HANDOVER_FINISH

@@ -28,7 +28,10 @@ RING = guest_broker.TERMINAL_RING
 
 
 def test_a_terminal_is_a_terminal(guest: LocalGuest) -> None:
-    command = "tty; stty size; echo $TERM $SSH_TTY; stty -a | grep -o iutf8; exit 3"
+    # The tty of uutils (Ubuntu 26.04) ends its line only if a shell does it.
+    command = (
+        "echo $(tty); stty size; echo $TERM $SSH_TTY; stty -a | grep -o iutf8; exit 3"
+    )
     control = guest.start(
         ["sh", "-c", command], kind="terminal", size=TerminalSize(cols=100, rows=30)
     )
