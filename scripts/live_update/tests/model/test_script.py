@@ -43,7 +43,16 @@ def test_other_messages_have_none(text):
 
 def test_a_broken_script_is_no_quiet_success():
     with pytest.raises(json.JSONDecodeError):
-        find('SCRIPT {"name": ')
+        find('SCRIPT {"name": } END')
+
+
+@pytest.mark.parametrize("kept", [20, 90, 200])
+def test_a_script_that_a_program_cut_off_is_none(kept):
+    task = Call("task", "child", prompt=SCRIPT.prompt)
+    prompt = Script("parent", (Step(calls=(task,)),)).prompt
+
+    assert find(prompt[:kept]) is None
+    assert find(f"{prompt[:kept]}\n\nWrite a title for this.") is None
 
 
 def test_the_text_is_what_the_model_says_step_by_step():

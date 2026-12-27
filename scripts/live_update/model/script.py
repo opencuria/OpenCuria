@@ -17,6 +17,8 @@ _HEARD = re.compile(r"\bheard-([\w-]+)")
 #: What a command says when it is through (``guest.py``).
 _DID = re.compile(r"\bdid ([\w.-]+)")
 _SCRIPT = re.compile(r'SCRIPT (?=\{")')
+#: What follows a script that is complete.
+_END = " END"
 #: So often a call without a result is made; then something is wrong.
 _ATTEMPTS = 4
 
@@ -53,7 +55,7 @@ class Script:
     @property
     def prompt(self) -> str:
         """The message of the user that makes the model do this."""
-        return f"Please do {self.name}.\nSCRIPT {json.dumps(asdict(self))} END"
+        return f"Please do {self.name}.\nSCRIPT {json.dumps(asdict(self))}{_END}"
 
     def says(self, step: int) -> list[str]:
         """Return the words of a step."""
@@ -95,11 +97,19 @@ def _script(value: dict[str, object]) -> Script:
 
 
 def find(text: str) -> Script | None:
-    """Return the script a text of a user ends with; programs may wrap the text."""
+    """Return the script a text of a user ends with; programs may wrap the text.
+
+    One that asks for something aside, like a title, may cut it off: that is no script.
+    """
     starts = [match.end() for match in _SCRIPT.finditer(text)]
     if not starts:
         return None
-    value, _ = json.JSONDecoder().raw_decode(text, starts[-1])
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text, starts[-1])
+    except json.JSONDecodeError as broken:
+        if _END in text[broken.pos :]:
+            raise
+        return None
     return _script(cast("dict[str, object]", value))
 
 
