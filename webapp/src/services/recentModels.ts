@@ -30,7 +30,7 @@ function ensureContext(): void {
   cachedContext = context
 }
 
-/** Load the user's recent models (coalesced; failures yield []). */
+/** Load the user's recent models (coalesced); a failure keeps the known ones until the next load. */
 export function loadRecentModels(): Promise<RecentModelEntry[]> {
   ensureContext()
   if (inflight == null) {
@@ -42,8 +42,8 @@ export function loadRecentModels(): Promise<RecentModelEntry[]> {
         return inflight === request ? entries.value : loaded
       })
       .catch(() => {
-        if (inflight === request && entries.value === entriesBeforeLoad) entries.value = []
-        return []
+        if (inflight === request) inflight = null
+        return entries.value
       })
     inflight = request
   }

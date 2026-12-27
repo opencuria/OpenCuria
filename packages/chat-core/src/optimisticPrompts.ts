@@ -57,6 +57,16 @@ export function isClientPrompt(message: HarnessMessage): boolean {
   return message.role === "user" && isLocalId(messageRenderKey(message));
 }
 
+/** The server has the prompt that was sent as the row `promptId`. */
+export function isStoredPrompt(
+  messages: readonly HarnessMessage[],
+  promptId: string,
+): boolean {
+  return messages.some(
+    (message) => message.client_key === promptId && !isLocalId(message.id),
+  );
+}
+
 /**
  * Drop a prompt the server did not accept. A prompt it already stored has a
  * server id and stays.

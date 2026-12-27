@@ -21,6 +21,7 @@ import {
   markHarnessSessionRead,
   markHarnessSessionUnread,
 } from '@/services/harness.api'
+import { loadFailure } from '@opencuria/client/failures'
 import { activeOrganizationId } from '@/lib/storedSession'
 
 const ATTENTION_REFRESH_MS = 300
@@ -37,6 +38,8 @@ interface FeedState {
   generation: number
   /** Organization the listed conversations belong to. */
   context: string
+  /** Its conversations were loaded once. */
+  shown: boolean
   /** Organization whose request currently drives `loading`. */
   activeFetchContext: string | null
   attentionRefreshTimer: ReturnType<typeof setTimeout> | null
@@ -54,6 +57,7 @@ function createConversationFeed() {
   const feed: FeedState = {
     generation: 0,
     context: organizationContext(),
+    shown: false,
     activeFetchContext: null,
     attentionRefreshTimer: null,
   }
@@ -63,6 +67,7 @@ function createConversationFeed() {
   function followContext(context: string): void {
     if (context === feed.context) return
     feed.context = context
+    feed.shown = false
     feed.generation += 1
     fetchFlights.clear()
     conversations.value = []
@@ -97,9 +102,12 @@ function createConversationFeed() {
     try {
       await flight
       // Cleared only on success so a failing background refresh does not blink.
-      if (current()) error.value = null
+      if (current()) {
+        feed.shown = true
+        error.value = null
+      }
     } catch (e: unknown) {
-      if (current()) error.value = e instanceof Error ? e.message : 'Failed to load conversations'
+      if (current()) error.value = loadFailure(e, 'Failed to load conversations', feed.shown)
     } finally {
       if (generation === feed.generation && feed.activeFetchContext === context) {
         loading.value = false

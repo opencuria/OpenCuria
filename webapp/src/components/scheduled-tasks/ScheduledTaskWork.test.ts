@@ -72,6 +72,13 @@ describe('ScheduledTaskWork', () => {
     ])
   })
 
+  it('takes no text while the task is being saved', async () => {
+    const wrapper = mountWork()
+    expect(wrapper.getComponent(HarnessChatInputStub).props('run')).toMatchObject({ locked: false })
+    await wrapper.setProps({ busy: true })
+    expect(wrapper.getComponent(HarnessChatInputStub).props('run')).toMatchObject({ locked: true })
+  })
+
   it('allows file mentions only for a running workspace with an online runner', () => {
     const running = mountWork({ workspace_id: 'running' })
     expect(running.getComponent(HarnessChatInputStub).props('task').filesAvailable).toBe(true)

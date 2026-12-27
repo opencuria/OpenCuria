@@ -111,6 +111,7 @@ describe('harness store recent-models save-on-send', () => {
     expect(session?.harness_id).toBe('claude')
     expect(createMock).toHaveBeenCalledWith('ws-1', {
       prompt: 'hello',
+      client_message_id: expect.any(String) as string,
       mode: 'build',
       model: 'sonnet',
       agent_name: 'build',

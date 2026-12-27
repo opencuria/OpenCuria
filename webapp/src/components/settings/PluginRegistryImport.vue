@@ -4,6 +4,7 @@
  * registry is an open index, not a curated list: what it fills in is not
  * reviewed, so the user checks it before saving.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { onUnmounted, ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -23,10 +24,6 @@ const error = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 
-function message(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message ? cause.message : fallback
-}
-
 async function search(text: string): Promise<void> {
   controller?.abort()
   if (text.trim().length < 2) {
@@ -42,7 +39,8 @@ async function search(text: string): Promise<void> {
     const found = await searchRegistry(text.trim(), current.signal)
     if (!current.signal.aborted) results.value = found
   } catch (cause: unknown) {
-    if (!current.signal.aborted) error.value = message(cause, 'The MCP Registry is unreachable.')
+    if (!current.signal.aborted)
+      error.value = errorMessage(cause, 'The MCP Registry is unreachable.')
   } finally {
     if (controller === current) searching.value = false
   }
@@ -63,7 +61,7 @@ async function use(server: RegistryServer): Promise<void> {
   try {
     emit('imported', await importFromRegistry(server.name, server.version))
   } catch (cause: unknown) {
-    error.value = message(cause, `${server.title} could not be imported.`)
+    error.value = errorMessage(cause, `${server.title} could not be imported.`)
   } finally {
     importing.value = null
   }

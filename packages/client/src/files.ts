@@ -1,6 +1,7 @@
 import type { components } from "@opencuria/chat-core/generated/openapi";
 import type { ApiClient, FetchLike } from "./api";
-import { ApiRequestError } from "./api";
+import { ApiRequestError, isUnanswered } from "./api";
+import { REPEAT_UPLOAD, repeatRequest } from "./repeat";
 import { isRecord } from "@opencuria/chat-core/records";
 import { nonEmpty } from "@opencuria/chat-core/text";
 import {
@@ -13,10 +14,13 @@ import {
 /** A refused or failed workspace file transfer with a machine-readable code. */
 export class FileTransferError extends Error {
   readonly code: string;
-  constructor(message: string, code = "file_transfer_error") {
+  /** HTTP status of the server's refusal; none when it did not answer. */
+  readonly status: number | undefined;
+  constructor(message: string, code = "file_transfer_error", status?: number) {
     super(message);
     this.name = "FileTransferError";
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -77,11 +81,10 @@ export function workspaceFileLink(
   };
 }
 
-/** Where one upload goes; `uploadUrl` is absolute and accepts one `PUT`. */
-interface WorkspaceFileUploadTarget {
-  uploadUrl: string;
-  expiresAt: number;
-  maxBytes: number;
+/** How the server answered the bytes of an upload. */
+export interface UploadAnswer {
+  status: number;
+  body: string;
 }
 
 /** The workspace file an upload created. */
@@ -90,7 +93,10 @@ export interface WorkspaceFileUploadResult {
   size: number;
 }
 
-/** `conflict: "rename"` (default) keeps existing files as `name_1.ext`; `replace` overwrites. */
+/**
+ * `conflict: "rename"` (default) keeps existing files as `name_1.ext`, the same
+ * file sent again as one; `replace` overwrites.
+ */
 export type WorkspaceFileUploadInput = components["schemas"]["FileUploadIn"];
 
 /** Bytes from the start of a file (a `Range` request). */
@@ -117,8 +123,10 @@ function toError(error: unknown, fallback: string): Error {
     return new FileTransferError(
       error.message || fallback,
       error.code || "error",
+      error.status,
     );
   if (error instanceof Error && error.name === "AbortError") return error;
+  if (isUnanswered(error)) return new FileTransferError(fallback, "network");
   return new FileTransferError(
     error instanceof Error && error.message ? error.message : fallback,
   );
@@ -178,10 +186,33 @@ function joinedRequest(path: string, waiting: Pending[]): Pending {
   };
 }
 
+/** Codes of a transfer that broke off, or that the workspace could not take yet. */
+const INTERRUPTIONS: ReadonlySet<string> = new Set([
+  "network",
+  "http_502",
+  "http_503",
+  "http_504",
+  "runner_offline",
+  "workspace_unavailable",
+  "workspace_busy",
+]);
+
+function isInterrupted(error: unknown): boolean {
+  return error instanceof FileTransferError && INTERRUPTIONS.has(error.code);
+}
+
 /** Progress and cancellation of one upload. */
 interface UploadOptions {
   onProgress?: ((sent: number, total: number) => void) | undefined;
   signal?: AbortSignal | undefined;
+}
+
+/** The connection broke before the server answered an upload. */
+function uploadBroken(): FileTransferError {
+  return new FileTransferError(
+    "The upload failed. Check your connection.",
+    "network",
+  );
 }
 
 /** PUT with XMLHttpRequest, which reports upload progress. */
@@ -189,7 +220,7 @@ function xhrUpload(
   url: string,
   body: Blob,
   options: UploadOptions,
-): Promise<WorkspaceFileUploadResult> {
+): Promise<UploadAnswer> {
   const { signal, onProgress } = options;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -206,19 +237,11 @@ function xhrUpload(
     };
     xhr.onload = () => {
       settle();
-      uploadResult(xhr.status, Promise.resolve(xhr.responseText)).then(
-        resolve,
-        reject,
-      );
+      resolve({ status: xhr.status, body: xhr.responseText });
     };
     xhr.onerror = () => {
       settle();
-      reject(
-        new FileTransferError(
-          "The upload failed. Check your connection.",
-          "network",
-        ),
-      );
+      reject(uploadBroken());
     };
     xhr.onabort = () => {
       settle();
@@ -368,12 +391,12 @@ class WorkspaceFiles {
     }
   }
 
-  /** Sign the upload of one file; send its bytes with one `PUT uploadUrl`. */
-  async createUpload(
+  /** Sign the upload of one file: the URL takes its bytes with a `PUT`. */
+  private async signUpload(
     workspaceId: string,
     input: WorkspaceFileUploadInput,
     signal?: AbortSignal,
-  ): Promise<WorkspaceFileUploadTarget> {
+  ): Promise<string> {
     if (input.size > FILE_TRANSFER_MAX_BYTES)
       throw new FileTransferError(fileTransferLimitMessage(), "file_too_large");
     try {
@@ -388,57 +411,78 @@ class WorkspaceFiles {
             conflict: input.conflict ?? "rename",
           },
           signal,
+          repeat: true,
         },
       );
-      const baseUrl = this.api().getContext().baseUrl;
-      return {
-        uploadUrl: response.upload_url
-          ? `${baseUrl}${response.upload_url}`
-          : "",
-        expiresAt: response.expires_at,
-        maxBytes: response.max_bytes,
-      };
+      return `${this.api().getContext().baseUrl}${response.upload_url}`;
     } catch (error) {
       throw toError(error, "The upload could not start.");
     }
   }
 
   /**
-   * Upload a Blob (browser `File`) as one workspace file. Uses
-   * `XMLHttpRequest` where available for progress; native apps upload the
-   * file from disk with {@link createUpload} instead.
+   * Upload one workspace file whose bytes `put` sends to the URL it gets; an
+   * interrupted transfer starts again by itself. A `put` that rejects with
+   * anything but a `FileTransferError` lost its connection.
    */
-  async upload(
+  async uploadWith(
+    workspaceId: string,
+    input: WorkspaceFileUploadInput,
+    put: (uploadUrl: string) => Promise<UploadAnswer>,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceFileUploadResult> {
+    const url = await this.signUpload(workspaceId, input, signal);
+    const result = await repeatRequest(
+      async () => {
+        if (signal?.aborted) throw abortError(signal);
+        const answer = await put(url).catch((error: unknown) => {
+          if (signal?.aborted) throw abortError(signal);
+          throw error instanceof FileTransferError ? error : uploadBroken();
+        });
+        return uploadResult(answer);
+      },
+      REPEAT_UPLOAD,
+      isInterrupted,
+      signal,
+    );
+    this.forget(workspaceId, result.path);
+    return result;
+  }
+
+  /**
+   * Upload a Blob (browser `File`), with `XMLHttpRequest` where available for
+   * progress; native apps send a file from disk with {@link uploadWith}.
+   */
+  upload(
     workspaceId: string,
     input: Omit<WorkspaceFileUploadInput, "size"> & {
       body: Blob;
     } & UploadOptions,
   ): Promise<WorkspaceFileUploadResult> {
-    const target = await this.createUpload(
+    const { body, signal } = input;
+    return this.uploadWith(
       workspaceId,
-      { ...input, size: input.body.size },
-      input.signal,
+      { ...input, size: body.size },
+      (url) => this.putBlob(url, body, input),
+      signal,
     );
-    const result = await this.putBlob(target.uploadUrl, input.body, input);
-    this.forget(workspaceId, result.path);
-    return result;
   }
 
-  private putBlob(
+  private async putBlob(
     url: string,
     body: Blob,
     options: UploadOptions,
-  ): Promise<WorkspaceFileUploadResult> {
-    const { signal } = options;
-    if (signal?.aborted) return Promise.reject(abortError(signal));
+  ): Promise<UploadAnswer> {
     if (typeof XMLHttpRequest !== "undefined")
       return xhrUpload(url, body, options);
-    return this.fetch(url, {
+    const { signal } = options;
+    const response = await this.fetch(url, {
       method: "PUT",
       body,
       headers: { "Content-Type": "application/octet-stream" },
       ...(signal ? { signal } : {}),
-    }).then((response) => uploadResult(response.status, response.text()));
+    });
+    return { status: response.status, body: await response.text() };
   }
 
   /** The first `maxBytes` of a file, for text previews. */
@@ -460,7 +504,7 @@ class WorkspaceFiles {
     );
     if (response.status !== 200 && response.status !== 206) {
       this.forget(workspaceId, path);
-      throw await responseError(response.status, response.text());
+      throw responseError(response.status, await response.text());
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     return {
@@ -508,11 +552,12 @@ export function createWorkspaceFilesApi(
     forget: (workspaceId: string, path?: string) => {
       files.forget(workspaceId, path);
     },
-    createUpload: (
+    uploadWith: (
       workspaceId: string,
       input: WorkspaceFileUploadInput,
+      put: (uploadUrl: string) => Promise<UploadAnswer>,
       signal?: AbortSignal,
-    ) => files.createUpload(workspaceId, input, signal),
+    ) => files.uploadWith(workspaceId, input, put, signal),
     upload: (
       workspaceId: string,
       input: Parameters<WorkspaceFiles["upload"]>[1],
@@ -525,14 +570,11 @@ export function createWorkspaceFilesApi(
   };
 }
 
-async function responseError(
-  status: number,
-  text: Promise<string>,
-): Promise<FileTransferError> {
+function responseError(status: number, body: string): FileTransferError {
   let detail = "";
   let code = `http_${String(status)}`;
   try {
-    const payload: unknown = JSON.parse(await text);
+    const payload: unknown = JSON.parse(body);
     if (isRecord(payload)) {
       if (typeof payload["detail"] === "string") detail = payload["detail"];
       if (typeof payload["code"] === "string") code = payload["code"];
@@ -543,15 +585,16 @@ async function responseError(
   return new FileTransferError(
     detail || `The server answered ${String(status)}.`,
     code,
+    status,
   );
 }
 
-async function uploadResult(
-  status: number,
-  text: Promise<string>,
-): Promise<WorkspaceFileUploadResult> {
-  if (status !== 201) throw await responseError(status, text);
-  const payload: unknown = JSON.parse(await text);
+function uploadResult({
+  status,
+  body,
+}: UploadAnswer): WorkspaceFileUploadResult {
+  if (status !== 201) throw responseError(status, body);
+  const payload: unknown = JSON.parse(body);
   if (
     !isRecord(payload) ||
     typeof payload["path"] !== "string" ||

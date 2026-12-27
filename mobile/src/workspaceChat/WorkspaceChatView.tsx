@@ -60,7 +60,6 @@ type WorkspaceChatViewState = Pick<
   | "scheduleDraft"
   | "setEditing"
   | "steering"
-  | "restoreToDraft"
   | "chatUnavailable"
   | "missingModel"
   | "skills"
@@ -225,8 +224,7 @@ function stateProps(chat: WorkspaceChatViewState) {
   const steering = chat.steering && !activeEdit;
   return {
     onStop: async () => {
-      // Stopping drops queued messages; give them back to the draft.
-      chat.restoreToDraft((await chat.controller?.stop()) ?? []);
+      await chat.controller?.stop();
     },
     busy: navigationReady && chat.chat.busy,
     steering,

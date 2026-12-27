@@ -3,6 +3,7 @@
   handed over by an admin). Every device is signed out afterwards.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiRequestError } from '@opencuria/client/api'
@@ -55,7 +56,7 @@ async function save(): Promise<void> {
     void router.replace({ path: '/login', query: { email: account.email, reset: '1' } })
   } catch (e: unknown) {
     if (linkInvalid(e)) state.value = 'invalid'
-    else error.value = e instanceof Error && e.message ? e.message : 'Please try again.'
+    else error.value = errorMessage(e, 'Please try again.')
   } finally {
     saving.value = false
   }

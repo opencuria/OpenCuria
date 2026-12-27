@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { InvitationPreview } from '@opencuria/client/types/account'
 import { acceptInvitation, previewInvitation, registerInvitation } from '@/services/invitations.api'
-import { connect, disconnect } from '@/services/socket'
+import { connect } from '@/services/socket'
 import { useAuthStore } from '@/stores/auth'
 import InvitationView from './InvitationView.vue'
 import { signInRouter } from './viewRouter.fixtures'
@@ -13,7 +13,7 @@ vi.mock('@/services/invitations.api', () => ({
   registerInvitation: vi.fn(),
   acceptInvitation: vi.fn(),
 }))
-vi.mock('@/services/socket', () => ({ connect: vi.fn(), disconnect: vi.fn() }))
+vi.mock('@/services/socket', () => ({ connect: vi.fn() }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast }))
 
@@ -164,7 +164,9 @@ describe('InvitationView', () => {
   it('signs other accounts out before the invited one signs in', async () => {
     const auth = signedInAs('eve@example.com')
     const logout = vi.spyOn(auth, 'logout').mockResolvedValue()
-    const { router, wrapper } = await mountView({ ...OFFER, account_exists: true })
+    const { wrapper } = await mountView({ ...OFFER, account_exists: true })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
 
     expect(wrapper.get('[data-testid="invitation-other-account"]').text()).toContain(
       'signed in as eve@example.com',
@@ -173,7 +175,9 @@ describe('InvitationView', () => {
     await flushPromises()
 
     expect(logout).toHaveBeenCalledOnce()
-    expect(disconnect).toHaveBeenCalledOnce()
-    expect(router.currentRoute.value.path).toBe('/login')
+    // A page load: nothing of the other account stays in memory.
+    expect(assign).toHaveBeenCalledExactlyOnceWith(
+      '/login?next=/invite/tok-1&email=pat@example.com',
+    )
   })
 })

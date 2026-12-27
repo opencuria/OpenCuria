@@ -45,6 +45,10 @@ describe("voice input rules", () => {
       kind: "offline",
       message: VOICE_OFFLINE_MESSAGE,
     });
+    // A file transfer without an answer.
+    expect(
+      voiceFailure({ code: "network", message: "The upload failed." }),
+    ).toEqual({ kind: "offline", message: VOICE_OFFLINE_MESSAGE });
     expect(voiceFailure({ status: 0, code: "timeout" })).toMatchObject({
       kind: "timeout",
       message: VOICE_TIMEOUT_MESSAGE,

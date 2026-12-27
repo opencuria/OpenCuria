@@ -38,7 +38,7 @@ export interface ChatTimelinePorts<T extends ChatTimelineSnapshot> {
   write: (sessionId: string, messages: HarnessMessage[]) => void;
   /** Known sessions of the open scope: current status and parent lineage. */
   sessions: () => HarnessSession[];
-  onError?: (error: unknown) => void;
+  onError?: (error: unknown, sessionId: string) => void;
   onSettled?: () => void;
   /** Sessions the adapter still shows or waits on: selection, gates, todo fetches. */
   retainedSessionIds: () => Iterable<string | null | undefined>;

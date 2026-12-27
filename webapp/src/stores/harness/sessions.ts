@@ -3,17 +3,18 @@
 import type {
   HarnessPermissionResponse,
   HarnessQuestionRequest,
+  HarnessMessage,
   HarnessSession,
-  HarnessSteer,
   HarnessSessionMode,
 } from '@opencuria/chat-core/harness'
-import { hasDeliveredSteer } from '@opencuria/chat-core/harnessReducer'
 import { shouldMarkViewedSessionRead } from '@opencuria/chat-core/harnessReadState'
 import {
   createOptimisticPrompt,
+  isStoredPrompt,
   withoutOptimisticPrompt,
 } from '@opencuria/chat-core/optimisticPrompts'
-import { ApiRequestError } from '@opencuria/client/api'
+import type { WithdrawalOutcome } from '@opencuria/chat-core/withdrawnMessages'
+import { ApiRequestError, isRefused, unlessSent } from '@opencuria/client/api'
 import {
   abortHarnessSession,
   createHarnessSession,
@@ -28,18 +29,22 @@ import {
   sendHarnessMessage,
   setSessionMode,
 } from '@/services/harness.api'
+import { chatDrafts } from '@/lib/chatDrafts'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { omitKeys } from '@/lib/records'
-import { definedProps, errorMessage } from '@/lib/utils'
+import { deliveryError, errorMessage } from '@opencuria/client/failures'
+import { definedProps } from '@/lib/utils'
 import { recordRecentModelUsage } from '@/services/recentModels'
 import { sessionRecentModel } from '@opencuria/chat-core/recentModels'
 import { useAuthStore } from '../auth'
 import { useHarnessConversationStore } from '../harnessConversations'
 import { useNotificationStore } from '../notifications'
+import { useUnsentMessageStore, type WrittenMessage } from '../unsentMessages'
 import { useWorkspaceStore } from '../workspaces'
 import type { NewChatDraft } from '../scheduledChat'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
 import { harnessMessageIn } from '@opencuria/chat-core/harness'
+import { editOf, newChatOf } from '@opencuria/chat-core/unsentMessages'
 
 /** External defaults are resolved server-side; remember the admitted selection. */
 function recordComposerModelUsage(session: HarnessSession, model: string): void {
@@ -70,10 +75,17 @@ function messagesForAnySessionEmpty(state: HarnessState): boolean {
 function createSessionRows(state: HarnessState) {
   const { sessions } = state
 
-  function upsertSession(session: HarnessSession): void {
+  /**
+   * Take over a session the server answered with. An answer may come late: that
+   * of another workspace does not belong into this list, which returns false.
+   */
+  function upsertSession(session: HarnessSession): boolean {
+    const workspaceId = state.counters.sessionsWorkspace ?? session.workspace_id
+    if (session.workspace_id !== workspaceId) return false
     const idx = sessions.value.findIndex((s) => s.id === session.id)
     if (idx === -1) sessions.value.unshift(session)
     else sessions.value[idx] = session
+    return true
   }
 
   function sessionTransitioning(sessionId: string): boolean {
@@ -81,7 +93,14 @@ function createSessionRows(state: HarnessState) {
     return Boolean(session && useWorkspaceStore().isWorkspaceTransitioning(session.workspace_id))
   }
 
-  return { upsertSession, sessionTransitioning }
+  /** Nothing is sent while the workspace changes: the composer takes `written` back. */
+  function handsBack(sessionId: string, written: WrittenMessage): boolean {
+    const isTransitioning = sessionTransitioning(sessionId)
+    if (isTransitioning) useUnsentMessageStore().giveBack(sessionId, written)
+    return isTransitioning
+  }
+
+  return { upsertSession, sessionTransitioning, handsBack }
 }
 
 /** The workspace's session list: one request per workspace, newer generations win. */
@@ -105,9 +124,9 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
     counters.sessionsWorkspace = workspaceId
     counters.sessions += 1
     sessionFetches.clear()
+    sessions.value = sessions.value.filter((session) => session.workspace_id === workspaceId)
     if (!isWorkspaceSwitch) return
     harness.clearTranscriptCaches()
-    sessions.value = []
     harness.setActiveSession(null)
     viewingSessionId.value = null
     // A new workspace needs its own initial load; the chat must not
@@ -130,18 +149,20 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
     }
   }
 
-  function listFlight(workspaceId: string): Promise<void> {
+  function listFlight(workspaceId: string): Promise<boolean> {
     const existing = sessionFetches.get(workspaceId)
     if (existing) return existing
     const generation = ++counters.sessions
     const flight = listHarnessSessions(workspaceId)
       .then((result) => {
         if (generation === counters.sessions) applySessionList(result)
+        return true
       })
       .catch((e: unknown) => {
         if (generation === counters.sessions) {
           error.value = errorMessage(e, 'Failed to load harness sessions')
         }
+        return false
       })
       .finally(() => {
         if (sessionFetches.get(workspaceId) === flight) sessionFetches.delete(workspaceId)
@@ -150,7 +171,8 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
     return flight
   }
 
-  async function fetchSessions(workspaceId: string): Promise<void> {
+  /** Load the workspace's list; false when the server did not answer with one. */
+  async function fetchSessions(workspaceId: string): Promise<boolean> {
     followWorkspace(workspaceId)
     const flight = listFlight(workspaceId)
     const generation = counters.sessions
@@ -162,13 +184,14 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
       loading.value = true
     }
     error.value = null
-    await flight
-    if (generation !== counters.sessions) return
+    const isListed = await flight
+    if (generation !== counters.sessions) return isListed
     if (counters.sessionsWorkspace === workspaceId) {
       sessionsLoaded.value = true
       sessionsLoadedWorkspace.value = workspaceId
     }
     loading.value = false
+    return isListed
   }
 
   return { fetchSessions }
@@ -288,20 +311,38 @@ function dropOptimisticPrompt(state: HarnessState, sessionId: string, promptId: 
   if (next !== messages) state.messagesBySession.value[sessionId] = next
 }
 
-/** New chats and user turns, shown optimistically until the server has them. */
-function createTurns(state: HarnessState, harness: HarnessActions) {
-  const { sessions, messagesBySession, pendingPrompts } = state
+/** New chats, whose prompt shows until the server has created them. */
+function createNewChats(state: HarnessState, harness: HarnessActions) {
+  const { messagesBySession, composerChat } = state
 
-  function clearPendingPrompt(workspaceId: string, promptId: string): void {
-    if (pendingPrompts.value[workspaceId]?.id === promptId) {
-      pendingPrompts.value = omitKeys(pendingPrompts.value, workspaceId)
-    }
+  /**
+   * The server has created `session` from `draft`. It opens where the user waits
+   * for it, with what was typed meanwhile; elsewhere it only joins the list.
+   */
+  function openCreated(session: HarnessSession, draft: NewChatDraft, prompt: HarnessMessage): void {
+    const { workspaceId, harnessId } = draft
+    if (!harness.upsertSession(session)) return
+    // A repeated request may answer with a chat that is known already.
+    messagesBySession.value[session.id] ??= [{ ...prompt, session_id: session.id }]
+    if (composerChat.value !== newChatOf(workspaceId)) return
+    const typed = { workspaceId, sessionId: null, harnessId }
+    chatDrafts.move(
+      typed,
+      { workspaceId, sessionId: session.id, harnessId: session.harness_id },
+      chatDrafts.load(typed),
+    )
+    harness.setActiveSession(session.id)
   }
 
+  /** Create a chat with its first message; null after an error toast. */
   async function createSession(draft: NewChatDraft): Promise<HarnessSession | null> {
     const { workspaceId, prompt, mode, model, skillIds, reasoningEffort, harnessId } = draft
-    if (useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return null
-    const notifications = useNotificationStore()
+    const unsent = useUnsentMessageStore()
+    const chat = newChatOf(workspaceId)
+    if (useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
+      unsent.giveBack(chat, draft)
+      return null
+    }
     // The new chat shows its prompt while the server creates it.
     const optimistic = createOptimisticPrompt({
       sessionId: '',
@@ -309,29 +350,67 @@ function createTurns(state: HarnessState, harness: HarnessActions) {
       skillIds,
       harnessId,
     })
-    pendingPrompts.value[workspaceId] = optimistic
+    const created = unsent.showFirstPrompt(workspaceId, optimistic)
+    const answered = unsent.showWhileSending(chat, draft)
     try {
-      const session = await createHarnessSession(workspaceId, {
-        prompt,
-        mode,
-        model,
-        agent_name: mode,
-        skill_ids: skillIds,
-        reasoning_effort: reasoningEffort,
-        harness_id: harnessId,
-      })
-      sessions.value.unshift(session)
-      harness.setActiveSession(session.id)
-      messagesBySession.value[session.id] = [{ ...optimistic, session_id: session.id }]
-      clearPendingPrompt(workspaceId, optimistic.id)
-      await harness.fetchParts(session.id)
+      const session = await unsent.deliver(chat, draft, ({ id }) =>
+        createHarnessSession(workspaceId, {
+          prompt,
+          client_message_id: id,
+          mode,
+          model,
+          agent_name: mode,
+          skill_ids: skillIds,
+          reasoning_effort: reasoningEffort,
+          harness_id: harnessId,
+        }),
+      )
+      openCreated(session, draft, optimistic)
       recordComposerModelUsage(session, model)
       return session
     } catch (e: unknown) {
-      notifications.error('Prompt failed', errorMessage(e))
+      useNotificationStore().error('Prompt failed', deliveryError(e))
       return null
     } finally {
-      clearPendingPrompt(workspaceId, optimistic.id)
+      answered()
+      created()
+    }
+  }
+
+  return { createSession }
+}
+
+/** User turns, shown optimistically until the server has them. */
+function createTurns(state: HarnessState, harness: HarnessActions) {
+  /**
+   * Post a prompt under `messageId`. It shows at once: the send endpoint stores
+   * the user and the fresh assistant message before it answers, and the snapshot
+   * loaded then hands the prompt over to the server's copy (never to an identical
+   * older one). Resolves with null when the chat had the message already.
+   */
+  async function postTurn(
+    sessionId: string,
+    prompt: string,
+    options: SendOptions,
+    messageId: string,
+  ): Promise<HarnessSession | null> {
+    const optimistic = createOptimisticPrompt({
+      sessionId,
+      content: prompt,
+      skillIds: options.skillIds,
+      harnessId: state.sessions.value.find((item) => item.id === sessionId)?.harness_id,
+    })
+    harness.messagesFor(sessionId).push(optimistic)
+    try {
+      const input = harnessMessageIn(prompt, options, messageId)
+      const session = await unlessSent(sendHarnessMessage(sessionId, input))
+      if (!session) dropOptimisticPrompt(state, sessionId, optimistic.id)
+      return session
+    } catch (e: unknown) {
+      // The answer got lost, but the server's copy is here already.
+      if (isStoredPrompt(harness.messagesFor(sessionId), optimistic.id)) return null
+      dropOptimisticPrompt(state, sessionId, optimistic.id)
+      throw e
     }
   }
 
@@ -340,28 +419,21 @@ function createTurns(state: HarnessState, harness: HarnessActions) {
     prompt: string,
     options: SendOptions,
   ): Promise<boolean> {
-    if (harness.sessionTransitioning(sessionId)) return false
-    const notifications = useNotificationStore()
-    const previousSession = sessions.value.find((item) => item.id === sessionId)
-    // The prompt shows at once. The send endpoint persists the user and the
-    // fresh assistant before returning; the snapshot fetched then hands the
-    // prompt over to the server's copy (never to an identical older prompt).
-    const optimistic = createOptimisticPrompt({
-      sessionId,
-      content: prompt,
-      skillIds: options.skillIds,
-      harnessId: previousSession?.harness_id,
-    })
-    harness.messagesFor(sessionId).push(optimistic)
+    const written = { prompt, skillIds: options.skillIds }
+    if (harness.handsBack(sessionId, written)) return false
+    const unsent = useUnsentMessageStore()
     try {
-      const session = await sendHarnessMessage(sessionId, harnessMessageIn(prompt, options))
-      harness.upsertSession(session)
+      const session = await unsent.deliver(sessionId, written, ({ id }) =>
+        harness.postTurn(sessionId, prompt, options, id),
+      )
+      if (session) {
+        recordComposerModelUsage(session, options.model ?? '')
+        if (!harness.upsertSession(session)) return true
+      }
       await harness.fetchParts(sessionId)
-      recordComposerModelUsage(session, options.model ?? '')
       return true
     } catch (e: unknown) {
-      dropOptimisticPrompt(state, sessionId, optimistic.id)
-      notifications.error('Prompt failed', errorMessage(e))
+      useNotificationStore().error('Prompt failed', deliveryError(e))
       return false
     }
   }
@@ -375,12 +447,26 @@ function createTurns(state: HarnessState, harness: HarnessActions) {
     return harness.trackUserTurn(sessionId, () => sendMessageRequest(sessionId, prompt, options))
   }
 
-  return { createSession, sendMessage }
+  return { postTurn, sendMessage }
+}
+
+function reportEditFailure(error: unknown): void {
+  const notifications = useNotificationStore()
+  if (error instanceof ApiRequestError && error.status === 409)
+    notifications.error('Agent is running — stop it before editing this message.', error.message)
+  else notifications.error('Edit failed', deliveryError(error))
 }
 
 /** Reruns and copies of a transcript: edited prompts and forks. */
-function createRewrites(harness: HarnessActions) {
-  /** Copy through an assistant answer, or the full session, without starting a run. */
+function createRewrites(state: HarnessState, harness: HarnessActions) {
+  function isBusy(sessionId: string): boolean {
+    return state.sessions.value.some(({ id, status }) => id === sessionId && status === 'busy')
+  }
+
+  /**
+   * Copy through an assistant answer, or the full session, without starting a
+   * run. The copy opens unless the user went to another chat meanwhile.
+   */
   async function forkSession(
     sessionId: string,
     messageId?: string,
@@ -392,9 +478,11 @@ function createRewrites(harness: HarnessActions) {
         sessionId,
         messageId ? { message_id: messageId } : {},
       )
-      harness.upsertSession(session)
-      harness.setActiveSession(session.id)
-      await harness.fetchParts(session.id)
+      const isListed = harness.upsertSession(session)
+      if (isListed && state.activeSessionId.value === sessionId) {
+        harness.setActiveSession(session.id)
+        await harness.fetchParts(session.id)
+      }
       void useHarnessConversationStore().fetchConversations()
       return session
     } catch (e: unknown) {
@@ -404,8 +492,10 @@ function createRewrites(harness: HarnessActions) {
   }
 
   /**
-   * Rerun from an edited prompt. The shared timeline shows the new text at once
-   * and keeps the replaced turns out; a rejected edit restores them.
+   * Rerun from an edited prompt; a running turn is stopped first (the edit card
+   * already confirmed discarding it). The shared timeline shows the new text at
+   * once and keeps the replaced turns out; a rejected edit restores them, and
+   * its text waits for the message's next edit.
    */
   async function editMessage(
     sessionId: string,
@@ -413,25 +503,29 @@ function createRewrites(harness: HarnessActions) {
     prompt: string,
     options: SendOptions = {},
   ): Promise<void> {
-    if (harness.sessionTransitioning(sessionId)) return
-    const notifications = useNotificationStore()
+    const unsent = useUnsentMessageStore()
+    const chat = editOf(sessionId, messageId)
+    const edit = definedProps({ content: prompt, skillIds: options.skillIds })
+    // Nobody else has the text until the run has stopped.
+    const held = unsent.hold(chat, prompt)
+    if (harness.sessionTransitioning(sessionId)) {
+      held.giveBack()
+      return
+    }
     await harness.trackUserTurn(sessionId, async () => {
       try {
-        const session = await harness.timeline.edit(
-          sessionId,
-          messageId,
-          definedProps({ content: prompt, skillIds: options.skillIds }),
-          () => editHarnessMessage(sessionId, messageId, harnessMessageIn(prompt, options)),
+        if (isBusy(sessionId)) await harness.stopRun(sessionId)
+        held.release()
+        const session = await unsent.deliver(chat, { prompt }, ({ id }) =>
+          harness.timeline.edit(sessionId, messageId, edit, () =>
+            editHarnessMessage(sessionId, messageId, harnessMessageIn(prompt, options, id)),
+          ),
         )
-        harness.upsertSession(session)
-        await harness.fetchParts(sessionId)
         recordComposerModelUsage(session, options.model ?? '')
+        if (harness.upsertSession(session)) await harness.fetchParts(sessionId)
       } catch (e: unknown) {
-        if (e instanceof ApiRequestError && e.status === 409) {
-          notifications.error('Agent is running — stop it before editing this message.', e.message)
-          return
-        }
-        notifications.error('Edit failed', errorMessage(e))
+        held.giveBack()
+        reportEditFailure(e)
       }
     })
   }
@@ -441,7 +535,7 @@ function createRewrites(harness: HarnessActions) {
 
 /** Session settings and lifecycle: title, mode, deletion and stopping the run. */
 function createSessionEdits(state: HarnessState, harness: HarnessActions) {
-  const { sessions, messagesBySession, queuedSteers, stoppingSessionIds, activeSessionId } = state
+  const { sessions, queuedSteers, stoppingSessionIds, activeSessionId } = state
 
   /** Apply a session update unless the workspace is transitioning; failures become toasts. */
   async function updateSession(
@@ -481,30 +575,39 @@ function createSessionEdits(state: HarnessState, harness: HarnessActions) {
   }
 
   /**
-   * Stop the running turn. The server drops queued steers on abort; those
-   * not delivered meanwhile are returned so the composer can restore them.
-   * Resolves empty when the abort failed.
+   * Stop the running turn; rejects when it could not. The server drops queued
+   * steers with it; what the run did not take goes back to the chat's composer.
    */
-  async function abortSession(sessionId: string): Promise<HarnessSteer[]> {
-    if (harness.sessionTransitioning(sessionId) || stoppingSessionIds.value.includes(sessionId))
-      return []
-    const notifications = useNotificationStore()
-    const queued = [...(queuedSteers.value[sessionId] ?? [])]
+  async function stopRun(sessionId: string): Promise<void> {
+    const queued = queuedSteers.value[sessionId] ?? []
+    const ended = harness.beginStop(sessionId, queued)
+    // The answer does not tell what the run took before, and it may be lost.
+    let outcome: WithdrawalOutcome = 'unknown'
     stoppingSessionIds.value = [...stoppingSessionIds.value, sessionId]
     try {
       harness.upsertSession(await abortHarnessSession(sessionId))
       if (queuedSteers.value[sessionId]) harness.setQueuedSteers(sessionId, [])
-      const messages = messagesBySession.value[sessionId] ?? []
-      return queued.filter((steer) => !hasDeliveredSteer(messages, steer.id))
     } catch (e: unknown) {
-      notifications.error('Abort failed', errorMessage(e))
-      return []
+      if (isRefused(e)) outcome = 'refused'
+      throw e
     } finally {
       stoppingSessionIds.value = stoppingSessionIds.value.filter((id) => id !== sessionId)
+      ended(outcome)
+      harness.settleWithdrawn(sessionId)
     }
   }
 
-  return { renameSession, removeSession, updateSessionMode, abortSession }
+  async function abortSession(sessionId: string): Promise<void> {
+    if (harness.sessionTransitioning(sessionId) || stoppingSessionIds.value.includes(sessionId))
+      return
+    try {
+      await harness.stopRun(sessionId)
+    } catch (e: unknown) {
+      useNotificationStore().error('Abort failed', errorMessage(e))
+    }
+  }
+
+  return { renameSession, removeSession, updateSessionMode, stopRun, abortSession }
 }
 
 /** Answers to permission and question gates, and dismissed run notices. */
@@ -598,8 +701,9 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     ...createSessionRows(state),
     ...createSelection(state, harness),
     ...createUserTurnTracking(state, harness),
+    ...createNewChats(state, harness),
     ...createTurns(state, harness),
-    ...createRewrites(harness),
+    ...createRewrites(state, harness),
     ...createSessionEdits(state, harness),
     ...createGateAnswers(state, harness),
   }

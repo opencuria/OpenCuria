@@ -6,16 +6,23 @@ import { mockClient } from "../../settings/testUtils";
 import { sessionHandles } from "./session.fixtures";
 import { useConnectivity } from "./sessionConnectivity";
 
-const mockNetwork = new Set<(connected: boolean) => void>();
-jest.mock("../../offline/connectivity", () => ({
-  ...jest.requireActual<typeof import("../../offline/connectivity")>(
-    "../../offline/connectivity",
-  ),
-  watchNetwork: (listener: (connected: boolean) => void) => {
-    mockNetwork.add(listener);
-    return () => mockNetwork.delete(listener);
+/** The device's network as the system reports it. */
+const mockNetwork = {
+  isConnected: true,
+  listeners: new Set<(state: { isConnected: boolean }) => void>(),
+};
+jest.mock("expo-network", () => ({
+  addNetworkStateListener: (
+    listener: (state: { isConnected: boolean }) => void,
+  ) => {
+    mockNetwork.listeners.add(listener);
+    return { remove: () => mockNetwork.listeners.delete(listener) };
   },
+  getNetworkStateAsync: () =>
+    Promise.resolve({ isConnected: mockNetwork.isConnected }),
 }));
+/** How long a network has to be gone to count as lost. */
+const LOSS_MS = 2000;
 
 type RealtimeEvent = "connect" | "disconnect";
 
@@ -48,7 +55,8 @@ const appListeners = new Set<(state: AppStateStatus) => void>();
 
 beforeEach(() => {
   jest.useFakeTimers();
-  mockNetwork.clear();
+  mockNetwork.isConnected = true;
+  mockNetwork.listeners.clear();
   appListeners.clear();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_, listener) => {
     appListeners.add(listener);
@@ -101,14 +109,17 @@ function setup({ offline = false } = {}) {
 }
 
 function enter(state: AppStateStatus) {
+  AppState.currentState = state;
   act(() => {
     for (const listener of appListeners) listener(state);
   });
 }
 
 function network(connected: boolean) {
+  mockNetwork.isConnected = connected;
   act(() => {
-    for (const listener of mockNetwork) listener(connected);
+    for (const listener of mockNetwork.listeners)
+      listener({ isConnected: connected });
   });
 }
 
@@ -173,6 +184,7 @@ describe("offline reconnect", () => {
   it("reconnects at once when the network or the live connection returns", async () => {
     const { reconnect, emit } = setup({ offline: true });
     network(false);
+    await advance(LOSS_MS);
     expect(reconnect).not.toHaveBeenCalled();
     network(true);
     expect(reconnect).toHaveBeenCalledTimes(1);
@@ -211,12 +223,33 @@ describe("offline reconnect", () => {
 });
 
 describe("online watch", () => {
-  it("works offline as soon as the network is lost", () => {
+  it("works offline once the network is lost", async () => {
     const { handles } = setup();
     network(true);
     expect(handles.values.offline).toBe(false);
     network(false);
+    await advance(LOSS_MS - 1);
+    expect(handles.values.offline).toBe(false);
+    await advance(1);
     expect(handles.values.offline).toBe(true);
+  });
+
+  it("stays online when the network changes or was only taken in the background", async () => {
+    const { handles } = setup();
+    network(false);
+    await advance(LOSS_MS / 2);
+    network(true);
+    await advance(LOSS_MS);
+    expect(handles.values.offline).toBe(false);
+
+    enter("background");
+    network(false);
+    await advance(60_000);
+    // The system gives it back, but does not report it yet.
+    mockNetwork.isConnected = true;
+    enter("active");
+    await advance(LOSS_MS);
+    expect(handles.values.offline).toBe(false);
   });
 
   it("checks the server when the live connection stays down", async () => {
@@ -246,31 +279,58 @@ describe("online watch", () => {
     expect(handles.values.offline).toBe(false);
   });
 
-  it("skips the check in the background, while connected or signed out", async () => {
+  it("skips the check while connected or signed out", async () => {
     const { emit, realtime, handles, me } = setup();
     emit("disconnect");
     await advance(5000);
     realtime.isConnected = false;
-    Object.defineProperty(AppState, "currentState", {
-      value: "background",
-      configurable: true,
-    });
-    emit("disconnect");
-    await advance(5000);
-    Object.defineProperty(AppState, "currentState", {
-      value: "active",
-      configurable: true,
-    });
     handles.setUser(null);
     emit("disconnect");
     await advance(5000);
     expect(me).not.toHaveBeenCalled();
   });
 
-  it("ignores a lost network of an older sign-in", () => {
+  it("gives the connection its time once the app is back on screen", async () => {
+    const { emit, realtime, handles, me } = setup();
+    realtime.isConnected = false;
+    enter("background");
+    emit("disconnect");
+    await advance(60_000);
+    enter("active");
+    await advance(4999);
+    expect(me).not.toHaveBeenCalled();
+    await advance(1);
+    expect(me).toHaveBeenCalledTimes(1);
+    expect(handles.values.offline).toBe(true);
+  });
+
+  it("asks again when the app left the screen during the check", async () => {
+    const { emit, realtime, handles, me } = setup();
+    realtime.isConnected = false;
+    let cut: (error: Error) => void = () => undefined;
+    me.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          cut = reject;
+        }),
+    );
+    emit("disconnect");
+    await advance(5000);
+    enter("background");
+    cut(new TypeError("Network request failed"));
+    await advance(60_000);
+    expect(handles.values.offline).toBe(false);
+    enter("active");
+    await advance(5000);
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(handles.values.offline).toBe(true);
+  });
+
+  it("ignores a lost network of an older sign-in", async () => {
     const { handles } = setup();
     handles.generationRef.current += 1;
     network(false);
+    await advance(LOSS_MS);
     expect(handles.values.offline).toBe(false);
   });
 });

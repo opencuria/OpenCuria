@@ -39,6 +39,7 @@ function heldStatus(revision: number, control: Control): DesktopStatus {
 
 export function fakeClient() {
   const handlers = new Map<string, Set<Handler>>();
+  const reconnects = new Set<() => void>();
   let revision = 0;
   let control: Control = { user_control: false, own_control: false };
   const held = () => heldStatus(revision, control);
@@ -108,7 +109,10 @@ export function fakeClient() {
       handlers.set(event, set);
       return () => set.delete(handler);
     }),
-    onReconnect: jest.fn(() => () => undefined),
+    onReconnect: jest.fn((callback: () => void) => {
+      reconnects.add(callback);
+      return () => reconnects.delete(callback);
+    }),
   };
   const client: OpenCuriaClient = buildClient({
     desktop,
@@ -120,5 +124,12 @@ export function fakeClient() {
     handlers.get(event)?.forEach((handler) => {
       handler(data);
     });
-  return { client, desktop, logins, workspaces, realtime, emit, setControl };
+  /** The server is back after it was away. */
+  const reconnect = () => {
+    for (const callback of reconnects) callback();
+  };
+  return {
+    ...{ client, desktop, logins, workspaces, realtime },
+    ...{ emit, reconnect, setControl },
+  };
 }

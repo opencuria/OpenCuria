@@ -50,8 +50,11 @@ import {
   useWidgetAppsRequest,
 } from "./mainScreenState";
 
-/** Sheets that stay open offline; every other sheet needs the server. */
-const OFFLINE_SHEETS = new Set(["drawer", "apps"]);
+/**
+ * Sheets that stay open offline; every other sheet needs the server. The
+ * tools show what they had, e.g. a terminal's output, and reconnect themselves.
+ */
+const OFFLINE_SHEETS = new Set(["drawer", "apps", "tools"]);
 
 type Apps = ReturnType<typeof useApps>;
 type Schedules = ReturnType<typeof useScheduledTasks>;

@@ -133,7 +133,7 @@ describe("pausable timer", () => {
 });
 
 describe("reconnect backoff", () => {
-  it("uses capped exponential retries and stops after three attempts", () => {
+  it("retries three times with growing pauses, then slowly", () => {
     const retry = vi.fn();
     const exhausted = vi.fn();
     const recovery = createDesktopReconnectBackoff(retry, exhausted);
@@ -155,9 +155,15 @@ describe("reconnect backoff", () => {
     vi.advanceTimersByTime(4_000);
     expect(retry).toHaveBeenCalledTimes(3);
 
-    recovery.schedule();
-    expect(exhausted).toHaveBeenCalledOnce();
-    expect(recovery.attempts).toBe(3);
+    for (const round of [1, 2]) {
+      recovery.schedule();
+      expect(exhausted).toHaveBeenCalledTimes(round);
+      expect(recovery.attempts).toBe(3);
+      vi.advanceTimersByTime(29_999);
+      expect(retry).toHaveBeenCalledTimes(2 + round);
+      vi.advanceTimersByTime(1);
+      expect(retry).toHaveBeenCalledTimes(3 + round);
+    }
   });
 
   it("schedules one retry at a time and pauses while hidden", () => {

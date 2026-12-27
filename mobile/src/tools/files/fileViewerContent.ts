@@ -1,6 +1,6 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { MediaCache } from "../../platform/media";
-import { errorMessage } from "../../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import {
   BinaryFileError,
   delimiterFor,

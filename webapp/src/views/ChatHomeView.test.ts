@@ -2,34 +2,46 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createWebHistory } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, type PropType } from 'vue'
+import { defineComponent, reactive, type PropType } from 'vue'
 
 import ChatHomeView from './ChatHomeView.vue'
+import CreateWorkspaceDialog from '@/components/workspaces/CreateWorkspaceDialog.vue'
+import WorkspacePicker from '@/components/workspaces/WorkspacePicker.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { clearComposerTransition, isComposerTransitionPending } from '@/lib/composerTransition'
+import { STORED, removeStored } from '@/lib/browserStorage'
 import { subscribeToWorkspace } from '@/services/socket'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import type { ComposerDraft } from '@/components/chat/composerDraft'
+import type { ComposerRunState } from '@/composables/composer/useComposerAvailability'
 import type { FileNode } from '@/types'
 import type { SelectableSkill } from '@opencuria/chat-core/plugins'
+import { newChatOf } from '@opencuria/chat-core/unsentMessages'
+import { useSidePanelStore } from '@/stores/sidePanel'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 
-const workspaceStore = {
+const workspaceStore = reactive({
   isWorkspaceTransitioning(id: string): boolean {
     return Boolean(this.workspaces.find((w) => w.id === id)?.active_operation)
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id)
+    return Boolean(w?.runner_online) && this.workspaceRuns(id)
+  },
+  workspaceRuns(id: string): boolean {
+    const w = this.workspaces.find((w) => w.id === id)
+    return w?.status === 'running' && !this.isWorkspaceTransitioning(id)
   },
   workspaces: [] as Workspace[],
   loaded: true,
+  error: null as string | null,
   activeWorkspace: null as Workspace | null,
   fetchWorkspaces: vi.fn().mockResolvedValue(undefined),
   getWorkspaceTransitionLabel: vi.fn().mockReturnValue(null),
-}
+})
 
-const harnessStore = {
+const harnessStore = reactive({
   modelInput: '',
   effortInput: '',
   composerDirty: false,
@@ -41,7 +53,7 @@ const harnessStore = {
   loadAgentConfigs: vi.fn().mockResolvedValue(undefined),
   agentDefault: vi.fn().mockReturnValue({ model: '', effort: '' }),
   ensureComposerDefaults: vi.fn(),
-}
+})
 
 const skillStore = {
   skills: new Array<SelectableSkill>(),
@@ -127,6 +139,7 @@ vi.mock('@/services/recentModels', async () => {
 
 vi.mock('@/services/socket', () => ({
   onEvent: vi.fn(() => vi.fn()),
+  onReconnect: vi.fn(() => vi.fn()),
   subscribeToWorkspace: vi.fn(() => vi.fn()),
 }))
 
@@ -156,17 +169,20 @@ function makeRouter() {
   })
 }
 
-/** The composer: emits drafts for the selected harness and records prefills. */
+const uploadChatFiles = vi.fn<(files: File[]) => Promise<void>>()
+
+/** The composer: emits drafts for the selected harness. */
 const composerStub = defineComponent({
   name: 'HarnessChatInput',
-  props: { selection: { type: Object as PropType<{ harnessId: string }>, required: true } },
-  emits: ['update:harnessId', 'send', 'schedule', 'prefill'],
-  methods: {
-    chooseMention: vi.fn(),
-    setPrompt(text: string, options?: { append?: boolean; skillIds?: string[] }) {
-      this.$emit('prefill', text, options)
+  props: {
+    selection: { type: Object as PropType<{ harnessId: string }>, required: true },
+    run: {
+      type: Object as PropType<ComposerRunState>,
+      required: true,
     },
   },
+  emits: ['update:harnessId', 'send', 'schedule'],
+  methods: { chooseMention: vi.fn(), uploadChatFiles },
   template: `
     <div data-testid="chat-home-composer">
       <textarea data-testid="composer-textarea" />
@@ -216,6 +232,11 @@ async function mountHome(settle = true) {
   return { wrapper, router }
 }
 
+/** What the composer is told about sending. */
+function composerRun(wrapper: Awaited<ReturnType<typeof mountHome>>['wrapper']) {
+  return wrapper.getComponent(composerStub).props('run')
+}
+
 const HELLO: ComposerDraft = {
   prompt: 'hello',
   mode: 'build',
@@ -233,14 +254,24 @@ function sendDraft(
   wrapper.findComponent({ name: 'HarnessChatInput' }).vm.$emit('send', draft)
 }
 
+/** The server creates the chat, and nothing else was opened meanwhile. */
+function created(id: string): void {
+  harnessStore.createSession.mockImplementation(() => {
+    harnessStore.activeSessionId = id
+    return Promise.resolve({ id })
+  })
+}
+
 describe('ChatHomeView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.unstubAllGlobals()
     vi.clearAllMocks()
     clearComposerTransition()
+    removeStored(STORED.lastWorkspace)
     workspaceStore.workspaces = [makeWorkspace()]
     workspaceStore.loaded = true
+    workspaceStore.error = null
     workspaceStore.activeWorkspace = null
     harnessStore.activeSessionId = null
     harnessStore.createSession.mockReset()
@@ -256,22 +287,98 @@ describe('ChatHomeView', () => {
     expect(named.text()).toContain('How can I help, Grace?')
   })
 
-  it('does not subscribe or fetch file listings when workspace loading resolves after unmount', async () => {
-    let resolveWorkspaces!: () => void
+  it('does not subscribe or fetch file listings when the workspaces arrive after unmount', async () => {
     workspaceStore.workspaces = []
-    workspaceStore.fetchWorkspaces.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (resolveWorkspaces = resolve)),
-    )
     const { wrapper } = await mountHome(false)
 
     expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
     wrapper.unmount()
-    resolveWorkspaces()
+    workspaceStore.workspaces = [makeWorkspace()]
     await flushPromises()
 
     expect(vi.mocked(subscribeToWorkspace)).not.toHaveBeenCalled()
     expect(fileExplorerStore.fetchDirectory).not.toHaveBeenCalled()
-    expect(skillStore.fetchSkills).not.toHaveBeenCalled()
+  })
+
+  it('says why there are no workspaces and picks one once they arrive', async () => {
+    workspaceStore.workspaces = []
+    workspaceStore.error = 'The server did not answer'
+    const { wrapper } = await mountHome()
+    // The first-run guide is for a user who has none, not for a server that is away.
+    expect(wrapper.find('[data-testid="chat-home-empty"]').exists()).toBe(false)
+    expect(composerRun(wrapper)).toMatchObject({
+      disabled: true,
+      locked: true,
+      busyMessage: 'The server did not answer',
+    })
+
+    workspaceStore.workspaces = [makeWorkspace()]
+    workspaceStore.error = null
+    await flushPromises()
+    expect(composerRun(wrapper)).toMatchObject({ disabled: false, locked: false, busyMessage: '' })
+    expect(vi.mocked(subscribeToWorkspace)).toHaveBeenCalledExactlyOnceWith('ws-1')
+  })
+
+  it.each([
+    [
+      'a free one',
+      [{ runner_online: false }, { has_active_session: true }, {}],
+      { id: 'ws-3', busyMessage: '' },
+    ],
+    [
+      'one that works, as none is free',
+      [{ runner_online: false }, { has_active_session: true }],
+      { id: 'ws-2', busyMessage: '' },
+    ],
+    [
+      'the first, as none runs',
+      [{ status: 'stopped' }, { runner_online: false }],
+      { id: 'ws-1', busyMessage: 'Workspace is not ready — runner offline or stopped' },
+    ],
+  ] satisfies [string, Partial<Workspace>[], { id: string; busyMessage: string }][])(
+    'starts with %s',
+    async (_name, workspaces, { id, busyMessage }) => {
+      workspaceStore.workspaces = workspaces.map((overrides, index) =>
+        makeWorkspace({ id: `ws-${String(index + 1)}`, ...overrides }),
+      )
+      const { wrapper } = await mountHome()
+      expect(wrapper.getComponent(WorkspacePicker).props('modelValue')).toBe(id)
+      expect(composerRun(wrapper)).toMatchObject({ busyMessage })
+    },
+  )
+
+  it('lets the user go on writing while the runner of the workspace is away', async () => {
+    const { wrapper } = await mountHome()
+    workspaceStore.workspaces = [makeWorkspace({ runner_online: false })]
+    await flushPromises()
+    expect(composerRun(wrapper)).toMatchObject({ disabled: true, locked: false })
+  })
+
+  it('shows a first message the server takes long to answer', async () => {
+    const { wrapper } = await mountHome()
+    expect(wrapper.find('[data-testid="composer-sheet-stack"]').exists()).toBe(false)
+    vi.useFakeTimers()
+    try {
+      const unsent = useUnsentMessageStore()
+      let answer!: () => void
+      void unsent.deliver(
+        newChatOf('ws-1'),
+        { prompt: 'hello' },
+        () => new Promise<void>((resolve) => (answer = resolve)),
+      )
+      const answered = unsent.showWhileSending(newChatOf('ws-1'), { prompt: 'hello' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.get('[data-testid="composer-sheet-stack"]').text()).toBe('1')
+      expect(composerRun(wrapper)).toMatchObject({ sending: true })
+
+      answer()
+      answered()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wrapper.find('[data-testid="composer-sheet-stack"]').exists()).toBe(false)
+      expect(composerRun(wrapper)).toMatchObject({ sending: false })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each(['native', 'claude', 'codex'] as const)(
@@ -283,7 +390,7 @@ describe('ChatHomeView', () => {
       )
       const { wrapper, router } = await mountHome()
       const pushSpy = vi.spyOn(router, 'push')
-      harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+      created('session-1')
 
       if (harnessId !== 'native') {
         await wrapper.get(`[data-testid="select-${harnessId}"]`).trigger('click')
@@ -321,16 +428,117 @@ describe('ChatHomeView', () => {
     expect(isComposerTransitionPending()).toBe(false)
     expect(workspaceStore.activeWorkspace).toBeNull()
     expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).not.toContain('opacity-0')
-    // The composer cleared itself on send: the draft must come back.
-    expect(wrapper.findComponent({ name: 'HarnessChatInput' }).emitted('prefill')).toEqual([
-      ['hello', { append: true, skillIds: ['skill-1'] }],
-    ])
+  })
+
+  it('keeps what the user opened while the new chat had no answer', async () => {
+    const { wrapper, router } = await mountHome()
+    let answer!: (session: { id: string }) => void
+    harnessStore.createSession.mockReturnValue(
+      new Promise<{ id: string }>((resolve) => (answer = resolve)),
+    )
+    sendDraft(wrapper, HELLO)
+    await flushPromises()
+    await router.push('/workspaces/ws-2?session=chat-2')
+    harnessStore.activeSessionId = 'chat-2'
+    const pushSpy = vi.spyOn(router, 'push')
+
+    answer({ id: 'session-1' })
+    await flushPromises()
+    expect(pushSpy).not.toHaveBeenCalled()
+    expect(isComposerTransitionPending()).toBe(false)
+    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).not.toContain('opacity-0')
+  })
+
+  it('lets the user choose another workspace while the new chat has no answer', async () => {
+    workspaceStore.workspaces = [makeWorkspace(), makeWorkspace({ id: 'ws-2', name: 'Beta' })]
+    const { wrapper, router } = await mountHome()
+    const pushSpy = vi.spyOn(router, 'push')
+    harnessStore.createSession.mockReturnValue(new Promise(() => undefined))
+    sendDraft(wrapper, HELLO)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).toContain('opacity-0')
+
+    wrapper.getComponent(WorkspacePicker).vm.$emit('update:modelValue', 'ws-2')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).not.toContain('opacity-0')
+    expect(composerRun(wrapper)).toMatchObject({ disabled: false, locked: false, sending: false })
+    sendDraft(wrapper, { ...HELLO, prompt: 'and here' })
+    expect(harnessStore.createSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceId: 'ws-2', prompt: 'and here' }),
+    )
+    expect(pushSpy).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    // The page comes back with the workspace chosen last.
+    const { wrapper: again } = await mountHome()
+    expect(again.getComponent(WorkspacePicker).props('modelValue')).toBe('ws-2')
+  })
+
+  it('opens the side panel of a running workspace only', async () => {
+    const { wrapper } = await mountHome()
+    const toggle = wrapper.get('[data-testid="workspace-chat-header-toggle-side-panel"]')
+    const sidePanel = useSidePanelStore()
+    const before = sidePanel.isOpen
+
+    await toggle.trigger('click')
+    expect(sidePanel.isOpen).toBe(!before)
+    workspaceStore.workspaces = [makeWorkspace({ status: 'stopped' })]
+    await flushPromises()
+    expect(toggle.attributes('disabled')).toBeDefined()
+  })
+
+  it('goes on with the workspace a new user has just created', async () => {
+    workspaceStore.workspaces = []
+    const { wrapper } = await mountHome()
+    expect(wrapper.find('[data-testid="chat-home-composer"]').exists()).toBe(false)
+
+    workspaceStore.fetchWorkspaces.mockImplementationOnce(() => {
+      workspaceStore.workspaces = [makeWorkspace(), makeWorkspace({ id: 'ws-2', name: 'Beta' })]
+      return Promise.resolve()
+    })
+    wrapper.getComponent(CreateWorkspaceDialog).vm.$emit('created', 'ws-2')
+    await flushPromises()
+    expect(wrapper.getComponent(WorkspacePicker).props('modelValue')).toBe('ws-2')
+    expect(composerRun(wrapper)).toMatchObject({ disabled: false, locked: false })
+  })
+
+  it('uploads files dropped anywhere on the page once the workspace can take them', async () => {
+    const { wrapper } = await mountHome()
+    const notes = new File(['notes'], 'notes.txt')
+    const dataTransfer = { types: ['Files'], files: [notes], items: [] }
+    const page = wrapper.get('[data-testid="chat-home"]')
+
+    workspaceStore.workspaces = [makeWorkspace({ runner_online: false })]
+    await page.trigger('drop', { dataTransfer })
+    expect(uploadChatFiles).not.toHaveBeenCalled()
+
+    workspaceStore.workspaces = [makeWorkspace()]
+    await page.trigger('drop', { dataTransfer })
+    expect(uploadChatFiles).toHaveBeenCalledExactlyOnceWith([notes])
+  })
+
+  it('stays away when the user leaves during the exit animation', async () => {
+    const { wrapper, router } = await mountHome()
+    const pushSpy = vi.spyOn(router, 'push')
+    created('session-1')
+    vi.useFakeTimers()
+    try {
+      sendDraft(wrapper, HELLO)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(isComposerTransitionPending()).toBe(true)
+      wrapper.unmount()
+      await vi.runAllTimersAsync()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(pushSpy).not.toHaveBeenCalled()
+    expect(isComposerTransitionPending()).toBe(false)
   })
 
   it('drops the composer handoff when the navigation to the chat is aborted', async () => {
     const { wrapper, router } = await mountHome()
     router.beforeEach((to) => to.name !== 'workspace-detail')
-    harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+    created('session-1')
     const pushSpy = vi.spyOn(router, 'push')
 
     sendDraft(wrapper, HELLO)
@@ -398,7 +606,7 @@ describe('ChatHomeView', () => {
     )
     expect(harnessStore.createSession).not.toHaveBeenCalled()
     expect(pushSpy).not.toHaveBeenCalled()
-    expect(wrapper.findComponent({ name: 'HarnessChatInput' }).emitted('prefill')).toBeUndefined()
+    expect(useUnsentMessageStore().takeBack(newChatOf('ws-1')).text).toBe('')
   })
 
   it('gives the draft back when the new chat could not be scheduled', async () => {
@@ -420,8 +628,9 @@ describe('ChatHomeView', () => {
     await flushPromises()
 
     expect(notificationStore.error).toHaveBeenCalledWith('Scheduling failed', 'Quota reached')
-    expect(wrapper.findComponent({ name: 'HarnessChatInput' }).emitted('prefill')).toEqual([
-      ['Weekly digest', { append: true, skillIds: ['skill-1'] }],
-    ])
+    expect(useUnsentMessageStore().takeBack(newChatOf('ws-1'))).toMatchObject({
+      text: 'Weekly digest',
+      skillIds: ['skill-1'],
+    })
   })
 })

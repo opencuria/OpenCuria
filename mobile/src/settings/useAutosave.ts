@@ -2,7 +2,7 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 
 type AutosaveStatus = "saved" | "waiting" | "saving" | "error" | "invalid";
 

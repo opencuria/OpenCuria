@@ -1,7 +1,6 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import {
   File,
-  UploadType,
   __directories,
   __files,
   __setUpload,
@@ -9,6 +8,7 @@ import {
 } from "./test-mocks/expo-file-system";
 import { __setNextResult } from "./test-mocks/expo-image-picker";
 import { FILE_TRANSFER_MAX_BYTES } from "@opencuria/chat-core/workspaceFiles";
+import { uploadServer } from "./fileUpload.fixtures";
 import { clearPickedPhotoCache, pickPhoto, uploadAttachments } from "./pickers";
 
 afterEach(() => {
@@ -21,27 +21,6 @@ afterEach(() => {
 });
 
 describe("native picker upload adapter", () => {
-  function uploadClient(path = "/workspace/.opencuria/user-uploaded/x") {
-    const createUpload = vi.fn(() =>
-      Promise.resolve({
-        uploadUrl: "https://curia.test/api/v1/files/upload/token",
-        expiresAt: 4_000_000_000,
-        maxBytes: FILE_TRANSFER_MAX_BYTES,
-      }),
-    );
-    const forget = vi.fn();
-    __setUpload(() => ({
-      status: 201,
-      body: JSON.stringify({ path, size: 5 }),
-      headers: {},
-    }));
-    return {
-      client: { files: { createUpload, forget } },
-      createUpload,
-      forget,
-    };
-  }
-
   it("converts HEIC photos to JPEG, keeps others as picked and deletes adapter copies", async () => {
     const source = new File("file:///cache/IMG.HEIC");
     source.create();
@@ -99,34 +78,32 @@ describe("native picker upload adapter", () => {
     });
   });
 
-  it("uploads each file with one PUT and returns the path the server chose", async () => {
-    const file = new File("file:///cache/source.txt");
-    file.create();
-    file.write("small");
-    const saved = "/workspace/.opencuria/user-uploaded/source_file_1.txt";
-    const { client, createUpload, forget } = uploadClient(saved);
-    const paths = await uploadAttachments(client, "workspace", [
-      { id: "a", uri: file.uri, name: "source file.txt" },
-    ]);
-    expect(createUpload).toHaveBeenCalledWith("workspace", {
+  it("uploads each file and returns the paths the server chose", async () => {
+    const names = ["source file.txt", ""];
+    const attachments = names.map((name, index) => {
+      const file = new File(`file:///cache/picked-${String(index)}.txt`);
+      file.create();
+      file.write("small");
+      return { id: name, uri: file.uri, name };
+    });
+    __setUpload((_url, file) => ({
+      status: 201,
+      body: JSON.stringify({ path: `/saved/${file.name}`, size: 5 }),
+      headers: {},
+    }));
+    const { client, signed } = uploadServer();
+    const paths = await uploadAttachments(client, "workspace", attachments);
+    const target = {
+      workspaceId: "workspace",
       directory: "/workspace/.opencuria/user-uploaded",
-      filename: "source_file.txt",
       size: 5,
       conflict: "rename",
-    });
-    expect(__uploads).toEqual([
-      [
-        "https://curia.test/api/v1/files/upload/token",
-        file.uri,
-        {
-          httpMethod: "PUT",
-          uploadType: UploadType.BINARY_CONTENT,
-          headers: { "Content-Type": "application/octet-stream" },
-        },
-      ],
+    };
+    expect(signed).toEqual([
+      { ...target, filename: "source_file.txt" },
+      { ...target, filename: "picked-1.txt" },
     ]);
-    expect(paths).toEqual([saved]);
-    expect(forget).toHaveBeenCalledWith("workspace", saved);
+    expect(paths).toEqual(["/saved/picked-0.txt", "/saved/picked-1.txt"]);
   });
 
   it("refuses files above the transfer limit before any upload", async () => {
@@ -142,7 +119,7 @@ describe("native picker upload adapter", () => {
         ? FILE_TRANSFER_MAX_BYTES + 1
         : (__files.get(this.uri)?.data.length ?? 0);
     });
-    const { client, createUpload } = uploadClient();
+    const { client, signed } = uploadServer();
     await expect(
       uploadAttachments(client, "workspace", [
         { id: "a", uri: small.uri, name: "small.txt" },
@@ -152,7 +129,7 @@ describe("native picker upload adapter", () => {
       code: "size_limit",
       message: "large.bin is too large. Files up to 500 MB can be transferred.",
     });
-    expect(createUpload).not.toHaveBeenCalled();
+    expect(signed).toEqual([]);
     expect(__uploads).toHaveLength(0);
   });
 
@@ -160,7 +137,7 @@ describe("native picker upload adapter", () => {
     const file = new File("file:///cache/source.txt");
     file.create();
     file.write("small");
-    const { client } = uploadClient();
+    const { client } = uploadServer();
     __setUpload(() => ({
       status: 507,
       body: JSON.stringify({
@@ -176,15 +153,6 @@ describe("native picker upload adapter", () => {
     ).rejects.toMatchObject({
       code: "disk_full",
       message: "The workspace disk is full.",
-    });
-    __setUpload(() => ({ status: 502, body: "Bad gateway", headers: {} }));
-    await expect(
-      uploadAttachments(client, "workspace", [
-        { id: "a", uri: file.uri, name: "source.txt" },
-      ]),
-    ).rejects.toMatchObject({
-      code: "upload_failed",
-      message: "The upload failed (502).",
     });
   });
 });

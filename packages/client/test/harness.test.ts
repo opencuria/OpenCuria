@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarnessApi } from "../src/harness";
 import {
   clientOptions,
@@ -16,10 +16,122 @@ function harnessApi(fetch: typeof globalThis.fetch) {
 /** Path and method of each recorded call, without the API base URL. */
 function routes(calls: ReturnType<typeof recordingFetch>["calls"]) {
   return calls.map(({ url, method }) => [
-    url.replace("https://api.example/api/v1", ""),
+    url
+      .replace("https://api.example/api/v1", "")
+      .replace(/client_request_id=[0-9a-f-]{36}$/, "client_request_id="),
     method,
   ]);
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("messages without an answer", () => {
+  type Harness = ReturnType<typeof createHarnessApi>;
+  const message = { prompt: "Go", client_message_id: "m-1" };
+
+  const later = "2026-11-17T08:00:00.000Z";
+
+  it.each<[string, (harness: Harness, input: { prompt: string }) => unknown]>([
+    ["a new chat", (harness, input) => harness.createSession("w", input)],
+    ["a message", (harness, input) => harness.send("s", input)],
+    ["an edit", (harness, input) => harness.edit("s", "m", input)],
+    ["a steer", (harness, input) => harness.steer("s", input)],
+    [
+      "a message for later",
+      (harness, input) =>
+        harness.scheduleMessage("s", { ...input, send_at: later }),
+    ],
+  ])("are sent again as %s with the same id", async (_name, send) => {
+    vi.useFakeTimers();
+    const { fetch, calls } = recordingFetch(() =>
+      calls.length < 3 ? new Response("", { status: 502 }) : jsonResponse({}),
+    );
+    const harness = harnessApi(fetch);
+    const sent = send(harness, message);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await expect(sent).resolves.toEqual({});
+    expect(calls).toHaveLength(3);
+    for (const { body } of calls) expect(body).toMatchObject(message);
+
+    // Without an id the server could not tell the copies apart.
+    calls.length = 0;
+    await expect(send(harness, { prompt: "Go" })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("changes without an answer", () => {
+  type Harness = ReturnType<typeof createHarnessApi>;
+  const permission = {
+    request_id: "gate",
+    session_id: "s",
+    workspace_id: "w",
+    tool: "bash",
+    pattern: "",
+    title: "",
+  };
+  const loseTwoAnswers = async (change: (harness: Harness) => unknown) => {
+    vi.useFakeTimers();
+    const { fetch, calls } = recordingFetch(() =>
+      calls.length % 3 ? new Response("", { status: 502 }) : jsonResponse({}),
+    );
+    const harness = harnessApi(fetch);
+    const changed = [change(harness), undefined];
+    await vi.advanceTimersByTimeAsync(1_500);
+    changed[1] = change(harness);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await Promise.all(changed);
+    return calls;
+  };
+
+  it.each<[string, (harness: Harness) => unknown]>([
+    ["a stop", (harness) => harness.abort("s")],
+    ["a withdrawal", (harness) => harness.withdraw("s", "steer")],
+    [
+      "an approval",
+      (harness) => harness.resolvePermission("s", permission, "once"),
+    ],
+    [
+      "an answer",
+      (harness) => harness.resolveQuestion("s", "q", { answers: ["yes"] }),
+    ],
+  ])("are sent again as %s under an id of their own", async (_name, change) => {
+    const calls = await loseTwoAnswers(change);
+    const ids = calls.map(({ url }) =>
+      new URL(url).searchParams.get("client_request_id"),
+    );
+    expect(ids).toHaveLength(6);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids.slice(0, 3)).toEqual([ids[0], ids[0], ids[0]]);
+    expect(ids.slice(3)).toEqual([ids[3], ids[3], ids[3]]);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  it.each<[string, (harness: Harness) => unknown]>([
+    [
+      "another time",
+      (harness) =>
+        harness.rescheduleMessage("s", "m", "2026-11-18T08:00:00.000Z"),
+    ],
+    ["back", (harness) => harness.withdrawScheduledMessage("s", "m")],
+  ])("move a scheduled message %s again", async (_name, change) => {
+    expect(await loseTwoAnswers(change)).toHaveLength(6);
+  });
+
+  it("send a scheduled message now only once", async () => {
+    const { fetch, calls } = recordingFetch(
+      () => new Response("", { status: 502 }),
+    );
+    await expect(
+      harnessApi(fetch).sendScheduledMessage("s", "m"),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(calls).toHaveLength(1);
+  });
+});
 
 describe("harness routes", () => {
   it("uses authoritative routes and gate payloads", async () => {
@@ -64,20 +176,24 @@ describe("harness routes", () => {
     );
     await harness.sendScheduledMessage("session-id", "later id");
     await harness.withdrawScheduledMessage("session-id", "later id");
-    expect(
-      calls.map(({ url, method }) => [
-        url.replace("https://api.example/api/v1", ""),
-        method,
-      ]),
-    ).toEqual([
+    expect(routes(calls)).toEqual([
       ["/workspaces/workspace-id/harness/sessions/", "GET"],
-      ["/harness/sessions/session-id/permissions/gate-id", "POST"],
-      ["/harness/sessions/session-id/questions/question-id", "POST"],
+      [
+        "/harness/sessions/session-id/permissions/gate-id?client_request_id=",
+        "POST",
+      ],
+      [
+        "/harness/sessions/session-id/questions/question-id?client_request_id=",
+        "POST",
+      ],
       ["/harness/sessions/session-id/timeline", "GET"],
       ["/harness/sessions/session-id/timeline?limit=40&before=12", "GET"],
       ["/harness/sessions/session-id/timeline?since=7", "GET"],
       ["/harness/sessions/session-id/steer", "POST"],
-      ["/harness/sessions/session-id/steer/steer-id", "DELETE"],
+      [
+        "/harness/sessions/session-id/steer/steer-id?client_request_id=",
+        "DELETE",
+      ],
       ["/harness/sessions/session-id/scheduled-messages", "POST"],
       ["/harness/sessions/session-id/scheduled-messages/later%20id", "PATCH"],
       [
@@ -170,10 +286,10 @@ describe("harness routes", () => {
       ["/harness/sessions/s%2F1/unread", "POST"],
       ["/harness/sessions/s%2F1/message", "POST"],
       ["/harness/sessions/s%2F1/todos", "GET"],
-      ["/harness/sessions/s%2F1/abort", "POST"],
+      ["/harness/sessions/s%2F1/abort?client_request_id=", "POST"],
       ["/harness/sessions/s%2F1/messages/m%2F1/edit", "POST"],
       ["/harness/sessions/s%2F1/messages/m%2F1/notice-dismiss", "POST"],
-      ["/harness/sessions/s%2F1/questions/q", "POST"],
+      ["/harness/sessions/s%2F1/questions/q?client_request_id=", "POST"],
       ["/harness/sessions/s%2F1", "DELETE"],
     ]);
     expect(calls.map((call) => call.body)).toEqual([

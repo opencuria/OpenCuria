@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ChatDraftStore } from "../chatDrafts";
+import { MessageWaits } from "../messageOutbox";
 import { ChatController } from "./chatController";
 import {
+  message,
   session,
   timeline,
   timelineKept,
@@ -24,6 +27,7 @@ describe("ChatController steering and scheduled messages", () => {
 
     expect(client.harness.steer).toHaveBeenCalledWith("root", {
       prompt: "Use pnpm",
+      client_message_id: expect.any(String) as string,
       skill_ids: ["skill-1"],
     });
     expect(controller.getSnapshot().steers).toMatchObject([
@@ -68,35 +72,71 @@ describe("ChatController steering and scheduled messages", () => {
         skill_ids: ["skill-1"],
       }),
     );
+    // Still the same message: a steer that did join is not run again.
+    const [, steered] = vi.mocked(client.harness.steer).mock.lastCall ?? [];
+    const [, sent] = vi.mocked(client.harness.send).mock.lastCall ?? [];
+    expect(sent?.client_message_id).toBe(steered?.client_message_id);
     controller.dispose();
   });
 
-  it("returns undelivered steers on stop and drops withdrawn ones", async () => {
+  it("shows a steer the server took as a regular message before", async () => {
     const root = session("root", { status: "busy" });
-    const { client, realtime } = makeClient([root]);
+    const { client } = makeClient([root]);
     const controller = new ChatController(client);
     await openRoot(controller);
-    const steers = [
-      { id: "a", content: "First", skill_ids: [], created_at: "now" },
-      { id: "b", content: "Second", skill_ids: ["skill-2"], created_at: "now" },
-    ];
-    realtime.emit("harness.steer_queue", {
-      workspace_id: "workspace-a",
-      session_id: "root",
-      steers,
-    });
+    vi.mocked(client.harness.steer).mockRejectedValueOnce(
+      new ApiRequestError(409, "known", "message_already_sent"),
+    );
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [message("u1", "user", "Use pnpm")]),
+    );
 
-    expect(await controller.withdrawSteer("a")).toMatchObject({
-      content: "withdrawn text",
-      skill_ids: ["skill-1"],
+    await controller.steer("Use pnpm");
+
+    expect(client.harness.send).not.toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({
+      steers: [],
+      messages: [{ id: "u1" }],
     });
-    expect(controller.getSnapshot().steers.map((steer) => steer.id)).toEqual([
-      "b",
-    ]);
-    expect(await controller.stop()).toEqual([steers[1]]);
-    expect(client.harness.abort).toHaveBeenCalledWith("root");
-    expect(controller.getSnapshot().steers).toEqual([]);
     controller.dispose();
+  });
+
+  it("does not repeat a steer to a server that would run it twice", async () => {
+    const root = session("root", { status: "busy" });
+    const { client } = makeClient([root]);
+    const controller = new ChatController(client, {
+      knowsMessageIds: () => Promise.resolve(false),
+    });
+    await openRoot(controller);
+    await controller.steer("Use pnpm");
+    expect(client.harness.steer).toHaveBeenCalledWith("root", {
+      prompt: "Use pnpm",
+      skill_ids: [],
+    });
+    controller.dispose();
+  });
+
+  it("sends what an earlier start of the app left on its way", async () => {
+    const root = session("root");
+    const { client } = makeClient([root]);
+    const { outbox } = new ChatDraftStore(null);
+    const first = new ChatController(client, { outbox: () => outbox });
+    await openRoot(first);
+    // Signed out before the server answered.
+    vi.mocked(client.harness.send).mockImplementationOnce(() => {
+      first.dispose();
+      return Promise.reject(new TypeError("Network request failed"));
+    });
+    await expect(first.send("Go on")).rejects.toBeInstanceOf(MessageWaits);
+    const [, lost] = vi.mocked(client.harness.send).mock.lastCall ?? [];
+
+    const next = new ChatController(client, { outbox: () => outbox });
+    const onFailed = vi.fn();
+    await next.resumeMessages(onFailed);
+    expect(client.harness.send).toHaveBeenLastCalledWith("root", lost);
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(outbox.takeBack("root").text).toBe("");
+    next.dispose();
   });
 
   it("hydrates scheduled messages from the timeline and follows snapshots", async () => {
@@ -140,12 +180,6 @@ describe("ChatController steering and scheduled messages", () => {
     expect(controller.getSnapshot().scheduled).toEqual([
       { ...later, status: "failed", error: "Workspace stopped" },
     ]);
-
-    vi.mocked(client.harness.withdrawScheduledMessage).mockRejectedValueOnce(
-      new ApiRequestError(404, "gone", "not_found"),
-    );
-    expect(await controller.withdrawScheduled("s-2")).toBeNull();
-    expect(controller.getSnapshot().scheduled).toEqual([]);
 
     await controller.sendScheduledNow("s-3");
     expect(client.harness.sendScheduledMessage).toHaveBeenCalledWith(

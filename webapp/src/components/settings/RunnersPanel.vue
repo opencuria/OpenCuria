@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useRunnerStore } from '@/stores/runners'
 import { canManageRunner } from '@opencuria/chat-core/runnerAccess'
 import { usePolling } from '@/composables/usePolling'
+import { onEvent } from '@/services/socket'
 import RunnerList from '@/components/runners/RunnerList.vue'
 import CreateRunnerDialog from '@/components/runners/CreateRunnerDialog.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -44,13 +45,18 @@ watch(
   { immediate: true },
 )
 onUnmounted(() => {
+  offUpdateChanged?.()
   emit('detail-change', false)
 })
 
 const { start } = usePolling(() => runnerStore.fetchRunners(), 10000)
+let offUpdateChanged: (() => void) | undefined
 
 onMounted(() => {
   start()
+  offUpdateChanged = onEvent('runner:update_changed', () => {
+    void runnerStore.fetchRunners()
+  })
 })
 </script>
 

@@ -3,6 +3,7 @@
   device; this one continues with the new session it returns.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -45,7 +46,7 @@ async function submit(): Promise<void> {
     confirmation.value = ''
     notifications.success('Password changed', 'Your other devices were signed out.')
   } catch (e: unknown) {
-    error.value = e instanceof Error && e.message ? e.message : 'Failed to change password'
+    error.value = errorMessage(e, 'Failed to change password')
   } finally {
     saving.value = false
   }

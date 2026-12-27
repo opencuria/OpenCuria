@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import { appendUploadMentions } from "@opencuria/chat-core/chatUploads";
 import type {
   HarnessId,
@@ -13,15 +14,16 @@ import {
   formatSendTime,
   sendLaterTaskInput,
 } from "@opencuria/chat-core/sendLater";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ComposerSubmission } from "../components/composer/ChatComposer.types";
+import type { UploadClient } from "../platform/fileUpload";
 import {
   uploadAttachments,
   type ComposerAttachment,
 } from "../platform/pickers";
 import type { ChatController } from "../state/chat/chatController";
 import type { ChatRunOptions } from "../state/chat/chatSnapshot";
+import type { MessageOutbox } from "../state/messageOutbox";
 import type { DraftFollowRule } from "../state/useChatDraft";
 import { showToast } from "../ui/toast";
 import type { ChatNavigator } from "./chatNavigator";
@@ -34,33 +36,35 @@ interface RunSelection {
   effort: string;
 }
 
-/** The requests submitting makes besides the chat controller's. */
-interface ComposerClient {
-  files: Pick<OpenCuriaClient["files"], "createUpload" | "forget">;
-  scheduledTasks: Pick<OpenCuriaClient["scheduledTasks"], "create">;
-}
-
 /** The chat controller's part that sends, steers, edits and schedules. */
 type ComposerController = Pick<
   ChatController,
-  "getSnapshot" | "previewPrompt" | "steer" | "send" | "edit" | "schedule"
+  | "getSnapshot"
+  | "previewPrompt"
+  | "steer"
+  | "send"
+  | "edit"
+  | "schedule"
+  | "scheduleChat"
 >;
 
 /** What submitting reads and changes, as of the render it runs after. */
 export interface ComposerContext extends RunSelection {
-  client: ComposerClient | null;
+  client: UploadClient | null;
   controller: ComposerController | null;
   workspace: Workspace | null;
+  /** Texts and messages that wait on this device for the server. */
+  outbox: MessageOutbox;
   /** The chat on screen. */
   activeSessionId: string | null;
   navigationReady: boolean;
   ready: boolean;
   activeIsSubtask: boolean;
   chatUnavailable: boolean;
-  draft: string;
   setDraft: (update: string | ((current: string) => string)) => void;
   followDraft: (rule: DraftFollowRule | null) => () => void;
-  setAttachments: (files: ComposerAttachment[]) => void;
+  setAttachments: Dispatch<SetStateAction<ComposerAttachment[]>>;
+  setSkillIds: Dispatch<SetStateAction<string[]>>;
   setMode: (mode: HarnessSessionMode) => void;
   /** The next new chat starts with what this message ran with. */
   rememberModel: (used: RecentModelEntry) => void;
@@ -120,7 +124,7 @@ function runOptions(context: RunSelection, skillIds: string[]): ChatRunOptions {
 
 /** What uploading the attachments of a submission needs. */
 interface UploadRequest {
-  client: ComposerClient;
+  client: UploadClient;
   workspaceId: string;
   submission: ComposerSubmission;
   /** False once the chat changed while uploading; then nothing is sent. */
@@ -160,19 +164,12 @@ function ownedBy(
 }
 
 /** Remembers what the server accepted, wherever the user is by now. */
-function rememberRun(context: ComposerContext, accepted: HarnessSession): void {
+export function rememberRun(
+  context: Pick<ComposerContext, "model" | "rememberModel">,
+  accepted: HarnessSession,
+): void {
   const used = sessionRecentModel(accepted, context.model);
   if (used) context.rememberModel(used);
-}
-
-/** The draft and attachments a sent message took (unless typed on since). */
-function clearSent(context: ComposerContext, text: string): void {
-  const submitted = context.draft;
-  context.setDraft((current) =>
-    current === submitted || current.trim() === text ? "" : current,
-  );
-  context.setAttachments([]);
-  context.setError(null);
 }
 
 /** What is typed while a new chat is created stays with that chat. */
@@ -188,14 +185,20 @@ function followNewChat(context: ComposerContext, owner: Owner) {
 
 /**
  * Sends the composer's message, or steers the running agent with it. The text
- * shows while attachments upload; their mentions follow.
+ * shows while attachments upload; their mentions follow. `onNoted` is called
+ * once the message is kept on this device until the server has it.
  */
 export async function sendSubmission(
   context: ComposerContext,
   submission: ComposerSubmission,
+  onNoted: () => void,
 ): Promise<void> {
   const { client, controller, owner } = sendParts(context, "sending");
-  const options = runOptions(context, submission.skillIds);
+  const options = {
+    ...runOptions(context, submission.skillIds),
+    onNoted,
+    mayOpen: () => !workspaceChanged(context.navigator, owner),
+  };
   const busy = () => controller.getSnapshot().activeSession?.status === "busy";
   // A steer goes to the queue instead of a preview.
   const dropPreview =
@@ -215,14 +218,11 @@ export async function sendSubmission(
     // A running agent receives the message in its current turn.
     if (busy()) {
       await controller.steer(prompt, options);
-      if (!workspaceChanged(context.navigator, owner))
-        clearSent(context, submission.text);
       return;
     }
     const accepted = await controller.send(prompt, options);
     rememberRun(context, accepted);
     if (workspaceChanged(context.navigator, owner)) return;
-    clearSent(context, submission.text);
     context.setMode(accepted.mode);
     await context.loadOverview(true);
   } finally {
@@ -241,17 +241,12 @@ export interface EditTarget {
 /** Sends an edited prompt: the chat restarts from it. */
 export async function submitPromptEdit(
   context: ComposerContext,
-  target: EditTarget | null,
+  target: EditTarget,
   submission: ComposerSubmission,
-): Promise<EditTarget> {
+  onNoted: () => void,
+): Promise<void> {
   const { client, controller, workspace } = context;
-  if (
-    !client ||
-    !controller ||
-    !workspace ||
-    !target ||
-    context.chatUnavailable
-  )
+  if (!client || !controller || !workspace || context.chatUnavailable)
     throw new Error(
       "Choose an available, running workspace before editing a message.",
     );
@@ -268,29 +263,29 @@ export async function submitPromptEdit(
   const accepted = await controller.edit(
     target.messageId,
     prompt,
-    runOptions(context, submission.skillIds),
+    { ...runOptions(context, submission.skillIds), onNoted },
     target.sessionId,
   );
   rememberRun(context, accepted);
-  return target;
 }
 
 /** After an edit was sent the lists show the new message. */
 export async function finishPromptEdit(
   context: ComposerContext,
 ): Promise<void> {
-  context.setError(null);
   await context.loadOverview(true);
 }
 
 /**
  * "Send later": an open chat gets a scheduled message; a new chat becomes a
- * one-time scheduled task that starts it.
+ * one-time scheduled task that starts it. One the server sent already, after a
+ * try without an answer, shows in the list of chats instead.
  */
 export async function scheduleSubmission(
   context: ComposerContext,
   submission: ComposerSubmission,
   sendAt: Date,
+  onNoted: () => void,
 ): Promise<void> {
   const { client, controller, owner } = sendParts(context, "scheduling");
   const prompt = await uploadedPrompt({
@@ -302,13 +297,12 @@ export async function scheduleSubmission(
       "The workspace or conversation changed before scheduling. Please try again.",
   });
   if (owner.sessionId) {
-    await controller.schedule(
-      prompt,
-      sendAt,
-      runOptions(context, submission.skillIds),
-    );
+    await controller.schedule(prompt, sendAt, {
+      ...runOptions(context, submission.skillIds),
+      onNoted,
+    });
   } else {
-    const task = await client.scheduledTasks.create(
+    const task = await controller.scheduleChat(
       sendLaterTaskInput({
         workspaceId: owner.workspaceId,
         prompt,
@@ -319,16 +313,17 @@ export async function scheduleSubmission(
         reasoningEffort: context.effort,
         skillIds: submission.skillIds,
       }),
+      onNoted,
     );
+    if (!task) {
+      await context.loadOverview(true);
+      return;
+    }
     context.onScheduledTask(task);
     showToast({
       title: "New chat scheduled",
       message: formatSendTime(sendAt),
       tone: "success",
     });
-  }
-  if (owner.generation === context.navigator.generation) {
-    context.setAttachments([]);
-    context.setError(null);
   }
 }

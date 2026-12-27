@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import CredentialTypeSelect from './CredentialTypeSelect.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Plus, Key, X } from '@lucide/vue'
@@ -94,8 +95,7 @@ async function load(): Promise<void> {
   } catch (e) {
     if (requestId !== servicesRequestId || activeOrganizationId.value !== organizationId) return
     credentialStore.servicesLoaded = true
-    credentialStore.servicesError =
-      e instanceof Error ? e.message : 'Failed to load credential services'
+    credentialStore.servicesError = errorMessage(e, 'Failed to load credential services')
     error.value = credentialStore.servicesError
   } finally {
     if (requestId === servicesRequestId) loading.value = false
@@ -114,7 +114,7 @@ async function toggle(service: CredentialService): Promise<void> {
     if (index !== -1) services.value[index] = updated
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to toggle service activation'
+    error.value = errorMessage(e, 'Failed to toggle service activation')
   } finally {
     toggleLoading.value = null
   }
@@ -154,7 +154,7 @@ async function create(): Promise<void> {
     showCreate.value = false
     reset()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to create service'
+    error.value = errorMessage(e, 'Failed to create service')
   } finally {
     creating.value = false
   }

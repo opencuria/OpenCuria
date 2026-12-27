@@ -19,6 +19,9 @@ RUN npm ci --workspace webapp --workspace @opencuria/chat-core --workspace @open
 COPY tsconfig.strictest.json ./
 COPY packages ./packages
 COPY webapp ./webapp
+# The release CI builds the image for; open tabs compare it with the server's.
+ARG VITE_OPENCURIA_VERSION=0.0-local
+ENV VITE_OPENCURIA_VERSION=$VITE_OPENCURIA_VERSION
 RUN npm run build-only --workspace webapp
 # nginx serves these files as they are (gzip_static), so opening the editor does
 # not compress megabytes of code for every visitor.

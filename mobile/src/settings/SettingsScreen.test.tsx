@@ -95,6 +95,41 @@ it("shows members only the areas they can change something in", () => {
   expect(screen.getByText("Role: Member")).toBeTruthy();
 });
 
+it("opens the installation's page for instance admins only", async () => {
+  const client = mockClient({
+    instance: {
+      getUpdate: jest.fn(() =>
+        Promise.resolve({
+          version: "1.4",
+          available: null,
+          changes_url: null,
+          command: null,
+          check_enabled: true,
+          checked_at: null,
+          finishing_runs: 0,
+        }),
+      ),
+    },
+  });
+  const opened = (isInstanceAdmin: boolean) => {
+    const props = screenProps("admin");
+    return (
+      <ThemeProvider>
+        <SettingsScreen
+          {...props}
+          client={client}
+          user={{ ...props.user, is_instance_admin: isInstanceAdmin }}
+          initialPath={["instance"]}
+        />
+      </ThemeProvider>
+    );
+  };
+  const view = render(opened(true));
+  expect(await screen.findByText("OpenCuria: 1.4")).toBeTruthy();
+  view.rerender(opened(false));
+  expect(await screen.findByText("Page unavailable")).toBeTruthy();
+});
+
 it("closes an admin-only page when the user is no longer an admin", async () => {
   const client = mockClient({
     organizations: {

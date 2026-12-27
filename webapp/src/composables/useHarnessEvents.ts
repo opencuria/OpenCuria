@@ -111,7 +111,8 @@ export function useHarnessEvents(workspaceId: () => string) {
       const latest = harness.sessions.find((item) => item.id === sessionId)
       if (!latest) return
       harness.handleSessionStatus(sessionId, latest.status)
-      void harness.fetchParts(sessionId)
+      // A load from before the interruption may end before what was missed.
+      void harness.fetchParts(sessionId, true, true)
       void harness.fetchTodos(sessionId)
       // Pending permission/question state is authoritative in parts responses.
     })
@@ -136,6 +137,7 @@ export function useHarnessEvents(workspaceId: () => string) {
           step: data.step,
           partId: data.part_id,
           partPosition: data.part_position,
+          textOffset: data.text_offset,
           messageId: data.message_id,
         })
         if (data.delta.compaction) void harness.fetchParts(data.session_id)

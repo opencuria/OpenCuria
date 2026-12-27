@@ -5,6 +5,7 @@ import { CornerDownRight } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { messageSkills } from '@opencuria/chat-core/messageSkills'
 import { isClientPrompt, messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
+import { isOptimisticPrompt } from '@opencuria/chat-core/harnessSnapshots'
 import { consumePromptTransition, playPromptTransition } from '@/lib/promptTransition'
 import {
   buildMessageBlocks,
@@ -20,7 +21,9 @@ import { formatMessageHoverLine } from '@opencuria/chat-core/harnessUsage'
 import { useModelCatalog } from '@/composables/useModelCatalog'
 import { formatHarnessModelEffort, type ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { elapsedMs, formatElapsed } from '@opencuria/chat-core/formatElapsed'
+import { editOf } from '@opencuria/chat-core/unsentMessages'
 import { useSkillStore } from '@/stores/skills'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import HarnessUserBubble from './HarnessUserBubble.vue'
 import HarnessMessageEditCard from './HarnessMessageEditCard.vue'
 import HarnessThinking from './HarnessThinking.vue'
@@ -200,6 +203,8 @@ const streamingModelLine = computed(() => {
 
 /** Inline edit state for user messages (OpenCode session.revert parity). */
 const editing = ref(false)
+const editText = ref('')
+const unsentMessages = useUnsentMessageStore()
 
 const isForkableMessage = computed(
   () => props.message.role === 'assistant' && !props.disabled && !props.busy && finished.value,
@@ -207,11 +212,13 @@ const isForkableMessage = computed(
 
 /** Local optimistic ids (`local-user-*`) have no backend row to edit. */
 const isEditableMessage = computed(
-  () =>
-    props.message.role === 'user' && !props.disabled && !props.message.id.startsWith('local-user-'),
+  () => props.message.role === 'user' && !props.disabled && !isOptimisticPrompt(props.message),
 )
 
+/** An edit that did not get through goes on where it was. */
 function startEdit(): void {
+  const { session_id: sessionId, id, content } = props.message
+  editText.value = unsentMessages.takeBack(editOf(sessionId, id)).text || content
   editing.value = true
 }
 
@@ -259,15 +266,16 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
       <HarnessUserBubble v-if="!editing" :text="message.content" />
       <HarnessMessageEditCard
         v-else
-        :text="message.content"
+        :text="editText"
         :session-id="message.session_id"
         :busy="busy"
+        :disabled="disabled"
         @cancel="cancelEdit"
         @submit="submitEdit"
       />
       <HarnessSkillPills :skills="shownSkills" />
       <!-- Zero-height slot: actions float in the turn gap instead of widening it. -->
-      <div v-if="!editing" class="relative z-10 h-0">
+      <div v-if="!editing" class="relative z-10 flex h-0 justify-end">
         <HarnessMessageFooter
           align="end"
           :copy-text="message.content"
@@ -275,6 +283,14 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
           :editable="isEditableMessage"
           @edit="startEdit"
         />
+        <!-- Shows after a moment: the server usually has the message sooner. -->
+        <p
+          v-if="isOptimisticPrompt(message)"
+          class="animate-in fade-in fill-mode-backwards mt-0.5 h-7 shrink-0 text-[11px] leading-7 text-muted-foreground delay-1000"
+          data-testid="message-sending"
+        >
+          Sending…
+        </p>
       </div>
     </div>
   </div>

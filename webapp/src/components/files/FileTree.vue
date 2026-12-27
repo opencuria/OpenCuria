@@ -27,7 +27,7 @@ const emit = defineEmits<{
 
     <!-- Empty state -->
     <div v-if="!nodes.length" class="flex flex-col items-center gap-2 py-8 text-muted-foreground">
-      <span class="text-xs">No files found</span>
+      <span class="text-xs"><slot name="empty">No files found</slot></span>
     </div>
   </div>
 </template>

@@ -48,6 +48,7 @@ const confirmingRemove = ref(false)
 const animateEntrance = ref(isComposerTransitionPending())
 
 const canPrompt = computed(() => workspaceStore.canUseWorkspace(workspaceId.value))
+const running = computed(() => workspaceStore.workspaceRuns(workspaceId.value))
 /** Members a workspace is shared with for previews only get its previews alone. */
 const previewsOnly = computed(() =>
   workspace.value ? !workspaceAllows(workspace.value, 'use') : false,
@@ -102,7 +103,9 @@ function handleBackToParentChat(): void {
 }
 
 function handleNewHarnessChat(): void {
-  harnessStore.setActiveSession(null)
+  if (harnessStore.activeSessionId) harnessStore.setActiveSession(null)
+  // The route may name a chat the server could not load yet.
+  else void router.replace({ query: { ...route.query, session: undefined } })
 }
 
 async function openEditDialog(focusDisk: boolean): Promise<void> {
@@ -203,7 +206,8 @@ function setupSocketListeners(): void {
   cleanupFns.push(
     onReconnect(() => {
       void workspaceStore.fetchWorkspaceDetail(workspaceId.value)
-      if (processesOpen.value) void processesStore.fetchProcesses(workspaceId.value, { live: true })
+      // The Preview tab follows the processes too.
+      void processesStore.fetchProcesses(workspaceId.value, { live: processesOpen.value })
     }),
   )
   cleanupFns.push(
@@ -293,7 +297,7 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
 
     <WorkspacePreviewsOnly v-else-if="workspace && previewsOnly" :workspace="workspace" />
 
-    <WorkspaceToolsSplit v-else-if="workspace" :workspace-id="workspaceId" :can-prompt="canPrompt">
+    <WorkspaceToolsSplit v-else-if="workspace" :workspace-id="workspaceId">
       <template #chat-header>
         <Button
           v-if="parentChatId"
@@ -339,7 +343,7 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
           @stop-workspace="handleStopWorkspace"
           @save-workspace-name="handleSaveWorkspaceName"
           @edit-workspace="handleEditWorkspace"
-          @toggle-side-panel="canPrompt && sidePanelStore.toggle()"
+          @toggle-side-panel="running && sidePanelStore.toggle()"
           @toggle-processes="toggleProcessesPanel"
           @capture-image="imageInstanceDialogOpen = true"
           @recreate-workspace="recreateDialogOpen = true"

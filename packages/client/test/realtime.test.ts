@@ -142,6 +142,42 @@ describe("realtime and file transfers", () => {
     client.realtime.dispose();
   });
 
+  it("comes back at a moment of its own after the server announced a restart", async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.connect();
+
+      const serverEnds = () => {
+        socket.connected = false;
+        socket.active = false;
+        socket.trigger("disconnect", "io server disconnect");
+      };
+      socket.trigger("server:restarting", {});
+      expect(socket.connectCalls).toBe(1);
+      serverEnds();
+      await vi.advanceTimersByTimeAsync(849);
+      expect(socket.connectCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(2);
+      expect(client.realtime.status).toBe("connected");
+
+      // The announcement was about one connection only.
+      serverEnds();
+      expect(socket.connectCalls).toBe(3);
+      client.realtime.dispose();
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("revives a socket Socket.IO stopped retrying when files are requested", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {
@@ -234,6 +270,28 @@ describe("realtime and file transfers", () => {
     ).toHaveLength(0);
     client.realtime.dispose();
   });
+
+  it.each([
+    ["at once", [], 0],
+    ["after the server was away", ["xhr poll error", "timeout"], 1],
+  ])(
+    "asks a client that connected %s to catch up only if it was late",
+    (_when, failures, catchUps) => {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      for (const failure of failures)
+        socket.trigger("connect_error", new Error(failure));
+      socket.connect();
+      expect(caughtUp).toHaveBeenCalledTimes(catchUps);
+      client.realtime.dispose();
+    },
+  );
 
   it("retains logical event and room subscriptions across ordinary reconnects", () => {
     const sockets: MockSocket[] = [];

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencuria/client/failures'
 import { inject, onUnmounted, ref, type ComputedRef, type InjectionKey } from 'vue'
 import { pinHarnessMessageKey } from '@/lib/harnessMessagePin'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
@@ -70,7 +71,7 @@ export function useHarnessPartDetail(part: ComputedRef<HarnessPart>) {
     } catch (reason: unknown) {
       // Resolve failures locally: child lifecycle hooks must never create
       // unhandled Promise rejections.
-      error.value = reason instanceof Error ? reason.message : 'Failed to load details'
+      error.value = errorMessage(reason, 'Failed to load details')
     } finally {
       loading.value = false
     }

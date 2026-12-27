@@ -9,8 +9,14 @@ import { present } from "../../platform/expectations.fixtures";
 import { actAsync } from "../../ui/testing.fixtures";
 import { KEY_ACCESSORY_HEIGHT } from "../KeyAccessoryBar";
 import { createTerminalPasteSession } from "./terminalPaste";
-import { getTerminalSession, releaseTerminalSessions } from "./terminalSession";
-import { base64, fakeClient, started, type Fake } from "./terminal.fixtures";
+import { getTerminalSession } from "./terminalSession";
+import {
+  base64,
+  fakeClient,
+  releaseFakes,
+  started,
+  type Fake,
+} from "./terminal.fixtures";
 import type { TerminalSurfaceHandle } from "./TerminalSurface";
 import {
   TOOLBAR,
@@ -28,23 +34,20 @@ jest.mock("expo-clipboard", () => ({
   getStringAsync: jest.fn(() => Promise.resolve("pasted")),
 }));
 
-const clients: Fake["client"][] = [];
-
 /** A running shell of a fresh client: writes reach `terminal.input`. */
 async function runningSession() {
   const fake = fakeClient();
-  clients.push(fake.client);
   const session = getTerminalSession(fake.client, "ws");
   session.start();
   await actAsync(() => undefined);
-  started(fake);
+  await started(fake);
   return { fake, session };
 }
 
 /** What the shell received, decoded. */
 function sent(fake: Fake): string[] {
   return fake.terminal.input.mock.calls.map(([, , data]) =>
-    Buffer.from(data, "base64").toString("utf8"),
+    Buffer.from(present(data), "base64").toString("utf8"),
   );
 }
 
@@ -53,7 +56,7 @@ function key(id: string): ToolbarAction {
 }
 
 afterEach(() => {
-  for (const client of clients.splice(0)) releaseTerminalSessions(client);
+  releaseFakes();
 });
 
 describe("useTerminalKeys", () => {

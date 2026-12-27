@@ -5,6 +5,7 @@
  * saves them per plugin; a plugin whose required settings have no value
  * waits for them. Settings are never secrets: those are credentials.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref, watch } from 'vue'
 import { SlidersHorizontal } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -79,7 +80,7 @@ async function save(plugin: WorkspacePluginSettings): Promise<void> {
   } catch (cause: unknown) {
     errors.value = {
       ...errors.value,
-      [plugin.plugin_id]: cause instanceof Error ? cause.message : 'The settings were not saved.',
+      [plugin.plugin_id]: errorMessage(cause, 'The settings were not saved.'),
     }
   } finally {
     saving.value = null

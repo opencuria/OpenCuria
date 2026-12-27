@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ADMIN_PAGES,
+  mayOpenPage,
   parseRoute,
   renderFrom,
   route,
@@ -54,11 +54,23 @@ describe("route pages", () => {
   });
 });
 
-describe("ADMIN_PAGES", () => {
-  it("holds the organization settings and leaves personal pages to members", () => {
-    for (const page of ["policy", "agents", "runners", "runner-token"])
-      expect(ADMIN_PAGES.has(page)).toBe(true);
+describe("mayOpenPage", () => {
+  const member = { isAdmin: false, isInstanceAdmin: false };
+  const admin = { ...member, isAdmin: true };
+  const instanceAdmin = { ...member, isInstanceAdmin: true };
+
+  it("keeps organization settings to admins and leaves personal pages to members", () => {
+    for (const page of ["policy", "agents", "runners", "runner-token"]) {
+      expect(mayOpenPage(page, admin)).toBe(true);
+      expect(mayOpenPage(page, member)).toBe(false);
+      expect(mayOpenPage(page, instanceAdmin)).toBe(false);
+    }
     for (const page of ["plugins", "api-keys", "credentials", "profile"])
-      expect(ADMIN_PAGES.has(page)).toBe(false);
+      expect(mayOpenPage(page, member)).toBe(true);
+  });
+
+  it("keeps the installation's page to instance admins", () => {
+    expect(mayOpenPage("instance", instanceAdmin)).toBe(true);
+    expect(mayOpenPage("instance", admin)).toBe(false);
   });
 });

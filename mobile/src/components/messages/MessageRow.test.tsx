@@ -1,11 +1,13 @@
 import React from "react";
 import { Animated } from "react-native";
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react-native";
+import { createOptimisticPrompt } from "@opencuria/chat-core/optimisticPrompts";
 import type {
   HarnessMessage,
   HarnessPart,
@@ -309,5 +311,27 @@ describe("MessageRow prompts", () => {
     expect(screen.getByTestId("chat-edit-hint-u1")).toHaveTextContent(
       "Editing this message restarts the chat from here.",
     );
+  });
+});
+
+describe("a prompt on its way", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("says so once the server takes longer than a moment", () => {
+    row(createOptimisticPrompt({ sessionId: "s1", content: "Go on" }));
+    expect(screen.queryByTestId("message-sending")).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("message-sending")).toHaveTextContent("Sending…");
+  });
+
+  it("says nothing about one the server has", () => {
+    row(prompt());
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.queryByTestId("message-sending")).toBeNull();
   });
 });

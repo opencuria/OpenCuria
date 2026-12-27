@@ -23,6 +23,7 @@ import {
   routeAssistantMessage,
 } from '@opencuria/chat-core/harnessReducer'
 import { sortHarnessParts } from '@opencuria/chat-core/harnessSnapshots'
+import { missedLength } from '@opencuria/chat-core/streamedOutput'
 import { nonEmpty } from '@opencuria/chat-core/text'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { omitKeys } from '@/lib/records'
@@ -104,8 +105,12 @@ function createLiveTurns(state: HarnessState, harness: HarnessActions) {
   ): void {
     const routed = resolveLiveMessage(sessionId, opts.messageId)
     if (!routed) return
+    const missed = () => missedLength(routed.message.parts.find((part) => part.id === opts.partId))
+    const before = missed()
     applyPartDelta(routed.messages, sessionId, delta, opts)
     stampRunModel(sessionId, opts.messageId)
+    // Text got lost on the way; a snapshot has it (that of reasoning it leaves out).
+    if (delta.text && missed() > before) void harness.fetchParts(sessionId, true, true)
   }
 
   function handleSubtaskStarted(
@@ -269,6 +274,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
   /** `harness.steer_queue`: full snapshot of the queued steers. */
   function handleSteerQueue(sessionId: string, steers: HarnessSteer[] | undefined): void {
     harness.setQueuedSteers(sessionId, steers ?? [])
+    harness.settleQueues(sessionId)
   }
 
   /** `harness.scheduled_messages`: full snapshot of the scheduled messages. */
@@ -277,6 +283,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     messages: HarnessScheduledMessage[] | undefined,
   ): void {
     harness.setScheduledMessages(sessionId, messages ?? [])
+    harness.settleQueues(sessionId)
   }
 
   return {

@@ -1,10 +1,11 @@
 import { flushPromises } from '@vue/test-utils'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 
 vi.mock('@/App.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/views/ChatHomeView.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/views/LoginView.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/services/socket', () => ({ connect: vi.fn(), fenceWorkspaceTransitions: vi.fn() }))
 
 function requestUrl(input: RequestInfo | URL): string {
@@ -17,6 +18,10 @@ function signIn(): void {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))
   writeStored(STORED.accessToken, `header.${payload}.signature`)
 }
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
 afterEach(async () => {
   await flushPromises()
@@ -73,9 +78,11 @@ it('restores an existing login through the configured backend after a reload', a
 })
 
 it.each([
-  { visitor: 'signed-in', signedIn: true },
-  { visitor: 'signed-out', signedIn: false },
-])('loads the page during the session check only for a $visitor visitor', async ({ signedIn }) => {
+  // The session check of the signed-in visitor starts and never ends here.
+  { visitor: 'signed-in', signedIn: true, opened: '/' },
+  { visitor: 'signed-out', signedIn: false, opened: '/login' },
+])('loads the page during the session check only for a $visitor visitor', async (visitor) => {
+  const { signedIn, opened } = visitor
   vi.resetModules()
   document.body.innerHTML = '<div id="app"></div>'
   if (signedIn) signIn()
@@ -96,10 +103,9 @@ it.each([
   }
 
   await import('./main')
-  // The session check of the signed-in visitor starts and never ends here.
   await vi.waitFor(() => {
     expect(requests).toEqual(['/config.json', ...(signedIn ? ['/api/v1/auth/me/'] : [])])
-    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.path).toBe(opened)
   })
   await flushPromises()
   expect(loadPage.mock.calls.length > 0).toBe(signedIn)

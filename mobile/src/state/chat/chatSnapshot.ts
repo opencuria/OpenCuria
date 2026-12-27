@@ -31,6 +31,10 @@ export interface ChatRunOptions {
   model?: string;
   reasoningEffort?: string;
   skillIds?: string[];
+  /** Called once the message is kept on this device until the server has it. */
+  onNoted?: () => void;
+  /** False once the user went elsewhere: the new chat then waits in the list. */
+  mayOpen?: () => boolean;
 }
 
 /** Immutable-by-convention view consumed by React's `useSyncExternalStore`. */

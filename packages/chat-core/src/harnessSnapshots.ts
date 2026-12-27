@@ -4,6 +4,7 @@
  * left open by a missed idle event and copies of stored rows.
  */
 import type { HarnessMessage, HarnessPart, HarnessPartState } from "./harness";
+import { joinedOutput } from "./streamedOutput";
 
 // --- Copies -----------------------------------------------------------------
 
@@ -168,14 +169,12 @@ function mergeLiveMeta(serverPart: HarnessPart, livePart: HarnessPart): void {
 }
 
 /**
- * The same row observed at two times: the longer output wins (a stale
+ * The same row observed at two times: the output joins both (a stale
  * snapshot must not clobber already-streamed data), the state moves forward
  * (pending → running → completed/error, never backwards).
  */
 function mergeLivePart(serverPart: HarnessPart, livePart: HarnessPart): void {
-  if (livePart.output.length > serverPart.output.length) {
-    serverPart.output = livePart.output;
-  }
+  Object.assign(serverPart, joinedOutput(serverPart, livePart));
   serverPart.state = furthestPartState(serverPart.state, livePart.state);
   if (livePart.display && !serverPart.display)
     serverPart.display = livePart.display;
@@ -188,7 +187,7 @@ function mergeLivePart(serverPart: HarnessPart, livePart: HarnessPart): void {
  * Merge one live assistant turn into its server snapshot row.
  *
  * Messages and parts share their persisted IDs across sockets and REST.
- * Keep the longest known output and furthest lifecycle state for each ID,
+ * Join the known output and keep the furthest lifecycle state for each ID,
  * and append live-only parts missing from a stale snapshot.
  */
 function mergeAssistantParts(

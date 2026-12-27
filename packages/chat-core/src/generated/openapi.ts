@@ -875,6 +875,9 @@ export interface paths {
         /**
          * Abort the active run of a harness session
          * @description Cancel the active run task and mark message/parts aborted.
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one: it
+         *     does not stop a run that started since.
          */
         post: operations["apps_harness_api_sessions_abort_harness_session"];
         delete?: never;
@@ -1015,6 +1018,8 @@ export interface paths {
         /**
          * Resolve a harness permission request
          * @description Resolve a pending permission request (once|always|reject).
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         post: operations["apps_harness_api_conversations_resolve_harness_permission"];
         delete?: never;
@@ -1035,6 +1040,8 @@ export interface paths {
         /**
          * Answer a harness question request
          * @description Submit answers for a pending question request (resumes the tool).
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         post: operations["apps_harness_api_conversations_resolve_harness_question"];
         delete?: never;
@@ -1077,7 +1084,9 @@ export interface paths {
          * @description Store a message the server sends at ``send_at``.
          *
          *     At that time it starts a turn like ``/message``, or steers the running turn
-         *     like ``/steer`` while the agent is working.
+         *     like ``/steer`` while the agent is working. A repeat with the same
+         *     ``client_message_id`` moves the message to its ``send_at``; 409
+         *     ``message_already_sent`` once it was sent or withdrawn.
          */
         post: operations["apps_harness_api_scheduled_messages_schedule_harness_message"];
         delete?: never;
@@ -1098,7 +1107,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw a scheduled message before it is sent
-         * @description Delete the message and return it, e.g. to edit it in the composer.
+         * @description Take the message back and return it, e.g. to edit it in the composer.
          */
         delete: operations["apps_harness_api_scheduled_messages_withdraw_harness_scheduled_message"];
         options?: never;
@@ -1147,8 +1156,9 @@ export interface paths {
          * @description Queue a message the active run picks up at its next step boundary.
          *
          *     Answers 409 ``no_active_run`` when the run already ended; clients then
-         *     send the message as a regular prompt. A message still queued when the
-         *     run settles automatically starts a follow-up run.
+         *     send the message as a regular prompt, with the same ``client_message_id``. A
+         *     message still queued when the run settles automatically starts a follow-up run.
+         *     409 ``message_already_sent``: a regular prompt already took this message.
          */
         post: operations["apps_harness_api_sessions_steer_harness_session"];
         delete?: never;
@@ -1170,6 +1180,8 @@ export interface paths {
         /**
          * Withdraw a queued message before the running turn picked it up
          * @description Remove a queued message; 404 ``not_found`` once the run consumed it.
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         delete: operations["apps_harness_api_sessions_withdraw_harness_steer"];
         options?: never;
@@ -1471,6 +1483,32 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instance/update/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instance Update
+         * @description Return the installed version and whether a newer release is out.
+         *
+         *     Once a day this asks the project's GitHub, for up to three seconds.
+         */
+        get: operations["apps_instance_api_get_instance_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Instance Update
+         * @description Switch the daily check for a newer release on or off.
+         */
+        patch: operations["apps_instance_api_change_instance_update"];
         trace?: never;
     };
     "/api/v1/invitations/accept/": {
@@ -2641,11 +2679,12 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Update runner QEMU settings
+         * Update runner settings
          * @description Update per-runner QEMU resource defaults and limits (admin only).
          *
-         *     ``instance`` hands the runner to the instance or to the active
-         *     organization; only instance admins do that.
+         *     ``auto_update`` lets the runner update by itself. ``instance`` hands the
+         *     runner to the instance or to the active organization; only instance admins
+         *     do that.
          */
         patch: operations["apps_runners_api_runners_update_runner"];
         trace?: never;
@@ -2753,6 +2792,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runners/{runner_id}/update/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update a runner to the version of this backend
+         * @description Let the runner update itself, always to exactly the backend's version.
+         *
+         *     Whoever manages the runner may do that. The runner fetches and verifies the
+         *     release by itself; workspaces and agents go on. ``update.state`` tells how
+         *     it goes. Repeating the call while an update is under way changes nothing.
+         */
+        post: operations["apps_runners_api_runners_start_runner_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scheduled-tasks/": {
         parameters: {
             query?: never;
@@ -2769,6 +2832,9 @@ export interface paths {
         /**
          * Create Scheduled Task
          * @description Schedule a prompt in one of the caller's workspaces.
+         *
+         *     A repeat with the same ``client_message_id`` creates nothing twice; 409
+         *     ``message_already_sent`` when the task ran or was deleted since.
          */
         post: operations["apps_scheduled_tasks_api_create_scheduled_task"];
         delete?: never;
@@ -2884,6 +2950,26 @@ export interface paths {
          * @description Validate and upsert the org subagent config (organization admins only).
          */
         put: operations["apps_harness_api_settings_save_org_subagent_config"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/version/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Version
+         * @description Tell clients and installers which version answers them.
+         */
+        get: operations["config_urls_version"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3729,6 +3815,10 @@ export interface paths {
         /**
          * Start interactive terminal
          * @description Start an interactive PTY terminal in a workspace VM.
+         *
+         *     It belongs to the user: ``terminal:started`` names it, and any connection of
+         *     the user goes on with it after ``frontend:terminal_attach``. Without a
+         *     connection it ends after 15 minutes.
          */
         post: operations["apps_runners_api_interactive_sessions_start_terminal"];
         delete?: never;
@@ -5700,6 +5790,11 @@ export interface components {
          */
         HarnessMessageEditIn: {
             /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
+            /**
              * Mode
              * @default
              */
@@ -5727,6 +5822,11 @@ export interface components {
          * @description Request schema for a follow-up prompt on a session.
          */
         HarnessMessageIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /**
              * Mode
              * @default
@@ -5824,6 +5924,11 @@ export interface components {
          */
         HarnessScheduledMessageIn: {
             /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
+            /**
              * Mode
              * @default
              */
@@ -5856,6 +5961,12 @@ export interface components {
          * @description A message waiting to be sent into its conversation.
          */
         HarnessScheduledMessageOut: {
+            /**
+             * Client Message Ids
+             * @description Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.
+             * @default []
+             */
+            client_message_ids: string[];
             /** Content */
             content: string;
             /**
@@ -5915,6 +6026,11 @@ export interface components {
              * @default build
              */
             agent_name?: string;
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /** Connection Id */
             connection_id?: string | null;
             /**
@@ -6060,6 +6176,11 @@ export interface components {
          * @description Request schema for a message sent into a running turn.
          */
         HarnessSteerIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /** Prompt */
             prompt: string;
             /**
@@ -6073,6 +6194,12 @@ export interface components {
          * @description A queued (or withdrawn) message addressed to a running turn.
          */
         HarnessSteerOut: {
+            /**
+             * Client Message Ids
+             * @description Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.
+             * @default []
+             */
+            client_message_ids: string[];
             /** Content */
             content: string;
             /**
@@ -6702,6 +6829,34 @@ export interface components {
             update_available: boolean;
             /** Version */
             version: number | null;
+        };
+        /**
+         * InstanceUpdateIn
+         * @description What an instance admin may change.
+         */
+        InstanceUpdateIn: {
+            /** Check Enabled */
+            check_enabled: boolean;
+        };
+        /**
+         * InstanceUpdateOut
+         * @description The version of the installation and the hint at a newer one.
+         */
+        InstanceUpdateOut: {
+            /** Available */
+            available: string | null;
+            /** Changes Url */
+            changes_url: string | null;
+            /** Check Enabled */
+            check_enabled: boolean;
+            /** Checked At */
+            checked_at: string | null;
+            /** Command */
+            command: string | null;
+            /** Finishing Runs */
+            finishing_runs: number;
+            /** Version */
+            version: string;
         };
         /**
          * InvitationAcceptedOut
@@ -8676,11 +8831,37 @@ export interface components {
             /** Qemu Min Vcpus */
             qemu_min_vcpus: number;
             status: components["schemas"]["RunnerStatus"];
+            update: components["schemas"]["RunnerSelfUpdateOut"] | null;
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+            /** Version */
+            version: string | null;
+        };
+        /**
+         * RunnerSelfUpdateOut
+         * @description The update of a runner to the version of this backend.
+         */
+        RunnerSelfUpdateOut: {
+            /** Auto Update */
+            auto_update: boolean;
+            /** Available */
+            available: string | null;
+            /** Can Update */
+            can_update: boolean;
+            /** Reason */
+            reason: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "" | "waiting" | "preparing" | "switching" | "done" | "failed";
+            /** Target */
+            target: string | null;
+            /** Too Old */
+            too_old: boolean;
         };
         /**
          * RunnerStatus
@@ -8750,6 +8931,8 @@ export interface components {
          * @description Request schema for updating runner QEMU resource limits/defaults.
          */
         RunnerUpdateIn: {
+            /** Auto Update */
+            auto_update?: boolean | null;
             /** Instance */
             instance?: boolean | null;
             /** Qemu Default Disk Size Gb */
@@ -8792,6 +8975,11 @@ export interface components {
          * @description A new scheduled task in one of the caller's workspaces.
          */
         ScheduledTaskIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /**
              * Cron Expression
              * @default
@@ -9526,7 +9714,7 @@ export interface components {
         TerminalStartIn: {
             /**
              * Client Id
-             * @description Socket.IO connection id of the client that uses the terminal. The terminal closes when that connection ends.
+             * @description Socket.IO connection id of the client that receives the terminal at once. Without it every connection of the user that watches the workspace does.
              */
             client_id?: string | null;
             /**
@@ -9670,6 +9858,16 @@ export interface components {
              * @default []
              */
             organizations: components["schemas"]["UserOrgOut"][];
+        };
+        /**
+         * VersionOut
+         * @description The version of the backend, for open tabs, apps and installers.
+         */
+        VersionOut: {
+            /** Major */
+            major: number;
+            /** Version */
+            version: string;
         };
         /**
          * VmMetricsOut
@@ -12796,7 +12994,9 @@ export interface operations {
     };
     apps_harness_api_sessions_abort_harness_session: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -13233,7 +13433,9 @@ export interface operations {
     };
     apps_harness_api_conversations_resolve_harness_permission: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -13304,7 +13506,9 @@ export interface operations {
     };
     apps_harness_api_conversations_resolve_harness_question: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -13751,7 +13955,9 @@ export interface operations {
     };
     apps_harness_api_sessions_withdraw_harness_steer: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -14192,6 +14398,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
         };
     };
     apps_runners_api_image_definitions_list_image_definition_runner_builds: {
@@ -14571,6 +14786,68 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_instance_api_get_instance_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceUpdateOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_instance_api_change_instance_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceUpdateOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18267,6 +18544,55 @@ export interface operations {
             };
         };
     };
+    apps_runners_api_runners_start_runner_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_scheduled_tasks_api_list_scheduled_tasks: {
         parameters: {
             query?: never;
@@ -18366,6 +18692,17 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18800,6 +19137,26 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    config_urls_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"];
                 };
             };
         };

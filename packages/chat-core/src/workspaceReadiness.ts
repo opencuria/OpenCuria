@@ -9,19 +9,28 @@ export interface WorkspaceReadinessInput extends WorkspaceAccessInput {
 }
 
 /**
- * Whether a workspace can accept chat prompts given access, runtime and
- * transition state; workspaces shared for previews only never do.
+ * Whether a workspace runs for its user, also while its runner is away, such
+ * as for an update; workspaces shared for previews only never do.
  */
-export function isWorkspaceReadyForChat(
+export function isWorkspaceRunning(
   workspace: WorkspaceReadinessInput,
   transitioning = false,
 ): boolean {
   return (
     workspaceAllows(workspace, "use") &&
     workspace.status === "running" &&
-    workspace.runner_online &&
     !workspace.active_operation &&
     !workspace.intervention_required &&
     !transitioning
+  );
+}
+
+/** Whether a workspace can take a chat prompt right now. */
+export function isWorkspaceReadyForChat(
+  workspace: WorkspaceReadinessInput,
+  transitioning = false,
+): boolean {
+  return (
+    workspace.runner_online && isWorkspaceRunning(workspace, transitioning)
   );
 }

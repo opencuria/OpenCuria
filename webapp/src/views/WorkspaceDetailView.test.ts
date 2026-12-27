@@ -36,6 +36,7 @@ const workspaces = reactive({
   error: null as string | null,
   fetchWorkspaceDetail: vi.fn(() => Promise.resolve()),
   canUseWorkspace: vi.fn(() => true),
+  workspaceRuns: vi.fn(() => true),
   getWorkspaceTransitionLabel: vi.fn((): string | null => null),
   handleStatusChanged: vi.fn(),
   handleOperationChanged: vi.fn(),
@@ -143,6 +144,7 @@ beforeEach(() => {
   workspaces.loading = false
   workspaces.error = null
   workspaces.canUseWorkspace.mockReturnValue(true)
+  workspaces.workspaceRuns.mockReturnValue(true)
   workspaces.getWorkspaceTransitionLabel.mockReturnValue(null)
   harness.activeSession = null
   harness.activeSessionLineage = []
@@ -168,8 +170,10 @@ describe('WorkspaceDetailView', () => {
       ['ws-1', true],
     ])
     expect(processes.handleRemoved).toHaveBeenCalled()
+    // What happened without the connection is read once it is back.
     socket.reconnect?.()
     expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(2)
+    expect(processes.fetchProcesses).toHaveBeenLastCalledWith('ws-1', { live: false })
   })
 
   it('shows only the previews of a workspace shared for previews', async () => {

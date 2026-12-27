@@ -3,9 +3,16 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessStore } from '@/stores/harness'
 import { useNotificationStore } from '@/stores/notifications'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import { ApiRequestError } from '@opencuria/client/api'
-import { editHarnessMessage, forkHarnessSession, listHarnessParts } from '@/services/harness.api'
+import {
+  abortHarnessSession,
+  editHarnessMessage,
+  forkHarnessSession,
+  listHarnessParts,
+} from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { editOf } from '@opencuria/chat-core/unsentMessages'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
@@ -14,6 +21,7 @@ vi.mock('@/services/harness.api', async () => {
     await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
   return {
     ...actual,
+    abortHarnessSession: vi.fn(),
     forkHarnessSession: vi.fn(),
     editHarnessMessage: vi.fn(),
     listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
@@ -36,6 +44,7 @@ vi.mock('@/stores/harnessConversations', async () => {
   }
 })
 
+const abortMock = vi.mocked(abortHarnessSession)
 const forkMock = vi.mocked(forkHarnessSession)
 const editMock = vi.mocked(editHarnessMessage)
 const partsMock = vi.mocked(listHarnessParts)
@@ -75,6 +84,7 @@ describe('harness store fork/edit', () => {
       makeMessage(),
       makeMessage({ id: 'answer-1', role: 'assistant', content: 'Completed answer' }),
     ]
+    store.setActiveSession('session-1')
     const forked = makeSession({ id: 'session-fork' })
     forkMock.mockResolvedValueOnce(forked)
 
@@ -87,6 +97,21 @@ describe('harness store fork/edit', () => {
     expect(store.sessions.map((row) => row.id)).toContain('session-fork')
     expect(store.activeSessionId).toBe('session-fork')
     expect(partsMock).toHaveBeenCalledWith('session-fork', undefined, { limit: 20 })
+  })
+
+  it('stays in the chat the user opened while the copy was made', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession(), makeSession({ id: 'session-2' })]
+    store.setActiveSession('session-1')
+    forkMock.mockImplementationOnce(() => {
+      store.setActiveSession('session-2')
+      return Promise.resolve(makeSession({ id: 'session-fork' }))
+    })
+
+    await store.forkSession('session-1')
+
+    expect(store.sessions.map((row) => row.id)).toContain('session-fork')
+    expect(store.activeSessionId).toBe('session-2')
   })
 
   it('forkSession notifies on failure and keeps the active session', async () => {
@@ -248,6 +273,28 @@ describe('harness store fork/edit', () => {
     )
     expect(partsMock).not.toHaveBeenCalled()
   })
+
+  it('stops a running turn before the edit, whose text comes back when that fails', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession({ status: 'busy' })]
+    store.messagesBySession['session-1'] = [makeMessage()]
+    const returned = () => useUnsentMessageStore().takeBack(editOf('session-1', 'msg-1')).text
+    abortMock.mockRejectedValueOnce(new ApiRequestError(502, 'The server answered with error 502.'))
+
+    await store.editMessage('session-1', 'msg-1', 'edited')
+    expect(editMock).not.toHaveBeenCalled()
+    expect(store.messagesBySession['session-1'][0]?.content).toBe('original prompt')
+    expect(returned()).toBe('edited')
+
+    abortMock.mockResolvedValueOnce(makeSession({ status: 'idle' }))
+    editMock.mockImplementationOnce(() => {
+      expect(store.sessions[0]?.status).toBe('idle')
+      return Promise.resolve(makeSession({ status: 'busy' }))
+    })
+    await store.editMessage('session-1', 'msg-1', 'edited')
+    expect(editMock).toHaveBeenCalledTimes(1)
+    expect(returned()).toBe('')
+  })
 })
 
 it('blocks message editing and forks while a workspace is capturing', async () => {
@@ -259,6 +306,7 @@ it('blocks message editing and forks while a workspace is capturing', async () =
   harness.sessions = [{ id: 's', workspace_id: 'w' }] as HarnessSession[]
   void workspaces.captureImage('w', () => new Promise(() => undefined))
   await harness.editMessage('s', 'm', 'blocked')
+  expect(useUnsentMessageStore().takeBack(editOf('s', 'm')).text).toBe('blocked')
   expect(await harness.forkSession('s', 'm')).toBeNull()
   expect(editMock).not.toHaveBeenCalled()
   expect(forkMock).not.toHaveBeenCalled()

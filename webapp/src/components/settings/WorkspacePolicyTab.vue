@@ -3,6 +3,7 @@
   and core capabilities. Admin-only: SettingsSheet never shows it to members.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { getOrganization, updateOrganizationWorkspacePolicy } from '@/services/organizations.api'
@@ -106,7 +107,7 @@ async function loadData(): Promise<void> {
     imageVersionsToKeep.value = organizationSettings.value.image_versions_to_keep
   } catch (e: unknown) {
     if (organizationId !== activeOrganizationId.value) return
-    error.value = e instanceof Error && e.message ? e.message : 'Failed to load settings'
+    error.value = errorMessage(e, 'Failed to load settings')
   } finally {
     if (organizationId === activeOrganizationId.value) loading.value = false
   }

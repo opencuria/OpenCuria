@@ -12,7 +12,7 @@ import {
   conversationFromSession,
 } from "../offline/savedChats";
 import type { ChatController } from "../state/chat/chatController";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import type { ChatNavigationRequest, ChatNavigator } from "./chatNavigator";
 
 /** The callbacks a host passes to the workspace chat. */

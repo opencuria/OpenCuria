@@ -1,5 +1,5 @@
 import { randomUUID } from "expo-crypto";
-import { File, UploadType } from "expo-file-system";
+import { File } from "expo-file-system";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
@@ -12,7 +12,7 @@ import {
   fileTransferLimitMessage,
 } from "@opencuria/chat-core/workspaceFiles";
 import { nonEmpty } from "@opencuria/chat-core/text";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import { uploadFile, type UploadClient } from "./fileUpload";
 
 /** A file picked for a chat message, before it is uploaded. */
 export interface ComposerAttachment {
@@ -124,7 +124,7 @@ export async function pickDocuments(): Promise<ComposerAttachment[]> {
  * from the server.
  */
 export async function uploadAttachments(
-  client: { files: Pick<OpenCuriaClient["files"], "createUpload" | "forget"> },
+  client: UploadClient,
   workspaceId: string,
   attachments: ComposerAttachment[],
 ): Promise<string[]> {
@@ -153,49 +153,21 @@ export async function uploadAttachments(
         "size_limit",
       );
     }
-    return { attachment, file, size };
+    return { attachment, file };
   });
 
   const paths: string[] = [];
-  for (const { attachment, file, size } of prepared) {
-    const target = await client.files.createUpload(workspaceId, {
-      directory: CHAT_UPLOAD_DIR,
-      filename: sanitizeUploadFilename(
-        attachment.name || file.name || "upload",
-      ),
-      size,
-      conflict: "rename",
-    });
-    const response = await file.upload(target.uploadUrl, {
-      httpMethod: "PUT",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": "application/octet-stream" },
-    });
-    const path = uploadedPath(response);
-    client.files.forget(workspaceId, path);
-    paths.push(path);
-  }
+  for (const { attachment, file } of prepared)
+    paths.push(
+      await uploadFile(client, workspaceId, file, {
+        directory: CHAT_UPLOAD_DIR,
+        filename: sanitizeUploadFilename(
+          attachment.name || file.name || "upload",
+        ),
+        conflict: "rename",
+      }),
+    );
   return paths;
-}
-
-/** The workspace path of a finished upload (HTTP 201 `{path, size}`). */
-function uploadedPath(response: { status: number; body: string }): string {
-  let payload: { path?: unknown; detail?: unknown; code?: unknown } = {};
-  try {
-    payload = JSON.parse(response.body) as typeof payload;
-  } catch {
-    // Not JSON: report the status below.
-  }
-  if (response.status === 201 && typeof payload.path === "string")
-    return payload.path;
-  throw new NativePickerError(
-    typeof payload.detail === "string" && payload.detail
-      ? payload.detail
-      : `The upload failed (${String(response.status)}).`,
-    typeof payload.code === "string" && payload.code
-      ? payload.code
-      : "upload_failed",
-  );
 }
 
 interface ImageAsset {

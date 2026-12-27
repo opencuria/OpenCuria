@@ -3,6 +3,7 @@
   link is handed to the parent, which shows it once.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref, watch } from 'vue'
 import type { IssuedInvitation, MemberRole } from '@opencuria/client/types/account'
 import FormDialog from '@/components/common/FormDialog.vue'
@@ -57,7 +58,7 @@ async function submit(): Promise<void> {
     open.value = false
     emit('invited', invitation)
   } catch (e: unknown) {
-    error.value = e instanceof Error && e.message ? e.message : 'Failed to invite'
+    error.value = errorMessage(e, 'Failed to invite')
   } finally {
     saving.value = false
   }

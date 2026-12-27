@@ -1,7 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 import { mockClient, renderSettingsPage } from "../../testUtils";
 import { RunnersPage } from "./RunnersPage";
-import { instanceRunner, runner } from "./infrastructure.fixtures";
+import { instanceRunner, runner, updatable } from "./infrastructure.fixtures";
 
 type Fixtures = typeof import("../../../ui/testing.fixtures");
 
@@ -54,5 +54,25 @@ describe("runners", () => {
         name: /^Shared, Instance · all organizations · Online · /,
       }),
     ).toBeTruthy();
+  });
+
+  it("tells those who manage a runner its version and that one is to be had", async () => {
+    renderSettingsPage(<RunnersPage />, {
+      client: mockClient({
+        runners: {
+          list: jest.fn(() => Promise.resolve([updatable(), instanceRunner])),
+          latestMetrics: jest.fn(() => Promise.resolve(null)),
+        },
+      }),
+    });
+    expect(
+      await screen.findByRole("button", {
+        name: /^Office, Online · Version 1\.4 · Connected /,
+      }),
+    ).toBeTruthy();
+    expect(screen.getAllByText("Update")).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: /^Shared, .*Version/ }),
+    ).toBeNull();
   });
 });

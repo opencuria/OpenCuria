@@ -152,11 +152,14 @@ const reportedErrors = new WeakSet<Error>()
 /**
  * Tell the user when a navigation fails instead of leaving them where they
  * were without a word. A page whose code did not load (the network changed,
- * or a deploy replaced the file) offers to load the target page anew.
+ * or a deploy replaced the file) offers to load the target page anew; while no
+ * page is there at all, the notice is all there is and stays.
  */
 router.onError((error: unknown, to: RouteLocationNormalized) => {
   if (error instanceof Error) reportedErrors.add(error)
-  notifyOpenFailure('Could not open the page', error, router.resolve(to).href)
+  const empty = router.currentRoute.value.matched.length === 0
+  const duration = empty ? Infinity : undefined
+  notifyOpenFailure('Could not open the page', error, router.resolve(to).href, duration)
 })
 
 /**

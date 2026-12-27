@@ -1,22 +1,18 @@
-import {
-  useCallback,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 
 import { runNotice } from "@opencuria/chat-core/composerSheets";
-import type { HarnessMessage } from "@opencuria/chat-core/harness";
+import type {
+  HarnessMessage,
+  HarnessSteer,
+} from "@opencuria/chat-core/harness";
 import {
   filterMentionCandidates,
   mentionFileSearchQuery,
 } from "@opencuria/chat-core/harnessMentions";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
-import {
-  restoredDraft,
-  type UnsentMessage,
-} from "@opencuria/chat-core/restoredDraft";
+import { joinDraft } from "@opencuria/chat-core/restoredDraft";
+import { editOf, newChatOf } from "@opencuria/chat-core/unsentMessages";
+import { isNoActiveRun } from "@opencuria/client/api";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ComposerSubmission } from "../components/composer/ChatComposer.types";
 import type {
@@ -31,7 +27,8 @@ import type {
   ChatSource,
 } from "../state/chat/chatSnapshot";
 import { useChatPart } from "../state/chat/useChatPart";
-import { errorMessage } from "../state/errors";
+import { deliveryError, errorMessage } from "@opencuria/client/failures";
+import { MessageWaits } from "../state/messageOutbox";
 import { sameFields } from "../state/same";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
@@ -42,6 +39,7 @@ import {
   sendSubmission,
   submitPromptEdit,
   type ComposerContext,
+  type EditTarget,
 } from "./composerSubmit";
 
 /** A sent prompt edited in the composer; the chat's own draft waits meanwhile. */
@@ -75,6 +73,7 @@ type ComposerInputController = NonNullable<ComposerContext["controller"]> &
     | "sendScheduledNow"
     | "reschedule"
     | "withdrawScheduled"
+    | "deleteScheduled"
     | "dismissNotice"
   >;
 
@@ -89,7 +88,6 @@ export interface ComposerInput extends Omit<
   /** The chat with its messages. */
   transcript: ChatSource;
   offline: boolean;
-  setSkillIds: Dispatch<SetStateAction<string[]>>;
 }
 
 /**
@@ -139,22 +137,55 @@ function usePromptEdit(input: ComposerInput) {
     }
     setEditing((current) => current && { ...current, attachments: files });
   };
-  /** Moves a sent prompt into the composer; the transcript ends with it. */
+  /** The text of an edit that did not reach the server; its skills go along. */
+  const takeBack = ({ sessionId, messageId }: EditTarget): string => {
+    const { text, skillIds } = input.outbox.takeBack(
+      editOf(sessionId, messageId),
+    );
+    if (skillIds.length > 0)
+      input.setSkillIds((current) => [...new Set([...current, ...skillIds])]);
+    return text;
+  };
+  /**
+   * Moves a sent prompt into the composer; the transcript ends with it. A text
+   * that was sent for it before without reaching the server goes on.
+   */
   const startEdit = (message: HarnessMessage) => {
     const sessionId = input.chat.activeSessionId;
     if (!sessionId) return;
+    const unsent = takeBack({ sessionId, messageId: message.id });
     setEditing({
       messageId: message.id,
       bubbleKey: messageRenderKey(message),
       sessionId,
-      text: message.content,
+      text: unsent || message.content,
       attachments: [],
     });
   };
-  /** Marks the edit of `messageId` as sent (or, failed, as editable again). */
-  const markSending = (messageId: string, sending: boolean) => {
+  const markSending = (messageId: string) => {
     setEditing((current) =>
-      current?.messageId === messageId ? { ...current, sending } : current,
+      current?.messageId === messageId
+        ? { ...current, sending: true }
+        : current,
+    );
+  };
+  const latestEdit = useLatest(editing);
+  /**
+   * An edit that did not reach the server goes on in the composer, with the
+   * files that were not uploaded. Closed meanwhile, its text waits for the next
+   * edit of that prompt.
+   */
+  const reopen = (target: EditTarget, files: ComposerAttachment[]) => {
+    if (latestEdit()?.messageId !== target.messageId) return;
+    const text = takeBack(target);
+    setEditing(
+      (current) =>
+        current && {
+          ...current,
+          sending: false,
+          text: joinDraft(current.text, text),
+          attachments: [...files, ...current.attachments],
+        },
     );
   };
   const finish = (messageId: string) => {
@@ -164,7 +195,7 @@ function usePromptEdit(input: ComposerInput) {
   };
   return {
     ...{ activeEdit, setEditing, setComposerText, setComposerAttachments },
-    ...{ startEdit, markSending, finish },
+    ...{ startEdit, markSending, reopen, finish },
   };
 }
 
@@ -202,23 +233,6 @@ function useMentionSearch(
   );
 }
 
-/** Puts unsent messages back below what the user is typing, with their skills. */
-function restoreDraft(
-  input: Pick<ComposerInput, "setDraft" | "setSkillIds">,
-  messages: readonly UnsentMessage[],
-): void {
-  const { text, skillIds } = restoredDraft(messages);
-  if (text)
-    input.setDraft((current) =>
-      current.trim() ? `${current.replace(/\s+$/, "")}\n\n${text}` : text,
-    );
-  if (skillIds.length)
-    input.setSkillIds((current) => [
-      ...current,
-      ...skillIds.filter((id) => !current.includes(id)),
-    ]);
-}
-
 /** Runs an outgoing-message action; a failure becomes a toast. */
 async function queueAction(
   title: string,
@@ -235,21 +249,28 @@ async function queueAction(
   }
 }
 
-/** The outgoing messages of the chat: queued steers and scheduled messages. */
+/**
+ * The outgoing messages of the chat: queued steers and scheduled messages. What
+ * is taken out of the queue to go on with it comes back through the draft.
+ */
 function outgoingQueue(
   controller: ComposerInputController,
   input: ComposerInput,
-  restoreToDraft: (messages: readonly UnsentMessage[]) => void,
+  sending: readonly HarnessSteer[],
 ): ComposerQueue {
+  const { steers } = input.chat;
   return {
-    steers: input.chat.steers,
+    steers,
+    // The queue tells of a message sooner than the answer to its request.
+    sending: sending.filter(
+      ({ content }) => !steers.some((steer) => steer.content === content),
+    ),
     scheduled: input.chat.scheduled,
     canSendNow: !input.chatUnavailable,
     onWithdrawSteer: (id) =>
-      queueAction("Couldn’t withdraw the message", async () => {
-        const steer = await controller.withdrawSteer(id);
-        if (steer) restoreToDraft([steer]);
-      }),
+      queueAction("Couldn’t withdraw the message", () =>
+        controller.withdrawSteer(id),
+      ),
     onSendNow: (id) =>
       queueAction("Couldn’t send the message", () =>
         controller.sendScheduledNow(id),
@@ -259,14 +280,13 @@ function outgoingQueue(
         controller.reschedule(id, sendAt),
       ),
     onEdit: (id) =>
-      queueAction("Couldn’t edit the message", async () => {
-        const message = await controller.withdrawScheduled(id);
-        if (message) restoreToDraft([message]);
-      }),
+      queueAction("Couldn’t edit the message", () =>
+        controller.withdrawScheduled(id),
+      ),
     onDelete: (id) =>
-      queueAction("Couldn’t delete the message", async () => {
-        await controller.withdrawScheduled(id);
-      }),
+      queueAction("Couldn’t delete the message", () =>
+        controller.deleteScheduled(id),
+      ),
   };
 }
 
@@ -280,18 +300,86 @@ function sameNotice(
 }
 
 /** The queue and the run notice above the composer, once the chat is shown. */
-function useQueueAndNotice(
-  input: ComposerInput,
-  restoreToDraft: (messages: readonly UnsentMessage[]) => void,
-): { outgoing?: ComposerQueue; notice?: ComposerNotice } {
-  const { controller, navigationReady, offline } = input;
+function useQueueAndNotice(input: ComposerInput): {
+  outgoing?: ComposerQueue;
+  notice?: ComposerNotice;
+} {
+  const { controller, navigationReady, offline, outbox, chat } = input;
+  const chatKey = chat.activeSessionId ?? newChatOf(chat.workspaceId ?? "");
+  const sending = useSyncExternalStore(outbox.subscribe, () =>
+    outbox.sending(chatKey),
+  );
   // Failed and stopped runs show above the composer, as in the webapp.
   const notice = useChatPart(input.transcript, noticeOf, sameNotice);
   if (!controller || !navigationReady || offline) return {};
   return {
-    outgoing: outgoingQueue(controller, input, restoreToDraft),
+    outgoing: outgoingQueue(controller, input, sending),
     notice: { notice, onDismiss: (id) => controller.dismissNotice(id) },
   };
+}
+
+/** The chat on screen, as the outbox names it. */
+function chatOnScreen(context: ComposerContext): string {
+  return context.activeSessionId ?? newChatOf(context.workspace?.id ?? "");
+}
+
+/** Says why a message of `chat` was not sent, also when another one shows. */
+function reportUnsent(
+  context: ComposerContext,
+  chat: string,
+  error: unknown,
+): void {
+  // Without a run only after a stop: the draft has the text again.
+  if (error instanceof MessageWaits || isNoActiveRun(error)) return;
+  if (chatOnScreen(context) === chat) context.setError(deliveryError(error));
+  else
+    showToast({
+      title: "Message not sent",
+      message: deliveryError(error),
+      tone: "error",
+    });
+}
+
+/**
+ * Takes a submission out of the composer until `request` sent it. What does not
+ * get through goes back to its chat's draft with its skills, and its files with
+ * it unless they were uploaded (the text names them then).
+ */
+function useSubmissions(context: () => ComposerContext) {
+  /** Chats whose last message is still on its way. */
+  const busy = useRef(new Set<string>());
+  return useCallback(
+    async (
+      submission: ComposerSubmission,
+      request: (context: ComposerContext, onNoted: () => void) => Promise<void>,
+    ): Promise<void> => {
+      const current = context();
+      const chat = chatOnScreen(current);
+      const { text, skillIds } = submission;
+      const held = current.outbox.hold(chat, text, skillIds);
+      const giveBack = (error: unknown) => {
+        const now = context();
+        if (held.giveBack() && chatOnScreen(now) === chat)
+          now.setAttachments((files) => [...submission.attachments, ...files]);
+        reportUnsent(now, chat, error);
+      };
+      if (busy.current.has(chat)) {
+        giveBack(new Error("Your last message is still on its way."));
+        return;
+      }
+      busy.current.add(chat);
+      current.setError(null);
+      try {
+        await request(current, held.release);
+        held.release();
+      } catch (error) {
+        giveBack(error);
+      } finally {
+        busy.current.delete(chat);
+      }
+    },
+    [context],
+  );
 }
 
 /**
@@ -305,44 +393,42 @@ export function useChatComposer(input: ComposerInput) {
     const current = latest();
     return { ...current, activeSessionId: current.chat.activeSessionId };
   }, [latest]);
-  const sending = useRef(false);
+  const submit = useSubmissions(context);
   const send = useCallback(
-    async (submission: ComposerSubmission) => {
-      if (sending.current) return;
-      sending.current = true;
-      try {
-        await sendSubmission(context(), submission);
-      } finally {
-        sending.current = false;
-      }
-    },
-    [context],
+    (submission: ComposerSubmission) =>
+      submit(submission, (current, onNoted) =>
+        sendSubmission(current, submission, onNoted),
+      ),
+    [submit],
   );
   /** Sends the edited prompt: the chat restarts from it. */
   const submitEdit = async (submission: ComposerSubmission) => {
     const target = edit.activeEdit;
+    if (!target) return;
     const current = context();
-    if (target) edit.markSending(target.messageId, true);
+    const held = current.outbox.hold(
+      editOf(target.sessionId, target.messageId),
+      submission.text,
+      submission.skillIds,
+    );
+    edit.markSending(target.messageId);
+    current.setError(null);
     try {
-      await submitPromptEdit(current, target, submission);
+      await submitPromptEdit(current, target, submission, held.release);
     } catch (error) {
-      // The composer puts the text back into this edit.
-      if (target) edit.markSending(target.messageId, false);
-      throw error;
+      edit.reopen(target, held.giveBack() ? submission.attachments : []);
+      reportUnsent(context(), target.sessionId, error);
+      return;
     }
-    if (target) edit.finish(target.messageId);
+    edit.finish(target.messageId);
     await finishPromptEdit(current);
   };
   const scheduleDraft = useCallback(
     (submission: ComposerSubmission, sendAt: Date) =>
-      scheduleSubmission(context(), submission, sendAt),
-    [context],
-  );
-  const restoreToDraft = useCallback(
-    (messages: readonly UnsentMessage[]) => {
-      restoreDraft(latest(), messages);
-    },
-    [latest],
+      submit(submission, (current, onNoted) =>
+        scheduleSubmission(current, submission, sendAt, onNoted),
+      ),
+    [submit],
   );
   return {
     activeEdit: edit.activeEdit,
@@ -350,7 +436,6 @@ export function useChatComposer(input: ComposerInput) {
     setComposerAttachments: edit.setComposerAttachments,
     searchMentions: useMentionSearch(input.client, input.navigator),
     ...{ send, startEdit: edit.startEdit, submitEdit, scheduleDraft },
-    restoreToDraft,
-    ...useQueueAndNotice(input, restoreToDraft),
+    ...useQueueAndNotice(input),
   };
 }

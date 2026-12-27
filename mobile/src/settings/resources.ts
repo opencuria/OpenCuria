@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useLatest } from "../ui/useLatest";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 
 export interface ResourceState<T> {
   data: T | undefined;

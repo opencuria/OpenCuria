@@ -393,4 +393,51 @@ describe('idle snapshot reconciliation', () => {
     expect(partsMock).toHaveBeenCalledTimes(2)
     expect(store.messagesBySession['session-1']?.[0]?.content).toBe('final')
   })
+
+  it('loads the text of an answer that got lost on the way, once', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession({ status: 'busy' })]
+    const answer = (output: string) =>
+      makeMessage({
+        id: 'assistant-1',
+        role: 'assistant',
+        content: '',
+        position: 1,
+        parts: [
+          {
+            id: 'text-1',
+            session_id: 'session-1',
+            type: 'text',
+            state: 'running',
+            title: '',
+            output,
+          },
+        ],
+      })
+    const receive = (text: string, textOffset: number) => {
+      store.handlePartUpdated(
+        'session-1',
+        { text },
+        { messageId: 'assistant-1', partId: 'text-1', textOffset },
+      )
+    }
+    const shown = () => store.messagesBySession['session-1']?.[0]?.parts[0]?.output
+    store.messagesBySession['session-1'] = [answer('one ')]
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
+      session: makeSession({ status: 'busy' }),
+      messages: [answer('one two three ')],
+    })
+
+    receive('three ', 8)
+    receive('four', 14)
+    expect(shown()).toBe('one three four')
+    await vi.waitFor(() => {
+      expect(shown()).toBe('one two three four')
+    })
+    receive('four', 14)
+    receive('!', 18)
+    expect(shown()).toBe('one two three four!')
+    expect(partsMock).toHaveBeenCalledTimes(1)
+  })
 })

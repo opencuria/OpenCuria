@@ -4,6 +4,7 @@
  * each repository's `.opencuria/test-logins.json` while the workspace runs:
  * user names and passwords to see and copy, and the entries that were skipped.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { onMounted, ref } from 'vue'
 import type { TestLoginFile } from '@opencuria/client/logins'
 import { TEST_LOGINS_FILE } from '@opencuria/chat-core/testLogins'
@@ -21,7 +22,7 @@ onMounted(async () => {
   try {
     files.value = (await workspaceTestLogins(props.workspaceId)).files
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Could not load the test logins.'
+    error.value = errorMessage(e, 'Could not load the test logins.')
   } finally {
     loading.value = false
   }

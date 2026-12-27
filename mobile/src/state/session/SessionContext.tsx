@@ -20,11 +20,16 @@ import {
   type RegisterResource,
   type SignOutCleanup,
 } from "./sessionResources";
+import { useVersionCheck, type VersionProblem } from "./serverVersion";
 import { useSessionState, type SessionState } from "./sessionState";
 
 interface SessionContextValue extends SessionState {
   login: (serverUrl: string, email: string, password: string) => Promise<void>;
   retry: () => Promise<void>;
+  /** This app and the server cannot work together. */
+  versionProblem: VersionProblem | null;
+  /** Asks the server for its version again. */
+  checkVersion: () => Promise<void>;
   signOut: () => Promise<void>;
   /** Signs out every device, this one included; throws when the server cannot. */
   signOutEverywhere: () => Promise<void>;
@@ -75,6 +80,10 @@ function SessionProvider({
     foregroundRefreshersRef: resources.foregroundRefreshersRef,
   });
 
+  const { versionProblem, checkVersion } = useVersionCheck(
+    state.client,
+    state.offline,
+  );
   const { setError } = handles;
   const clearError = useCallback(() => {
     setError(null);
@@ -89,6 +98,8 @@ function SessionProvider({
       ...state,
       login: actions.login,
       retry: actions.retry,
+      versionProblem,
+      checkVersion,
       signOut: actions.signOut,
       signOutEverywhere: actions.signOutEverywhere,
       updateProfile: actions.updateProfile,
@@ -103,6 +114,8 @@ function SessionProvider({
     [
       state,
       actions,
+      versionProblem,
+      checkVersion,
       selectOrganization,
       registerResource,
       registerSignOutCleanup,

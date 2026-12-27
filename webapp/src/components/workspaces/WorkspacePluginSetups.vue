@@ -5,6 +5,7 @@
  * the tail of its output), and "Set up again". Only the workspace owner sees
  * it. While a setup runs the list refreshes itself.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref } from 'vue'
 import { ChevronRight, RotateCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -59,7 +60,7 @@ async function rerun(pluginId: string): Promise<void> {
   try {
     setups.value = await rerunWorkspaceSetup(props.workspaceId, pluginId)
   } catch (cause: unknown) {
-    error.value = cause instanceof Error ? cause.message : 'The setup could not start.'
+    error.value = errorMessage(cause, 'The setup could not start.')
   } finally {
     rerunning.value = null
   }

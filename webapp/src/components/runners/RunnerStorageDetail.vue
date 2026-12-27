@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { Camera, Clock, Layers, RefreshCw, Search, Server, TriangleAlert } from '@lucide/vue'
@@ -30,6 +31,7 @@ import DetailHeader from '@/components/common/DetailHeader.vue'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
 import RunnerAdminActions from './RunnerAdminActions.vue'
+import RunnerSoftwareSection from './RunnerSoftwareSection.vue'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'
@@ -228,7 +230,7 @@ async function cancel(id: string) {
     await cancelDeletion(id)
     await load()
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Cancellation refused'
+    actionError.value = errorMessage(e, 'Cancellation refused')
   } finally {
     busy.value = false
   }
@@ -253,7 +255,7 @@ async function rebuild(definition: string) {
     await updateRunnerImageBuild(definition, props.runner.id, { action: 'rebuild' })
     await load()
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Rebuild refused'
+    actionError.value = errorMessage(e, 'Rebuild refused')
   } finally {
     busy.value = false
   }
@@ -290,6 +292,7 @@ async function rebuild(definition: string) {
         <RunnerAdminActions v-if="manages" :runner="runner" @deleted="emit('back')" />
       </template>
     </DetailHeader>
+    <RunnerSoftwareSection :runner="runner" />
     <div
       v-if="error"
       role="alert"

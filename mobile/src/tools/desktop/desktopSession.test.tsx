@@ -9,6 +9,8 @@ jest.mock("expo-crypto", () => ({
 }));
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
+/** Longer than a desktop may take to start. */
+const STARTUP_EXPIRED_MS = 31_000;
 
 async function flush() {
   for (let index = 0; index < 6; index += 1)
@@ -154,7 +156,7 @@ describe("useDesktopViewer", () => {
     await flush();
   });
 
-  it("refreshes on desktop events of this workspace, reconnects and returning to the app", async () => {
+  it("refreshes on desktop events of this workspace and returning to the app", async () => {
     const fake = fakeClient();
     let appState: ((state: AppStateStatus) => void) | null = null;
     jest
@@ -183,6 +185,32 @@ describe("useDesktopViewer", () => {
     });
     await flush();
     expect(fake.desktop.renew.mock.calls.length).toBeGreaterThan(renewals);
+  });
+
+  it("starts the desktop once more when the app returns after a start without an answer", async () => {
+    const fake = fakeClient();
+    const away = new TypeError("Network request failed");
+    fake.desktop.start.mockRejectedValueOnce(away);
+    fake.desktop.status.mockRejectedValue(away);
+    let appState: ((state: AppStateStatus) => void) | null = null;
+    jest
+      .spyOn(AppState, "addEventListener")
+      .mockImplementation((_type, listener) => {
+        appState = listener;
+        return { remove: jest.fn() };
+      });
+    const { result } = renderViewer(fake.client);
+    await flush();
+    await act(() => jest.advanceTimersByTimeAsync(STARTUP_EXPIRED_MS));
+    expect(result.current.snapshot.startupFailed).toBe(true);
+
+    fake.desktop.status.mockImplementation(fake.desktop.renew);
+    act(() => {
+      appState?.("active");
+    });
+    await flush();
+    expect(fake.desktop.start).toHaveBeenCalledTimes(2);
+    expect(result.current.snapshot.startupFailed).toBe(false);
   });
 
   it("releases its workspace subscription and listeners when unmounted", async () => {

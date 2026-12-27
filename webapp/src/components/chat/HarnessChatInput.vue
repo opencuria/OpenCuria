@@ -16,6 +16,9 @@ import { BookText, Loader2, Paperclip, X } from '@lucide/vue'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { FileNode } from '@/types'
 import type { SelectableSkill } from '@opencuria/chat-core/plugins'
+import { revisedDraft } from '@opencuria/chat-core/restoredDraft'
+import { newChatOf } from '@opencuria/chat-core/unsentMessages'
+import { isTypingOutside } from '@/lib/typingFocus'
 import { resolveCatalogModel } from '@opencuria/chat-core/harnessModels'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import { useChatInputCache } from '@/composables/useChatInputCache'
@@ -25,6 +28,7 @@ import { useComposerContext } from '@/composables/composer/useComposerContext'
 import { useComposerMentions } from '@/composables/composer/useComposerMentions'
 import { openProviderSettings, useComposerModels } from '@/composables/composer/useComposerModels'
 import { useComposerSkills } from '@/composables/composer/useComposerSkills'
+import { useReturnedTexts } from '@/composables/composer/useReturnedTexts'
 import { useComposerTaskSync } from '@/composables/composer/useComposerTaskSync'
 import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
 import { useComposerTextareaResize } from '@/composables/composer/useComposerTextareaResize'
@@ -92,6 +96,7 @@ const run = computed(() => {
   const state: ComposerRunState = props.run ?? {}
   return {
     disabled: state.disabled ?? false,
+    locked: state.locked ?? false,
     sending: state.sending ?? false,
     stoppable: state.stoppable ?? false,
     stopping: state.stopping ?? false,
@@ -129,7 +134,7 @@ const { selectedSkillIds, selectedSkills, addSkill, addSkills, removeSkill } = u
   props.task?.skillIds ?? [],
 )
 
-const { loadFromCache, saveToCache, clearCache } = useChatInputCache(
+const { loadFromCache, saveToCache, clearCache, moveToEngine } = useChatInputCache(
   () => workspaceId.value ?? '',
   () => props.session?.sessionId,
   () => localHarnessId.value,
@@ -138,7 +143,7 @@ const { loadFromCache, saveToCache, clearCache } = useChatInputCache(
 const models = useComposerModels(
   selectionProps,
   isScheduledTask,
-  { prompt, load: loadFromCache, save: saveToCache, clear: clearCache },
+  { prompt, load: loadFromCache, moveToEngine },
   {
     model: (value) => {
       emit('update:model', value)
@@ -166,6 +171,7 @@ const {
   recentEntries,
   recentModels,
   modelLoading,
+  modelsUnavailable,
   providerMissing,
   harnessLabel,
   setHarnessMode,
@@ -257,11 +263,17 @@ watch(
 )
 
 onMounted(() => {
-  if (!isScheduledTask.value) {
-    const cached = loadFromCache()
-    if (cached) prompt.value = cached
-  }
+  if (!isScheduledTask.value) prompt.value = loadFromCache()
   models.start()
+  if (!isScheduledTask.value) {
+    useReturnedTexts(
+      () => props.session?.sessionId ?? newChatOf(workspaceId.value ?? ''),
+      (texts) => {
+        prompt.value = revisedDraft(prompt.value, texts)
+        addSkills(texts.skillIds)
+      },
+    )
+  }
   void nextTick(() => {
     resizeTextarea()
     textareaSize.observe()
@@ -271,7 +283,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   models.dispose()
   uploads.dispose()
-  if (!isScheduledTask.value) saveToCache(prompt.value)
   textareaSize.dispose()
   mentions.dispose()
 })
@@ -338,42 +349,15 @@ function submitDraft(at?: Date): void {
   closeComposerQuery()
 }
 
+/** Go on in the composer, unless the user started to type elsewhere meanwhile. */
 function focusTextarea(): void {
-  textareaRef.value?.focus(true)
-}
-
-function clearInput(): void {
-  prompt.value = ''
-  selectedSkillIds.value = []
-  if (!isScheduledTask.value) clearCache()
-}
-
-/**
- * Prefill the composer without sending (OpenCode fork parity: navigate
- * with prompt). Persists to the per-session cache so it survives remounts.
- * `append` keeps existing text and adds `text` after a blank line (restoring
- * withdrawn or stopped steers or a failed send); `skillIds` reselects skills;
- * `focus` moves the caret to the end.
- */
-function setPrompt(
-  text: string,
-  options: { append?: boolean; focus?: boolean; skillIds?: string[] } = {},
-): void {
-  // Appending keeps what the user already typed; restored text follows after
-  // a blank line.
-  const current = prompt.value.replace(/\s+$/, '')
-  const next = options.append && current ? `${current}\n\n${text}` : text
-  prompt.value = next
-  addSkills(options.skillIds ?? [])
-  if (!isScheduledTask.value) saveToCache(next)
-  void nextTick(resizeTextarea)
-  if (options.focus) focusTextarea()
+  if (!isTypingOutside(textareaRef.value?.el)) textareaRef.value?.focus(true)
 }
 
 const setSuggestionAnchor = elementRef(suggestionAnchor, HTMLElement)
 const setFileInput = elementRef(fileInputRef, HTMLInputElement)
 
-defineExpose({ clearInput, chooseMention, setPrompt, uploadChatFiles })
+defineExpose({ focus: focusTextarea, chooseMention, uploadChatFiles })
 
 function onComposerKeydown(e: KeyboardEvent): void {
   if (e.key === 'Tab' && e.shiftKey) {
@@ -421,7 +405,16 @@ function onComposerKeydown(e: KeyboardEvent): void {
             </span>
           </div>
           <button
-            v-if="providerMissing"
+            v-if="modelsUnavailable"
+            type="button"
+            data-testid="composer-models-retry"
+            class="mx-4 mt-3 w-fit cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+            @click="models.loadProviderModels()"
+          >
+            Models could not be loaded. <span class="underline">Try again</span>
+          </button>
+          <button
+            v-else-if="providerMissing"
             type="button"
             data-testid="composer-provider-cta"
             class="mx-4 mt-3 w-fit cursor-pointer rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
@@ -446,7 +439,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
             <ComposerRichEditor
               ref="textareaRef"
               v-model="prompt"
-              :disabled="run.disabled"
+              :disabled="run.locked"
               :placeholder="placeholder"
               :aria-label="isScheduledTask ? 'Scheduled task prompt' : 'Chat prompt'"
               :aria-invalid="task ? Boolean(task.promptError) : undefined"

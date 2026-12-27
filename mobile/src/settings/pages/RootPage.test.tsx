@@ -1,4 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react-native";
+import { ApiRequestError } from "@opencuria/client/api";
+import { actAsync } from "../../ui/testing.fixtures";
 import type { Organization } from "@opencuria/client/types/account";
 import {
   confirmAlert,
@@ -9,9 +11,10 @@ import {
 } from "../testUtils";
 import { RootPage } from "./RootPage";
 
-jest.mock("expo-application", () => ({
-  nativeApplicationVersion: "1.4.0",
-  nativeBuildVersion: "42",
+jest.mock("expo-application", () => ({ nativeBuildVersion: "42" }));
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: { expoConfig: { extra: { opencuriaVersion: "1.4" } } },
 }));
 const mockNotifications = { notifications: true };
 jest.mock("../../notifications/NotificationContext", () => ({
@@ -64,7 +67,7 @@ describe("RootPage", () => {
     expect(
       screen.getByRole("link", { name: "Notifications, On" }),
     ).toBeTruthy();
-    expect(screen.getByText("OpenCuria 1.4.0 (42)")).toBeTruthy();
+    expect(screen.getByText("OpenCuria 1.4 (42)")).toBeTruthy();
   });
 
   it("shows members only the pages they may use", () => {
@@ -84,6 +87,42 @@ describe("RootPage", () => {
       "settings-password",
       "settings-devices",
     ]);
+  });
+
+  describe("the installation's version", () => {
+    const instancePage = async (
+      version: () => Promise<{ version: string; major: number }>,
+      own = {},
+    ) => {
+      renderSettingsPage(<RootPage />, {
+        client: mockClient({ instance: { version } }),
+        admin: false,
+        environment: { isInstanceAdmin: true, ...own },
+      });
+      await actAsync(() => undefined);
+      return links().includes("settings-instance");
+    };
+    const answers = jest.fn(() =>
+      Promise.resolve({ version: "1.4", major: 1 }),
+    );
+
+    it("is for instance admins, whatever they are in the organization", async () => {
+      await expect(instancePage(answers)).resolves.toBe(true);
+      answers.mockClear();
+      await expect(
+        instancePage(answers, { isInstanceAdmin: false }),
+      ).resolves.toBe(false);
+      expect(answers).not.toHaveBeenCalled();
+    });
+
+    it("is missing on a server that cannot tell it", async () => {
+      // LEGACY(server-without-version)
+      await expect(
+        instancePage(() =>
+          Promise.reject(new ApiRequestError(404, "Not Found")),
+        ),
+      ).resolves.toBe(false);
+    });
   });
 
   it("offers no password change to accounts without a password", () => {

@@ -16,7 +16,7 @@ import type {
 import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { omitKeys } from '@/lib/records'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage, loadFailure } from '@opencuria/client/failures'
 import { useWorkspaceStore } from './workspaces'
 import { useNotificationStore } from './notifications'
 
@@ -213,8 +213,9 @@ function createProcessLoads(state: ProcessState) {
         return rows
       })
       .catch((e: unknown) => {
-        if (current())
-          errorByWorkspace.value[workspaceId] = errorMessage(e, 'Failed to load processes')
+        if (!current()) return []
+        const shown = Boolean(processesByWorkspace.value[workspaceId]?.length)
+        errorByWorkspace.value[workspaceId] = loadFailure(e, 'Failed to load processes', shown)
         return []
       })
       .finally(() => {

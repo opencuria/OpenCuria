@@ -20,7 +20,7 @@ import type {
   VisualSurface,
   VisualSurfaceSpec,
 } from "@opencuria/chat-core/visualRecorder";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { useLatest } from "../ui/useLatest";
 import { useRecordingSurface } from "../voice/useRecordingSurface";
 import type { MarkdownMedia } from "./markdownMedia";

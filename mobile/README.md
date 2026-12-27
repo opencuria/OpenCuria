@@ -78,6 +78,14 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
 - Offline data (opened chats, their pictures, composer drafts) is cached per account
   in `src/offline/`, never in AsyncStorage, which installed apps share; sign out
   deletes it together with saved recordings.
+- Every message goes through the account's `MessageOutbox` (`src/state/messageOutbox.ts`):
+  noted on the device before it leaves and sent again under the same
+  `client_message_id`, so it arrives exactly once even if the app is ended meanwhile.
+  Text that is not sent (refused, or taken out of the chat's queue by stopping or
+  withdrawing) stays there until it is back in the draft of its chat.
+- The app works with every server of its own major version. `OPENCURIA_VERSION`
+  (default `0.0-local`: works with any) names the release at build time;
+  `src/state/session/serverVersion.ts` compares it at sign-in and after each reconnect.
 - Push notifications and Live Activities arrive only through the push proxy fixed in
   `app.config.ts` ([`push-proxy/`](../push-proxy/README.md)), end-to-end encrypted
   and decrypted on the device ([`modules/opencuria-push`](modules/opencuria-push/README.md)).

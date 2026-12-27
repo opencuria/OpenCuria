@@ -76,7 +76,7 @@ describe("desktop status", () => {
     });
     expect(screenNotice(facts({ recoveryError: true }))).toMatchObject({
       kind: "failed",
-      detail: undefined,
+      title: "The desktop cannot be reached. Trying again…",
     });
     expect(screenNotice(facts({ viewerStatus: "disconnected" }))?.title).toBe(
       "Desktop disconnected. Reconnecting…",

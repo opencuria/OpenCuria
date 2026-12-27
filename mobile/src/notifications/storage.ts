@@ -44,7 +44,7 @@ export class NotificationStorage {
             deviceId: value.deviceId,
             notifications: value.notifications,
             liveActivities: value.liveActivities,
-            // Records of earlier versions lack it.
+            // LEGACY(first-app-records): earlier versions did not store it.
             liveActivityStarts: value.liveActivityStarts === true,
           };
       } catch {

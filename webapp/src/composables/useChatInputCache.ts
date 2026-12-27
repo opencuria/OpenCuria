@@ -1,12 +1,9 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import type { HarnessId } from '@opencuria/chat-core/harness'
-import { createChatInputCache, type ChatInputScope } from '@opencuria/chat-core/chatInputCache'
-import { STORED_FAMILIES, familyStorage } from '@/lib/browserStorage'
+import type { ChatInputScope } from '@opencuria/chat-core/chatInputCache'
+import { chatDrafts } from '@/lib/chatDrafts'
 
-/** Drafts live in this tab: they survive a reload, not closing the tab. */
-const drafts = familyStorage(STORED_FAMILIES.chatInput)
-const cache = createChatInputCache(() => (typeof window === 'undefined' ? null : drafts))
-
+/** The draft of one composer's chat. */
 export function useChatInputCache(
   workspaceId: MaybeRefOrGetter<string>,
   chatId?: MaybeRefOrGetter<string | null | undefined>,
@@ -19,12 +16,15 @@ export function useChatInputCache(
   }))
 
   return {
-    loadFromCache: (): string => cache.load(scope.value),
+    loadFromCache: (): string => chatDrafts.load(scope.value),
     saveToCache: (text: string): void => {
-      cache.save(scope.value, text)
+      chatDrafts.save(scope.value, text)
     },
     clearCache: (): void => {
-      cache.clear(scope.value)
+      chatDrafts.clear(scope.value)
     },
+    /** `text` leaves the chat's draft for that of another engine; returns the draft there. */
+    moveToEngine: (engine: HarnessId, text: string): string =>
+      chatDrafts.move(scope.value, { ...scope.value, harnessId: engine }, text),
   }
 }

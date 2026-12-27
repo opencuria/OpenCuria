@@ -12,7 +12,7 @@ import { canTransferFile, fileTransferLimitMessage } from '@opencuria/chat-core/
 import type { WorkspaceFileUploadResult } from '@opencuria/client/files'
 import { listWorkspaceFiles, findWorkspaceFiles } from '@/services/socket'
 import { startDownload, workspaceFiles } from '@/services/workspaceFiles'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage } from '@opencuria/client/failures'
 import { useWorkspaceStore } from './workspaces'
 import { useNotificationStore } from '@/stores/notifications'
 import { useSidePanelStore } from '@/stores/sidePanel'
@@ -35,24 +35,20 @@ function isAbort(error: unknown, signal?: AbortSignal): boolean {
 
 const ROOT = '/workspace'
 
-function toNodes(entries: FileEntry[]): FileNode[] {
-  return entries.map((e) => ({
-    name: e.name,
-    path: e.path,
-    type: e.type,
-    size: e.size,
-    isExpanded: false,
-  }))
-}
-
-function setChildNodes(nodes: FileNode[], parentPath: string, children: FileNode[]): void {
-  for (const node of nodes) {
-    if (node.path === parentPath) {
-      node.children = children
-      return
+/** Nodes of a listing; a directory listed again keeps what was loaded below it. */
+function toNodes(entries: FileEntry[], previous: FileNode[] = []): FileNode[] {
+  const known = new Map(previous.map((node) => [node.path, node.children]))
+  return entries.map((e) => {
+    const children = e.type === 'directory' ? known.get(e.path) : undefined
+    return {
+      name: e.name,
+      path: e.path,
+      type: e.type,
+      size: e.size,
+      isExpanded: false,
+      ...(children ? { children } : {}),
     }
-    if (node.children) setChildNodes(node.children, parentPath, children)
-  }
+  })
 }
 
 function findNode(nodes: FileNode[], targetPath: string): FileNode | null {
@@ -96,11 +92,13 @@ function createTree(controllers: Controllers) {
   const tree = ref<FileNode[]>([])
   const expandedPaths = ref<Set<string>>(new Set())
   const loadingPaths = ref<Set<string>>(new Set())
+  /** The last listing of the root failed; an empty tree then says nothing. */
+  const loadFailed = ref(false)
 
   function setTree(path: string, entries: FileEntry[]): void {
-    const nodes = toNodes(entries)
-    if (path === ROOT) tree.value = nodes
-    else setChildNodes(tree.value, path, nodes)
+    const directory = findNode(tree.value, path)
+    if (path === ROOT) tree.value = toNodes(entries, tree.value)
+    else if (directory) directory.children = toNodes(entries, directory.children)
   }
 
   async function requestDirectory(
@@ -119,9 +117,11 @@ function createTree(controllers: Controllers) {
         const result = await listWorkspaceFiles(workspaceId, path, requestSignal)
         if (requestSignal.aborted) return null
         if (updateTree) setTree(path, result.entries)
+        if (updateTree && path === ROOT) loadFailed.value = false
         return result.entries
       })
     } catch {
+      if (updateTree && path === ROOT) loadFailed.value = true
       return null
     } finally {
       if (updateTree) loading.delete(path)
@@ -169,6 +169,7 @@ function createTree(controllers: Controllers) {
     tree,
     expandedPaths,
     loadingPaths,
+    loadFailed,
     setTree,
     fetchDirectory,
     fetchDirectoryEntries,
@@ -262,7 +263,7 @@ function createTransfers(controllers: Controllers, tree: Tree) {
       return result
     } catch (error) {
       if (!isAbort(error, input.signal)) {
-        const message = error instanceof Error ? error.message : ''
+        const message = errorMessage(error, '')
         useNotificationStore().error('Upload failed', message || 'The file could not be uploaded.')
       }
       return null
@@ -283,6 +284,7 @@ function resetExplorer(
   tree.tree.value = []
   tree.expandedPaths.value = new Set()
   tree.loadingPaths.value = new Set()
+  tree.loadFailed.value = false
 }
 
 export const useFileExplorerStore = defineStore('fileExplorer', () => {
@@ -295,6 +297,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     expandedPaths: tree.expandedPaths,
     selectedPath: navigation.selectedPath,
     loadingPaths: tree.loadingPaths,
+    loadFailed: tree.loadFailed,
     // actions
     setTree: tree.setTree,
     toggleExpand: tree.toggleExpand,

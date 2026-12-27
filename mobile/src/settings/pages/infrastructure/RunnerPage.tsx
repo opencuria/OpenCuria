@@ -13,6 +13,7 @@ import { showFailure, usePageActions, type PageActions } from "../../feedback";
 import { usePolling } from "../../usePolling";
 import {
   replaceRunner,
+  useLiveRunners,
   useRunner,
   useRunnerMetrics,
   useRunnerStorage,
@@ -30,6 +31,7 @@ import {
   canManageRunner,
   isInstanceRunner,
 } from "@opencuria/chat-core/runnerAccess";
+import { softwareSections, useRunnerSoftware } from "./runnerSoftware";
 import { runnerConnection } from "./runners";
 
 /**
@@ -56,7 +58,7 @@ function useRunnerActions(runnerId: string, manages: boolean) {
       }
     });
   const scanning = scan !== null && !scanFinished(storage.data, scan);
-  return { storage, busy, run, refresh, scanning };
+  return { storage, busy, track, run, refresh, scanning };
 }
 
 /**
@@ -205,10 +207,10 @@ function useHandlers(
 }
 
 /**
- * One runner (admins): connection and load; for those who manage it also
- * QEMU limits, the storage inventory with its images and activities that
- * need attention. Instance admins share it with all organizations or move
- * it to this one.
+ * One runner (admins): connection and load; for those who manage it also its
+ * software and the updates of it, QEMU limits, the storage inventory with its
+ * images and activities that need attention. Instance admins share it with all
+ * organizations or move it to this one.
  */
 export function RunnerPage({
   runnerId,
@@ -216,13 +218,16 @@ export function RunnerPage({
   runnerId: string;
 }): React.JSX.Element {
   const settings = useSettings();
-  const { runners, runner } = useRunner(runnerId);
+  const listed = useRunner(runnerId);
+  const { runners, runner } = listed;
+  useLiveRunners(runners);
   const manages = runner !== undefined && canManageRunner(runner, settings);
   const metrics = useRunnerMetrics(runnerId);
-  const { storage, busy, run, refresh, scanning } = useRunnerActions(
+  const { storage, busy, track, run, refresh, scanning } = useRunnerActions(
     runnerId,
     manages,
   );
+  const software = useRunnerSoftware(runnerId, listed, { busy, track });
   const handlers = useHandlers(runner, run);
   const changeScope = useScopeChange(runners, run);
   usePolling(storage.reload, 10000, manages);
@@ -254,6 +259,7 @@ export function RunnerPage({
   };
   const sections: NativeFormSection[] = [
     runnerSection(runner, manages),
+    ...softwareSections(runner, software),
     ...resourceSections(metrics.data),
     ...(manages ? managedSections(inventory, storage.data, handlers) : []),
     ...(moves

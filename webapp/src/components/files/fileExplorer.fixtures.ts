@@ -7,6 +7,7 @@ export const explorer = reactive({
   tree: [] as FileNode[],
   expandedPaths: new Set<string>(),
   loadingPaths: new Set<string>(),
+  loadFailed: false,
   selectedPath: null as string | null,
   fetchDirectory: vi.fn(() => Promise.resolve()),
   toggleExpand: vi.fn(),
@@ -21,6 +22,7 @@ export function resetExplorer(): void {
   explorer.tree = []
   explorer.expandedPaths = new Set()
   explorer.loadingPaths = new Set()
+  explorer.loadFailed = false
   explorer.selectedPath = null
   for (const spy of [
     explorer.fetchDirectory,

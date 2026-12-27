@@ -126,17 +126,29 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
     return Boolean(messageId && this.discarded.get(sessionId)?.has(messageId));
   }
 
-  /** A server message as shown: stored details merged in, ids set. */
+  /** The loaded detail of a part, from the transcript or kept aside. */
+  private knownDetail(
+    sessionId: string,
+    partId: string,
+    previousParts: Map<string, HarnessPart>,
+  ): HarnessPart | undefined {
+    const prior = previousParts.get(partId);
+    return prior?.detail_loaded ? prior : this.cachedDetail(sessionId, partId);
+  }
+
+  /**
+   * A server message as shown: ids set, and stored details merged into the
+   * rows the server sends without them. A row it sends whole is the newer one.
+   */
   protected hydrate(
     sessionId: string,
     message: HarnessMessage,
     previousParts: Map<string, HarnessPart>,
   ): HarnessMessage {
     const parts = message.parts.map((raw) => {
-      const prior = previousParts.get(raw.id);
-      const cached = prior?.detail_loaded
-        ? prior
-        : this.cachedDetail(sessionId, raw.id);
+      const cached = raw.detail_loaded
+        ? undefined
+        : this.knownDetail(sessionId, raw.id, previousParts);
       const merged = cached
         ? {
             ...raw,

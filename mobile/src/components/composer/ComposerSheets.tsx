@@ -102,6 +102,7 @@ const SHEET_CONTENT: Partial<Record<ComposerSheet["kind"], SheetRenderer>> = {
     props.queue ? (
       <QueueSheet
         steers={top.queue ?? []}
+        sending={top.sending ?? []}
         scheduled={top.scheduled ?? []}
         queue={props.queue}
         onChangeTime={props.onChangeTime}

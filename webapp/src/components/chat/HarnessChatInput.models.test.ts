@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import * as harnessApi from '@/services/harness.api'
 import type { components } from '@opencuria/chat-core/generated/openapi'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { ApiRequestError } from '@opencuria/client/api'
 import { useAuthStore } from '@/stores/auth'
 import {
   codexModels,
@@ -325,7 +326,9 @@ describe('HarnessChatInput model selection', () => {
 
   it('reports external auth/catalog failure explicitly instead of using native models', async () => {
     enableCodex()
-    codexModelsMock.mockRejectedValue(new Error('Unauthorized'))
+    codexModelsMock.mockRejectedValue(
+      new ApiRequestError(502, 'Engine model catalog is temporarily unavailable', 'provider_error'),
+    )
     const wrapper = mountInput({ harnessId: 'codex', model: 'chatgpt/gpt-6.1-sol' })
     await flushPromises()
     expect(wrapper.get('[data-testid="composer-provider-cta"]').text()).toContain(

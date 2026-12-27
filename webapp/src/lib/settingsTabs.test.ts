@@ -5,6 +5,7 @@ describe('resolveSettingsTab', () => {
   it('resolves current tabs', () => {
     expect(resolveSettingsTab('plugins')).toBe('plugins')
     expect(resolveSettingsTab('account')).toBe('account')
+    expect(resolveSettingsTab('instance')).toBe('instance')
   })
 
   it('falls back to general for unknown values', () => {

@@ -98,6 +98,31 @@ describe("WorkspaceOverviewStore", () => {
     expect(report).toHaveBeenLastCalledWith("Server down");
   });
 
+  it("keeps the lists without a word while the server is away", async () => {
+    const source = client();
+    const { store, report } = started(source);
+    const away = new TypeError("Network request failed");
+    source.workspaces.list.mockRejectedValueOnce(away);
+    await store.load(context());
+    const silent =
+      "The server did not answer. Check your connection and try again.";
+    expect(store.getSnapshot()).toMatchObject({
+      workspacesError: silent,
+      loading: false,
+    });
+    expect(report).toHaveBeenLastCalledWith(silent);
+
+    await store.load(context());
+    source.workspaces.list.mockRejectedValueOnce(away);
+    await store.load(context(), true);
+    expect(store.getSnapshot()).toMatchObject({
+      workspaces: [ready],
+      workspacesError: null,
+      loading: false,
+    });
+    expect(report).toHaveBeenLastCalledWith(null);
+  });
+
   it("answers only the latest load and nothing after stop", async () => {
     const source = client();
     let answer: (workspaces: Workspace[]) => void = () => undefined;

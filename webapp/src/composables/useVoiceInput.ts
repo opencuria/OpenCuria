@@ -1,4 +1,5 @@
 /** Bounded, cancellable microphone lifecycle shared by the voice composer UI. */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import {
   VOICE_BITS_PER_SECOND,
@@ -151,9 +152,7 @@ function microphoneError(cause: unknown): string {
 
 function processingError(cause: unknown): string {
   if (cause instanceof VoiceTranscriptionError) return cause.failure.message
-  return cause instanceof Error
-    ? cause.message
-    : 'Voice input could not be processed. Retry or discard the recording.'
+  return errorMessage(cause, 'Voice input could not be processed. Retry or discard the recording.')
 }
 
 /** What the composer shows while a transcription waits for its next attempt. */
@@ -177,9 +176,7 @@ function waitNotice(wait: VoiceWait | null): VoiceWaitNotice | null {
 }
 
 function stopError(cause: unknown): string {
-  return cause instanceof Error
-    ? cause.message
-    : 'The pointing recording could not be saved. Please try again.'
+  return errorMessage(cause, 'The pointing recording could not be saved. Please try again.')
 }
 
 function cleanupWarning(transcript: VoiceTranscript, pointing: PointingResult | null): string {

@@ -9,6 +9,7 @@ import {
   createCredentialsApi,
   createDeletionsApi,
   createImagesApi,
+  createInstanceApi,
   createOrganizationsApi,
   createPluginsApi,
   createProviderAccountsApi,
@@ -41,6 +42,7 @@ function settingsApis(
     credentials: createCredentialsApi(at),
     deletions: createDeletionsApi(at),
     images: createImagesApi(at),
+    instance: createInstanceApi(at),
     organizations: createOrganizationsApi(at),
     plugins: createPluginsApi(at),
     providerAccounts: createProviderAccountsApi(at),
@@ -326,6 +328,7 @@ describe("settings API", () => {
     const client = settingsApis(fetch);
     await expect(client.runners.latestMetrics("r1")).resolves.toBeNull();
     await client.runners.update("r1", { qemu_max_active_vcpus: null });
+    await client.runners.startUpdate("r1");
     await client.runners.rotateToken("r1");
     await client.runners.remove("r1");
     await client.runners.disposeOperation("op 1", "acknowledge_interrupted");
@@ -342,6 +345,7 @@ describe("settings API", () => {
     expect(calls(fetch)).toEqual([
       ["/runners/r1/metrics/latest/", "GET", undefined],
       ["/runners/r1/", "PATCH", { qemu_max_active_vcpus: null }],
+      ["/runners/r1/update/", "POST", undefined],
       ["/runners/r1/rotate-token/", "POST", undefined],
       ["/runners/r1/", "DELETE", undefined],
       [
@@ -365,6 +369,21 @@ describe("settings API", () => {
           fingerprint: "fp",
         },
       ],
+    ]);
+  });
+
+  it("reads the installation's version and drives its update hint", async () => {
+    const fetch = recordingFetch(() => jsonResponse({ version: "1.4" }));
+    const client = settingsApis(fetch);
+    await expect(client.instance.version()).resolves.toEqual({
+      version: "1.4",
+    });
+    await client.instance.getUpdate();
+    await client.instance.changeUpdate({ check_enabled: false });
+    expect(calls(fetch)).toEqual([
+      ["/version/", "GET", undefined],
+      ["/instance/update/", "GET", undefined],
+      ["/instance/update/", "PATCH", { check_enabled: false }],
     ]);
   });
 
@@ -417,6 +436,29 @@ describe("settings API", () => {
     ]);
     expect(calls[1]?.body).toEqual(input);
     expect(calls[2]?.body).toEqual({ enabled: false });
+  });
+
+  it("creates a task again under its id until the server answers", async () => {
+    vi.useFakeTimers();
+    const { fetch, calls } = recordCalls(() =>
+      calls.length % 2 ? new Response("", { status: 502 }) : jsonResponse({}),
+    );
+    const { api } = clientOptions().create(fetch);
+    const tasks = createScheduledTasksApi(() => api);
+    const input = {
+      name: "Later",
+      workspace_id: "ws-1",
+      prompt: "Review",
+      recurrence: "once" as const,
+    };
+    const created = tasks.create({ ...input, client_message_id: "m-1" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(created).resolves.toEqual({});
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toEqual(calls[0]?.body);
+    // Without an id the server would create it twice.
+    await expect(tasks.create(input)).rejects.toMatchObject({ status: 502 });
+    vi.useRealTimers();
   });
 
   it("maps the ChatGPT login status of a lost or ended flow", async () => {

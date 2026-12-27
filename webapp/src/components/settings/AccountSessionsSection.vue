@@ -2,6 +2,7 @@
   AccountSessionsSection — devices the user is signed in on: sign one out, or all of them.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { onMounted, ref } from 'vue'
 import { Monitor, Smartphone } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -23,10 +24,6 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const ending = ref<string | null>(null)
 const confirmEverywhere = ref(false)
-
-function errorMessage(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback
-}
 
 function isMobile(session: LoginSession): boolean {
   return /\b(iOS|iPadOS|Android)\b/.test(session.device)

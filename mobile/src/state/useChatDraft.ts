@@ -14,12 +14,9 @@ import {
   type ChatInputCache,
   type ChatInputScope,
 } from "@opencuria/chat-core/chatInputCache";
-import {
-  chatDraftStore,
-  retainChatDraftStore,
-  type ChatDraftStore,
-  type DraftAccount,
-} from "./chatDrafts";
+import { revisedDraft } from "@opencuria/chat-core/restoredDraft";
+import { newChatOf } from "@opencuria/chat-core/unsentMessages";
+import type { ChatDraftStore } from "./chatDrafts";
 
 type DraftUpdate = string | ((current: string) => string);
 /** Whether the draft goes along with a change from one chat to another. */
@@ -41,13 +38,11 @@ interface ShownDraft {
  * foreground saves pending edits.
  */
 function useDraftStoreSync({
-  account,
   store,
   shown,
   latest,
   show,
 }: {
-  account: DraftAccount | null;
   store: ChatDraftStore;
   shown: RefObject<ShownDraft>;
   latest: RefObject<{ cache: ChatInputCache }>;
@@ -55,7 +50,7 @@ function useDraftStoreSync({
 }): void {
   useEffect(() => {
     let alive = true;
-    const release = retainChatDraftStore(account, store);
+    const release = store.retain();
     // Drafts saved on the device arrive after the first render; typing wins.
     void store.ready.then(() => {
       const { scope: current, text } = shown.current;
@@ -79,17 +74,59 @@ function useDraftStoreSync({
       unsubscribe();
       release();
     };
-  }, [account, store, show, shown, latest]);
+  }, [store, show, shown, latest]);
+}
+
+/**
+ * Text that was sent from the chat on screen (`key`) but did not reach the
+ * server, or was taken out of its queue, goes on in its draft; it leaves again
+ * once the chat shows that it did arrive.
+ */
+function useReturnedText({
+  key,
+  store,
+  shown,
+  latest,
+  setDraft,
+}: {
+  key: string | null;
+  store: ChatDraftStore;
+  shown: RefObject<ShownDraft>;
+  latest: RefObject<{ addSkills: (skillIds: string[]) => void }>;
+  setDraft: (update: DraftUpdate) => void;
+}): void {
+  useEffect(() => {
+    let alive = true;
+    const takeBack = () => {
+      const { scope } = shown.current;
+      if (!alive || !scope) return;
+      const returned = store.outbox.takeBack(
+        scope.sessionId ?? newChatOf(scope.workspaceId),
+      );
+      setDraft((current) => revisedDraft(current, returned));
+      const { skillIds } = returned;
+      if (skillIds.length > 0) latest.current.addSkills(skillIds);
+    };
+    void store.ready.then(takeBack);
+    const unsubscribe = store.outbox.subscribe(takeBack);
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [key, store, shown, latest, setDraft]);
 }
 
 /**
  * The composer draft of the chat on screen (`scope`), as in the webapp: each
  * chat, each workspace's new chat and each engine keeps its own draft, which
- * comes back when that chat shows again. Without a scope nothing is saved.
+ * comes back when that chat shows again, and with it what was sent there but
+ * did not reach the server; `addSkills` gets the skills selected for that.
+ * Without a scope nothing is saved.
  */
 export function useChatDraft(
-  account: DraftAccount | null,
+  store: ChatDraftStore,
   scope: ChatInputScope | null,
+  addSkills: (skillIds: string[]) => void,
 ): {
   draft: string;
   /** An edit of the draft on screen; it is saved for its chat. */
@@ -111,8 +148,6 @@ export function useChatDraft(
   /** Save edits now instead of after the typing pause. */
   flush: () => Promise<void>;
 } {
-  // Shared by every root of the account, so both see each other's edits.
-  const store = useMemo(() => chatDraftStore(account), [account]);
   const cache = useMemo(() => createChatInputCache(() => store), [store]);
   const key = scope ? chatInputCacheKey(scope) : null;
   const [draft, setShownDraft] = useState(() =>
@@ -120,9 +155,9 @@ export function useChatDraft(
   );
   // The chat whose draft is on screen; it changes with the layout effect.
   const shown = useRef<ShownDraft>({ key, scope, text: draft });
-  const latest = useRef({ cache, store, scope });
+  const latest = useRef({ cache, store, scope, addSkills });
   useLayoutEffect(() => {
-    latest.current = { cache, store, scope };
+    latest.current = { cache, store, scope, addSkills };
   });
   const followRule = useRef<DraftFollowRule | null>(null);
 
@@ -140,13 +175,13 @@ export function useChatDraft(
     followRule.current = null;
     shown.current = { key, scope: next, text: previous.text };
     if (previous.scope && next && rule?.(previous.scope, next)) {
-      cache.move(previous.scope, next, previous.text);
+      show(cache.move(previous.scope, next, previous.text));
       return;
     }
     show(next ? cache.load(next) : "");
   }, [key, cache, show]);
 
-  useDraftStoreSync({ account, store, shown, latest, show });
+  useDraftStoreSync({ store, shown, latest, show });
 
   const setDraft = useCallback(
     (update: DraftUpdate) => {
@@ -158,6 +193,7 @@ export function useChatDraft(
     },
     [show],
   );
+  useReturnedText({ key, store, shown, latest, setDraft });
 
   const flush = useCallback(() => latest.current.store.flush(), []);
 

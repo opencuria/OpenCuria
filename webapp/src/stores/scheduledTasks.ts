@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { loadFailure } from '@opencuria/client/failures'
 import { useAuthStore } from '@/stores/auth'
 import {
   createScheduledTask,
@@ -138,7 +139,8 @@ function createRefresh(state: TaskListState) {
       })
       .catch((error: unknown) => {
         if (!current()) return
-        loadError.value = error instanceof Error ? error.message : 'Could not load scheduled tasks.'
+        const shown = loaded.value && !loadError.value
+        loadError.value = loadFailure(error, 'Could not load scheduled tasks.', shown) ?? ''
         throw error
       })
       .finally(() => {

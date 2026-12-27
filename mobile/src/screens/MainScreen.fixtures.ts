@@ -14,6 +14,7 @@ import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { buildClient } from "@opencuria/client/client.fixtures";
 import { buildSessionValue } from "../state/session/sessionValue.fixtures";
+import type { ChatController } from "../state/chat/chatController";
 import {
   EMPTY_CHAT,
   type ChatControllerSnapshot,
@@ -136,7 +137,6 @@ export const mockController = {
   openSession: jest.fn().mockResolvedValue(undefined),
   refresh: jest.fn().mockResolvedValue(undefined),
   send: jest.fn(),
-  abort: jest.fn().mockResolvedValue(null),
   edit: jest.fn(),
   fork: jest.fn().mockResolvedValue(null),
   requestPartDetail: jest.fn().mockResolvedValue({}),
@@ -145,14 +145,22 @@ export const mockController = {
   rename: jest.fn().mockResolvedValue({}),
   delete: jest.fn().mockResolvedValue(undefined),
   steer: jest.fn().mockResolvedValue(undefined),
-  stop: jest.fn().mockResolvedValue([]),
-  withdrawSteer: jest.fn().mockResolvedValue(null),
+  stop: jest.fn().mockResolvedValue(undefined),
+  withdrawSteer: jest.fn().mockResolvedValue(undefined),
   schedule: jest.fn().mockResolvedValue({}),
   reschedule: jest.fn().mockResolvedValue(undefined),
-  withdrawScheduled: jest.fn().mockResolvedValue(null),
+  scheduleChat: jest.fn().mockResolvedValue({}),
+  withdrawScheduled: jest.fn().mockResolvedValue(undefined),
+  deleteScheduled: jest.fn().mockResolvedValue(undefined),
   sendScheduledNow: jest.fn().mockResolvedValue(undefined),
   dismissError: jest.fn(),
   previewPrompt: jest.fn(() => jest.fn()),
+  resumeMessages: jest
+    .fn<
+      ReturnType<ChatController["resumeMessages"]>,
+      Parameters<ChatController["resumeMessages"]>
+    >()
+    .mockResolvedValue(undefined),
 };
 export const mockUseSession = jest.mocked(useSession);
 
@@ -383,6 +391,7 @@ jest.mock("../tools/git/gitController", () => ({
 }));
 jest.mock("../tools/terminal/terminalSession", () => ({
   releaseTerminalSessions: jest.fn(),
+  leaveTerminalSessions: jest.fn(),
 }));
 jest.mock("../platform/media", () => ({
   MediaCache: jest.fn().mockImplementation(() => ({

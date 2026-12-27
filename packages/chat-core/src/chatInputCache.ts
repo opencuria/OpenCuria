@@ -8,6 +8,7 @@
  */
 
 import type { HarnessId } from "./harness";
+import { joinDraft } from "./restoredDraft";
 import { nonEmpty } from "./text";
 
 /** The chat a draft belongs to. */
@@ -33,8 +34,11 @@ export interface ChatInputCache {
   /** Keep `text` as the scope's draft; blank text deletes it. */
   save(scope: ChatInputScope, text: string): void;
   clear(scope: ChatInputScope): void;
-  /** The draft follows its chat, e.g. to another engine: `text` leaves `from` for `to`. */
-  move(from: ChatInputScope, to: ChatInputScope, text: string): void;
+  /**
+   * The draft follows its chat, e.g. to another engine: `text` leaves `from` for
+   * `to`, where it goes on after the draft that is there. Returns the draft then.
+   */
+  move(from: ChatInputScope, to: ChatInputScope, text: string): string;
 }
 
 /** Storage key of a draft. */
@@ -70,14 +74,17 @@ export function createChatInputCache(
     attempt(undefined, (store) => {
       store.removeItem(chatInputCacheKey(scope));
     });
+  const load = (scope: ChatInputScope): string =>
+    attempt("", (store) => store.getItem(chatInputCacheKey(scope)) ?? "");
   return {
-    load: (scope) =>
-      attempt("", (store) => store.getItem(chatInputCacheKey(scope)) ?? ""),
+    load,
     save,
     clear,
     move: (from, to, text) => {
       clear(from);
-      save(to, text);
+      const draft = text.trim() ? joinDraft(load(to), text) : load(to);
+      save(to, draft);
+      return draft;
     },
   };
 }

@@ -1,11 +1,12 @@
 /** Shared desktop actions. Only locally retained surfaces own viewer intents. */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useDesktopStore } from '@/stores/desktop'
 import { useNotificationStore } from '@/stores/notifications'
 import * as workspacesApi from '@/services/workspaces.api'
 import { asyncClipboard, copyWithExecCommand } from '@/lib/clipboardWrite'
 import { copyToClipboard } from '@/stores/clipboard'
-import { onEvent } from '@/services/socket'
+import { onEvent, onReconnect } from '@/services/socket'
 import { computerUseRunId } from '@opencuria/chat-core/desktopSurface'
 import {
   acquireDesktopViewer,
@@ -15,6 +16,7 @@ import {
   reconnectDesktopViewer,
   refreshDesktopViewer,
   releaseDesktopViewer,
+  resumeDesktopViewer,
   retainDesktopViewer,
 } from '../stores/desktopViewer'
 
@@ -292,6 +294,7 @@ function createViewerLifecycle(
     stopDesktop: (): Promise<boolean> =>
       options?.observer ? Promise.resolve(true) : closeDesktopViewer(workspaceId.value),
     handleReconnect: () => reconnectOnce(state, workspaceId, startDesktop),
+    resumeDesktop: () => resumeDesktopViewer(workspaceId.value),
   }
 }
 
@@ -402,8 +405,15 @@ function createSocketListeners(workspaceId: Ref<string>, state: SessionState) {
     })
   }
 
-  function setupSocketListeners(): void {
+  /** `recover` brings the viewer back once the server or the runner is. */
+  function setupSocketListeners(recover: () => void): void {
     if (state.disposed || state.cleanupFns.length) return
+    state.cleanupFns.push(
+      onReconnect(recover),
+      onEvent('runner:online', (data) => {
+        if (data.workspace_id === workspaceId.value) recover()
+      }),
+    )
     // Broadcast summaries never convey this tab's membership.
     for (const event of [
       'desktop:started',
@@ -459,7 +469,7 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
       // Not `error`: toolbars show it in place of the still-running viewer.
       notifications.error(
         take ? 'Could not take control' : 'Could not give control back',
-        e instanceof Error ? e.message : 'Try again.',
+        errorMessage(e, 'Try again.'),
       )
       return false
     } finally {

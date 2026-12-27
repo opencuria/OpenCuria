@@ -1,5 +1,6 @@
 import { Alert, type AlertButton } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { ApiRequestError } from "@opencuria/client/api";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { showToast } from "../ui/toast";
 import { ThemeProvider } from "../ui/theme";
@@ -123,6 +124,45 @@ describe("ScheduledTaskSheet", () => {
         message: expect.stringMatching(/^Next run /) as unknown,
       }),
     );
+  });
+
+  async function saveTwiceAfterALostAnswer(client = mockClient()) {
+    client.scheduledTasks.create.mockRejectedValueOnce(
+      new TypeError("Network request failed"),
+    );
+    const { onSaved } = renderTaskSheet(
+      { task: null, workspaces: [billing] },
+      client,
+    );
+    fireEvent.changeText(screen.getByLabelText("Name"), "Brief");
+    fireEvent.changeText(screen.getByLabelText("Prompt"), "Summarize.");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await actAsync(() => {
+        fireEvent.press(save());
+      });
+    }
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    return client.scheduledTasks.create.mock.calls.map(
+      ([input]) => input["client_message_id"],
+    );
+  }
+
+  it("creates one task when it is saved again after its answer got lost", async () => {
+    const [first, again] = await saveTwiceAfterALostAnswer();
+    expect(first).toEqual(expect.any(String));
+    expect(again).toBe(first);
+  });
+
+  it("names no message to a server before 1.0", async () => {
+    const client = mockClient();
+    // LEGACY(server-without-version): it does not read a message's own id.
+    client.instance.version.mockRejectedValue(
+      new ApiRequestError(404, "Not Found"),
+    );
+    expect(await saveTwiceAfterALostAnswer(client)).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 
   it("asks before discarding a new task and closes a clean one at once", () => {

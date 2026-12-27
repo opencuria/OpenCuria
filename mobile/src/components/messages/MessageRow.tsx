@@ -1,5 +1,12 @@
 /** One transcript row: a prompt, an answer with its activity, or a steer. */
-import React, { memo, useCallback, useContext, useMemo, useState } from "react";
+import React, {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Text, View } from "react-native";
 import { Copy, EllipsisVertical, GitBranch } from "lucide-react-native";
 import type { HarnessMessage, HarnessTodo } from "@opencuria/chat-core/harness";
@@ -14,6 +21,7 @@ import {
   resolveMessageUsage,
 } from "@opencuria/chat-core/harnessUsage";
 import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
+import { SHOW_SENDING_AFTER_MS } from "../../state/messageOutbox";
 import { useTheme } from "../../ui/theme";
 import { Button, IconButton } from "../../ui/controls";
 import { NativeModal } from "../../ui/NativeModal";
@@ -354,7 +362,31 @@ function PromptRow(
         skills={skills}
         testID={`chat-message-skills-${message.id}`}
       />
+      {isOptimisticPrompt(message) ? <SendingCaption /> : null}
     </>
+  );
+}
+
+/** Shows after a moment: the server usually has the message sooner. */
+function SendingCaption(): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLate(true);
+    }, SHOW_SENDING_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  if (!late) return null;
+  return (
+    <Text
+      style={[styles.sendingCaption, { color: theme.subtleText }]}
+      testID="message-sending"
+    >
+      Sending…
+    </Text>
   );
 }
 

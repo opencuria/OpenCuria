@@ -4,17 +4,18 @@ import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { pinHarnessPartDetailKey, requestHarnessPartDetailKey } from '@/lib/harnessPartDetail'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
-import { useSkillStore } from '@/stores/skills'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import { useHarnessEvents } from '@/composables/useHarnessEvents'
 import { useChatContextSheet } from '@/composables/useChatContextSheet'
 import { useChatGateActions } from '@/composables/useChatGateActions'
 import { useChatQueueActions } from '@/composables/useChatQueueActions'
 import { useChatTranscript } from '@/composables/useChatTranscript'
+import { useSelectableSkills } from '@/composables/useSelectableSkills'
 import { useSessionRouteQuery } from '@/composables/useSessionRouteQuery'
 import { useComposerMorph } from '@/composables/composer/useComposerMorph'
-import type { HarnessId, HarnessSessionMode, HarnessSteer } from '@opencuria/chat-core/harness'
-import { restoredDraft } from '@opencuria/chat-core/restoredDraft'
+import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
+import { newChatOf } from '@opencuria/chat-core/unsentMessages'
 import {
   buildComposerSheets,
   runNotice,
@@ -48,15 +49,28 @@ provide(pinHarnessPartDetailKey, (sessionId, partId, pinned) => {
   harness.pinPartDetail(sessionId, partId, pinned)
 })
 const fileExplorer = useFileExplorerStore()
-const skillStore = useSkillStore()
+const skillOptions = useSelectableSkills()
+const unsentMessages = useUnsentMessageStore()
 
-const sending = ref(false)
+const { awaited: awaitedChat, loadFailed: chatLoadFailed } = useSessionRouteQuery(
+  () => props.workspaceId,
+)
+/** The open chat, or the one the route names while it is not loaded yet. */
+const chatId = computed(() => harness.activeSessionId ?? awaitedChat.value)
+/** The shown chat, or the workspace's new one, as a key of its unsent messages. */
+const chatKey = computed(() => chatId.value ?? newChatOf(props.workspaceId))
+/** The chat's last message is on its way; other chats and Stop do not wait for it. */
+const sending = computed(() => unsentMessages.isSending(chatKey.value))
 const composerMode = ref<HarnessSessionMode>('build')
 const composerHarnessId = ref<HarnessId>('native')
 
 const activeSession = computed(() => harness.activeSession)
-const transcript = useChatTranscript(() => props.workspaceId)
-const { streamingMessageId, messages: transcriptMessages, loading: chatLoading } = transcript
+const transcript = useChatTranscript(
+  () => props.workspaceId,
+  () => awaitedChat.value !== null,
+)
+const { streamingMessageId, messages: transcriptMessages } = transcript
+const { loading: chatLoading, loadError: chatLoadError } = transcript
 
 const activeRequests = computed(() => harness.activePermissionRequests)
 const activeQuestions = computed(() => harness.activeQuestionRequests)
@@ -79,6 +93,11 @@ const composerSheets = computed(() =>
     questions: activeQuestions.value,
     permissions: activeRequests.value,
     queue: harness.activeQueuedSteers,
+    // The transcript shows the first prompt of a new chat already.
+    sending:
+      chatId.value || !unsentMessages.firstPrompts[props.workspaceId]
+        ? (unsentMessages.sending[chatKey.value] ?? [])
+        : [],
     scheduled: harness.activeScheduledMessages,
     notice: activeNotice.value,
     todos: harness.activeTodos,
@@ -90,10 +109,7 @@ const composerSheets = computed(() =>
 
 const chatInputRef = ref<{
   chooseMention: (candidate: MentionCandidate) => void
-  setPrompt: (
-    text: string,
-    options?: { append?: boolean; focus?: boolean; skillIds?: string[] },
-  ) => void
+  focus: () => void
   uploadChatFiles: (files: File[] | FileList) => Promise<void>
 } | null>(null)
 const {
@@ -145,11 +161,14 @@ const stopping = computed(() =>
 )
 
 /** A running session keeps its composer: new messages steer the run. */
-const inputDisabled = computed(() => !props.canPrompt)
+const inputDisabled = computed(() => !props.canPrompt || awaitedChat.value !== null)
 const inputStoppable = computed(() => props.canPrompt && activeSession.value?.status === 'busy')
-const busyMessage = computed(() =>
-  props.canPrompt ? undefined : 'Workspace is not ready for prompts.',
-)
+const busyMessage = computed(() => {
+  if (!props.canPrompt) return 'Workspace is not ready for prompts.'
+  return chatLoadFailed.value
+    ? 'This chat could not be loaded. It opens as soon as the server answers.'
+    : undefined
+})
 
 const events = useHarnessEvents(() => props.workspaceId)
 
@@ -158,17 +177,18 @@ function markReadWhenVisible(): void {
   harness.markViewedSessionRead()
 }
 
+async function loadSessions(): Promise<void> {
+  await harness.fetchSessions(props.workspaceId)
+  const sessionId = harness.activeSessionId
+  if (sessionId) syncSessionComposer(sessionId)
+  harness.setViewingSession(sessionId)
+}
+
 onMounted(() => {
   morph.start()
   events.connect()
   document.addEventListener('visibilitychange', markReadWhenVisible)
-  void harness.fetchSessions(props.workspaceId).then(() => {
-    applySessionQuery()
-    const sessionId = harness.activeSessionId
-    if (sessionId) syncSessionComposer(sessionId)
-    harness.setViewingSession(sessionId)
-  })
-  void skillStore.fetchSkills()
+  void loadSessions()
 })
 
 onUnmounted(() => {
@@ -183,16 +203,9 @@ watch(
     if (next === prev) return
     events.disconnect()
     events.connect()
-    void harness.fetchSessions(next).then(() => {
-      applySessionQuery()
-      const sessionId = harness.activeSessionId
-      if (sessionId) syncSessionComposer(sessionId)
-      harness.setViewingSession(sessionId)
-    })
+    void loadSessions()
   },
 )
-
-const { applySessionQuery, syncSessionQuery } = useSessionRouteQuery(() => props.workspaceId)
 
 function syncSessionComposer(sessionId: string): void {
   const session = harness.sessions.find((item) => item.id === sessionId)
@@ -204,7 +217,6 @@ function syncSessionComposer(sessionId: string): void {
 
 function handleActiveSessionChanged(sessionId: string | null): void {
   harness.setViewingSession(sessionId)
-  syncSessionQuery(sessionId)
   if (!sessionId) {
     composerMode.value = 'build'
     composerHarnessId.value = 'native'
@@ -250,32 +262,21 @@ function armComposerMorph(): void {
   morph.armPrompt()
 }
 
-/** Start a chat, steer the running turn or send a message; false when refused. */
-async function submitDraft(draft: ComposerDraft, sessionId: string | null): Promise<boolean> {
+/** Start a chat, steer the running turn or send a message. */
+async function submitDraft(draft: ComposerDraft, sessionId: string | null): Promise<void> {
   const { prompt, mode, model, skillIds, effort } = draft
-  if (!sessionId) {
-    return (await harness.createSession(newChatDraft(props.workspaceId, draft))) !== null
-  }
   const options = { mode, model, skillIds, reasoningEffort: effort }
-  if (activeSession.value?.status === 'busy') {
-    return harness.steerSession(sessionId, prompt, options)
-  }
-  return harness.sendMessage(sessionId, prompt, options)
+  if (!sessionId) await harness.createSession(newChatDraft(props.workspaceId, draft))
+  else if (activeSession.value?.status === 'busy')
+    await harness.steerSession(sessionId, prompt, options)
+  else await harness.sendMessage(sessionId, prompt, options)
 }
 
 async function handleSend(draft: ComposerDraft): Promise<void> {
   if (!props.canPrompt || isSubagentSession.value) return
-  sending.value = true
-  try {
-    const workspaceId = props.workspaceId
-    const sessionId = harness.activeSessionId
-    // The composer still shows the text: the prompt's bubble flies from it.
-    armComposerMorph()
-    const accepted = await submitDraft(draft, sessionId)
-    if (!accepted) restoreDraft(draft.prompt, draft.skillIds, sessionId, workspaceId)
-  } finally {
-    sending.value = false
-  }
+  // The composer still shows the text: the prompt's bubble flies from it.
+  armComposerMorph()
+  await submitDraft(draft, harness.activeSessionId)
 }
 
 /**
@@ -284,58 +285,27 @@ async function handleSend(draft: ComposerDraft): Promise<void> {
  */
 async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   if (!props.canPrompt || isSubagentSession.value) return
-  sending.value = true
-  try {
-    const workspaceId = props.workspaceId
-    const sessionId = harness.activeSessionId
-    const { prompt, mode, model, skillIds, effort } = draft
-    const accepted = sessionId
-      ? await harness.scheduleMessage(sessionId, prompt, at, {
-          mode,
-          model,
-          skillIds,
-          reasoningEffort: effort,
-        })
-      : await scheduleNewChat(newChatDraft(workspaceId, draft), at)
-    if (!accepted) restoreDraft(prompt, skillIds, sessionId, workspaceId)
-  } finally {
-    sending.value = false
-  }
-}
-
-/**
- * The composer already cleared itself: give a failed draft back unless the
- * user moved on to another chat meanwhile.
- */
-function restoreDraft(
-  prompt: string,
-  skillIds: string[],
-  sessionId: string | null,
-  workspaceId: string,
-): void {
-  if (harness.activeSessionId === sessionId && props.workspaceId === workspaceId) {
-    chatInputRef.value?.setPrompt(prompt, { append: true, skillIds })
-  }
+  const sessionId = harness.activeSessionId
+  const { prompt, mode, model, skillIds, effort } = draft
+  if (!sessionId) await scheduleNewChat(newChatDraft(props.workspaceId, draft), at)
+  else
+    await harness.scheduleMessage(sessionId, prompt, at, {
+      mode,
+      model,
+      skillIds,
+      reasoningEffort: effort,
+    })
 }
 
 async function handleStop(): Promise<void> {
   const sessionId = harness.activeSessionId
-  if (!props.canPrompt || !sessionId) return
-  const unsent = await harness.abortSession(sessionId)
-  if (harness.activeSessionId === sessionId && !isSubagentSession.value) restoreSteers(unsent)
-}
-
-/** Stopping drops the queue server-side: put the unsent messages back. */
-function restoreSteers(steers: HarnessSteer[]): void {
-  if (!steers.length) return
-  const { text, skillIds } = restoredDraft(steers)
-  chatInputRef.value?.setPrompt(text, { append: true, skillIds })
+  if (props.canPrompt && sessionId) await harness.abortSession(sessionId)
 }
 
 const queue = useChatQueueActions({
   canPrompt: () => props.canPrompt,
-  restore: (text, options) => {
-    chatInputRef.value?.setPrompt(text, options)
+  focusComposer: () => {
+    chatInputRef.value?.focus()
   },
 })
 const gates = useChatGateActions(() => props.canPrompt)
@@ -352,20 +322,7 @@ function loadOlderMessages(): Promise<void> | null {
   return harness.activeSessionId ? harness.loadOlderMessages(harness.activeSessionId) : null
 }
 
-/** Stop the running session before an edit; false when it still runs afterwards. */
-async function stopForEdit(sessionId: string): Promise<boolean> {
-  const unsent = await harness.abortSession(sessionId)
-  // A failed stop is already reported; never rerun over a live run.
-  if (harness.activeSessionId !== sessionId || sessionBusy.value) return false
-  restoreSteers(unsent)
-  return true
-}
-
-/**
- * Rerun from an edited user message. A running session is stopped first (the
- * edit card already confirmed discarding it); like Stop, unsent queued steers
- * go back to the composer.
- */
+/** Rerun from an edited user message. */
 async function handleEditMessage(
   messageId: string,
   text: string,
@@ -373,19 +330,16 @@ async function handleEditMessage(
 ): Promise<void> {
   const sessionId = harness.activeSessionId
   if (!props.canPrompt || !sessionId || isSubagentSession.value) return
-  if (sessionBusy.value && !(await stopForEdit(sessionId))) return
   await harness.editMessage(sessionId, messageId, text, {
     model: selection?.model,
     reasoningEffort: selection?.effort,
   })
 }
 
-/** Fork after an answer and open the new chat with an empty composer. */
+/** Fork after an answer and open the new chat. */
 async function handleForkMessage(messageId: string): Promise<void> {
   if (!props.canPrompt || !harness.activeSessionId || isSubagentSession.value) return
-  const result = await harness.forkSession(harness.activeSessionId, messageId)
-  if (!result) return
-  chatInputRef.value?.setPrompt('')
+  await harness.forkSession(harness.activeSessionId, messageId)
 }
 </script>
 
@@ -399,9 +353,10 @@ async function handleForkMessage(messageId: string): Promise<void> {
     @drop="onChatDrop"
   >
     <HarnessChatContainer
-      :key="harness.activeSessionId ?? 'new-session'"
+      :key="chatId ?? 'new-session'"
       :messages="transcriptMessages"
       :loading="chatLoading"
+      :load-error="chatLoadError"
       :streaming-message-id="streamingMessageId"
       :summary="activeSession?.status === 'idle' ? activeSession.summary : ''"
       :disabled="messageActionsDisabled"
@@ -409,6 +364,7 @@ async function handleForkMessage(messageId: string): Promise<void> {
       :load-older="loadOlderMessages"
       class="min-h-0 flex-1"
       :class="entering ? 'chat-content-enter' : ''"
+      @reload="chatId && harness.fetchParts(chatId)"
       @open-subtask="handleOpenSubtask"
       @edit="handleEditMessage"
       @fork="handleForkMessage"
@@ -443,6 +399,7 @@ async function handleForkMessage(messageId: string): Promise<void> {
           :attached="composerSheets.length > 0"
           :run="{
             disabled: inputDisabled,
+            locked: awaitedChat !== null,
             sending,
             stoppable: inputStoppable,
             stopping,
@@ -450,10 +407,10 @@ async function handleForkMessage(messageId: string): Promise<void> {
           }"
           :session="{
             workspaceId: props.workspaceId,
-            sessionId: harness.activeSessionId,
+            sessionId: chatId,
             sessionModel: activeSession?.model,
-            engineLocked: Boolean(harness.activeSessionId),
-            restoreLastSelection: !harness.activeSessionId,
+            engineLocked: chatId !== null,
+            restoreLastSelection: chatId === null,
           }"
           :selection="{
             mode: composerMode,
@@ -462,7 +419,7 @@ async function handleForkMessage(messageId: string): Promise<void> {
             effort: harness.effortInput,
           }"
           :files="fileExplorer.tree"
-          :skill-options="skillStore.skills"
+          :skill-options="skillOptions"
           :context="{ used: contextUsage.used, limit: contextUsage.limit, open: contextOpen }"
           :upload-drag="uploadDragState"
           :mention-control="{ activeIndex: mentionActiveIndex }"

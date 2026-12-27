@@ -9,7 +9,9 @@ import { getRunnerMetricsLatest, getRunnerMetricsHistory } from '@/services/runn
 import { usePolling } from '@/composables/usePolling'
 import { useAuthStore } from '@/stores/auth'
 import { canManageRunner, isInstanceRunner } from '@opencuria/chat-core/runnerAccess'
+import { runnerVersionLabel } from '@opencuria/chat-core/runnerUpdate'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
+import RunnerUpdateNotice from './RunnerUpdateNotice.vue'
 import SparklineChart from '@/components/charts/SparklineChart.vue'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
 
@@ -41,6 +43,7 @@ const diskPercent = computed(() => {
 const isOnline = computed(() => props.runner.status === 'online')
 /** Others see the status and usage only: no settings and no storage detail. */
 const manages = computed(() => canManageRunner(props.runner, authStore))
+const version = computed(() => runnerVersionLabel(props.runner))
 
 function barColor(pct: number): string {
   if (pct >= 90) return 'bg-destructive'
@@ -84,7 +87,10 @@ onMounted(() => {
         >
         <template v-else>{{ runner.name || runner.id.slice(0, 8) }}</template>
       </h3>
-      <p class="font-mono text-xs text-muted-foreground">{{ runner.id.slice(0, 8) }}…</p>
+      <p class="text-xs text-muted-foreground">
+        <span class="font-mono">{{ runner.id.slice(0, 8) }}…</span>
+        <span v-if="version" data-testid="runner-version"> · {{ version }}</span>
+      </p>
       <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Clock :size="12" />
         <span v-if="isOnline">Connected {{ formatRelativeTime(runner.connected_at) }}</span>
@@ -106,8 +112,9 @@ onMounted(() => {
     <template #actions>
       <EditRunnerResourcesDialog v-if="manages" :runner="runner" />
     </template>
-    <template v-if="metrics" #detail>
-      <div class="grid grid-cols-3 gap-3">
+    <template v-if="metrics || runner.update" #detail>
+      <RunnerUpdateNotice :runner="runner" :class="{ 'mb-3': metrics }" />
+      <div v-if="metrics" class="grid grid-cols-3 gap-3">
         <div class="space-y-1">
           <div class="flex items-center justify-between gap-1 text-xs">
             <span class="inline-flex items-center gap-1 text-muted-foreground">

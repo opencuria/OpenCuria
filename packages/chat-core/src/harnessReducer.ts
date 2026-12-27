@@ -31,6 +31,7 @@ import type {
 } from "./harness";
 import { sortHarnessParts } from "./harnessSnapshots";
 import { findLastItem } from "./lists";
+import { appendPiece } from "./streamedOutput";
 
 /** Route a live event to the assistant turn identified by the backend. */
 export function routeAssistantMessage(
@@ -123,9 +124,19 @@ function steerPartId(part: HarnessPart): string {
   return typeof raw === "string" ? raw : "";
 }
 
+/** The clients' own ids of the message a delivered `steer` part shows. */
+export function steerMessageIds(part: HarnessPart): string[] {
+  if (part.type !== "steer") return [];
+  const ids =
+    part.meta?.["client_message_ids"] ?? part.display?.client_message_ids;
+  return Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
 /** True when any message of the session already holds the delivered steer. */
 export function hasDeliveredSteer(
-  messages: HarnessMessage[],
+  messages: readonly HarnessMessage[],
   steerId: string,
 ): boolean {
   return messages.some((message) =>
@@ -151,6 +162,8 @@ export interface HarnessPartDeltaOptions {
   step?: number | undefined;
   partId?: string | null | undefined;
   partPosition?: number | undefined;
+  /** Where the text or reasoning of the delta starts in the part's output. */
+  textOffset?: number | undefined;
   messageId: string;
 }
 
@@ -216,6 +229,7 @@ export function applyPartDelta(
     partId: opts.partId,
     delta,
     step: opts.step,
+    textOffset: opts.textOffset,
   };
   const initialPartCount = message.parts.length;
   for (const apply of DELTA_APPLIERS) apply(target);
@@ -239,6 +253,7 @@ interface DeltaTarget {
   partId: string;
   delta: HarnessPartDelta;
   step: number | undefined;
+  textOffset: number | undefined;
 }
 
 /** The fields every part of a delta's target has. */
@@ -266,12 +281,12 @@ function stepMeta(step: number | undefined): Record<string, unknown> {
   return step !== undefined ? { step } : {};
 }
 
-/** A text or reasoning chunk extends its running stream part. */
+/** A text or reasoning chunk extends its running stream part by `added`. */
 function appendStream(
   target: DeltaTarget,
   type: "text" | "reasoning",
   chunk: string,
-): HarnessPart {
+): { part: HarnessPart; added: string } {
   closeRunningStreams(target.message, type);
   const part = targetPart(target, {
     type,
@@ -280,21 +295,19 @@ function appendStream(
     output: "",
   });
   part.state = "running";
-  part.output += chunk;
-  return part;
+  return { part, added: appendPiece(part, chunk, target.textOffset) };
 }
 
 function applyText(target: DeltaTarget): void {
   const { text } = target.delta;
   if (!text) return;
-  appendStream(target, "text", text);
-  target.message.content += text;
+  target.message.content += appendStream(target, "text", text).added;
 }
 
 function applyReasoning(target: DeltaTarget): void {
   const { reasoning } = target.delta;
   if (!reasoning) return;
-  const part = appendStream(target, "reasoning", reasoning);
+  const { part } = appendStream(target, "reasoning", reasoning);
   if (target.step !== undefined)
     part.meta = { ...part.meta, step: target.step };
 }
@@ -454,10 +467,13 @@ function applyCompaction(target: DeltaTarget): void {
   part.state = "completed";
 }
 
-/** What a steer part keeps of its queue entry: the id and the skills sent with it. */
+/** What a steer part keeps of its queue entry: its ids and the skills sent with it. */
 function steerMeta(delta: HarnessPartDelta): Record<string, unknown> {
   return {
     ...(delta.steer_id ? { steer_id: delta.steer_id } : {}),
+    ...(delta.client_message_ids?.length
+      ? { client_message_ids: delta.client_message_ids }
+      : {}),
     ...(delta.skill_ids?.length ? { skill_ids: delta.skill_ids } : {}),
   };
 }

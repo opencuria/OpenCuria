@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+
+import { useWorkspaceStore } from '@/stores/workspaces'
 
 import FileExplorerPanel from './FileExplorerPanel.vue'
 import { explorer, file, resetExplorer } from './fileExplorer.fixtures'
@@ -8,6 +12,13 @@ vi.mock('@/stores/fileExplorer', async () => {
   const { explorer: store } = await import('./fileExplorer.fixtures')
   return { useFileExplorerStore: () => store }
 })
+const socket = vi.hoisted(() => ({ reconnected: (): void => undefined, stop: vi.fn() }))
+vi.mock('@/services/socket', () => ({
+  onReconnect: (callback: () => void) => {
+    socket.reconnected = callback
+    return socket.stop
+  },
+}))
 
 const stubs = {
   ScrollArea: { template: '<div><slot /></div>' },
@@ -31,6 +42,8 @@ function mountPanel(workspaceId = 'ws-1') {
 
 beforeEach(() => {
   resetExplorer()
+  setActivePinia(createPinia())
+  socket.stop.mockClear()
 })
 
 describe('FileExplorerPanel', () => {
@@ -56,6 +69,36 @@ describe('FileExplorerPanel', () => {
     wrapper.getComponent(stubs.FileUploadZone).vm.$emit('uploaded')
     expect(explorer.refreshAll).toHaveBeenCalledTimes(2)
     expect(wrapper.getComponent(stubs.FileUploadZone).props('targetPath')).toBe('/workspace')
+  })
+
+  it('says that the files could not be loaded instead of that there are none', async () => {
+    const wrapper = mountPanel()
+    expect(wrapper.text()).toContain('No files found')
+    explorer.loadingPaths = new Set(['/workspace'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Loading files')
+    explorer.loadingPaths = new Set()
+    explorer.loadFailed = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Files could not be loaded.')
+    await wrapper.get('[data-testid="files-retry"]').trigger('click')
+    expect(explorer.refreshAll).toHaveBeenCalledExactlyOnceWith('ws-1')
+  })
+
+  it('lists again once the runner or the server is back', async () => {
+    const workspaces = useWorkspaceStore()
+    workspaces.workspaces = [buildWorkspace({ id: 'ws-1' })]
+    const wrapper = mountPanel()
+    workspaces.updateWorkspaceRunnerOnline('ws-1', false)
+    await wrapper.vm.$nextTick()
+    expect(explorer.refreshAll).not.toHaveBeenCalled()
+    workspaces.updateWorkspaceRunnerOnline('ws-1', true)
+    await wrapper.vm.$nextTick()
+    expect(explorer.refreshAll).toHaveBeenCalledTimes(1)
+    socket.reconnected()
+    expect(explorer.refreshAll).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+    expect(socket.stop).toHaveBeenCalledOnce()
   })
 
   it('opens the context menu where the user clicked and downloads from it', async () => {

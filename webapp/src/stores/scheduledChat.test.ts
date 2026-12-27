@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { toast } from 'vue-sonner'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
+import { newChatOf } from '@opencuria/chat-core/unsentMessages'
+import { ApiRequestError } from '@opencuria/client/api'
 
 import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
@@ -9,6 +11,7 @@ import { createScheduledTask } from '@/services/scheduledTasks.api'
 import { buildNewChatDraft } from './harness.fixtures'
 import { scheduleNewChat } from './scheduledChat'
 import { useScheduledTaskStore } from './scheduledTasks'
+import { useUnsentMessageStore } from './unsentMessages'
 
 vi.mock('@/services/scheduledTasks.api', () => ({
   listScheduledTasks: vi.fn(),
@@ -58,7 +61,26 @@ describe('scheduleNewChat', () => {
     await expect(scheduleNewChat(buildNewChatDraft(), new Date())).resolves.toBe(false)
     expect(toast.error).toHaveBeenLastCalledWith(
       'Scheduling failed',
-      expect.objectContaining({ description: 'Unknown error' }),
+      expect.objectContaining({
+        description: 'Your message could not be sent. Please try again.',
+      }),
     )
+  })
+
+  it('is the same chat when it is scheduled again after a lost answer', async () => {
+    const draft = buildNewChatDraft()
+    const unsent = useUnsentMessageStore()
+    vi.mocked(createScheduledTask).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(scheduleNewChat(draft, new Date())).resolves.toBe(false)
+    expect(unsent.takeBack(newChatOf('ws-1')).text).toBe('hello')
+
+    vi.mocked(createScheduledTask).mockRejectedValueOnce(
+      new ApiRequestError(409, 'The message was sent.', 'message_already_sent'),
+    )
+    await expect(scheduleNewChat(draft, new Date())).resolves.toBe(true)
+    expect(toast.info).toHaveBeenCalledWith('The chat has started already.', expect.anything())
+    expect(unsent.takeBack(newChatOf('ws-1')).text).toBe('')
+    const ids = vi.mocked(createScheduledTask).mock.calls.map(([input]) => input.client_message_id)
+    expect(ids).toEqual([expect.any(String), ids[0]])
   })
 })

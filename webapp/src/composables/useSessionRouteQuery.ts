@@ -1,55 +1,91 @@
-/** The open chat follows the route's `?session=` query and writes it back. */
-import { watch } from 'vue'
+/**
+ * The open chat follows the route's `?session=` query and writes it back. A chat
+ * the route names opens as soon as the server has listed it.
+ */
+import { computed, readonly, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { usePolling } from '@/composables/usePolling'
 import { useHarnessStore } from '@/stores/harness'
+import { useNotificationStore } from '@/stores/notifications'
+
+/** Pause before the chats are asked for again after the server could not list them. */
+const RETRY_MS = 5_000
 
 export function useSessionRouteQuery(workspaceId: () => string) {
   const route = useRoute()
   const router = useRouter()
   const harness = useHarnessStore()
+  /** The chat the route names while it is not open yet. */
+  const awaited = ref<string | null>(null)
+  /** The server did not list the chats the last time it was asked. */
+  const listFailed = ref(false)
 
-  /** Open the queried chat when this workspace has it. */
-  function applySessionQuery(): void {
+  function named(): string | null {
     const sessionId = route.query['session']
-    if (typeof sessionId !== 'string' || !sessionId) return
-    if (harness.sessions.some((session) => session.id === sessionId)) {
-      harness.setActiveSession(sessionId)
-    }
+    return typeof sessionId === 'string' && sessionId ? sessionId : null
   }
 
-  /** Name the open chat in the query; a new chat drops it once sessions are loaded. */
-  function syncSessionQuery(sessionId: string | null): void {
-    const current = typeof route.query['session'] === 'string' ? route.query['session'] : undefined
-    if (sessionId) {
-      if (current !== sessionId) {
-        void router.replace({ query: { ...route.query, session: sessionId } })
-      }
-      return
-    }
-    if (!current || harness.sessions.length === 0) return
-    const nextQuery = { ...route.query }
-    delete nextQuery['session']
-    void router.replace({ query: nextQuery })
+  function writeQuery(sessionId: string | undefined): void {
+    void router.replace({ query: { ...route.query, session: sessionId } })
   }
+
+  function openListed(): void {
+    const sessionId = awaited.value
+    if (!sessionId || !harness.sessions.some(({ id }) => id === sessionId)) return
+    awaited.value = null
+    harness.setActiveSession(sessionId)
+  }
+
+  const polling = usePolling(async () => {
+    const sessionId = awaited.value
+    const workspace = workspaceId()
+    // The first answer may be one that was on its way before the chat existed.
+    for (let answers = 0; answers < 2; answers += 1) {
+      const isListed = await harness.fetchSessions(workspace)
+      openListed()
+      if (awaited.value !== sessionId || workspaceId() !== workspace) return
+      listFailed.value = !isListed
+      if (!isListed) return
+    }
+    // The workspace goes on with a new chat.
+    useNotificationStore().info('This chat is no longer available.')
+    writeQuery(undefined)
+  }, RETRY_MS)
 
   watch(
-    () => route.query['session'],
-    async (sessionId, _previous, onCleanup) => {
-      if (typeof sessionId !== 'string' || !sessionId) return
-      const run = new AbortController()
-      onCleanup(() => {
-        run.abort()
-      })
-      const workspace = workspaceId()
-      // Sidebar conversations can be newer than this workspace's session list.
-      if (!harness.sessions.some((session) => session.id === sessionId)) {
-        await harness.fetchSessions(workspace)
+    named,
+    (sessionId) => {
+      polling.stop()
+      listFailed.value = false
+      awaited.value = sessionId === harness.activeSessionId ? null : sessionId
+      openListed()
+      if (!awaited.value) return
+      // The chat that is open still is not the one the user asked for.
+      harness.setActiveSession(null)
+      polling.start()
+    },
+    { immediate: true },
+  )
+  watch(() => harness.sessions, openListed)
+  watch(awaited, (sessionId) => {
+    if (!sessionId) polling.stop()
+  })
+  // Name the open chat in the query; leaving it for a new one drops it there.
+  watch(
+    () => harness.activeSessionId,
+    (sessionId, previous) => {
+      if (sessionId) {
+        awaited.value = null
+        if (named() !== sessionId) writeQuery(sessionId)
+      } else if (previous && named() === previous) {
+        writeQuery(undefined)
       }
-      if (run.signal.aborted || workspaceId() !== workspace) return
-      applySessionQuery()
     },
     { immediate: true },
   )
 
-  return { applySessionQuery, syncSessionQuery }
+  return {
+    awaited: readonly(awaited),
+    loadFailed: computed(() => awaited.value !== null && listFailed.value),
+  }
 }

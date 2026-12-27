@@ -102,7 +102,14 @@ describe('useHarnessEvents', () => {
 
   it('applies part deltas and reloads parts after a compaction', () => {
     connect()
-    emit('harness.part_updated', { ...TURN, delta: {}, step: 2, part_id: 'p', part_position: 1 })
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: {},
+      step: 2,
+      part_id: 'p',
+      part_position: 1,
+      text_offset: 7,
+    })
     expect(harness.handlePartUpdated).toHaveBeenCalledWith(
       's1',
       {},
@@ -110,6 +117,7 @@ describe('useHarnessEvents', () => {
         step: 2,
         partId: 'p',
         partPosition: 1,
+        textOffset: 7,
         messageId: 'm',
       },
     )
@@ -190,7 +198,8 @@ describe('useHarnessEvents', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(harness.handleSessionStatus).toHaveBeenCalledWith('s1', 'busy')
-    expect(harness.fetchParts).toHaveBeenCalledWith('s1')
+    // Afresh: a load from before the interruption is not enough.
+    expect(harness.fetchParts).toHaveBeenCalledWith('s1', true, true)
     harness.handleSessionStatus.mockClear()
     harness.fetchSessions.mockImplementationOnce(() => {
       harness.activeSessionId = 's2'

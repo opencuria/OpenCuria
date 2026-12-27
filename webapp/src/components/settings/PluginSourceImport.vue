@@ -5,6 +5,7 @@
  * Imported content is third-party and not reviewed by OpenCuria; the user
  * checks it before saving.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { ref } from 'vue'
 import { FileArchive } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,7 @@ const error = ref('')
 const zipInput = ref<HTMLInputElement | null>(null)
 
 function message(cause: unknown): string {
-  return cause instanceof Error && cause.message ? cause.message : 'The import failed.'
+  return errorMessage(cause, 'The import failed.')
 }
 
 async function run(task: () => Promise<void>): Promise<void> {

@@ -27,6 +27,7 @@ import type {
 } from "./chatTimelineTypes";
 import { withEditedPrompt } from "./optimisticPrompts";
 import { itemAt } from "./lists";
+import { joinedOutput } from "./streamedOutput";
 
 /** The owner changed while transport was in flight; the response is obsolete. */
 export class StaleChatRequestError extends Error {
@@ -74,8 +75,13 @@ function withLiveStream(
   for (const part of live.parts) {
     const stored = parts.get(part.id);
     if (!stored) server.parts.push(clonePart(part));
-    else if (stored.output.length < part.output.length)
-      Object.assign(stored, clonePart(part));
+    else {
+      const joined = joinedOutput(stored, part);
+      if (joined.output.length > stored.output.length) {
+        Object.assign(stored, clonePart(part), joined);
+        if (!joined.missed) delete stored.missed;
+      }
+    }
   }
   server.parts = sortHarnessParts(server.parts);
   if (!server.model && live.model) server.model = live.model;
@@ -155,7 +161,7 @@ export class ChatTimelineController<
       await onSnapshot?.(loaded.snapshot);
     } catch (error) {
       if (!current()) return;
-      if (this.ports.onError) this.ports.onError(error);
+      if (this.ports.onError) this.ports.onError(error, sessionId);
       else throw error;
     }
   }

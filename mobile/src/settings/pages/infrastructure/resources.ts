@@ -1,4 +1,5 @@
 /** Server data shared by the image and runner pages. */
+import { useEffect } from "react";
 import { visibleImageDefinitions } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
@@ -7,6 +8,7 @@ import type {
 } from "@opencuria/client/types/runners";
 import { useResource, type ResourceStore } from "../../resources";
 import { useSettings } from "../../SettingsContext";
+import { usePolling } from "../../usePolling";
 
 const CAPTURED_IMAGES = "captured-images";
 const IMAGE_DEFINITIONS = "image-definitions";
@@ -58,6 +60,19 @@ export function invalidateBuilds(
 export function useRunners() {
   const { client, resources } = useSettings();
   return useResource(resources, RUNNERS, () => client.runners.list());
+}
+
+/** Keeps the runners of a page current; the steps of an update show at once. */
+export function useLiveRunners({
+  data,
+  reload,
+}: ReturnType<typeof useRunners>): void {
+  const { client } = useSettings();
+  usePolling(reload, 10000, Boolean(data));
+  useEffect(
+    () => client.realtime.on("runner:update_changed", () => void reload()),
+    [client, reload],
+  );
 }
 
 /** Puts a runner the server saved in place of its listed copy. */

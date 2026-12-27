@@ -30,6 +30,28 @@ export const runner: Runner = buildRunner({
   connected_at: new Date().toISOString(),
 });
 
+/** The runner as its admins see it: on 1.4 with 1.5 to be had. */
+export function updatable(
+  update: Partial<NonNullable<Runner["update"]>> = {},
+  overrides: Partial<Runner> = {},
+): Runner {
+  return buildRunner({
+    ...runner,
+    version: "1.4",
+    update: {
+      available: "1.5",
+      state: "",
+      target: null,
+      reason: null,
+      too_old: false,
+      can_update: true,
+      auto_update: false,
+      ...update,
+    },
+    ...overrides,
+  });
+}
+
 /** A runner of no organization: it serves all, instance admins manage it. */
 export const instanceRunner: Runner = buildRunner({
   ...runner,

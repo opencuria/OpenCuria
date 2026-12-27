@@ -110,7 +110,7 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
       </div>
 
       <div
-        v-else-if="error"
+        v-else-if="error && !desktopStore.isConnected"
         class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4"
       >
         <p class="text-center text-sm text-destructive">{{ error }}</p>

@@ -156,7 +156,11 @@ export abstract class ChatSync extends ChatStore {
     } catch (error) {
       if (this.listIsCurrent(list)) {
         this.loading = false;
-        this.setError(error, "Failed to load sessions");
+        this.setLoadError(
+          error,
+          "Failed to load sessions",
+          this.activeWorkspaceSessionsLoaded,
+        );
       }
       throw error;
     } finally {
@@ -279,7 +283,7 @@ export abstract class ChatSync extends ChatStore {
       this.loadRest(sessionId, context);
     } catch (error) {
       if (this.selectionIsCurrent(context))
-        this.setError(error, "Failed to open session");
+        this.setLoadError(error, "Failed to open session", this.showsChat);
       throw error;
     } finally {
       if (this.selectionIsCurrent(context)) {
@@ -334,7 +338,7 @@ export abstract class ChatSync extends ChatStore {
         this.refreshListIsCurrent(started) &&
         this.selectionGeneration === started.selectionGeneration
       )
-        this.setError(error, "Failed to refresh chat");
+        this.setLoadError(error, "Failed to refresh chat", !initial);
       throw error;
     } finally {
       if (

@@ -2,13 +2,22 @@ import { AppState } from "react-native";
 import { act, renderHook } from "@testing-library/react-native";
 import { createClient } from "@opencuria/client/client";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import type { ChatController } from "../state/chat/chatController";
 import type { ChatControllerOptions } from "../state/chat/chatStore";
+import { showToast } from "../ui/toast";
 import { useChatSource } from "./useChatSource";
+
+type ResumeCallbacks = Parameters<ChatController["resumeMessages"]>;
 
 interface MockController {
   client: unknown;
   isVisible: () => boolean;
   onRunSent: NonNullable<ChatControllerOptions["onRunSent"]>;
+  outbox: NonNullable<ChatControllerOptions["outbox"]>;
+  knowsMessageIds: NonNullable<ChatControllerOptions["knowsMessageIds"]>;
+  /** Told why a message of an earlier start did not get through. */
+  resumed: ResumeCallbacks[];
   snapshot: object;
   listeners: Set<() => void>;
   disposed: number;
@@ -22,6 +31,9 @@ jest.mock("../state/chat/chatController", () => ({
         client,
         isVisible: options.isVisible,
         onRunSent: options.onRunSent,
+        outbox: options.outbox,
+        knowsMessageIds: options.knowsMessageIds,
+        resumed: [],
         snapshot: { live: true },
         listeners: new Set(),
         disposed: 0,
@@ -33,17 +45,28 @@ jest.mock("../state/chat/chatController", () => ({
       return () => this.state.listeners.delete(listener);
     };
     getSnapshot = () => this.state.snapshot;
+    resumeMessages(...callbacks: ResumeCallbacks) {
+      this.state.resumed.push(callbacks);
+      return Promise.resolve();
+    }
     dispose() {
       this.state.disposed += 1;
     }
   },
 }));
+jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 const mockAccounts: string[] = [];
 jest.mock("../offline/offlineStore", () => ({
   offlineStore: () => ({
     account: (scope: string) => {
       mockAccounts.push(scope);
-      return { scope, loadChat: jest.fn(), markOpened: jest.fn() };
+      return {
+        scope,
+        loadChat: jest.fn(),
+        markOpened: jest.fn(),
+        loadDrafts: () => Promise.resolve([]),
+        saveDrafts: () => Promise.resolve(),
+      };
     },
   }),
 }));
@@ -67,6 +90,7 @@ interface Props {
   userId: number | undefined;
   offline: boolean;
   onRunSent?: ChatControllerOptions["onRunSent"];
+  onResumed?: NonNullable<ResumeCallbacks[1]>;
 }
 
 function source(initialProps: Partial<Props> = {}) {
@@ -155,6 +179,53 @@ describe("useChatSource", () => {
     hook.rerender({ client: first, userId: 7, offline: false, onRunSent });
     mockControllers[0]?.onRunSent(run, request);
     expect(onRunSent.mock.calls).toEqual([[run, request]]);
+    expect(mockControllers).toHaveLength(1);
+  });
+
+  it("sends what was on its way once the server answers, and reports what fails", () => {
+    const { hook } = source({ offline: true });
+    const [controller] = mockControllers;
+    expect(controller?.resumed).toEqual([]);
+    hook.rerender({ client: first, userId: 7, offline: false });
+    expect(controller?.resumed).toHaveLength(1);
+    // Again after an interruption: it may have left some behind.
+    hook.rerender({ client: first, userId: 7, offline: true });
+    hook.rerender({ client: first, userId: 7, offline: false });
+    expect(controller?.resumed).toHaveLength(2);
+
+    act(() => {
+      controller?.resumed[0]?.[0](new Error("Not allowed."));
+    });
+    expect(showToast).toHaveBeenCalledWith({
+      title: "Message not sent",
+      message: "Not allowed.",
+      tone: "error",
+    });
+  });
+
+  it("reports what was on its way and runs now to the latest listener", () => {
+    const { hook } = source();
+    const onAccepted = mockControllers[0]?.resumed[0]?.[1];
+    const chat = buildHarnessSession();
+    expect(() => onAccepted?.(chat, "m")).not.toThrow();
+    const onResumed = jest.fn();
+    hook.rerender({ client: first, userId: 7, offline: false, onResumed });
+    onAccepted?.(chat, "m");
+    expect(onResumed).toHaveBeenCalledWith(chat, "m");
+  });
+
+  it("gives the controller the account's outbox and its server's abilities", async () => {
+    const { hook } = source();
+    const [controller] = mockControllers;
+    expect(controller?.outbox()).toBe(hook.result.current.drafts.outbox);
+    const version = jest
+      .spyOn(first.instance, "version")
+      .mockResolvedValue({ version: "1.2", major: 1 });
+    await expect(controller?.knowsMessageIds()).resolves.toBe(true);
+    version.mockRestore();
+
+    hook.rerender({ client: first, userId: 8, offline: false });
+    expect(controller?.outbox()).toBe(hook.result.current.drafts.outbox);
     expect(mockControllers).toHaveLength(1);
   });
 

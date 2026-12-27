@@ -14,7 +14,7 @@ import type {
 import type { ImageCaptureInput } from '@opencuria/client/types/workspaces'
 import { nonEmpty } from '@opencuria/chat-core/text'
 import * as workspacesApi from '@/services/workspaces.api'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage } from '@opencuria/client/failures'
 import { useImageStore } from '../images'
 import { useNotificationStore } from '../notifications'
 import type { PendingWorkspaceOperationType, WorkspaceState } from './state'

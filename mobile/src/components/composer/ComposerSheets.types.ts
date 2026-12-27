@@ -34,6 +34,8 @@ export interface ComposerGates {
 export interface ComposerQueue {
   /** Messages queued for the running turn (FIFO). */
   steers: HarnessSteer[];
+  /** Messages on their way that the server has not answered yet. */
+  sending?: readonly HarnessSteer[];
   /** Messages scheduled for later, earliest first. */
   scheduled: HarnessScheduledMessage[];
   /** False while the chat cannot take a message, e.g. a stopped workspace. */

@@ -5,6 +5,8 @@ interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string
   /** Socket.IO base URL when the server provides no runtime config (dev). */
   readonly VITE_WS_BASE_URL?: string
+  /** The release this build belongs to (Dockerfile); absent in development. */
+  readonly VITE_OPENCURIA_VERSION?: string
 }
 
 /**

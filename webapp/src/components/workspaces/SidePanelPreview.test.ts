@@ -10,11 +10,15 @@ import { useNotificationStore } from '@/stores/notifications'
 import { makeProcess } from '@/stores/processes.fixtures'
 import { openPreview, previewEntry } from '@/services/previews.api'
 import { previewTestLogins } from '@/services/logins.api'
+import { serverLeaves, serverReturns, serverSends } from '@/services/socketEvents.fixtures'
 import { registerPointingPreview } from '@/services/voicePointing'
 import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/previews.api', () => ({ openPreview: vi.fn(), previewEntry: vi.fn() }))
 vi.mock('@/services/logins.api', () => ({ previewTestLogins: vi.fn() }))
+vi.mock('@/services/socket', async () =>
+  (await import('@/services/socketEvents.fixtures')).socketModule(),
+)
 vi.mock('@/services/voicePointing', () => ({ registerPointingPreview: vi.fn(() => vi.fn()) }))
 vi.mock('vue-sonner', async () => (await import('@/stores/processes.fixtures')).sonnerModule)
 
@@ -331,5 +335,143 @@ describe('SidePanelPreview', () => {
       ?.trigger('click')
     await flushPromises()
     expect(wrapper.find('iframe').exists()).toBe(true)
+  })
+})
+
+describe('SidePanelPreview after an interruption', () => {
+  const PING = { type: 'opencuria:preview-ping' }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useProcessesStore().processesByWorkspace['workspace-1'] = [
+      makeProcess({ name: 'web', preview_url: `${ORIGIN}/` }),
+    ]
+    vi.mocked(openPreview).mockResolvedValue({
+      key: 'k3x7',
+      url: `${ORIGIN}/`,
+      workspace_id: 'workspace-1',
+      process_id: 'p',
+      process_name: 'web',
+    })
+    let entries = 0
+    vi.mocked(previewEntry).mockImplementation((_key, path = '/') =>
+      Promise.resolve({ url: `${ORIGIN}${path}#entry-${String(++entries)}`, expires_in: 60 }),
+    )
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function mountPage(url: string, origin = ORIGIN) {
+    const wrapper = mountPanel()
+    await flushPromises()
+    const iframe = wrapper.get('iframe').element
+    const posted = vi.spyOn(present(iframe.contentWindow), 'postMessage')
+    const reports = (at = origin) => {
+      fromPreview(wrapper, { type: 'opencuria:preview-page', url, port: 3000 }, at)
+    }
+    reports()
+    await flushPromises()
+    return { wrapper, iframe, posted, reports }
+  }
+
+  it.each([
+    ['server', serverReturns],
+    [
+      'runner',
+      () => {
+        serverSends('runner:online', { workspace_id: 'workspace-1', runner_id: 'r' })
+      },
+    ],
+  ])('leaves a page that answers when the %s is back', async (_who, returns) => {
+    const { wrapper, iframe, posted, reports } = await mountPage('/todos')
+    returns()
+    expect(posted).toHaveBeenCalledExactlyOnceWith(PING, ORIGIN)
+    reports()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(wrapper.get('iframe').element).toBe(iframe)
+    expect(previewEntry).toHaveBeenCalledOnce()
+  })
+
+  it('says that the server is away until the page answers', async () => {
+    const { wrapper, reports } = await mountPage('/todos')
+    serverLeaves()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(wrapper.text()).not.toContain('Reconnecting…')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.text()).toContain('Reconnecting…')
+
+    serverReturns()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Reconnecting…')
+    reports()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Reconnecting…')
+  })
+
+  it('says so too when the panel is opened meanwhile', async () => {
+    const { wrapper } = await mountPage('/todos')
+    wrapper.unmount()
+    serverLeaves()
+    const reopened = mountPanel()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(reopened.text()).toContain('Reconnecting…')
+    serverReturns()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(reopened.text()).not.toContain('Reconnecting…')
+  })
+
+  it('goes on without a word once a page that says nothing loads again', async () => {
+    const { wrapper } = await mountPage('/todos')
+    serverLeaves()
+    await vi.advanceTimersByTimeAsync(5_000)
+    serverReturns()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(wrapper.get('iframe').attributes('src')).toBe(`${ORIGIN}/todos#entry-2`)
+    expect(wrapper.text()).not.toContain('Reconnecting…')
+  })
+
+  it('does not mind the runner of another workspace', async () => {
+    const { posted } = await mountPage('/todos')
+    serverSends('runner:online', { workspace_id: 'workspace-2', runner_id: 'r' })
+    expect(posted).not.toHaveBeenCalled()
+  })
+
+  it('loads a page again that broke meanwhile', async () => {
+    const { wrapper, iframe } = await mountPage('/todos')
+    serverReturns()
+    await vi.advanceTimersByTimeAsync(2_999)
+    expect(wrapper.get('iframe').element).toBe(iframe)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.get('iframe').attributes('src')).toBe(`${ORIGIN}/todos#entry-2`)
+  })
+
+  it('loads a broken page of a port view on its own origin', async () => {
+    const { wrapper } = await mountPage('/docs', 'https://k3x7-8080.preview.test')
+    serverReturns()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(wrapper.get('iframe').attributes('src')).toBe('https://k3x7-8080.preview.test/docs')
+  })
+
+  it('opens a preview that could not be opened', async () => {
+    vi.mocked(openPreview).mockRejectedValueOnce(new Error('Failed to fetch'))
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Failed to fetch')
+    serverReturns()
+    await flushPromises()
+    expect(wrapper.get('iframe').attributes('src')).toBe(`${ORIGIN}/#entry-1`)
+  })
+
+  it('is over with the panel', async () => {
+    const { wrapper } = await mountPage('/todos')
+    serverReturns()
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(3_000)
+    serverReturns()
+    expect(previewEntry).toHaveBeenCalledOnce()
   })
 })

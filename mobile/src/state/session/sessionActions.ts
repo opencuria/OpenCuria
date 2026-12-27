@@ -8,8 +8,9 @@ import type {
 import { isUnreachable } from "../../offline/connectivity";
 import { readWhenUnlocked } from "../../platform/keychainLock";
 import type { NativeAuthSession } from "../../platform/storage";
-import { errorMessage } from "../errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
+import { serverVersion, versionProblem } from "./serverVersion";
 import { isUnauthorized, type SessionAuth } from "./sessionAuth";
 import { savedSession, type SessionHandles } from "./sessionState";
 
@@ -29,7 +30,19 @@ export interface SessionActionParts {
 }
 
 /** The message for a failed sign-in. */
-function loginFailure(cause: unknown, serverUrl: string): string {
+async function loginFailure(
+  cause: unknown,
+  serverUrl: string,
+  instance: OpenCuriaClient,
+): Promise<string> {
+  if (!isUnreachable(cause)) {
+    // The two not working together explains more than the refusal.
+    const problem = await serverVersion(instance.instance).then(
+      versionProblem,
+      () => null,
+    );
+    if (problem) return `${problem.title}. ${problem.message}`;
+  }
   // Without an answer the transport's message (a Java or URL exception)
   // means nothing to the person signing in.
   return isUnreachable(cause)
@@ -219,8 +232,9 @@ class SessionActions {
       await instance.auth.login(email.trim(), password);
       if (this.isCurrent(generation)) await this.goLive(instance, generation);
     } catch (cause) {
+      const failure = await loginFailure(cause, config.serverUrl, instance);
       if (this.isCurrent(generation)) {
-        this.handles.setError(loginFailure(cause, config.serverUrl));
+        this.handles.setError(failure);
         // Credentials are cleared only if login itself did not establish a token.
         if (!this.handles.sessionRef.current?.accessToken) {
           this.parts.disposeScope();

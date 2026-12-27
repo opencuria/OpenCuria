@@ -2,8 +2,9 @@
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
 import { RealtimeFileRequests } from '@opencuria/client/realtimeFiles'
+import { TerminalLink, type TerminalLinkOptions } from '@opencuria/client/terminalLink'
 import type { FileListResult, FileFindResult } from '@opencuria/client/types/workspaces'
-import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
+import type { ClientEvents, ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { ref } from 'vue'
 import { accessToken } from '@/lib/storedSession'
 import { getConfig } from './config'
@@ -95,43 +96,36 @@ export function onReconnect(callback: () => void): () => void {
 }
 
 // ---------------------------------------------------------------------------
-// Terminal helpers
+// Terminals
 // ---------------------------------------------------------------------------
 
-/**
- * Send terminal stdin input to the backend (base64-encoded).
- */
-export function sendTerminalInput(workspaceId: string, terminalId: string, data: string): void {
-  if (workspaceTransitioning(workspaceId)) return
-  client?.emit('frontend:terminal_input', {
-    workspace_id: workspaceId,
-    terminal_id: terminalId,
-    data,
-  })
+/** Commands that a workspace takes only while it is not starting, stopping or being replaced. */
+const FENCED_COMMANDS: ReadonlySet<string> = new Set<keyof ClientEvents>([
+  'frontend:terminal_input',
+  'frontend:terminal_resize',
+  'frontend:terminal_close',
+])
+
+/** Follow one shell of the user; the link outlives connections and server restarts. */
+export function openTerminal(options: Omit<TerminalLinkOptions, 'realtime'>): TerminalLink {
+  const own = getClient()
+  const realtime: TerminalLinkOptions['realtime'] = {
+    on: own.on.bind(own),
+    emit: (event, payload) => {
+      // A view may close its shell after the sign-out that ended the connection.
+      if (own !== client) return false
+      if (FENCED_COMMANDS.has(event) && workspaceTransitioning(options.workspaceId)) return false
+      return own.emit(event, payload)
+    },
+    get isConnected() {
+      return own.isConnected
+    },
+  }
+  return new TerminalLink({ ...options, realtime })
 }
 
-/**
- * Notify the backend of a terminal resize.
- */
-export function sendTerminalResize(
-  workspaceId: string,
-  terminalId: string,
-  cols: number,
-  rows: number,
-): void {
-  if (workspaceTransitioning(workspaceId)) return
-  client?.emit('frontend:terminal_resize', {
-    workspace_id: workspaceId,
-    terminal_id: terminalId,
-    cols,
-    rows,
-  })
-}
-
-/**
- * Request terminal close.
- */
-export function sendTerminalClose(workspaceId: string, terminalId: string): void {
+/** End a shell that no view follows. */
+export function closeTerminal(workspaceId: string, terminalId: string): void {
   if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_close', {
     workspace_id: workspaceId,

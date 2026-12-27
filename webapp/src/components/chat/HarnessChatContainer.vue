@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Loader2, MessageSquare } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
+import EmptyState from '@/components/common/EmptyState.vue'
+import { CloudAlert, Loader2, MessageSquare } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { isOptimisticPrompt, sortHarnessMessages } from '@opencuria/chat-core/harnessSnapshots'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
@@ -14,13 +16,15 @@ const props = defineProps<
   HarnessMessageDisplay & {
     messages: HarnessMessage[]
     loading?: boolean
+    /** Why there are no messages to show. */
+    loadError?: string | null
     streamingMessageId?: string | null
     /** Adds a page of older messages in front; null when all are shown. */
     loadOlder?: () => Promise<void> | null
   }
 >()
 
-const emit = defineEmits<HarnessMessageEvents>()
+const emit = defineEmits<HarnessMessageEvents & { reload: [] }>()
 
 type RenderEntry =
   | { kind: 'message'; message: HarnessMessage }
@@ -401,6 +405,18 @@ watch(
         />
       </template>
     </div>
+    <EmptyState
+      v-else-if="loadError"
+      :icon="CloudAlert"
+      title="Couldn’t load this chat"
+      :description="loadError"
+      class="h-full"
+      data-testid="chat-load-error"
+    >
+      <template #action>
+        <Button variant="outline" size="sm" @click="emit('reload')">Try again</Button>
+      </template>
+    </EmptyState>
     <div v-else class="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
       <div class="mb-4 text-muted-foreground"><MessageSquare :size="40" /></div>
       <h3 class="mb-1 text-lg font-medium text-foreground">Start a chat</h3>

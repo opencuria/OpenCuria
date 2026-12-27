@@ -6,6 +6,7 @@
  * agents wait and see nothing of it; website-login secrets never reach the
  * browser.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref } from 'vue'
 import type { DesktopWebsiteLogin, TestLogin, TestLoginFile } from '@opencuria/client/logins'
 import { desktopFillNotice } from '@opencuria/chat-core/testLogins'
@@ -37,7 +38,7 @@ async function load(): Promise<void> {
     testLogins.value = offer.test_logins
     websiteLogins.value = offer.website_logins
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Could not load the logins.'
+    error.value = errorMessage(e, 'Could not load the logins.')
   } finally {
     loading.value = false
   }
@@ -57,7 +58,7 @@ async function fill(login: { test_login: string } | { credential_id: string }): 
     if (notice.ok) notifications.success(notice.title, notice.detail)
     else notifications.info(notice.title, notice.detail)
   } catch (e: unknown) {
-    notifications.error('Could not fill the login', e instanceof Error ? e.message : 'Try again.')
+    notifications.error('Could not fill the login', errorMessage(e, 'Try again.'))
   } finally {
     busy.value = false
   }

@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencuria/client/failures'
 import { onUnmounted, ref, watch, type Ref } from 'vue'
 
 import { isScheduleRunActive, type ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
@@ -32,7 +33,7 @@ export function useScheduledTaskRuns(options: {
       if (current()) runs.value = result
     } catch (error) {
       if (current()) {
-        runsError.value = error instanceof Error ? error.message : 'Could not load run history.'
+        runsError.value = errorMessage(error, 'Could not load run history.')
         runs.value = []
       }
     } finally {

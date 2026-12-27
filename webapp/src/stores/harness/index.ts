@@ -19,6 +19,7 @@ import {
   type HarnessState,
 } from './state'
 import { createTranscripts } from './transcripts'
+import { createWithdrawals } from './withdrawals'
 
 /**
  * The cross-module actions, forwarded to the composed actions once they exist:
@@ -53,7 +54,23 @@ function forwardActions(resolve: () => HarnessActions): HarnessActions {
     setScheduledMessages: (...args) => {
       resolve().setScheduledMessages(...args)
     },
+    beginWithdrawal: (...args) => resolve().beginWithdrawal(...args),
+    beginStop: (...args) => resolve().beginStop(...args),
+    watchStop: (...args) => resolve().watchStop(...args),
+    settleLoadedChat: (sessionId) => {
+      resolve().settleLoadedChat(sessionId)
+    },
+    settleQueues: (sessionId) => {
+      resolve().settleQueues(sessionId)
+    },
+    settleWithdrawn: (sessionId) => {
+      resolve().settleWithdrawn(sessionId)
+    },
+    abandonWithdrawals: () => {
+      resolve().abandonWithdrawals()
+    },
     sessionTransitioning: (sessionId) => resolve().sessionTransitioning(sessionId),
+    handsBack: (sessionId, written) => resolve().handsBack(sessionId, written),
     setActiveSession: (sessionId) => {
       resolve().setActiveSession(sessionId)
     },
@@ -62,10 +79,9 @@ function forwardActions(resolve: () => HarnessActions): HarnessActions {
       resolve().markViewedSessionRead()
     },
     trackUserTurn: (sessionId, request) => resolve().trackUserTurn(sessionId, request),
-    upsertSession: (session) => {
-      resolve().upsertSession(session)
-    },
-    sendMessage: (...args) => resolve().sendMessage(...args),
+    upsertSession: (session) => resolve().upsertSession(session),
+    postTurn: (...args) => resolve().postTurn(...args),
+    stopRun: (sessionId) => resolve().stopRun(sessionId),
     handlePermissionResolved: (...args) => {
       resolve().handlePermissionResolved(...args)
     },
@@ -76,6 +92,7 @@ function createActions(state: HarnessState) {
   const harness = forwardActions(() => actions)
   const actions = {
     ...createTranscripts(state, harness),
+    ...createWithdrawals(state, harness),
     ...createQueues(state, harness),
     ...createSessions(state, harness),
     ...createRealtime(state, harness),
@@ -95,10 +112,10 @@ function publicState(state: HarnessState) {
     pendingQuestions: state.pendingQuestions,
     queuedSteers: state.queuedSteers,
     scheduledMessages: state.scheduledMessages,
-    pendingPrompts: state.pendingPrompts,
     stoppingSessionIds: state.stoppingSessionIds,
     activeSessionId: state.activeSessionId,
     viewingSessionId: state.viewingSessionId,
+    composerChat: state.composerChat,
     loading: state.loading,
     sessionsLoaded: state.sessionsLoaded,
     sessionsLoadedWorkspace: state.sessionsLoadedWorkspace,
@@ -108,7 +125,7 @@ function publicState(state: HarnessState) {
     agentConfigs: state.agentConfigs,
     composerDirty: state.composerDirty,
     dismissedNoticeIds: state.dismissedNoticeIds,
-    detailErrors: state.detailErrors,
+    loadErrors: state.loadErrors,
   }
 }
 

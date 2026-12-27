@@ -42,9 +42,10 @@ export function buildHarnessSession(
 /** @internal Test fixture: a scheduled message as REST and realtime carry it. */
 export function buildScheduledMessage(
   overrides: Partial<HarnessScheduledMessage> = {},
-): HarnessScheduledMessage {
+): Required<HarnessScheduledMessage> {
   return {
     id: "scheduled-1",
+    client_message_ids: [],
     session_id: "session-1",
     content: "",
     send_at: AT,

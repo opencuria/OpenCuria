@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref, watch } from 'vue'
 import type { Runner } from '@opencuria/client/types/runners'
 import { Button } from '@/components/ui/button'
@@ -181,7 +182,7 @@ async function handleSubmit(): Promise<void> {
     if (ok) open.value = false
     else formError.value = 'Failed to update runner limits.'
   } catch (error: unknown) {
-    formError.value = error instanceof Error ? error.message : 'Failed to update runner limits.'
+    formError.value = errorMessage(error, 'Failed to update runner limits.')
   } finally {
     submitting.value = false
   }

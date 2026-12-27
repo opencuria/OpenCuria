@@ -59,6 +59,9 @@ vi.mock('./RunnerOperationsPanel.vue', () => ({ default: { template: '<div />' }
 vi.mock('./EditRunnerResourcesDialog.vue', () => ({
   default: { template: '<button>Edit runner resources</button>' },
 }))
+vi.mock('./RunnerSoftwareSection.vue', () => ({
+  default: { props: ['runner'], template: '<p>Software of {{ runner.id }}</p>' },
+}))
 vi.mock('./RunnerAdminActions.vue', () => ({
   default: { template: '<button data-testid="runner-actions">Runner actions</button>' },
 }))

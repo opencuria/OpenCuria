@@ -12,7 +12,7 @@ import { useRoute } from 'vue-router'
 import { RouterLink } from 'vue-router'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { previewEntry } from '@/services/previews.api'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage } from '@opencuria/client/failures'
 
 const route = useRoute()
 const error = ref('')

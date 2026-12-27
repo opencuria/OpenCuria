@@ -52,7 +52,7 @@ const OTHER: ChatInputScope = {
 
 function client(text = "Make it green.") {
   return {
-    files: { createUpload: vi.fn<VoiceQueueClient["files"]["createUpload"]>() },
+    files: { uploadWith: vi.fn<VoiceQueueClient["files"]["uploadWith"]>() },
     voice: {
       transcribe: vi.fn<VoiceQueueClient["voice"]["transcribe"]>(() =>
         Promise.resolve(

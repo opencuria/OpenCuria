@@ -24,6 +24,7 @@ const SETTINGS_TABS = [
   'credential-services',
   'image-definitions',
   'windows',
+  'instance',
 ] as const
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]

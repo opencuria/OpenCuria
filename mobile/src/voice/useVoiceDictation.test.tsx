@@ -35,10 +35,12 @@ jest.mock("./voiceRecorder", () => ({
 }));
 
 /** Recordings saved "on the device", shared by every store of the test. */
-const mockSaved: { clips: ChatVoiceClip[]; audio: Map<string, number> } = {
-  clips: [],
-  audio: new Map(),
-};
+const mockSaved: {
+  clips: ChatVoiceClip[];
+  audio: Map<string, number>;
+  /** The timeline of a recording with visuals. */
+  timeline: string | null;
+} = { clips: [], audio: new Map(), timeline: null };
 jest.mock("./voiceClipStore", () => ({
   voiceClipFiles: () => ({
     audioUri: (clip: { id: string }) =>
@@ -56,16 +58,31 @@ jest.mock("./voiceClipStore", () => ({
       mockSaved.audio.delete(clip.id);
       return Promise.resolve();
     },
+    visualTimeline: () => Promise.resolve(mockSaved.timeline),
+    visualUri: (clip: { id: string }) =>
+      Promise.resolve(`file:///voice/${clip.id}.visual`),
+    visualFrameUri: (directory: string, path: string) =>
+      `${directory}/${path.slice(path.lastIndexOf("/") + 1)}`,
   }),
 }));
+/** What the app sent from its disk: the URL and the file. */
+const mockUploads: [url: string, uri: string][] = [];
 jest.mock("expo-file-system", () => ({
+  UploadType: { BINARY_CONTENT: 0 },
   File: class {
     mockUri: string;
+    exists: boolean;
+    size = 4;
     constructor(mockUri: string) {
       this.mockUri = mockUri;
+      this.exists = !mockUri.endsWith("/deleted.jpg");
     }
     base64() {
       return Promise.resolve(`audio:${this.mockUri}`);
+    }
+    upload(url: string) {
+      mockUploads.push([url, this.mockUri]);
+      return Promise.resolve({ status: 201, body: "{}", headers: {} });
     }
   },
 }));
@@ -106,9 +123,9 @@ type DictationClient = NonNullable<VoiceDictationOptions["client"]>;
 function client() {
   return {
     files: {
-      createUpload: jest.fn<
-        ReturnType<DictationClient["files"]["createUpload"]>,
-        Parameters<DictationClient["files"]["createUpload"]>
+      uploadWith: jest.fn<
+        ReturnType<DictationClient["files"]["uploadWith"]>,
+        Parameters<DictationClient["files"]["uploadWith"]>
       >(),
     },
     voice: {
@@ -186,6 +203,8 @@ beforeEach(() => {
   mockIds = 0;
   mockSaved.clips = [];
   mockSaved.audio.clear();
+  mockSaved.timeline = null;
+  mockUploads.length = 0;
   mockNetwork.online = true;
   mockNetwork.listeners.clear();
   mockRecorder.requestMicrophone.mockResolvedValue("granted");
@@ -305,4 +324,98 @@ it("brings recordings saved before a restart back to their chat", async () => {
   await waitFor(() => {
     expect(editDraft).toHaveBeenCalledTimes(1);
   });
+});
+
+/** A saved recording of an app's screen, which waits for the network. */
+function recordedApp(timeline: string | null) {
+  const recordingId = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
+  const folder = `/workspace/.opencuria/recordings/${recordingId}`;
+  mockSaved.timeline = timeline;
+  mockSaved.clips = [
+    {
+      id: "shown",
+      workspaceId: "ws-1",
+      target: chatA,
+      mimeType: "audio/mp4",
+      durationMs: 2000,
+      bytes: 3000,
+      createdAt: new Date().toISOString(),
+      visual: { kind: "app", recordingId },
+    },
+  ];
+  mockNetwork.online = false;
+  return { recordingId, folder };
+}
+
+it("uploads what a recording showed before its text goes to the chat", async () => {
+  const frame = (name: string) => ({ t_ms: 0, path: `/frames/${name}` });
+  const { recordingId, folder } = recordedApp(
+    JSON.stringify({
+      pointers: [],
+      frames: [frame("000000.jpg"), frame("deleted.jpg")],
+    }),
+  );
+  const { view, api } = setup();
+  const taken: unknown[][] = [];
+  act(() => {
+    dictation(view).receive((...text) => taken.push(text));
+  });
+  api.files.uploadWith.mockImplementation(async (_workspace, input, put) => {
+    await put(`https://files.test${input.directory}/${input.filename}`);
+    return { path: `${input.directory}/${input.filename}`, size: input.size };
+  });
+  api.voice.saveRecording.mockResolvedValue({ path: `${folder}/timeline.md` });
+  const models = { speech_model: "speech", cleanup_model: "cleanup" };
+  const raw = { raw_text: "fix login", cleanup_warning: "Kept as spoken." };
+  api.voice.transcribe.mockResolvedValue(
+    buildVoiceTranscript({ text: "Fix the login.", ...raw, ...models }),
+  );
+  await waitFor(() => {
+    expect(dictation(view).clips).toHaveLength(1);
+  });
+  act(() => {
+    mockNetwork.set(true);
+  });
+  await waitFor(() => {
+    expect(taken).toEqual([
+      ["Fix the login.", false, { path: `${folder}/timeline.md`, kind: "app" }],
+    ]);
+  });
+
+  // A frame the system deleted meanwhile is left out.
+  expect(mockUploads).toEqual([
+    [
+      `https://files.test${folder}/frames/000000.jpg`,
+      "file:///voice/shown.visual/000000.jpg",
+    ],
+  ]);
+  const [workspaceId, recording] = nth(api.voice.saveRecording.mock.calls, 0);
+  expect(workspaceId).toBe("ws-1");
+  expect(recording).toMatchObject({
+    recording_id: recordingId,
+    text: "Fix the login.",
+    frames: [frame("000000.jpg")],
+    ...raw,
+    ...models,
+  });
+});
+
+it.each([
+  ["is gone", null],
+  ["is cut off", '{"pointers": ['],
+  ["is none", '{"pointers": {}}'],
+])("keeps the text of a recording whose timeline %s", async (_is, timeline) => {
+  recordedApp(timeline);
+  const { view, api, received } = setup();
+  await waitFor(() => {
+    expect(dictation(view).clips).toHaveLength(1);
+  });
+  act(() => {
+    mockNetwork.set(true);
+  });
+  await waitFor(() => {
+    expect(received).toHaveLength(1);
+  });
+  expect(received).toEqual([["Fix the login.", false]]);
+  expect(api.voice.saveRecording).not.toHaveBeenCalled();
 });

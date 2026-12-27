@@ -68,4 +68,40 @@ describe("ViewerConnection", () => {
     });
     viewer.stop();
   });
+
+  it("keeps trying slowly, and at once when the server is back", async () => {
+    const { viewer, reconnect } = connection(
+      vi.fn(() => Promise.resolve(false)),
+    );
+    viewer.pageChanged(true);
+    viewer.report("connected");
+    expect(viewer.recover()).toBe(false);
+
+    viewer.report("disconnected");
+    // Three quick tries, each followed by the load timeout.
+    await vi.advanceTimersByTimeAsync(
+      7_000 + 3 * DESKTOP_CONNECTION_TIMEOUT_MS,
+    );
+    expect(reconnect).toHaveBeenCalledTimes(3);
+    expect(viewer.getSnapshot()).toMatchObject({
+      status: "disconnected",
+      recoveryError: true,
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reconnect).toHaveBeenCalledTimes(4);
+
+    await vi.advanceTimersByTimeAsync(DESKTOP_CONNECTION_TIMEOUT_MS);
+    expect(viewer.getSnapshot().recoveryError).toBe(true);
+    expect(viewer.recover()).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reconnect).toHaveBeenCalledTimes(5);
+    expect(viewer.getSnapshot()).toMatchObject({
+      status: "connecting",
+      recoveryError: false,
+    });
+
+    viewer.followRoute(null);
+    expect(viewer.recover()).toBe(false);
+    viewer.stop();
+  });
 });

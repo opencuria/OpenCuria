@@ -7,7 +7,7 @@ export interface ConnectionFacts {
   /** Starting the desktop failed, with the server's reason if any. */
   startupFailed: boolean;
   startupError: string | null;
-  /** Reconnecting gave up. */
+  /** The desktop stays away; tries go on slowly. */
   recoveryError: boolean;
   connected: boolean;
   computerUseActive: boolean;
@@ -84,13 +84,17 @@ function connectingTitle({ viewerStatus, proxyUrl }: ConnectionFacts): string {
 
 export function screenNotice(facts: ConnectionFacts): ScreenNotice | null {
   if (facts.stopped) return { kind: "stopped", title: "Desktop stopped" };
-  if (failed(facts))
+  if (facts.startupFailed)
     return {
       kind: "failed",
       title: "Desktop connection failed",
-      detail: facts.startupFailed
-        ? (facts.startupError ?? undefined)
-        : undefined,
+      detail: facts.startupError ?? undefined,
+    };
+  if (facts.recoveryError)
+    return {
+      kind: "failed",
+      title: "The desktop cannot be reached. Trying again…",
+      detail: undefined,
     };
   if (!facts.connected)
     return { kind: "connecting", title: connectingTitle(facts) };

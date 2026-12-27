@@ -201,6 +201,7 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
     steer: vi.fn<HarnessApi["steer"]>((_id, { prompt, skill_ids = [] }) =>
       Promise.resolve({
         id: `steer-${prompt}`,
+        client_message_ids: [],
         content: prompt,
         skill_ids,
         created_at: "2026-01-01T00:00:00.000Z",
@@ -209,6 +210,7 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
     withdraw: vi.fn((_id: string, steerId: string) =>
       Promise.resolve({
         id: steerId,
+        client_message_ids: [],
         content: "withdrawn text",
         skill_ids: ["skill-1"],
         created_at: "2026-01-01T00:00:00.000Z",
@@ -226,7 +228,12 @@ function harnessDoubles(rows: Map<string, HarnessSession>) {
       ),
     ),
     rescheduleMessage: vi.fn(),
-    withdrawScheduledMessage: vi.fn(),
+    withdrawScheduledMessage: vi.fn<HarnessApi["withdrawScheduledMessage"]>(
+      (id, messageId) =>
+        Promise.resolve(
+          buildScheduledMessage({ id: messageId, session_id: id }),
+        ),
+    ),
     sendScheduledMessage: vi.fn(stored),
   };
 }

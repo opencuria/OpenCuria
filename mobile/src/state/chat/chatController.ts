@@ -6,39 +6,31 @@
  * scheduled messages, gates, notices, renaming and deleting).
  */
 
-import { ApiRequestError } from "@opencuria/client/api";
-import type {
-  HarnessPermissionResponse,
-  HarnessScheduledMessage,
-  HarnessSession,
-  HarnessSteer,
+import {
+  isGone,
+  isNoActiveRun,
+  isRefused,
+  unlessSent,
+} from "@opencuria/client/api";
+import {
+  harnessMessageIn,
+  type HarnessPermissionResponse,
+  type HarnessScheduledMessage,
+  type HarnessSession,
+  type HarnessSteer,
 } from "@opencuria/chat-core/harness";
 import { hasDeliveredSteer } from "@opencuria/chat-core/harnessReducer";
 import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModels";
 import { cloneMessage } from "@opencuria/chat-core/harnessSnapshots";
+import type {
+  ScheduledTask,
+  ScheduledTaskInput,
+} from "@opencuria/chat-core/scheduledTasks";
+import { newChatOf } from "@opencuria/chat-core/unsentMessages";
+import type { QueuedMessage } from "@opencuria/chat-core/withdrawnMessages";
 import { freezeMessages, type ChatRunOptions } from "./chatSnapshot";
 import type { SelectionContext } from "./chatStore";
 import { ChatTurns } from "./chatTurns";
-import { harnessMessageIn } from "@opencuria/chat-core/harness";
-
-/** The run already ended: the steer goes out as a regular turn instead. */
-function isNoActiveRun(error: unknown): boolean {
-  return (
-    error instanceof ApiRequestError &&
-    error.status === 409 &&
-    error.code === "no_active_run"
-  );
-}
-
-/** The withdrawn item, or `null` when the server no longer has it. */
-async function withdrawn<T>(request: Promise<T>): Promise<T | null> {
-  try {
-    return await request;
-  } catch (error) {
-    if (error instanceof ApiRequestError && error.status === 404) return null;
-    throw error;
-  }
-}
 
 /**
  * Stateful harness controller bound to an authenticated shared client.
@@ -46,23 +38,39 @@ async function withdrawn<T>(request: Promise<T>): Promise<T | null> {
  */
 export class ChatController extends ChatTurns {
   /**
-   * Stop the running turn. The server drops queued steers on stop; those
-   * not delivered meanwhile are returned for the composer.
+   * Stop the running turn. The server drops queued steers with it; what the run
+   * did not take goes back to the chat's draft.
    */
-  async stop(sessionId = this.activeSessionId): Promise<HarnessSteer[]> {
-    if (!sessionId) return [];
-    const queued = [...(this.steersBySession.get(sessionId) ?? [])];
-    const updated = await this.abort(sessionId);
-    if (!updated || this.disposed) return [];
-    if (this.steersBySession.has(sessionId)) this.setSteers(sessionId, []);
-    const messages = this.messagesBySession.get(sessionId) ?? [];
-    return queued.filter((steer) => !hasDeliveredSteer(messages, steer.id));
+  async stop(sessionId = this.activeSessionId): Promise<void> {
+    const context = this.captureSelection();
+    if (!sessionId || !context) return;
+    const ended = this.withdrawn.beginStop(
+      sessionId,
+      this.steersBySession.get(sessionId) ?? [],
+    );
+    try {
+      const stopped = await this.client.harness.abort(sessionId);
+      if (this.workspaceIsCurrent(context)) {
+        this.upsertSession(stopped);
+        this.setSteers(sessionId, []);
+      }
+    } catch (error) {
+      if (this.selectionIsCurrent(context))
+        this.setError(error, "Failed to stop the run");
+      // The server may have stopped it all the same.
+      ended("unknown");
+      this.settleWithdrawn(sessionId);
+      throw error;
+    }
+    ended("unknown");
+    await this.refreshLineageTimeline(sessionId);
   }
 
   /**
    * Send a message into the running turn ("steering") with the skills of
    * `options`. The server queues it for the turn's next step; when the run
    * already ended it is sent as a regular turn with all `options` instead.
+   * Rejects with `no_active_run` when the user stopped the run meanwhile.
    */
   async steer(prompt: string, options: ChatRunOptions = {}): Promise<void> {
     const { sessionId, context } = this.openChatFor(
@@ -70,26 +78,51 @@ export class ChatController extends ChatTurns {
       "Open a running chat before steering it",
     );
     const revision = this.steerRevisions.get(sessionId) ?? 0;
-    try {
-      const steer = await this.client.harness.steer(sessionId, {
-        prompt,
-        skill_ids: options.skillIds ?? [],
-      });
-      // The socket snapshot normally lands first; only fill the gap.
-      if (
-        this.selectionIsCurrent(context) &&
-        revision === (this.steerRevisions.get(sessionId) ?? 0)
-      )
-        this.addMissingSteer(sessionId, steer);
-    } catch (error) {
-      if (isNoActiveRun(error)) {
-        await this.send(prompt, options);
-        return;
-      }
-      if (this.selectionIsCurrent(context))
-        this.setError(error, "Failed to send message");
-      throw error;
-    }
+    const stop = this.withdrawn.watchStop(sessionId);
+    const message = {
+      kind: "steer" as const,
+      sessionId,
+      input: harnessMessageIn(prompt, options),
+    };
+    const steer = await this.outbox.deliver(
+      this.messageServer,
+      message,
+      async (delivery) => {
+        try {
+          const queued = await delivery.steer(message);
+          if (!queued) await this.reconcileSent(sessionId);
+          return queued;
+        } catch (error) {
+          if (!isNoActiveRun(error) || stop.isStopped()) throw error;
+        }
+        // The same message, now as a regular turn.
+        const turn = { ...context, sessionId, prompt, options };
+        await this.sendTurn(turn, () => this.deliverTurn(turn, delivery));
+        return null;
+      },
+      options.onNoted,
+    );
+    // The socket snapshot normally lands first; only fill the gap.
+    if (
+      steer &&
+      this.selectionIsCurrent(context) &&
+      revision === (this.steerRevisions.get(sessionId) ?? 0)
+    )
+      this.addMissingSteer(sessionId, steer);
+    if (steer) stop.queued(steer);
+    this.settleWithdrawn(sessionId);
+  }
+
+  /**
+   * Send what an earlier process of the app or sign-in left on its way;
+   * `onFailed` gets the reason of each message that did not get through,
+   * `onAccepted` the chat each other one runs in and the model it asked for.
+   */
+  async resumeMessages(
+    onFailed: (error: unknown) => void,
+    onAccepted?: (chat: HarnessSession, model: string) => void,
+  ): Promise<void> {
+    await this.outbox.resume(this.messageServer, onFailed, onAccepted);
   }
 
   /**
@@ -117,30 +150,69 @@ export class ChatController extends ChatTurns {
     if (!known) this.setSteers(sessionId, [...queue, steer]);
   }
 
-  /** Withdraw a queued steer; `null` once it was delivered. */
+  /**
+   * Withdraw a queued steer: its text goes back to the chat's draft unless the
+   * run took it meanwhile.
+   */
   async withdrawSteer(
     steerId: string,
     sessionId = this.activeSessionId,
-  ): Promise<HarnessSteer | null> {
-    if (!sessionId) return null;
-    const steer = await withdrawn(
+  ): Promise<void> {
+    if (!sessionId) return;
+    await this.takeOut(sessionId, this.steersBySession, steerId, () =>
       this.client.harness.withdraw(sessionId, steerId),
     );
-    const queue = this.steersBySession.get(sessionId) ?? [];
-    if (queue.some((item) => item.id === steerId))
-      this.setSteers(
-        sessionId,
-        queue.filter((item) => item.id !== steerId),
-      );
-    return steer;
   }
 
-  /** Schedule a message for the open chat; it is sent at `sendAt`. */
+  /** Take a message out of a queue of the chat to go on with its text. */
+  private async takeOut(
+    sessionId: string,
+    queues: ReadonlyMap<string, readonly QueuedMessage[]>,
+    messageId: string,
+    request: () => Promise<QueuedMessage>,
+  ): Promise<void> {
+    const message = queues.get(sessionId)?.find(({ id }) => id === messageId);
+    if (!message) return;
+    const ended = this.withdrawn.begin(sessionId, [message]);
+    try {
+      await request();
+    } catch (error) {
+      ended(isRefused(error) ? "refused" : "unknown");
+      // It was sent, or a request before this one took it out.
+      if (isGone(error)) this.dropQueued(sessionId, messageId);
+      this.settleWithdrawn(sessionId);
+      if (isGone(error)) return;
+      throw error;
+    }
+    ended("taken out");
+    this.dropQueued(sessionId, messageId);
+  }
+
+  /** The message is no longer queued or scheduled. */
+  private dropQueued(sessionId: string, messageId: string): void {
+    const steers = this.steersBySession.get(sessionId) ?? [];
+    if (steers.some((item) => item.id === messageId))
+      this.setSteers(
+        sessionId,
+        steers.filter((item) => item.id !== messageId),
+      );
+    const scheduled = this.scheduledBySession.get(sessionId) ?? [];
+    if (scheduled.some((item) => item.id === messageId))
+      this.setScheduled(
+        sessionId,
+        scheduled.filter((item) => item.id !== messageId),
+      );
+  }
+
+  /**
+   * Schedule a message for the open chat; it is sent at `sendAt`. Null when the
+   * chat has it already: an earlier try reached the server without an answer.
+   */
   async schedule(
     prompt: string,
     sendAt: Date,
     options: ChatRunOptions = {},
-  ): Promise<HarnessScheduledMessage> {
+  ): Promise<HarnessScheduledMessage | null> {
     const { sessionId, context } = this.openChatFor(
       prompt,
       "Open a chat before scheduling a message",
@@ -148,18 +220,58 @@ export class ChatController extends ChatTurns {
     const session = this.sessions.find((row) => row.id === sessionId);
     if (session) assertHarnessSessionSelection(session, options);
     const revision = this.scheduledRevisions.get(sessionId) ?? 0;
-    const message = await this.client.harness.scheduleMessage(sessionId, {
-      ...harnessMessageIn(prompt, options),
-      send_at: sendAt.toISOString(),
-    });
+    const message = await this.outbox.schedule(
+      this.messageServer,
+      {
+        ...{ chat: sessionId, prompt, skillIds: options.skillIds },
+        onNoted: options.onNoted,
+      },
+      (id) =>
+        unlessSent(
+          this.client.harness.scheduleMessage(sessionId, {
+            ...harnessMessageIn(prompt, options, id),
+            send_at: sendAt.toISOString(),
+          }),
+        ),
+    );
+    if (!message) {
+      await this.reconcileSent(sessionId);
+      return null;
+    }
     const scheduled = this.scheduledBySession.get(sessionId) ?? [];
     if (
       this.selectionIsCurrent(context) &&
-      revision === (this.scheduledRevisions.get(sessionId) ?? 0) &&
-      !scheduled.some((item) => item.id === message.id)
+      revision === (this.scheduledRevisions.get(sessionId) ?? 0)
     )
-      this.setScheduled(sessionId, [...scheduled, message]);
+      this.setScheduled(sessionId, [
+        ...scheduled.filter((item) => item.id !== message.id),
+        message,
+      ]);
     return message;
+  }
+
+  /**
+   * Schedule a new chat: a one-time task starts it with its first message. Null
+   * when an earlier try started it already.
+   */
+  scheduleChat(
+    task: ScheduledTaskInput,
+    onNoted?: () => void,
+  ): Promise<ScheduledTask | null> {
+    return this.outbox.schedule(
+      this.messageServer,
+      {
+        ...{ chat: newChatOf(task.workspace_id), prompt: task.prompt },
+        ...{ skillIds: task.skill_ids, onNoted },
+      },
+      (id) =>
+        unlessSent(
+          this.client.scheduledTasks.create({
+            ...task,
+            ...(id === undefined ? {} : { client_message_id: id }),
+          }),
+        ),
+    );
   }
 
   /** Move a scheduled message to another time (a failed one is retried then). */
@@ -182,22 +294,32 @@ export class ChatController extends ChatTurns {
       );
   }
 
-  /** Withdraw a scheduled message, e.g. to edit it; `null` once it is gone. */
+  /**
+   * Withdraw a scheduled message to edit it: its text goes back to the chat's
+   * draft unless it was sent meanwhile.
+   */
   async withdrawScheduled(
     messageId: string,
     sessionId = this.activeSessionId,
-  ): Promise<HarnessScheduledMessage | null> {
-    if (!sessionId) return null;
-    const message = await withdrawn(
+  ): Promise<void> {
+    if (!sessionId) return;
+    await this.takeOut(sessionId, this.scheduledBySession, messageId, () =>
       this.client.harness.withdrawScheduledMessage(sessionId, messageId),
     );
-    const scheduled = this.scheduledBySession.get(sessionId) ?? [];
-    if (scheduled.some((item) => item.id === messageId))
-      this.setScheduled(
-        sessionId,
-        scheduled.filter((item) => item.id !== messageId),
-      );
-    return message;
+  }
+
+  /** Withdraw a scheduled message for good. */
+  async deleteScheduled(
+    messageId: string,
+    sessionId = this.activeSessionId,
+  ): Promise<void> {
+    if (!sessionId) return;
+    try {
+      await this.client.harness.withdrawScheduledMessage(sessionId, messageId);
+    } catch (error) {
+      if (!isGone(error)) throw error;
+    }
+    this.dropQueued(sessionId, messageId);
   }
 
   /**

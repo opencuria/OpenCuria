@@ -12,39 +12,33 @@ export type NotificationType = 'success' | 'error' | 'warning' | 'info'
 /** Inline toast button, e.g. Undo. */
 export interface NotificationAction {
   label: string
-  onClick: () => void
+  /** Preventing the default keeps the toast. */
+  onClick: (event: MouseEvent) => void
 }
 
 /** Optional parts of a toast; the duration defaults to five seconds. */
 interface NotificationDetails {
+  /** Replaces the toast shown under the same id; `dismiss` takes it away. */
+  id?: string
   message?: string | undefined
   duration?: number
   action?: NotificationAction | undefined
+  /** For a toast that stays: the usual place covers the composer. */
+  position?: 'top-center'
 }
 
 export const useNotificationStore = defineStore('notifications', () => {
   function add(type: NotificationType, title: string, details: NotificationDetails = {}): void {
-    const { message, duration = 5000, action } = details
+    const { id, message, duration = 5000, action, position } = details
     const options = {
+      ...(id ? { id } : {}),
       ...(message ? { description: message } : {}),
       duration,
       ...(action ? { action } : {}),
+      ...(position ? { position } : {}),
     }
 
-    switch (type) {
-      case 'success':
-        toast.success(title, options)
-        break
-      case 'error':
-        toast.error(title, options)
-        break
-      case 'warning':
-        toast.warning(title, options)
-        break
-      case 'info':
-        toast.info(title, options)
-        break
-    }
+    toast[type](title, options)
   }
 
   function success(title: string, message?: string, action?: NotificationAction): void {
@@ -63,5 +57,9 @@ export const useNotificationStore = defineStore('notifications', () => {
     add('info', title, { message })
   }
 
-  return { add, success, error, warning, info }
+  function dismiss(id: string): void {
+    toast.dismiss(id)
+  }
+
+  return { add, dismiss, success, error, warning, info }
 })

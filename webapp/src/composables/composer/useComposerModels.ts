@@ -21,6 +21,7 @@ import {
   type RecentModelEntry,
 } from '@opencuria/chat-core/recentModels'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
+import { ApiRequestError } from '@opencuria/client/api'
 import { loadEngineModelsCached, providerCatalogContext } from '@/services/providerCatalog'
 import {
   loadRecentModels,
@@ -29,6 +30,7 @@ import {
   useRecentModels,
 } from '@/services/recentModels'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
+import { onReconnect } from '@/services/socket'
 import { useAuthStore } from '@/stores/auth'
 import { useHarnessStore } from '@/stores/harness'
 
@@ -48,8 +50,8 @@ export interface ComposerSelectionProps {
 export interface ComposerDraft {
   prompt: Ref<string>
   load(): string
-  save(text: string): void
-  clear(): void
+  /** Take `text` along to another engine; returns the draft there. */
+  moveToEngine(engine: HarnessId, text: string): string
 }
 
 /** Selection changes reported to the parent (`update:*` events). */
@@ -94,6 +96,8 @@ interface CatalogLoad {
   engineId: HarnessId
   revision: number
   promptBeforeLoad: string
+  /** The server did not tell which engines are connected. */
+  enginesUnknown: boolean
   isCurrent: () => boolean
 }
 
@@ -124,6 +128,11 @@ function createSelectionState(ctx: SelectionContext) {
   const engines = ref<HarnessEngine[]>([])
   const lockedModel = () =>
     props.sessionModel ?? harness.sessions.find((s) => s.id === props.sessionId)?.model ?? ''
+  const modelLoading = ref(true)
+  /** The engine has no models to offer, or its provider refuses to name them. */
+  const providerMissing = ref(false)
+  /** The server did not answer the last load completely; a reconnect loads again. */
+  const loadIncomplete = ref(false)
   const catalog = computed(() =>
     harnessSessionModels(
       engineCatalog.value,
@@ -186,8 +195,17 @@ function createSelectionState(ctx: SelectionContext) {
     offersAgentDefault,
     flags,
     recentEntries: useRecentModels().entries,
-    modelLoading: ref(true),
-    providerMissing: ref(false),
+    modelLoading,
+    loadIncomplete,
+    providerMissing,
+    /** No model to offer because they could not be loaded, not because there is none. */
+    modelsUnavailable: computed(
+      () =>
+        loadIncomplete.value &&
+        !modelLoading.value &&
+        !providerMissing.value &&
+        catalog.value.length === 0,
+    ),
     engineUnavailable,
     choose,
     forgetRestore,
@@ -251,13 +269,13 @@ function restoreRecentEngine(
   ctx.emit.mode(state.localMode.value)
   if (recent.harnessId === load.engineId) return false
   const { draft } = ctx
+  // What was typed or came back since the load began goes on with the engine.
   const draftChanged = draft.prompt.value !== load.promptBeforeLoad
-  if (draftChanged) draft.clear()
+  if (draftChanged) draft.prompt.value = draft.moveToEngine(recent.harnessId, draft.prompt.value)
   state.localHarnessId.value = recent.harnessId
   ctx.emit.harnessId(recent.harnessId)
   state.choose('', '')
-  if (draftChanged) draft.save(draft.prompt.value)
-  else draft.prompt.value = draft.load()
+  if (!draftChanged) draft.prompt.value = draft.load()
   flags.applyEngineDefaultsAfterCatalog = true
   reload()
   return true
@@ -342,6 +360,7 @@ function createCatalogLoader(state: SelectionState) {
       engineId,
       revision: flags.selectionRevision,
       promptBeforeLoad: ctx.draft.prompt.value,
+      enginesUnknown: false,
       isCurrent: () =>
         requestGeneration === flags.modelRequestGeneration &&
         engineId === state.localHarnessId.value &&
@@ -353,11 +372,14 @@ function createCatalogLoader(state: SelectionState) {
     const { engineId } = load
     const [models] = await Promise.all([
       loadEngineModelsCached(engineId),
-      listHarnessEngines()
-        .catch(() => [])
-        .then((rows) => {
+      listHarnessEngines().then(
+        (rows) => {
           if (load.isCurrent()) state.engines.value = rows
-        }),
+        },
+        () => {
+          load.enginesUnknown = true
+        },
+      ),
       engineId !== 'claude' || flags.restoreSelectionPending
         ? loadRecentModels()
         : Promise.resolve([]),
@@ -368,10 +390,12 @@ function createCatalogLoader(state: SelectionState) {
   /** Apply a loaded catalog; true when a restored engine started another load. */
   async function applyCatalog(load: CatalogLoad, models: ProviderModel[]): Promise<boolean> {
     engineCatalog.value = models
+    state.loadIncomplete.value = load.enginesUnknown
     if (restoreRecentEngine(state, load, () => void loadProviderModels())) return true
     applyRestoredModel(state, load, models)
     state.providerMissing.value =
-      state.engineUnavailable(load.engineId) || state.catalog.value.length === 0
+      state.catalog.value.length === 0 ||
+      (!load.enginesUnknown && state.engineUnavailable(load.engineId))
     applyEngineDefaults(state, load, models)
     if (state.localHarnessId.value === 'native' && !ctx.isScheduledTask.value) {
       await state.harness.loadAgentConfigs()
@@ -385,10 +409,12 @@ function createCatalogLoader(state: SelectionState) {
       const models = await fetchCatalog(load)
       if (!load.isCurrent()) return
       if (await applyCatalog(load, models)) return
-    } catch {
+    } catch (e: unknown) {
       if (!load.isCurrent()) return
-      state.providerMissing.value = true
-      engineCatalog.value = []
+      state.loadIncomplete.value = true
+      // The account of an external engine may need the user; OpenCuria's own providers do not.
+      state.providerMissing.value =
+        load.engineId !== 'native' && e instanceof ApiRequestError && e.code === 'provider_error'
     } finally {
       if (load.isCurrent()) state.modelLoading.value = false
     }
@@ -442,8 +468,10 @@ function watchSelectionProps(state: SelectionState, loadProviderModels: () => Pr
     () => props.harnessId,
     (next) => {
       if (!next || next === state.localHarnessId.value) return
+      // An open chat's engine is known once the chat is loaded: its text goes on there.
+      if (props.engineLocked) draft.prompt.value = draft.moveToEngine(next, draft.prompt.value)
       state.localHarnessId.value = next
-      if (!ctx.isScheduledTask.value) draft.prompt.value = draft.load()
+      if (!props.engineLocked && !ctx.isScheduledTask.value) draft.prompt.value = draft.load()
       if (!props.engineLocked) {
         const defaults = harnessEngineDefaults(next, state.engines.value)
         state.choose(defaults.model, defaults.effort)
@@ -473,11 +501,10 @@ function createSelectionActions(state: SelectionState, loadProviderModels: () =>
 
   /** A manual engine change: the draft moves along, the engine's defaults apply. */
   function switchEngine(harnessId: HarnessId): void {
-    // The visible draft follows a manual engine change. Move its cache entry
-    // too, otherwise sending only clears the new key and leaves stale text behind.
-    if (!ctx.isScheduledTask.value) draft.clear()
+    // The visible draft follows a manual engine change.
+    if (!ctx.isScheduledTask.value)
+      draft.prompt.value = draft.moveToEngine(harnessId, draft.prompt.value)
     localHarnessId.value = harnessId
-    if (!ctx.isScheduledTask.value) draft.save(draft.prompt.value)
     emit.harnessId(harnessId)
     const defaults = harnessEngineDefaults(harnessId, state.engines.value)
     state.choose(defaults.model, defaults.effort)
@@ -559,6 +586,7 @@ export function useComposerModels(
   const onEngineConnectionChanged = (): void => {
     void loadProviderModels()
   }
+  let releaseReconnect: (() => void) | undefined
 
   return {
     localMode: state.localMode,
@@ -574,16 +602,21 @@ export function useComposerModels(
       localHarnessId.value !== 'claude' ? recentCatalogModels(catalog.value) : [],
     ),
     modelLoading: state.modelLoading,
+    modelsUnavailable: state.modelsUnavailable,
     providerMissing: state.providerMissing,
     harnessLabel: computed(() => harnessEngineLabel(localHarnessId.value, engines.value)),
     loadProviderModels,
     ...createSelectionActions(state, loadProviderModels),
     start: (): void => {
       window.addEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, onEngineConnectionChanged)
+      releaseReconnect = onReconnect(() => {
+        if (state.loadIncomplete.value) void loadProviderModels()
+      })
       void loadProviderModels()
     },
     dispose: (): void => {
       state.flags.modelRequestGeneration++
+      releaseReconnect?.()
       window.removeEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, onEngineConnectionChanged)
     },
   }

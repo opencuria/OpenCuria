@@ -144,9 +144,8 @@ function gitFileApi(api: () => ApiClient) {
 
 /**
  * Interactive PTY of one workspace. `start` dispatches the runner task; the
- * session id arrives as `terminal:started` on the workspace room. The server
- * binds the shell to this client's connection and closes it when that ends.
- * Input and output are base64 encoded bytes.
+ * shell's id arrives as `terminal:started`. The shell belongs to the user:
+ * `TerminalLink` keeps a client on it across connections.
  */
 export function createTerminalApi(
   api: () => ApiClient,
@@ -170,24 +169,6 @@ export function createTerminalApi(
         signal,
       });
     },
-    input: (workspaceId: string, terminalId: string, data: string) =>
-      realtime.emit("frontend:terminal_input", {
-        workspace_id: workspaceId,
-        terminal_id: terminalId,
-        data,
-      }),
-    resize: (
-      workspaceId: string,
-      terminalId: string,
-      cols: number,
-      rows: number,
-    ) =>
-      realtime.emit("frontend:terminal_resize", {
-        workspace_id: workspaceId,
-        terminal_id: terminalId,
-        cols,
-        rows,
-      }),
     close: (workspaceId: string, terminalId: string) =>
       realtime.emit("frontend:terminal_close", {
         workspace_id: workspaceId,

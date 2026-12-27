@@ -61,9 +61,11 @@ describe("API authentication and errors", () => {
       return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
     }) as typeof globalThis.fetch;
     const client = setup.create(fetch);
-    await expect(client.api.get("/workspaces/")).rejects.toMatchObject({
-      status: 401,
-    });
+    await expect(
+      client.api.delete("/harness/sessions/{session_id}", {
+        path: { session_id: "s-1" },
+      }),
+    ).rejects.toMatchObject({ status: 503 });
     expect(setup.onAuthenticationExpired).not.toHaveBeenCalled();
     refreshStatus = 403;
     await expect(client.api.get("/workspaces/")).rejects.toMatchObject({

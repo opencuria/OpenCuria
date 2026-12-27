@@ -29,7 +29,7 @@ type HostElement = ReturnType<typeof nativeViews>[number];
 
 function item(row: Partial<NativeFormItemRow> = {}) {
   const handlers = { onPress: jest.fn(), onAction: jest.fn() };
-  render(
+  const view = (shown: Partial<NativeFormItemRow>) => (
     <ThemeProvider initialMode="light">
       <ItemRow
         row={{
@@ -37,12 +37,18 @@ function item(row: Partial<NativeFormItemRow> = {}) {
           id: "backend",
           title: "Backend",
           ...handlers,
-          ...row,
+          ...shown,
         }}
       />
-    </ThemeProvider>,
+    </ThemeProvider>
   );
-  return handlers;
+  const { rerender } = render(view(row));
+  return {
+    ...handlers,
+    change: (next: Partial<NativeFormItemRow>) => {
+      rerender(view(next));
+    },
+  };
 }
 
 /** The row's ListItem (it carries the row's test id). */
@@ -194,6 +200,21 @@ describe("ItemRow (Android)", () => {
     expect(modifierOf(badge, "background")).toMatchObject({
       color: light.controlFill,
     });
+  });
+
+  it("builds a new list item when its trailing slot comes or goes", () => {
+    // Compose keeps drawing the slots a list item was built with.
+    const { change } = item();
+    const plain = listItem();
+    change({ busy: true });
+    const busy = listItem();
+    expect(busy).not.toBe(plain);
+    expect(slot("trailingContent")).toHaveLength(1);
+    change({ badge: "Update" });
+    expect(listItem()).toBe(busy);
+    change({});
+    expect(listItem()).not.toBe(busy);
+    expect(slot("trailingContent")).toHaveLength(0);
   });
 
   it("puts an accessory in place of the badge, disabled with the row", () => {

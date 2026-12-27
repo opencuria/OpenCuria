@@ -4,6 +4,7 @@
   e.g. for compliance. Members never see this (it lives in the admin tab).
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Switch } from '@/components/ui/switch'
 import SettingsSection from './SettingsSection.vue'
@@ -30,8 +31,7 @@ async function load(): Promise<void> {
     capabilities.value = listed
   } catch (cause: unknown) {
     if (requested !== organizationId.value) return
-    error.value =
-      cause instanceof Error && cause.message ? cause.message : 'Failed to load capabilities'
+    error.value = errorMessage(cause, 'Failed to load capabilities')
   } finally {
     if (requested === organizationId.value) loading.value = false
   }

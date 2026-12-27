@@ -5,9 +5,15 @@ import {
 } from "react-native-keyboard-controller";
 import { ThemeProvider } from "../../ui/theme";
 import { TerminalPanel } from "./TerminalPanel";
-import { releaseTerminalSessions } from "./terminalSession";
 import { actAsync } from "../../ui/testing.fixtures";
-import { base64, fakeClient, started, type Fake } from "./terminal.fixtures";
+import {
+  base64,
+  fakeClient,
+  releaseFakes,
+  settled,
+  started,
+  type Fake,
+} from "./terminal.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -22,10 +28,7 @@ jest.mock("expo-clipboard", () => ({
   getStringAsync: jest.fn(() => Promise.resolve("pasted\n")),
 }));
 
-const clients: Fake["client"][] = [];
-
 async function renderPanel(fake: Fake, active = true) {
-  clients.push(fake.client);
   const onInsertIntoChat = jest.fn();
   render(
     <ThemeProvider>
@@ -40,7 +43,7 @@ async function renderPanel(fake: Fake, active = true) {
       />
     </ThemeProvider>,
   );
-  await actAsync(() => undefined);
+  await settled();
   return { onInsertIntoChat };
 }
 
@@ -71,7 +74,8 @@ function showKeyboard(isVisible: boolean) {
 }
 
 afterEach(() => {
-  for (const client of clients.splice(0)) releaseTerminalSessions(client);
+  releaseFakes();
+  jest.useRealTimers();
   showKeyboard(false);
 });
 
@@ -80,7 +84,7 @@ it("starts the shell when shown and reports its status", async () => {
   await renderPanel(fake);
   expect(fake.terminal.start).toHaveBeenCalledWith("ws", 80, 24);
   expect(screen.getByTestId("terminal-status")).toHaveTextContent("Starting…");
-  started(fake);
+  await started(fake);
   expect(screen.getByTestId("terminal-status")).toHaveTextContent("Running");
 });
 
@@ -94,7 +98,7 @@ it("leaves an inactive panel alone", async () => {
 it("sends typed lines with a carriage return and ctrl-c", async () => {
   const fake = fakeClient();
   await renderPanel(fake);
-  started(fake);
+  await started(fake);
   fireEvent(
     screen.getByPlaceholderText("Type and press return"),
     "submitEditing",
@@ -124,7 +128,7 @@ it("offers a retry when the terminal cannot start", async () => {
 it("starts a new shell after the old one ended", async () => {
   const fake = fakeClient();
   await renderPanel(fake);
-  started(fake);
+  await started(fake);
   act(() => {
     fake.emit("terminal:closed", { workspace_id: "ws", terminal_id: "term" });
   });
@@ -135,10 +139,46 @@ it("starts a new shell after the old one ended", async () => {
   expect(fake.terminal.start).toHaveBeenCalledTimes(2);
 });
 
+it("says while the connection is lost that the shell waits for it", async () => {
+  const fake = fakeClient();
+  await renderPanel(fake);
+  await started(fake);
+  jest.useFakeTimers();
+  act(() => {
+    fake.connect(false);
+  });
+  expect(screen.getByTestId("terminal-status")).toHaveTextContent("Running");
+  act(() => {
+    jest.advanceTimersByTime(1_000);
+  });
+  expect(screen.getByTestId("terminal-status")).toHaveTextContent(
+    "Reconnecting…",
+  );
+  fireEvent.press(screen.getByLabelText("Send Ctrl-C"));
+  expect(fake.terminal.input).not.toHaveBeenCalled();
+  act(() => {
+    fake.connect(true);
+  });
+  expect(fake.terminal.attach).toHaveBeenCalledWith("ws", "term", 0);
+  act(() => {
+    fake.emit("terminal:attached", {
+      workspace_id: "ws",
+      terminal_id: "term",
+      position: 0,
+    });
+  });
+  expect(screen.getByTestId("terminal-status")).toHaveTextContent("Running");
+  expect(fake.terminal.input).toHaveBeenCalledWith(
+    "ws",
+    "term",
+    base64("\u0003"),
+  );
+});
+
 it("changes the text size and restarts from the menu", async () => {
   const fake = fakeClient();
   await renderPanel(fake);
-  started(fake);
+  await started(fake);
   openMenu("Smaller text (10.0 pt)");
   openMenu("Smaller text (9.5 pt)");
   openMenu("Larger text (10.0 pt)");
@@ -155,7 +195,7 @@ it("sends modified keys from the accessory above the keyboard", async () => {
   showKeyboard(true);
   const fake = fakeClient();
   await renderPanel(fake);
-  started(fake);
+  await started(fake);
   fireEvent.press(screen.getByTestId("terminal-key-up"));
   fireEvent.press(screen.getByTestId("terminal-key-ctrl"));
   fireEvent.press(screen.getByTestId("terminal-key-up"));

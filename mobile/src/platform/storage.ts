@@ -11,7 +11,7 @@ const AUTH_SESSION_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 /**
- * Older versions' record, readable only while unlocked. A keychain update
+ * LEGACY(first-app-records): older versions' record, readable only while unlocked. A keychain update
  * keeps an item's accessibility, so it moves to the new key when read.
  */
 const PREVIOUS_AUTH_SESSION_KEY = "opencuria.auth-session.v1";
@@ -86,7 +86,7 @@ export class NativeSessionStorage {
     });
   }
 
-  /** The stored record; an older version's moves to the current key. */
+  /** LEGACY(first-app-records): the stored record; an older version's moves to the current key. */
   private async readRecord(): Promise<string | null> {
     const raw = await this.store.getItemAsync(AUTH_SESSION_KEY);
     if (raw !== null) return raw;

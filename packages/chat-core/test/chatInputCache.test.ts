@@ -65,12 +65,23 @@ describe("createChatInputCache", () => {
     const claude = { ...newChat, harnessId: "claude" as const };
     cache.save(newChat, "old text");
 
-    cache.move(newChat, claude, "current text");
+    expect(cache.move(newChat, claude, "current text")).toBe("current text");
 
     expect(cache.load(newChat)).toBe("");
     expect(cache.load(claude)).toBe("current text");
-    cache.move(claude, newChat, "");
+    expect(cache.move(claude, newChat, "")).toBe("");
     expect(storage.items.size).toBe(0);
+  });
+
+  it.each([
+    ["the text", "typed now", "written before\n\ntyped now"],
+    ["nothing", "", "written before"],
+  ])("adds %s to the draft that is there", (_name, text, draft) => {
+    const storage = memoryStorage();
+    const cache = createChatInputCache(() => storage);
+    cache.save(chat, "written before");
+    expect(cache.move(newChat, chat, text)).toBe(draft);
+    expect(cache.load(chat)).toBe(draft);
   });
 
   it("keeps working without storage or when it fails", () => {
@@ -92,9 +103,7 @@ describe("createChatInputCache", () => {
     expect(() => {
       failing.save(chat, "text");
     }).not.toThrow();
-    expect(() => {
-      failing.move(chat, newChat, "text");
-    }).not.toThrow();
+    expect(failing.move(chat, newChat, "text")).toBe("text");
     expect(failing.load(chat)).toBe("");
   });
 });

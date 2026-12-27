@@ -8,9 +8,9 @@ import { loadFailure, refreshError } from "../../sections";
 import { useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { usePolling } from "../../usePolling";
-import { useLatestMetrics, useRunners } from "./resources";
-import { isInstanceRunner } from "@opencuria/chat-core/runnerAccess";
-import { INSTANCE_RUNNER, metricsSummary, runnerConnection } from "./runners";
+import { useLatestMetrics, useLiveRunners, useRunners } from "./resources";
+import { softwareBadge } from "./runnerSoftware";
+import { runnerSummary } from "./runners";
 
 /**
  * The organization's runners and the instance runners that serve every
@@ -23,7 +23,7 @@ export function RunnersPage(): React.JSX.Element {
     (runner) => runner.status === "online",
   );
   const metrics = useLatestMetrics(online.map((runner) => runner.id));
-  usePolling(runners.reload, 10000, Boolean(runners.data));
+  useLiveRunners(runners);
   usePolling(metrics.reload, 60000, online.length > 0);
 
   const sections: NativeFormSection[] = runners.data?.length
@@ -31,28 +31,22 @@ export function RunnersPage(): React.JSX.Element {
         {
           id: "runners",
           footer: "Runners execute workspaces and their AI coding agents.",
-          rows: runners.data.map((runner): NativeFormItemRow => {
-            const sample = metrics.data?.[runner.id];
-            return {
+          rows: runners.data.map(
+            (runner): NativeFormItemRow => ({
               kind: "item",
               id: `runner-${runner.id}`,
               testID: `runner-${runner.id}`,
               title: runner.name || runner.id.slice(0, 8),
-              subtitle: [
-                isInstanceRunner(runner) ? INSTANCE_RUNNER : "",
-                runnerConnection(runner),
-                sample ? metricsSummary(sample) : "",
-              ]
-                .filter(Boolean)
-                .join(" · "),
+              subtitle: runnerSummary(runner, metrics.data?.[runner.id]),
               symbol: "server.rack",
               tile: true,
               status: runner.status === "online" ? "positive" : "neutral",
+              badge: softwareBadge(runner),
               onPress: () => {
                 navigation.push(route("runner", runner.id));
               },
-            };
-          }),
+            }),
+          ),
         },
       ]
     : [];

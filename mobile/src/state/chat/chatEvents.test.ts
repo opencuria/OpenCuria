@@ -58,6 +58,63 @@ describe("ChatEvents", () => {
     controller.dispose();
   });
 
+  it("loads the chat again when streamed text got lost on the way", async () => {
+    const root = session("root", { status: "busy" });
+    const { client, realtime } = makeClient([root]);
+    const reply = message("a1", "assistant", "");
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [reply]),
+    );
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    const piece = (text: string, text_offset: number) => {
+      realtime.emit("harness.part_updated", {
+        workspace_id: "workspace-a",
+        session_id: "root",
+        message_id: "a1",
+        part_id: "text-1",
+        part_position: 1,
+        text_offset,
+        delta: { text },
+      });
+    };
+    const loads = () => vi.mocked(client.harness.timeline).mock.calls.length;
+    const before = loads();
+
+    piece("Hello", 0);
+    piece(" world", 5);
+    expect(loads()).toBe(before);
+
+    // " and" never arrived; the server's copy of the part has it.
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [
+        {
+          ...reply,
+          content: "Hello world and all",
+          parts: [
+            {
+              id: "text-1",
+              session_id: "root",
+              type: "text",
+              state: "running",
+              title: "",
+              output: "Hello world and all",
+            },
+          ],
+        },
+      ]),
+    );
+    piece(" all", 15);
+    piece("!", 19);
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().messages[0]?.parts).toEqual([
+        expect.objectContaining({ output: "Hello world and all!" }),
+      ]);
+    });
+    expect(loads()).toBe(before + 1);
+    controller.dispose();
+  });
+
   it("changes only the messages for a token of a streaming reply", async () => {
     const root = session("root", { status: "busy" });
     const child = session("child", { parent_id: "root", status: "busy" });

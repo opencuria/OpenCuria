@@ -78,6 +78,7 @@ const authMock = {
   activeOrganizationId: 'org-1',
   activeOrganization: { id: 'org-1', name: 'Acme', role: 'admin' },
   isAdmin: true,
+  isInstanceAdmin: false,
   user: { id: 1, email: 'admin@example.com', first_name: 'Ada', last_name: '' },
 }
 
@@ -177,6 +178,7 @@ function mountSheet() {
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },
         MembersPanel: { name: 'MembersPanel', template: '<div />' },
+        InstancePanel: { name: 'InstancePanel', template: '<div />' },
         RunnersPanel: {
           name: 'RunnersPanel',
           props: ['runnerId', 'contextVersion'],
@@ -215,6 +217,7 @@ describe('SettingsSheet', () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
     authMock.isAdmin = true
+    authMock.isInstanceAdmin = false
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue([])
     getProviderConfigMock.mockResolvedValue({
       small_model: 'model-small',
@@ -305,6 +308,24 @@ describe('SettingsSheet', () => {
     await settleAsyncComponents()
     expect(wrapper.findComponent({ name: 'MembersPanel' }).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Members')
+  })
+
+  it('shows the instance to instance admins only, whatever they are in the organization', async () => {
+    authMock.isAdmin = false
+    authMock.isInstanceAdmin = true
+    const wrapper = mountSheet()
+    expect(wrapper.find('[data-testid="settings-nav-instance"]').exists()).toBe(true)
+    await wrapper.setProps({ open: true, tab: 'instance' })
+    await settleAsyncComponents()
+    expect(wrapper.findComponent({ name: 'InstancePanel' }).exists()).toBe(true)
+
+    authMock.isAdmin = true
+    authMock.isInstanceAdmin = false
+    const organizationAdmin = mountSheet()
+    expect(organizationAdmin.find('[data-testid="settings-nav-instance"]').exists()).toBe(false)
+    await organizationAdmin.setProps({ open: true, tab: 'instance' })
+    await settleAsyncComponents()
+    expect(organizationAdmin.findComponent({ name: 'InstancePanel' }).exists()).toBe(false)
   })
 
   it('opens admin-only and unknown tabs as the first member tab for non-admins', async () => {

@@ -149,10 +149,11 @@ describe('failed navigation', () => {
     expect(router.currentRoute.value.fullPath).toBe('/login')
     expect(notifications.add).toHaveBeenCalledOnce()
     const [type, title, details] = notifications.add.mock.calls[0] ?? []
-    expect([type, title, details?.message]).toEqual([
+    expect([type, title, details?.message, details?.duration]).toEqual([
       'error',
       'Could not open the page',
       'Its code did not load. Check your connection and reload.',
+      15000,
     ])
     const assign = vi.fn()
     vi.stubGlobal('location', { assign })
@@ -213,6 +214,16 @@ describe('preloading the opened page', () => {
     expect(() => {
       opened.preloadOpenedPage()
     }).not.toThrow()
+  })
+
+  it('keeps the notice while no page is there at all', async () => {
+    Object.assign(auth, { initialized: true, isAuthenticated: true, hasOrganizations: true })
+    const load = () => Promise.reject(new Error('Importing a module script failed'))
+    const { router: opened } = await openedAt('/workspaces', 'workspaces', load)
+    notifications.add.mockClear()
+    await expect(opened.push('/workspaces')).rejects.toThrow('Importing a module script failed')
+    expect(notifications.add).toHaveBeenCalledOnce()
+    expect(notifications.add.mock.calls[0]?.[2]?.duration).toBe(Infinity)
   })
 
   it('leaves a page that does not load to the navigation', async () => {

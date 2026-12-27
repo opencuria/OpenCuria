@@ -5,6 +5,7 @@
   description from its frontmatter.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import FormErrorList from './FormErrorList.vue'
 import PluginEntryHeader from './PluginEntryHeader.vue'
 import { computed, ref } from 'vue'
@@ -74,7 +75,7 @@ async function addFiles(event: Event): Promise<void> {
     }
     update({ files: next })
   } catch (cause: unknown) {
-    uploadError.value = cause instanceof Error ? cause.message : 'The file could not be added.'
+    uploadError.value = errorMessage(cause, 'The file could not be added.')
   } finally {
     uploading.value = false
   }

@@ -3,9 +3,9 @@ import { Modal, Platform, View } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
-import { isInstanceAdmin, isOrganizationAdmin } from "./profile";
+import { isOrganizationAdmin } from "./profile";
 import { ResourceStore } from "./resources";
-import { ADMIN_PAGES, parseRoute, renderFrom } from "./routes";
+import { mayOpenPage, parseRoute, renderFrom } from "./routes";
 import {
   SettingsEnvironmentContext,
   SettingsNavigationContext,
@@ -19,6 +19,7 @@ import { SettingsNavigator } from "./SettingsNavigator";
 import { pathStackMoves } from "./settingsPath";
 import { SettingsPage } from "./SettingsPage";
 import { RootPage } from "./pages/RootPage";
+import { InstancePage } from "./pages/InstancePage";
 import { NewOrganizationPage } from "./pages/NewOrganizationPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
@@ -58,6 +59,7 @@ export interface SettingsScreenProps extends SessionProps {
 
 const SCREEN_PAGES = {
   policy: () => <WorkspacePolicyPage />,
+  instance: () => <InstancePage />,
   notifications: () => <NotificationsPage />,
   "new-organization": () => <NewOrganizationPage />,
   deletion: (argument: string) => {
@@ -77,12 +79,12 @@ const GROUPS = [
 function renderRoute(
   value: string,
   choices: Map<string, SettingsChoice>,
-  isAdmin: boolean,
+  user: Pick<SettingsEnvironment, "isAdmin" | "isInstanceAdmin">,
 ): React.ReactNode {
   const { page, argument } = parseRoute(value);
   const choice = page === "choice" ? choices.get(argument) : undefined;
   if (choice) return <ChoicePage choice={choice} />;
-  if (!isAdmin && ADMIN_PAGES.has(page)) return unavailablePage();
+  if (!mayOpenPage(page, user)) return unavailablePage();
   for (const render of GROUPS) {
     const node = render(page, argument);
     if (node !== undefined) return node;
@@ -189,7 +191,7 @@ function useEnvironment(
       organization:
         organizations.find((entry) => entry.id === organizationId) ?? null,
       isAdmin: isOrganizationAdmin(organizations, organizationId),
-      isInstanceAdmin: isInstanceAdmin(user),
+      isInstanceAdmin: user.is_instance_admin,
       serverUrl,
       offline: Boolean(offline),
       resources,
@@ -274,7 +276,7 @@ export function SettingsScreen(
               onPathChange={setPath}
               root={<RootPage />}
               renderRoute={(value) =>
-                renderRoute(value, choices.current, environment.isAdmin)
+                renderRoute(value, choices.current, environment)
               }
             />
           </View>

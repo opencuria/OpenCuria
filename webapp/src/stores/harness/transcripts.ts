@@ -18,7 +18,7 @@ import {
 import { getHarnessPart, listHarnessParts, listHarnessTodos } from '@/services/harness.api'
 import { pruneQuestionInputCaches } from '@/lib/questionInputCache'
 import { filterRecord, omitKeys } from '@/lib/records'
-import { errorMessage } from '@/lib/utils'
+import { loadFailure } from '@opencuria/client/failures'
 import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { useAuthStore } from '../auth'
 import { useNotificationStore } from '../notifications'
@@ -46,7 +46,10 @@ function publishTranscript(
     const parts = new Map(existing.parts.map((part) => [part.id, part]))
     const publishedParts = message.parts.map((part) => {
       const previous = parts.get(part.id)
-      return previous ? Object.assign(previous, part) : part
+      if (!previous) return part
+      // Text that got lost on the way is there now.
+      if (!part.missed) delete previous.missed
+      return Object.assign(previous, part)
     })
     return Object.assign(existing, message, { parts: publishedParts })
   })
@@ -68,10 +71,7 @@ function dropSessionCaches(state: HarnessState, sessionId: string): void {
   const { messagesBySession, todoGenerations, steerRevisions, scheduledRevisions } = state
   todoGenerations.set(sessionId, (todoGenerations.get(sessionId) ?? 0) + 1)
   state.todoFetches.delete(sessionId)
-  state.detailErrors.value = filterRecord(
-    state.detailErrors.value,
-    (_error, key) => !key.startsWith(`${sessionId}:`),
-  )
+  state.loadErrors.value = omitKeys(state.loadErrors.value, sessionId)
   const messageIds = (messagesBySession.value[sessionId] ?? []).map((message) => message.id)
   state.dismissedNoticeIds.value = omitKeys(state.dismissedNoticeIds.value, ...messageIds)
   messagesBySession.value = omitKeys(messagesBySession.value, sessionId)
@@ -90,7 +90,7 @@ function clearSessionCaches(state: HarnessState, clearTimeline: () => void): voi
   }
   clearTimeline()
   todoFetches.clear()
-  state.detailErrors.value = {}
+  state.loadErrors.value = {}
   state.messagesBySession.value = {}
   state.todosBySession.value = {}
   state.pendingPermissions.value = {}
@@ -99,13 +99,12 @@ function clearSessionCaches(state: HarnessState, clearTimeline: () => void): voi
   state.steerRevisions.clear()
   state.scheduledMessages.value = {}
   state.scheduledRevisions.clear()
-  state.pendingPrompts.value = {}
   state.dismissedNoticeIds.value = {}
   state.readFlights.clear()
 }
 
 /** The cached transcripts with their timeline controller, retention and eviction. */
-function createTranscriptCache(state: HarnessState) {
+function createTranscriptCache(state: HarnessState, harness: HarnessActions) {
   const { sessions, messagesBySession } = state
 
   function messagesFor(sessionId: string): HarnessMessage[] {
@@ -126,8 +125,12 @@ function createTranscriptCache(state: HarnessState) {
     retainedSessionIds: () => retainedSessionIds(state),
     forget: forgetTranscript,
     unwrap: toRaw,
-    onError: (cause) => {
-      useNotificationStore().error('Failed to load messages', errorMessage(cause))
+    onError: (cause, sessionId) => {
+      const isShown = Boolean(messagesBySession.value[sessionId])
+      const reason = loadFailure(cause, 'Could not load the chat', isShown)
+      if (!reason) return
+      if (isShown) useNotificationStore().error('Failed to load messages', reason)
+      else state.loadErrors.value[sessionId] = reason
     },
   })
 
@@ -154,6 +157,7 @@ function createTranscriptCache(state: HarnessState) {
     clearSessionCaches(state, () => {
       timeline.clear()
     })
+    harness.abandonWithdrawals()
   }
 
   /** Add one page of older messages in front; null when none are missing. */
@@ -186,7 +190,7 @@ function createTranscriptCache(state: HarnessState) {
 
 /** Full part details, loaded on demand for the selected chat. */
 function createPartDetails(state: HarnessState, timeline: Timeline) {
-  const { sessions, messagesBySession, activeSessionId, detailErrors, counters } = state
+  const { sessions, messagesBySession, activeSessionId, counters } = state
 
   function pinPartDetail(sessionId: string, partId: string, pinned: boolean): void {
     timeline.pinDetail(sessionId, partId, pinned)
@@ -215,17 +219,11 @@ function createPartDetails(state: HarnessState, timeline: Timeline) {
     if (!part || part.detail_loaded) return Boolean(part?.detail_loaded)
     if (part.state === 'pending' || part.state === 'running') return false
     const request = currentDetailRequest(sessionId)
-    const key = `${sessionId}:${partId}`
     try {
       await timeline.requestDetail(sessionId, partId, request)
-      detailErrors.value = omitKeys(detailErrors.value, key)
       return true
     } catch (cause) {
       if (!request.isCurrent() || cause instanceof StaleChatRequestError) return false
-      detailErrors.value = {
-        ...detailErrors.value,
-        [key]: errorMessage(cause, 'Failed to load part details'),
-      }
       throw cause
     }
   }
@@ -263,6 +261,7 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     pendingQuestions,
     steerRevisions,
     scheduledRevisions,
+    loadErrors,
   } = state
 
   /**
@@ -315,6 +314,7 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     hydrateChildren = true,
     refreshAfterExisting = false,
   ): Promise<void> {
+    loadErrors.value = omitKeys(loadErrors.value, sessionId)
     await timeline.fetch(sessionId, {
       variant: String(hydrateChildren),
       refreshAfterExisting,
@@ -323,6 +323,7 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
         return async (response) => {
           applyListedGates(sessionId, response, snapshot)
           applyListedQueues(sessionId, response, snapshot)
+          harness.settleLoadedChat(sessionId)
           if (!hydrateChildren) return
           const childIds = collectRunningChildSessionIds(messagesBySession.value[sessionId] ?? [])
           await Promise.all(childIds.map((childId) => fetchParts(childId, false)))
@@ -352,7 +353,8 @@ function createTodoLoads(state: HarnessState, trimInactiveTranscripts: () => voi
           if (todoGenerations.get(sessionId) === generation) todosBySession.value[sessionId] = todos
         })
         .catch(() => {
-          if (todoGenerations.get(sessionId) === generation) todosBySession.value[sessionId] = []
+          // A list on screen stays; the next event or reconnect brings the newest.
+          if (todoGenerations.get(sessionId) === generation) todosBySession.value[sessionId] ??= []
         })
         .finally(() => {
           if (todoFetches.get(sessionId) === flight) {
@@ -369,7 +371,7 @@ function createTodoLoads(state: HarnessState, trimInactiveTranscripts: () => voi
 }
 
 export function createTranscripts(state: HarnessState, harness: HarnessActions) {
-  const cache = createTranscriptCache(state)
+  const cache = createTranscriptCache(state, harness)
   return {
     ...cache,
     ...createPartDetails(state, cache.timeline),

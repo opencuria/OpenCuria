@@ -8,6 +8,7 @@ import {
 } from "../src/harnessSnapshots";
 import {
   createOptimisticPrompt,
+  isStoredPrompt,
   messageRenderKey,
   withEditedPrompt,
   withoutOptimisticPrompt,
@@ -116,6 +117,17 @@ describe("optimistic prompts", () => {
     const messages = [...history, prompt];
     expect(withoutOptimisticPrompt(messages, prompt.id)).toEqual(history);
     expect(withoutOptimisticPrompt(history, "u1")).toBe(history);
+  });
+
+  it("knows a sent prompt by the server's copy of it", () => {
+    const prompt = createOptimisticPrompt({ sessionId: "s", content: "ship" });
+    expect(isStoredPrompt([...history, prompt], prompt.id)).toBe(false);
+    const stored = reconcileOptimisticPrompts(
+      [...history, prompt],
+      [...history, user("u2", "ship", 2)],
+    );
+    expect(isStoredPrompt(stored, prompt.id)).toBe(true);
+    expect(isStoredPrompt(history, prompt.id)).toBe(false);
   });
 
   it("puts an edited prompt into the bubble of the prompt it replaces", () => {

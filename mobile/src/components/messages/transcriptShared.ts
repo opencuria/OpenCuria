@@ -219,6 +219,12 @@ export const styles = StyleSheet.create({
   assistantBody: { width: "100%", gap: 6 },
   steerRow: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "94%" },
   steerCaption: { fontSize: 11, lineHeight: 16, marginTop: 3 },
+  sendingCaption: {
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 3,
+    alignSelf: "flex-end",
+  },
   textBlock: { width: "100%" },
   // Glyphs, not their touch targets, line up with the text above.
   messageActions: {

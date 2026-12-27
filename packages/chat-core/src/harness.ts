@@ -47,6 +47,11 @@ export interface HarnessPart {
   title: string;
   input?: Record<string, unknown>;
   output: string;
+  /**
+   * Text of a stream that never arrived: `length` characters in all, the last
+   * of them right before `output[at]`. The next snapshot fills it in.
+   */
+  missed?: { at: number; length: number };
   meta?: Record<string, unknown>;
   /** Lightweight timeline projection used before detail is requested. */
   display?: HarnessPartDisplay;
@@ -67,6 +72,8 @@ export interface HarnessMessage {
   reasoning_effort?: string;
   /** Skill UUIDs active for this user turn (persisted per message). */
   skill_ids?: string[];
+  /** The clients' own ids of the messages this prompt stands for. */
+  client_message_ids?: string[];
   cost?: number;
   tokens?: Record<string, number>;
   finish?: string;
@@ -156,14 +163,21 @@ export interface HarnessTurnOptions {
   skillIds?: string[] | undefined;
 }
 
-/** The body of a user turn: the prompt and only the run options given. */
+/**
+ * The body of a user turn: the prompt and only the run options given. With an
+ * id of its own (`UnsentMessages`) it may be sent repeatedly.
+ */
 export function harnessMessageIn(
   prompt: string,
   options: HarnessTurnOptions,
+  clientMessageId?: string,
 ): HarnessMessageIn {
   const { mode, model, reasoningEffort, skillIds } = options;
   return {
     prompt,
+    ...(clientMessageId === undefined
+      ? {}
+      : { client_message_id: clientMessageId }),
     ...(mode === undefined ? {} : { mode }),
     ...(model === undefined ? {} : { model }),
     ...(reasoningEffort === undefined
@@ -181,6 +195,7 @@ export type HarnessForkIn = Schemas["HarnessForkIn"];
 
 /** Edit payload: rerun from a user message. */
 export type HarnessMessageEditIn = Schemas["HarnessMessageEditIn"];
+
 /** A message into the running turn, with the skills chosen for it. */
 export type HarnessSteerIn = Schemas["HarnessSteerIn"];
 

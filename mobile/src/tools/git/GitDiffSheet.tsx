@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import type { PinnedWorkspaceMedia } from "../../platform/media";
-import { errorMessage } from "../../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme, type OpenCuriaTheme } from "../../ui/theme";

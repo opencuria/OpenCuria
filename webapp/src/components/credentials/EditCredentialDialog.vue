@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -97,7 +98,7 @@ async function handleSubmit(): Promise<void> {
     saved = await credentialStore.updateCredential(credential.id, data)
     if (!saved) error.value = 'Failed to update credential.'
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Failed to update credential.'
+    error.value = errorMessage(e, 'Failed to update credential.')
   } finally {
     submitting.value = false
   }

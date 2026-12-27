@@ -1,6 +1,7 @@
 import { ref, watch, type Ref } from 'vue'
 
 import type { HarnessId } from '@opencuria/chat-core/harness'
+import { randomUuidV4 } from '@opencuria/chat-core/platformRandom'
 import {
   nextDateAt,
   validateSchedule,
@@ -20,6 +21,8 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 
 /** Editable fields of a scheduled task; the schedule is a draft. */
 export interface ScheduledTaskForm {
+  /** Saving a new task again after an answer got lost means the same task. */
+  client_message_id?: string
   name: string
   workspace_id: string
   prompt: string
@@ -38,6 +41,7 @@ const DEFAULT_TIME = '09:00'
 
 function blankForm(): ScheduledTaskForm {
   return {
+    client_message_id: randomUuidV4(),
     name: '',
     workspace_id: '',
     prompt: '',

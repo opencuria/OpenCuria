@@ -3,10 +3,11 @@ import { AppState, type AppStateStatus } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
 import { isUnreachable, watchNetwork } from "../../offline/connectivity";
+import { inForegroundFor, watchForeground } from "../../platform/foreground";
 
 /** Offline, reconnecting is tried after these delays (the last one repeats). */
 const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
-/** A dropped live connection gets this long to come back before a check. */
+/** On screen, a dropped live connection gets this long to return before a check. */
 const DISCONNECT_GRACE_MS = 5_000;
 
 interface ConnectivityInputs {
@@ -135,32 +136,36 @@ function useOnlineWatch({
       )
         setOffline(true);
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelCheck: (() => void) | undefined;
     /** Read on each call: the connection changes while the check waits. */
     const connected = () => client.realtime.isConnected;
     const check = async () => {
-      if (AppState.currentState !== "active" || connected() || !userRef.current)
-        return;
+      if (connected() || !userRef.current) return;
+      const foreground = watchForeground();
       try {
         await client.auth.me();
       } catch (cause) {
-        if (isUnreachable(cause) && !connected()) goOffline();
+        if (!isUnreachable(cause) || connected()) return;
+        // The system may have cut the request; the server is asked once more.
+        if (foreground.wasAway()) checkSoon();
+        else goOffline();
+      } finally {
+        foreground.stop();
       }
+    };
+    const checkSoon = () => {
+      cancelCheck?.();
+      cancelCheck = inForegroundFor(DISCONNECT_GRACE_MS, () => void check());
     };
     const stopNetwork = watchNetwork((connected) => {
       if (!connected) goOffline();
     });
     const detach = [
-      client.realtime.on("disconnect", () => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void check(), DISCONNECT_GRACE_MS);
-      }),
-      client.realtime.on("connect", () => {
-        if (timer) clearTimeout(timer);
-      }),
+      client.realtime.on("disconnect", checkSoon),
+      client.realtime.on("connect", () => cancelCheck?.()),
     ];
     return () => {
-      if (timer) clearTimeout(timer);
+      cancelCheck?.();
       stopNetwork();
       for (const off of detach) off();
     };

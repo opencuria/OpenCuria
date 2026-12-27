@@ -12,7 +12,7 @@ class FakePort implements RealtimeRequestPort {
   revived = 0;
   private handlers = new Map<string, (data: unknown) => void>();
   private connectListener: (() => void) | undefined;
-  private interruptListener: ((error: Error) => void) | undefined;
+  private interruptListener: ((error: FileTransferError) => void) | undefined;
 
   ensureContext(): void {
     // The context never changes in these tests.
@@ -51,7 +51,7 @@ class FakePort implements RealtimeRequestPort {
     return () => undefined;
   }
 
-  onInterrupt(callback: (error: Error) => void): () => void {
+  onInterrupt(callback: (error: FileTransferError) => void): () => void {
     this.interruptListener = callback;
     return () => undefined;
   }
@@ -66,8 +66,16 @@ class FakePort implements RealtimeRequestPort {
     this.connectListener?.();
   }
 
-  interrupt(error: Error): void {
+  interrupt(error: FileTransferError): void {
     this.interruptListener?.(error);
+  }
+
+  /** The connection is lost; the transport looks for a new one. */
+  disconnect(): void {
+    this.isConnected = false;
+    this.interrupt(
+      new FileTransferError("Socket disconnected", "disconnected"),
+    );
   }
 }
 
@@ -222,7 +230,7 @@ describe("RealtimeFileRequests", () => {
     expect(port.emitted).toHaveLength(1);
   });
 
-  it("cancels on abort and fails every request on an interrupt", async () => {
+  it("cancels on abort and fails every request when the context ends", async () => {
     const { port, files } = setup();
     const controller = new AbortController();
     const aborted = files.listFiles("ws", "/workspace", controller.signal);
@@ -230,10 +238,47 @@ describe("RealtimeFileRequests", () => {
     controller.abort();
     await expect(aborted).rejects.toMatchObject({ code: "cancelled" });
     port.interrupt(
-      new FileTransferError("Socket disconnected", "disconnected"),
+      new FileTransferError("Request context changed", "context_changed"),
     );
-    await expect(other).rejects.toMatchObject({ code: "disconnected" });
+    await expect(other).rejects.toMatchObject({ code: "context_changed" });
     expect(port.rooms).toEqual([]);
+  });
+
+  it("asks again on the next connection when one is lost", async () => {
+    vi.useFakeTimers();
+    const { port, files } = setup(20_000);
+    const listing = files.listFiles("ws", "/workspace");
+    await vi.advanceTimersByTimeAsync(15_000);
+    port.disconnect();
+    // A connection that breaks again changes nothing.
+    port.disconnect();
+    await vi.advanceTimersByTimeAsync(9_000);
+    port.reconnect();
+    expect(port.emitted).toHaveLength(2);
+    expect(port.emitted[1]).toEqual(port.emitted[0]);
+    // The answer has its whole time again.
+    await vi.advanceTimersByTimeAsync(19_000);
+    port.serve("files:list_result", { ...LISTING, entries: [] });
+    await expect(listing).resolves.toMatchObject({ entries: [] });
+    expect(port.rooms).toEqual([]);
+  });
+
+  it("gives up when no connection follows a lost one", async () => {
+    vi.useFakeTimers();
+    const { port, files } = setup(20_000);
+    const lost = files
+      .listFiles("ws", "/workspace")
+      .catch((error: unknown) => error);
+    port.disconnect();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(lost).resolves.toMatchObject({ code: "disconnected" });
+
+    // Nobody looks for a connection any more.
+    port.isConnected = true;
+    const abandoned = files.listFiles("ws", "/workspace");
+    port.isAvailable = false;
+    port.disconnect();
+    await expect(abandoned).rejects.toMatchObject({ code: "disconnected" });
   });
 
   it("holds requests while reconnecting and times out without a reply", async () => {

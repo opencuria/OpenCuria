@@ -141,10 +141,6 @@ function followDesktopEvents(
         return next;
       });
     }),
-    realtime.onReconnect(() => {
-      if (coordinator.session(workspaceId).wanted)
-        void coordinator.refresh(workspaceId, true);
-    }),
   ];
   return () => {
     for (const cleanup of cleanups) cleanup();
@@ -183,6 +179,18 @@ function useControlActions(
   };
 }
 
+/**
+ * The app, the server or the runner was away: the lease may have expired, its
+ * events are gone, and a start may have got no answer.
+ */
+export function resumeDesktop(
+  coordinator: DesktopViewerCoordinator,
+  workspaceId: string,
+): void {
+  if (coordinator.session(workspaceId).wanted)
+    void coordinator.resume(workspaceId);
+}
+
 /** The viewer intent is held while mounted; showing the panel starts it. */
 function useViewerIntent(
   coordinator: DesktopViewerCoordinator,
@@ -201,11 +209,10 @@ function useViewerIntent(
     if (active) void coordinator.acquire(workspaceId);
   }, [active, coordinator, workspaceId]);
 
-  // Timers pause in the background; the lease may have expired meanwhile.
+  // Timers pause in the background.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active" && coordinator.session(workspaceId).wanted)
-        void coordinator.refresh(workspaceId, true);
+      if (state === "active") resumeDesktop(coordinator, workspaceId);
     });
     return () => {
       subscription.remove();

@@ -8,8 +8,8 @@
              (CustomEvent, detail `{ tab?: string }`),
            (b) controlled via v-model:open (defineModel).
   Tab selection: `resolveSettingsTab()` validates event and deep-link input.
-  Tabs with only admin-editable settings are admin-only (authStore.isAdmin);
-  members never see them and land on their first visible tab instead.
+  Tabs with only admin-editable settings are admin-only (of the organization or
+  of the instance); members never see them and land on their first visible tab instead.
   Focus trap / Esc / backdrop come from Dialog (reka-ui).
 -->
 <script setup lang="ts">
@@ -18,6 +18,7 @@ import {
   Bot,
   Building2,
   Camera,
+  CircleArrowUp,
   Key,
   KeyRound,
   Layers,
@@ -68,6 +69,7 @@ const ImageDefinitionsTab = lazyComponent(
   reloadOnTab,
 )
 const WindowsLicensingTab = lazyComponent(() => import('./WindowsLicensingTab.vue'), reloadOnTab)
+const InstancePanel = lazyComponent(() => import('./InstancePanel.vue'), reloadOnTab)
 
 const authStore = useAuthStore()
 const flushChanges = provideAutosaveBoundary()
@@ -91,33 +93,43 @@ const settingsContext = ref<
   }
 >({ version: 0 })
 
-const isAdmin = computed(() => authStore.isAdmin)
-
 interface SettingsNavItem {
   id: SettingsTabId
   label: string
   icon: typeof Settings2
-  adminOnly?: boolean
+  /** Only for admins of the organization or of the whole instance. */
+  adminOnly?: 'organization' | 'instance'
 }
 
 const navItems: SettingsNavItem[] = [
   { id: 'account', label: 'Account', icon: UserRound },
-  { id: 'general', label: 'General', icon: Settings2, adminOnly: true },
-  { id: 'members', label: 'Members', icon: Users, adminOnly: true },
+  { id: 'general', label: 'General', icon: Settings2, adminOnly: 'organization' },
+  { id: 'members', label: 'Members', icon: Users, adminOnly: 'organization' },
   { id: 'provider', label: 'Provider & Models', icon: Bot },
-  { id: 'agents', label: 'Agents', icon: Sparkles, adminOnly: true },
+  { id: 'agents', label: 'Agents', icon: Sparkles, adminOnly: 'organization' },
   { id: 'credentials', label: 'Credentials', icon: KeyRound },
   { id: 'plugins', label: 'Plugins', icon: Puzzle },
   { id: 'api-keys', label: 'API Keys', icon: Key },
   { id: 'connected-apps', label: 'Connected Apps', icon: Plug },
   { id: 'images', label: 'Captured Images', icon: Camera },
-  { id: 'runners', label: 'Runners', icon: Server, adminOnly: true },
-  { id: 'credential-services', label: 'Credential Services', icon: Shield, adminOnly: true },
-  { id: 'image-definitions', label: 'Image Definitions', icon: Layers, adminOnly: true },
-  { id: 'windows', label: 'Windows', icon: Monitor, adminOnly: true },
+  { id: 'runners', label: 'Runners', icon: Server, adminOnly: 'organization' },
+  {
+    id: 'credential-services',
+    label: 'Credential Services',
+    icon: Shield,
+    adminOnly: 'organization',
+  },
+  { id: 'image-definitions', label: 'Image Definitions', icon: Layers, adminOnly: 'organization' },
+  { id: 'windows', label: 'Windows', icon: Monitor, adminOnly: 'organization' },
+  { id: 'instance', label: 'Instance', icon: CircleArrowUp, adminOnly: 'instance' },
 ]
 
-const visibleNavItems = computed(() => navItems.filter((item) => !item.adminOnly || isAdmin.value))
+const visibleNavItems = computed(() =>
+  navItems.filter(({ adminOnly }) => {
+    if (adminOnly === 'instance') return authStore.isInstanceAdmin
+    return !adminOnly || authStore.isAdmin
+  }),
+)
 
 /** The tab itself when the user may see it, otherwise their first visible tab. */
 function allowedTab(tab: SettingsTabId): SettingsTabId {
@@ -257,10 +269,10 @@ watch(
         Account, organization, provider, and harness settings.
       </DialogDescription>
 
-      <!-- Side nav: horizontal on mobile, vertical from md -->
+      <!-- Side nav: horizontal beside the close button on mobile, vertical from md -->
       <nav
         aria-label="Settings"
-        class="min-w-0 max-w-full shrink-0 border-b border-border md:w-60 md:border-b-0 md:border-r"
+        class="min-w-0 max-w-full shrink-0 border-b border-border max-md:pr-12 md:w-60 md:border-b-0 md:border-r"
       >
         <!-- Mobile: horizontal chips -->
         <div
@@ -372,6 +384,7 @@ watch(
             <CredentialServicesTab v-else-if="open && shownTab === 'credential-services'" />
             <ImageDefinitionsTab v-else-if="open && shownTab === 'image-definitions'" />
             <WindowsLicensingTab v-else-if="open && shownTab === 'windows'" />
+            <InstancePanel v-else-if="open && shownTab === 'instance'" />
           </div>
         </ScrollArea>
       </div>

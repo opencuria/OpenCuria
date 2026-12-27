@@ -43,6 +43,7 @@ function makeSteer(id: string): HarnessSteer {
     id,
     content: `Steer ${id}`,
     skill_ids: [],
+    client_message_ids: [],
     created_at: "2026-10-16T10:00:00Z",
   };
 }
@@ -131,6 +132,14 @@ describe("buildComposerSheets queue", () => {
       "queue",
       "notice",
       "todos",
+    ]);
+  });
+
+  it("shows a steer the server has not answered yet", () => {
+    const sheets = buildComposerSheets({ sending: [makeSteer("s1")] });
+
+    expect(sheets).toEqual([
+      { kind: "queue", queue: [], sending: [makeSteer("s1")], scheduled: [] },
     ]);
   });
 

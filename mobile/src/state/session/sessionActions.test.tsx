@@ -30,6 +30,10 @@ jest.mock("@opencuria/client/client", () =>
 jest.mock("expo-secure-store", () =>
   jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
 );
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: { expoConfig: { extra: { opencuriaVersion: "1.4" } } },
+}));
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
 const mockAccount = {
   logout: jest.fn<Promise<void>, [AbortSignal?]>(),
@@ -78,6 +82,7 @@ function clientMocks(options: CreateClientOptions) {
     }),
     refresh: jest.fn(() => Promise.resolve(true)),
     connect: jest.fn(),
+    version: jest.fn(() => Promise.resolve({ version: "1.4", major: 1 })),
     create: jest.fn((name: string) =>
       Promise.resolve({
         ...orgA,
@@ -97,6 +102,7 @@ function fakeClient(options: CreateClientOptions): OpenCuriaClient {
       auth: { me: mocks.me, login: mocks.login },
       api: { refreshAccessToken: mocks.refresh },
       realtime: { connect: mocks.connect },
+      instance: { version: mocks.version },
       organizations: { create: mocks.create },
       account: mockAccount,
     },
@@ -252,7 +258,9 @@ describe("restoring the saved sign-in", () => {
     saveSessionInStore(signedIn());
     const unsaved = setup();
     await waitFor(() => {
-      expect(unsaved.handles.values.error).toBe("Network request failed");
+      expect(unsaved.handles.values.error).toBe(
+        "The server did not answer. Check your connection and try again.",
+      );
     });
     mockSaved.loadProfile.mockResolvedValue({
       user: profile,
@@ -400,6 +408,34 @@ describe("login", () => {
     );
     expect(refused.handles.values.error).toBe("Profile failed");
     expect(refused.handles.values.session?.accessToken).toBe("a1");
+  });
+
+  it("explains a refusal by a server this app does not work with", async () => {
+    jest.mocked(createClient).mockImplementation((options) => {
+      const client = fakeClient(options);
+      const { login, version } = latest().mocks;
+      login.mockRejectedValue(answered("Unknown field: device", 422));
+      version.mockResolvedValue({ version: "2.0", major: 2 });
+      return client;
+    });
+    const { handles, hook } = setup();
+    await act(() =>
+      hook.result.current.actions.login("https://curia.example", "a@b.c", "pw"),
+    );
+    expect(handles.values.error).toMatch(/^Please update the app\. .* 2\.0/);
+
+    // Without an answer about its version, the refusal itself shows.
+    jest.mocked(createClient).mockImplementation((options) => {
+      const client = fakeClient(options);
+      const { login, version } = latest().mocks;
+      login.mockRejectedValue(answered("Wrong password", 400));
+      version.mockRejectedValue(unreachable());
+      return client;
+    });
+    await act(() =>
+      hook.result.current.actions.login("https://curia.example", "a@b.c", "pw"),
+    );
+    expect(handles.values.error).toBe("Wrong password");
   });
 });
 

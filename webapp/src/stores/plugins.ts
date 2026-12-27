@@ -8,6 +8,7 @@
  * panels use via `loadData()` on org change).
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { computed, ref, type Ref } from 'vue'
 
@@ -73,7 +74,7 @@ function createPluginCatalog() {
       loadedOrgId.value = orgId
     } catch (e: unknown) {
       if (!current()) return
-      error.value = e instanceof Error ? e.message : 'Failed to load plugins'
+      error.value = errorMessage(e, 'Failed to load plugins')
     } finally {
       if (current()) loading.value = false
     }
@@ -109,7 +110,7 @@ function createPluginEdits(catalog: PluginCatalog) {
       notifications.success('Plugin created', `"${created.name}" is ready.`)
       return created
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to create plugin'
+      const msg = errorMessage(e, 'Failed to create plugin')
       lastError.value = msg
       notifications.error('Creation failed', msg)
       return null
@@ -129,7 +130,7 @@ function createPluginEdits(catalog: PluginCatalog) {
       if (!options.silent) notifications.success('Plugin updated', `"${updated.name}" was saved.`)
       return updated
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to update plugin'
+      const msg = errorMessage(e, 'Failed to update plugin')
       lastError.value = msg
       if (!options.silent) notifications.error('Update failed', msg)
       return null
@@ -144,7 +145,7 @@ function createPluginEdits(catalog: PluginCatalog) {
       notifications.success('Plugin deleted', 'The plugin was removed.')
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to delete plugin'
+      const msg = errorMessage(e, 'Failed to delete plugin')
       notifications.error('Deletion failed', msg)
       return false
     }
@@ -169,7 +170,7 @@ export const usePluginStore = defineStore('plugins', () => {
       )
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to update plugin activation'
+      const msg = errorMessage(e, 'Failed to update plugin activation')
       notifications.error('Update failed', msg)
       return false
     } finally {

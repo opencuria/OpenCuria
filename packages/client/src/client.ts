@@ -9,6 +9,7 @@ import {
   createCredentialsApi,
   createDeletionsApi,
   createImagesApi,
+  createInstanceApi,
   createOrganizationsApi,
   createPluginsApi,
   createProviderAccountsApi,
@@ -106,6 +107,8 @@ export interface OpenCuriaClient {
   };
   /** Registration, QEMU limits, metrics, storage inventory and operations. */
   runners: ReturnType<typeof createRunnersApi>;
+  /** The installation's version, a newer one and the check for it. */
+  instance: ReturnType<typeof createInstanceApi>;
   /** The plugin catalog; edits and activation need an organization admin. */
   plugins: ReturnType<typeof createPluginsApi>;
   /** Credentials, their services and OAuth grants. */
@@ -216,6 +219,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
 function settingsApis(getApi: () => ApiClient) {
   return {
     runners: createRunnersApi(getApi),
+    instance: createInstanceApi(getApi),
     plugins: createPluginsApi(getApi),
     credentials: createCredentialsApi(getApi),
     credentialServices: createCredentialServicesApi(getApi),

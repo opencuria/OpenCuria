@@ -1,27 +1,26 @@
-import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { disconnect as disconnectSocket } from '@/services/socket'
 
-/** Sign out of this or every device, then leave the app for the login page. */
+/**
+ * Sign out of this or every device, then load the login page anew, so nothing
+ * this page holds reaches the next user.
+ */
 export function useSignOut() {
   const authStore = useAuthStore()
-  const router = useRouter()
 
-  async function leave(): Promise<void> {
-    disconnectSocket()
-    await router.push('/login')
+  function leave(): void {
+    window.location.assign('/login')
   }
 
   /** This device only; signs out here even when the server cannot be reached. */
   async function signOut(): Promise<void> {
     await authStore.logout()
-    await leave()
+    leave()
   }
 
   /** Every device, this one included; throws, still signed in, when the server refuses. */
   async function signOutEverywhere(): Promise<void> {
     await authStore.logoutEverywhere()
-    await leave()
+    leave()
   }
 
   return { signOut, signOutEverywhere }

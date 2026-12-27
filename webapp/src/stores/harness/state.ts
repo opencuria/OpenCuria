@@ -18,7 +18,13 @@ import {
   collectDescendantSessionIds,
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import type { ChatTimelineController } from '@opencuria/chat-core/chatTimelineController'
+import type {
+  QueuedMessage,
+  StopWatch,
+  WithdrawalOutcome,
+} from '@opencuria/chat-core/withdrawnMessages'
 import type { HarnessTimeline } from '@opencuria/client/types/harness'
+import type { WrittenMessage } from '../unsentMessages'
 
 /** Generations of the session list and the selection; responses of older ones are dropped. */
 interface SelectionCounters {
@@ -42,12 +48,12 @@ export function createHarnessState() {
   const queuedSteers = ref<Record<string, HarnessSteer[]>>({})
   /** Messages scheduled for later keyed by session id, as the server lists them. */
   const scheduledMessages = ref<Record<string, HarnessScheduledMessage[]>>({})
-  /** The first prompt of a chat being created, keyed by workspace id. */
-  const pendingPrompts = ref<Record<string, HarnessMessage>>({})
   const stoppingSessionIds = ref<string[]>([])
   const activeSessionId = ref<string | null>(null)
   /** Session currently open in the chat panel; cleared when the panel unmounts. */
   const viewingSessionId = ref<string | null>(null)
+  /** Chat whose composer is on screen: a session id or `newChatOf` its workspace. */
+  const composerChat = ref<string | null>(null)
   const loading = ref(false)
   /** True once the initial workspace session list has resolved. */
   const sessionsLoaded = ref(false)
@@ -65,9 +71,10 @@ export function createHarnessState() {
   /** Message ids whose error/abort notice the user dismissed (optimistic local cache; server `notice_dismissed_at` is the source of truth). */
   const dismissedNoticeIds = ref<Record<string, true>>({})
 
-  const sessionFetches = new Map<string, Promise<void>>()
+  const sessionFetches = new Map<string, Promise<boolean>>()
   const todoFetches = new Map<string, Promise<void>>()
-  const detailErrors = ref<Record<string, string>>({})
+  /** Why chats without a transcript have none, by session. */
+  const loadErrors = ref<Record<string, string>>({})
   const todoGenerations = new Map<string, number>()
   const readFlights = new Map<string, Promise<boolean>>()
   /**
@@ -94,10 +101,10 @@ export function createHarnessState() {
     pendingQuestions,
     queuedSteers,
     scheduledMessages,
-    pendingPrompts,
     stoppingSessionIds,
     activeSessionId,
     viewingSessionId,
+    composerChat,
     loading,
     sessionsLoaded,
     sessionsLoadedWorkspace,
@@ -109,7 +116,7 @@ export function createHarnessState() {
     dismissedNoticeIds,
     sessionFetches,
     todoFetches,
-    detailErrors,
+    loadErrors,
     todoGenerations,
     readFlights,
     steerRevisions,
@@ -221,12 +228,29 @@ export interface HarnessActions {
   ): Promise<void>
   setQueuedSteers(sessionId: string, steers: HarnessSteer[]): void
   setScheduledMessages(sessionId: string, messages: HarnessScheduledMessage[]): void
+  beginWithdrawal(
+    sessionId: string,
+    messages: readonly QueuedMessage[],
+  ): (outcome: WithdrawalOutcome) => void
+  beginStop: HarnessActions['beginWithdrawal']
+  watchStop(sessionId: string): StopWatch
+  settleLoadedChat(sessionId: string): void
+  settleQueues(sessionId: string): void
+  settleWithdrawn(sessionId: string): void
+  abandonWithdrawals(): void
   sessionTransitioning(sessionId: string): boolean
+  handsBack(sessionId: string, written: WrittenMessage): boolean
   setActiveSession(sessionId: string | null): void
   markSessionRead(sessionId: string, force?: boolean): Promise<void>
   markViewedSessionRead(): void
   trackUserTurn<T>(sessionId: string, request: () => Promise<T>): Promise<T>
-  upsertSession(session: HarnessSession): void
-  sendMessage(sessionId: string, prompt: string, options?: SendOptions): Promise<boolean>
+  upsertSession(session: HarnessSession): boolean
+  postTurn(
+    sessionId: string,
+    prompt: string,
+    options: SendOptions,
+    messageId: string,
+  ): Promise<HarnessSession | null>
+  stopRun(sessionId: string): Promise<void>
   handlePermissionResolved(requestId: string, decision: string): void
 }

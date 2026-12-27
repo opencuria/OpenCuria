@@ -11,7 +11,9 @@ import type {
   HarnessPermissionRequest,
   HarnessSteerIn,
 } from "@opencuria/chat-core/harness";
+import { randomUuidV4 } from "@opencuria/chat-core/platformRandom";
 import type { ApiClient } from "./api";
+import { isRepeatable } from "./repeat";
 import type { AgentConfigInput } from "@opencuria/chat-core/harnessAgents";
 import type {
   HarnessTimeline,
@@ -24,6 +26,11 @@ const session = "/harness/sessions/{session_id}" as const;
 const message = `${session}/messages/{message_id}` as const;
 const scheduled = `${session}/scheduled-messages/{message_id}` as const;
 const at = (sessionId: string) => ({ session_id: sessionId });
+
+/** The server makes a change with an id once, however often it arrives. */
+function once(): { query: { client_request_id: string }; repeat: true } {
+  return { query: { client_request_id: randomUuidV4() }, repeat: true };
+}
 
 /** Share chat routes while resolving the caller's current transport and context. */
 export function createHarnessApi(getApi: () => ApiClient) {
@@ -54,6 +61,7 @@ function sessionsApi(getApi: () => ApiClient) {
       getApi().post("/workspaces/{workspace_id}/harness/sessions/", {
         path: { workspace_id: workspaceId },
         body: input,
+        repeat: isRepeatable(input),
         signal,
       }),
     fork: (
@@ -106,6 +114,7 @@ function turnsApi(getApi: () => ApiClient) {
       getApi().post(`${session}/message`, {
         path: at(sessionId),
         body: input,
+        repeat: isRepeatable(input),
         signal,
       }),
     /** The realtime contract owns the timeline's message and request shapes. */
@@ -131,7 +140,11 @@ function turnsApi(getApi: () => ApiClient) {
     listTodos: (sessionId: string, signal?: AbortSignal) =>
       getApi().get(`${session}/todos`, { path: at(sessionId), signal }),
     abort: (sessionId: string, signal?: AbortSignal) =>
-      getApi().post(`${session}/abort`, { path: at(sessionId), signal }),
+      getApi().post(`${session}/abort`, {
+        path: at(sessionId),
+        ...once(),
+        signal,
+      }),
     edit: (
       sessionId: string,
       messageId: string,
@@ -141,17 +154,20 @@ function turnsApi(getApi: () => ApiClient) {
       getApi().post(`${message}/edit`, {
         path: { session_id: sessionId, message_id: messageId },
         body: input,
+        repeat: isRepeatable(input),
         signal,
       }),
     steer: (sessionId: string, input: HarnessSteerIn, signal?: AbortSignal) =>
       getApi().post(`${session}/steer`, {
         path: at(sessionId),
         body: input,
+        repeat: isRepeatable(input),
         signal,
       }),
     withdraw: (sessionId: string, steerId: string, signal?: AbortSignal) =>
       getApi().delete(`${session}/steer/{steer_id}`, {
         path: { session_id: sessionId, steer_id: steerId },
+        ...once(),
         signal,
       }),
   };
@@ -179,6 +195,7 @@ function gatesApi(getApi: () => ApiClient) {
       getApi().post(`${session}/permissions/{request_id}`, {
         path: { session_id: sessionId, request_id: permission.request_id },
         body: { response },
+        ...once(),
         signal,
       }),
     /** Answer a question gate, or reject it (`reject: true`, no answers). */
@@ -191,6 +208,7 @@ function gatesApi(getApi: () => ApiClient) {
       getApi().post(`${session}/questions/{question_id}`, {
         path: { session_id: sessionId, question_id: requestId },
         body: { answers: reply.answers, reject: reply.reject ?? false },
+        ...once(),
         signal,
       }),
   };
@@ -207,6 +225,7 @@ function scheduledMessagesApi(getApi: () => ApiClient) {
       getApi().post(`${session}/scheduled-messages`, {
         path: at(sessionId),
         body: input,
+        repeat: isRepeatable(input),
         signal,
       }),
     rescheduleMessage: (
@@ -218,8 +237,10 @@ function scheduledMessagesApi(getApi: () => ApiClient) {
       getApi().patch(scheduled, {
         path: { session_id: sessionId, message_id: messageId },
         body: { send_at: sendAt },
+        repeat: true,
         signal,
       }),
+    /** Not found when it is gone already, as after an answer that got lost. */
     withdrawScheduledMessage: (
       sessionId: string,
       messageId: string,
@@ -227,6 +248,7 @@ function scheduledMessagesApi(getApi: () => ApiClient) {
     ) =>
       getApi().delete(scheduled, {
         path: { session_id: sessionId, message_id: messageId },
+        repeat: true,
         signal,
       }),
     sendScheduledMessage: (

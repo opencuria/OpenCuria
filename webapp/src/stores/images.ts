@@ -2,6 +2,7 @@
  * Pinia store for managing workspace images.
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type {
@@ -34,7 +35,7 @@ export const useImageStore = defineStore('images', () => {
       // Cleared only on success so a failing background refresh does not blink.
       error.value = null
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to load images'
+      error.value = errorMessage(e, 'Failed to load images')
     } finally {
       loading.value = false
       capturedImagesLoaded.value = true
@@ -49,7 +50,7 @@ export const useImageStore = defineStore('images', () => {
       notifications.success('Image renamed', `Image renamed to "${name}".`)
       return true
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Failed to rename image'
+      const msg = errorMessage(e, 'Failed to rename image')
       notifications.error('Rename failed', msg)
       return false
     }
@@ -65,7 +66,7 @@ export const useImageStore = defineStore('images', () => {
       notifications.success('Creating workspace', 'New workspace is being created from image.')
       return result.workspace_id
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Failed to create workspace'
+      const msg = errorMessage(e, 'Failed to create workspace')
       notifications.error('Create failed', msg)
       return null
     }
@@ -86,7 +87,7 @@ export const useImageStore = defineStore('images', () => {
       runnerBuildsByDefinition.value = Object.fromEntries(pairs)
       definitionsError.value = null
     } catch (e) {
-      definitionsError.value = e instanceof Error ? e.message : 'Failed to load image definitions'
+      definitionsError.value = errorMessage(e, 'Failed to load image definitions')
     }
   }
 

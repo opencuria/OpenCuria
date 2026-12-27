@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessStore } from '@/stores/harness'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import { ApiRequestError } from '@opencuria/client/api'
 import {
   listHarnessParts,
@@ -130,6 +131,7 @@ describe('harness store scheduled messages: scheduleMessage', () => {
     expect(accepted).toBe(true)
     expect(scheduleMock).toHaveBeenCalledWith('session-1', {
       prompt: 'Use pnpm',
+      client_message_id: expect.any(String) as string,
       send_at: '2026-11-17T08:00:00.000Z',
       mode: 'plan',
       model: 'm2',
@@ -188,18 +190,21 @@ describe('harness store scheduled messages: rescheduleMessage', () => {
 })
 
 describe('harness store scheduled messages: withdrawScheduledMessage', () => {
-  it('removes the message and returns its text and skills for the composer', async () => {
+  it('removes the message and gives its text and skills back to the composer', async () => {
     const store = ready()
-    store.handleScheduledMessages('session-1', [makeScheduled('a'), makeScheduled('b')])
-    withdrawMock.mockResolvedValueOnce(makeScheduled('a', { content: 'first', skill_ids: ['sk'] }))
+    const message = makeScheduled('a', { content: 'first', skill_ids: ['sk'] })
+    store.handleScheduledMessages('session-1', [message, makeScheduled('b')])
+    withdrawMock.mockResolvedValueOnce(message)
 
-    await expect(store.withdrawScheduledMessage('session-1', 'a')).resolves.toEqual({
-      content: 'first',
-      skillIds: ['sk'],
-    })
+    await expect(store.withdrawScheduledMessage('session-1', 'a')).resolves.toBe(true)
 
     expect(withdrawMock).toHaveBeenCalledWith('session-1', 'a')
     expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['b'])
+    expect(useUnsentMessageStore().takeBack('session-1')).toEqual({
+      text: 'first',
+      skillIds: ['sk'],
+      arrived: [],
+    })
   })
 })
 

@@ -4,6 +4,7 @@
   signed-out visitors both land here.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { InvitationPreview } from '@opencuria/client/types/account'
@@ -13,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { acceptInvitation, previewInvitation, registerInvitation } from '@/services/invitations.api'
-import { connect as connectSocket, disconnect as disconnectSocket } from '@/services/socket'
+import { connect as connectSocket } from '@/services/socket'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 
@@ -46,10 +47,6 @@ const description = computed(() => {
   return `${by} to join as ${roleLabel.value}.`
 })
 
-function message(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : 'Please try again.'
-}
-
 onMounted(async () => {
   try {
     invitation.value = await previewInvitation(token)
@@ -70,7 +67,7 @@ async function join(): Promise<void> {
     notifications.success('Welcome', `You joined ${organization.name}.`)
     await router.replace('/')
   } catch (e: unknown) {
-    error.value = message(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }
@@ -94,22 +91,21 @@ async function register(): Promise<void> {
     notifications.success('Welcome', `You joined ${offer.organization_name}.`)
     await router.replace('/')
   } catch (e: unknown) {
-    error.value = message(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }
 }
 
-function signIn(): void {
-  const email = invitation.value?.email ?? ''
-  void router.push({ path: '/login', query: { next: route.path, email } })
-}
+const loginPage = computed(() => ({
+  path: '/login',
+  query: { next: route.path, email: invitation.value?.email ?? '' },
+}))
 
-/** Sign out here, then sign in with the invited address. */
+/** Sign out here, then sign in with the invited address on a fresh page. */
 async function switchAccount(): Promise<void> {
   await authStore.logout()
-  disconnectSocket()
-  signIn()
+  window.location.assign(router.resolve(loginPage.value).href)
 }
 </script>
 
@@ -166,7 +162,7 @@ async function switchAccount(): Promise<void> {
       <p class="text-sm text-muted-foreground">
         Sign in as <strong>{{ invitation.email }}</strong> to join.
       </p>
-      <Button class="w-full" data-testid="invitation-sign-in" @click="signIn">
+      <Button class="w-full" data-testid="invitation-sign-in" @click="router.push(loginPage)">
         Sign in to join
       </Button>
     </div>

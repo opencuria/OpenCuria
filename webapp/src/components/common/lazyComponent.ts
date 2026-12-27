@@ -18,7 +18,12 @@ function currentHref(): string {
  * Tell the user that `title`'s target did not open. Code that did not load
  * gets a Reload action that loads `href` anew; other failures can be retried.
  */
-export function notifyOpenFailure(title: string, error: unknown, href: string): void {
+export function notifyOpenFailure(
+  title: string,
+  error: unknown,
+  href: string,
+  duration = 15000,
+): void {
   const notifications = useNotificationStore()
   if (!isModuleLoadFailure(error)) {
     notifications.error(title, 'Please try again.')
@@ -26,7 +31,7 @@ export function notifyOpenFailure(title: string, error: unknown, href: string): 
   }
   notifications.add('error', title, {
     message: 'Its code did not load. Check your connection and reload.',
-    duration: 15000,
+    duration,
     action: {
       label: 'Reload',
       onClick: () => {

@@ -26,7 +26,10 @@ const release = client.realtime.subscribeWorkspace(workspaces[0].id)
   chat bindings with `createHarnessApi` from `@opencuria/client/harness`.
 - Errors are `ApiRequestError` (`status`, `code`, `data`). A 401 refreshes once and
   retries; only a failed refresh expires the session.
-- Requests time out after 30 s (`requestTimeoutMs`) and are never replayed.
+- Requests time out after 30 s (`requestTimeoutMs`). Only reads and endpoints marked
+  `repeat` in their group are sent again when the server does not answer; add that
+  only where a second request does nothing more (`client_message_id`).
   Absolute request paths are rejected before auth headers are attached.
+- `terminalStart.ts`: starts a shell or goes back to a running one, for both apps.
 - After switching auth, organization or API base, reacquire workspace subscriptions.
   Call `realtime.setActive()` on app lifecycle changes and `dispose()` at teardown.

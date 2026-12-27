@@ -103,6 +103,8 @@ export interface ComposerSheet {
   permissions?: HarnessPermissionRequest[];
   /** Messages queued for the running turn (FIFO). */
   queue?: HarnessSteer[];
+  /** Steers the server has not answered yet (same sheet as `queue`). */
+  sending?: HarnessSteer[];
   /** Messages scheduled for later, earliest first (same sheet as `queue`). */
   scheduled?: HarnessScheduledMessage[];
   notice?: NoticeSheetState;
@@ -115,6 +117,7 @@ export interface ComposerSheetInput {
   questions?: HarnessQuestionRequest[];
   permissions?: HarnessPermissionRequest[];
   queue?: HarnessSteer[];
+  sending?: HarnessSteer[];
   scheduled?: HarnessScheduledMessage[];
   notice?: NoticeSheetState | null;
   todos?: HarnessTodo[];
@@ -160,13 +163,14 @@ function permissionSheet(input: ComposerSheetInput): ComposerSheet | null {
 /** Steers of the running turn, then scheduled messages, earliest first. */
 function queueSheet(input: ComposerSheetInput): ComposerSheet | null {
   const queue = input.queue ?? [];
+  const sending = input.sending ?? [];
   const scheduled = [...(input.scheduled ?? [])].sort(
     (a, b) =>
       Date.parse(a.send_at) - Date.parse(b.send_at) ||
       Date.parse(a.created_at) - Date.parse(b.created_at),
   );
-  return queue.length > 0 || scheduled.length > 0
-    ? { kind: "queue", queue, scheduled }
+  return queue.length + sending.length + scheduled.length > 0
+    ? { kind: "queue", queue, sending, scheduled }
     : null;
 }
 

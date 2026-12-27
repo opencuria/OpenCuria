@@ -93,7 +93,7 @@ describe("workspace tools", () => {
     });
   });
 
-  it("starts a terminal over REST and sends input, resize and close on the socket", async () => {
+  it("starts a terminal over REST and closes it on the socket", async () => {
     const sockets: MockSocket[] = [];
     const fetch = fetchStub(() =>
       Promise.resolve(jsonResponse({ task_id: "task-1" })),
@@ -112,22 +112,12 @@ describe("workspace tools", () => {
 
     client.realtime.connect();
     socketAt(sockets, 0).connect();
-    terminal.input("ws", "t1", "bHM=");
-    terminal.resize("ws", "t1", 90, 20);
     terminal.close("ws", "t1");
     expect(
       socketAt(sockets, 0).emitted.filter((item) =>
         item.event.startsWith("frontend:terminal"),
       ),
     ).toEqual([
-      {
-        event: "frontend:terminal_input",
-        data: { workspace_id: "ws", terminal_id: "t1", data: "bHM=" },
-      },
-      {
-        event: "frontend:terminal_resize",
-        data: { workspace_id: "ws", terminal_id: "t1", cols: 90, rows: 20 },
-      },
       {
         event: "frontend:terminal_close",
         data: { workspace_id: "ws", terminal_id: "t1" },

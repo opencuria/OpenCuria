@@ -1,4 +1,5 @@
 import * as Network from "expo-network";
+import { inForegroundFor } from "../platform/foreground";
 
 /** Answers that mean the server itself is down behind a reachable proxy. */
 const GATEWAY_FAILURES = new Set([502, 503, 504]);
@@ -19,28 +20,47 @@ export function isUnreachable(error: unknown): boolean {
 /** A handover between networks (Wi-Fi to cellular) is not a lost connection. */
 const NETWORK_LOSS_GRACE_MS = 2_000;
 
+/** Asks the system; without an answer its last report stands. */
+async function isNetworkGone(): Promise<boolean> {
+  try {
+    const { isConnected } = await Network.getNetworkStateAsync();
+    return isConnected === false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Calls `listener` when the device gets or loses a network connection, as
  * the system reports it; nothing is sent anywhere to find out. A loss is
- * reported once it lasted `NETWORK_LOSS_GRACE_MS`.
+ * reported once it lasted `NETWORK_LOSS_GRACE_MS` in the foreground and the
+ * system still sees no network: Android takes the network from an app in the
+ * background and is slow to report that it gave it back.
  */
 export function watchNetwork(
   listener: (connected: boolean) => void,
 ): () => void {
-  let lost: ReturnType<typeof setTimeout> | undefined;
+  let latest = 0;
+  let cancelLoss: (() => void) | undefined;
   try {
     const subscription = Network.addNetworkStateListener((state) => {
-      if (lost) clearTimeout(lost);
-      lost = undefined;
-      if (state.isConnected !== false) listener(true);
-      else
-        lost = setTimeout(() => {
-          lost = undefined;
-          listener(false);
-        }, NETWORK_LOSS_GRACE_MS);
+      cancelLoss?.();
+      cancelLoss = undefined;
+      latest += 1;
+      const report = latest;
+      if (state.isConnected !== false) {
+        listener(true);
+        return;
+      }
+      cancelLoss = inForegroundFor(NETWORK_LOSS_GRACE_MS, () => {
+        void isNetworkGone().then((gone) => {
+          if (gone && report === latest) listener(false);
+        });
+      });
     });
     return () => {
-      if (lost) clearTimeout(lost);
+      latest += 1;
+      cancelLoss?.();
       subscription.remove();
     };
   } catch {

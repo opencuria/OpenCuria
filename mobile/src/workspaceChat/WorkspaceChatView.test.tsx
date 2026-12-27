@@ -5,7 +5,6 @@ import type {
   HarnessPart,
   HarnessPermissionRequest,
   HarnessQuestionRequest,
-  HarnessSteer,
 } from "@opencuria/chat-core/harness";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { ChatComposerProps } from "../components/composer/ChatComposer.types";
@@ -94,16 +93,9 @@ const part: HarnessPart = {
   output: "",
 };
 
-const queued: HarnessSteer = {
-  id: "q1",
-  content: "queued one",
-  skill_ids: ["sk1"],
-  created_at: "2026-12-08T08:00:00Z",
-};
-
 function controller() {
   return {
-    stop: jest.fn(() => Promise.resolve([queued])),
+    stop: jest.fn(() => Promise.resolve()),
     dismissError: jest.fn(),
     fork: jest.fn(() => Promise.resolve(null)),
     requestPartDetail: jest.fn(() => Promise.resolve(part)),
@@ -166,7 +158,6 @@ function state(
     scheduleDraft: jest.fn(() => Promise.resolve()),
     setEditing: jest.fn(),
     steering: false,
-    restoreToDraft: jest.fn(),
     missingModel: false,
     skillIds: ["sk1"],
     selectedModel: buildProviderModel({ id: "smart", name: "Smart model" }),
@@ -363,15 +354,13 @@ describe("WorkspaceChatView: composer", () => {
     expect(composer()).toMatchObject({ disabled: true, busy: false });
   });
 
-  it("gives queued messages back to the draft when stopping", async () => {
+  it("stops the run, and does nothing once the chat is closed", async () => {
     const chat = state();
     view(chat);
     await act(() => composer().onStop?.() ?? Promise.resolve());
-    expect(chat.restoreToDraft).toHaveBeenCalledWith([queued]);
-    const closed = state({ controller: null });
-    view(closed);
-    await act(() => composer().onStop?.() ?? Promise.resolve());
-    expect(closed.restoreToDraft).toHaveBeenCalledWith([]);
+    expect(chat.controller?.stop).toHaveBeenCalledWith();
+    view(state({ controller: null }));
+    await expect(composer().onStop?.()).resolves.toBeUndefined();
   });
 
   it("answers questions and permissions through the chat's gate", async () => {

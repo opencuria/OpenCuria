@@ -205,6 +205,106 @@ describe("desktop viewer coordinator", () => {
     await coordinator.reconnect("ws", false, start);
     expect(start).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["is back", heldStatus(1), true],
+    ["is gone", heldStatus(1, { active: false, proxy_url: null }), false],
+  ])(
+    "reconnects by the newest report when an event overtakes its request: the desktop %s",
+    async (_name, newest, remount) => {
+      const { port } = transport((revision) => heldStatus(revision));
+      const coordinator = createDesktopViewerCoordinator({ transport: port });
+      coordinator.retain("ws", {});
+      await coordinator.acquire("ws");
+      await settle();
+
+      const answers: ((status: DesktopStatus) => void)[] = [];
+      port.status.mockImplementation(
+        () => new Promise((resolve) => answers.push(resolve)),
+      );
+      const reconnected = coordinator.reconnect("ws", true);
+      await vi.waitFor(() => {
+        expect(answers).toHaveLength(1);
+      });
+      // The runner announces the desktop while the first request is on its way.
+      const announced = coordinator.refresh("ws");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers).toHaveLength(2);
+      answers[0]?.(heldStatus(1));
+      await settle();
+      answers[1]?.(newest);
+
+      await expect(announced).resolves.toEqual(newest);
+      await expect(reconnected).resolves.toBe(remount);
+    },
+  );
+
+  it("does not reconnect a desktop that is stopped meanwhile, though others keep it on", async () => {
+    const { port } = transport((revision) => heldStatus(revision));
+    const coordinator = createDesktopViewerCoordinator({ transport: port });
+    coordinator.retain("ws", {});
+    await coordinator.acquire("ws");
+    await settle();
+
+    let answer: (status: DesktopStatus) => void = () => undefined;
+    port.status.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    port.status.mockClear();
+    const reconnected = coordinator.reconnect("ws", true);
+    await vi.waitFor(() => {
+      expect(port.status).toHaveBeenCalledTimes(1);
+    });
+    await coordinator.close("ws");
+    answer(heldStatus(1));
+
+    await expect(reconnected).resolves.toBe(false);
+  });
+
+  it("resumes a start that failed while the server was away", async () => {
+    const { port } = transport((revision) => heldStatus(revision));
+    const coordinator = createDesktopViewerCoordinator({ transport: port });
+    const away = new Error("offline");
+    port.start.mockRejectedValue(away);
+    port.status.mockRejectedValue(away);
+    coordinator.retain("ws", {});
+    await coordinator.acquire("ws");
+    await vi.advanceTimersByTimeAsync(DESKTOP_STARTUP_MS + 1_000);
+    expect(coordinator.snapshot("ws").startupFailed).toBe(true);
+
+    const back = transport((revision) => heldStatus(revision)).port;
+    port.start.mockImplementation(back.start);
+    port.status.mockImplementation(back.status);
+    await coordinator.resume("ws");
+    expect(coordinator.snapshot("ws")).toMatchObject({
+      ready: true,
+      startupFailed: false,
+    });
+  });
+
+  it("resumes a held viewer by asking for its state, not by a start", async () => {
+    const { port } = transport((revision) => heldStatus(revision));
+    const coordinator = createDesktopViewerCoordinator({ transport: port });
+    coordinator.retain("ws", {});
+    await coordinator.acquire("ws");
+    port.status.mockRejectedValueOnce(new Error("offline"));
+    await coordinator.refresh("ws");
+    expect(coordinator.snapshot("ws").ready).toBe(false);
+
+    await coordinator.resume("ws");
+    expect(coordinator.snapshot("ws")).toMatchObject({
+      ready: true,
+      error: null,
+    });
+    expect(port.start).toHaveBeenCalledOnce();
+
+    // Nor does it start a desktop nobody asked for.
+    await coordinator.close("ws");
+    await coordinator.resume("ws");
+    expect(port.start).toHaveBeenCalledOnce();
+  });
 });
 
 describe("desktop viewer close", () => {

@@ -4,6 +4,7 @@
   reset links. Links are shown once: OpenCuria stores only their hashes.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref } from 'vue'
 import { UserPlus } from '@lucide/vue'
 import type {
@@ -68,10 +69,6 @@ const revokeOpen = computed({
   },
 })
 
-function message(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback
-}
-
 function nameOf(member: Member): string {
   return [member.first_name, member.last_name].join(' ').trim() || member.email
 }
@@ -87,7 +84,7 @@ async function load(): Promise<void> {
     invitations.value = invitationList
     emailEnabled.value = providers.email_enabled
   } catch (e: unknown) {
-    error.value = message(e, 'Failed to load members')
+    error.value = errorMessage(e, 'Failed to load members')
   } finally {
     loading.value = false
   }
@@ -99,7 +96,7 @@ async function act(failure: string, change: () => Promise<void>): Promise<void> 
   try {
     await change()
   } catch (e: unknown) {
-    notifications.error(failure, message(e, 'Please try again.'))
+    notifications.error(failure, errorMessage(e, 'Please try again.'))
   } finally {
     busy.value = false
   }

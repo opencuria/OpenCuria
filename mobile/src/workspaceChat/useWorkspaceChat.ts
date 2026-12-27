@@ -12,6 +12,7 @@ import { useVoiceDictation } from "../voice/useVoiceDictation";
 import { chatFlags } from "./chatFlags";
 import { chatNavigationActions } from "./chatNavigationActions";
 import { ChatNavigator, type ChatNavigationRequest } from "./chatNavigator";
+import { rememberRun } from "./composerSubmit";
 import { useChatCatalogs } from "./useChatCatalogs";
 import { useChatComposer } from "./useChatComposer";
 import {
@@ -98,6 +99,10 @@ function useChatBase(options: WorkspaceChatOptions) {
       )?.name;
       runSent({ ...run, workspaceName: name ?? "" }, request);
     },
+    onResumed: (accepted, model) => {
+      const { rememberModel } = catalogs;
+      rememberRun({ model, rememberModel }, accepted);
+    },
   });
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useAttachments(client);
@@ -159,7 +164,9 @@ function useChatInput(base: ChatBase, options: WorkspaceChatOptions) {
         : null,
     [chat.workspaceId, chat.activeSessionId, sessionHarness],
   );
-  const drafts = useChatDraft(source.saved, draftScope);
+  const drafts = useChatDraft(source.drafts, draftScope, (skillIds) => {
+    selection.setSkillIds((current) => [...new Set([...current, ...skillIds])]);
+  });
   // Dictation's text goes to the draft of the chat it was recorded in.
   const voice = useVoiceDictation({
     client,
@@ -229,7 +236,7 @@ function useComposerPart(
     ...{ model: selection.model, effort: selection.effort },
     ...{ setMode: selection.setMode, setSkillIds: selection.setSkillIds },
     rememberModel: base.catalogs.rememberModel,
-    ...{ draft: drafts.draft, setDraft: drafts.setDraft },
+    ...{ outbox: source.drafts.outbox, setDraft: drafts.setDraft },
     ...{ followDraft: drafts.followNext, setAttachments: base.setAttachments },
     ...{ loadOverview: overview.loadOverview, setError: base.setError },
     onScheduledTask,

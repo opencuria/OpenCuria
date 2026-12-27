@@ -97,6 +97,27 @@ describe('RunnerCard', () => {
     expect(mountCard({ status: 'offline' }).text()).toContain('Never connected')
   })
 
+  it('names the version for everyone and the update only for who manages the runner', () => {
+    const seen = mountCard({ version: '1.4' })
+    expect(seen.get('[data-testid="runner-version"]').text()).toContain('Version 1.4')
+    expect(seen.find('[data-testid="runner-update"]').exists()).toBe(false)
+    expect(mountCard().find('[data-testid="runner-version"]').exists()).toBe(false)
+    const managed = mountCard({
+      status: 'offline',
+      version: '1.4',
+      update: {
+        available: '1.5',
+        state: '',
+        target: null,
+        reason: null,
+        too_old: false,
+        can_update: true,
+        auto_update: false,
+      },
+    })
+    expect(managed.get('[data-testid="runner-update"]').text()).toContain('Update to 1.5')
+  })
+
   it('keeps quiet while a runner has no metrics yet', async () => {
     vi.mocked(getRunnerMetricsLatest).mockRejectedValue(new Error('No metrics'))
     const wrapper = mountCard()

@@ -68,6 +68,9 @@ describe('canonical lifecycle state/action matrix', () => {
     expect(store.canUseWorkspace(workspace.id)).toBe(
       row.status === 'running' && row.runner_online && !row.intervention_required,
     )
+    expect(store.workspaceRuns(workspace.id)).toBe(
+      row.status === 'running' && !row.intervention_required,
+    )
     if (row.intervention_required)
       expect(store.getWorkspaceTransitionLabel(workspace.id)).toBe('Checking state')
   })
@@ -95,5 +98,6 @@ describe('canonical lifecycle state/action matrix', () => {
     expect(store.getWorkspaceTransitionLabel(workspace.id)).toBe(label)
     expect(Object.values(getWorkspaceActionAvailability(workspace))).not.toContain(true)
     expect(store.canUseWorkspace(workspace.id)).toBe(false)
+    expect(store.workspaceRuns(workspace.id)).toBe(false)
   })
 })

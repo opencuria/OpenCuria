@@ -10,9 +10,12 @@ import { useNotifications } from "../notifications/NotificationContext";
 import { setViewedNotificationSession } from "../notifications/native";
 import type { NotificationTarget } from "../notifications/target";
 import type { AgentCatalog } from "../scheduledTasks/scheduledTaskForm";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { releaseGitControllers } from "../tools/git/gitController";
-import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
+import {
+  leaveTerminalSessions,
+  releaseTerminalSessions,
+} from "../tools/terminal/terminalSession";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { useAppsWidgetRequests } from "../widgets/AppsWidgetProvider";
@@ -51,21 +54,24 @@ type MainActionsHost = Pick<
   | "loadOverview"
 >;
 
-/** Terminal shells and Git state outlive the tools sheet, not the client. */
+/**
+ * Terminal shells and Git state outlive the tools sheet, not the client.
+ * Shells even wait for screens that go while the sign-in stays.
+ */
 export function useClientResources(
   client: OpenCuriaClient | null,
   registerResource: (dispose: () => void) => () => void,
 ): void {
   useEffect(() => {
     if (!client) return;
-    const dispose = () => {
+    const unregister = registerResource(() => {
       releaseTerminalSessions(client);
       releaseGitControllers(client);
-    };
-    const unregister = registerResource(dispose);
+    });
     return () => {
       unregister();
-      dispose();
+      leaveTerminalSessions(client);
+      releaseGitControllers(client);
     };
   }, [client, registerResource]);
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * HarnessQueueSheet — outgoing messages: steers queued for the running turn,
- * then messages scheduled for later.
+ * HarnessQueueSheet — outgoing messages: steers queued for the running turn or
+ * on their way to the server, then messages scheduled for later.
  *
  * Ambient sheet flush on top of the composer: one compact line per message
  * (full text in the tooltip). A steer can be withdrawn back into the
@@ -18,6 +18,8 @@ import type { HarnessScheduledMessage, HarnessSteer } from '@opencuria/chat-core
 withDefaults(
   defineProps<{
     steers: HarnessSteer[]
+    /** Steers the server has not answered yet; nothing to do but wait. */
+    sending?: HarnessSteer[]
     /** Messages scheduled for later, earliest first. */
     scheduled?: HarnessScheduledMessage[]
     /** Non-interactive when rendered as a peek edge below a higher-priority sheet. */
@@ -25,7 +27,7 @@ withDefaults(
     /** The chat cannot take a message right now (e.g. the workspace is stopped). */
     sendDisabled?: boolean
   }>(),
-  { scheduled: () => [] },
+  { sending: () => [], scheduled: () => [] },
 )
 
 const emit = defineEmits<{
@@ -83,6 +85,18 @@ function sendTime(message: HarnessScheduledMessage): string {
       >
         <X :size="14" />
       </Button>
+    </li>
+    <li
+      v-for="steer in sending"
+      :key="`sending:${steer.id}`"
+      class="flex min-h-8 items-center gap-2 rounded-lg px-2 text-muted-foreground"
+      data-testid="composer-sending-row"
+    >
+      <Loader2 :size="14" class="shrink-0 animate-spin" aria-hidden="true" />
+      <span class="shrink-0 px-1.5 text-xs">Sending…</span>
+      <span class="min-w-0 flex-1 truncate text-sm" :title="steer.content">
+        {{ preview(steer.content) }}
+      </span>
     </li>
     <li
       v-for="message in scheduled"

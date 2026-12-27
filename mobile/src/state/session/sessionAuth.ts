@@ -11,7 +11,7 @@ import { clearVoiceClips } from "../../voice/voiceClipStore";
 import { forgetAccounts } from "../../notifications/forgetAccounts";
 import { SerialQueue } from "../../platform/serialQueue";
 import type { NativeAuthSession } from "../../platform/storage";
-import { errorMessage } from "../errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { normalizeServerUrl } from "./serverConfig";
 import { savedSession, type SessionHandles } from "./sessionState";
 

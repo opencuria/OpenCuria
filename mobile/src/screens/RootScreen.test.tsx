@@ -1,5 +1,5 @@
 import { ActivityIndicator, Text } from "react-native";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../ui/theme";
 import { RootScreen } from "./RootScreen";
 
@@ -12,6 +12,8 @@ const mockSession = {
   error: null as string | null,
   sessionExpired: false,
   client: null as { name: string } | null,
+  versionProblem: null as { title: string; message: string } | null,
+  checkVersion: jest.fn(() => Promise.resolve()),
   retry: jest.fn(() => Promise.resolve()),
   signOut: jest.fn(() => Promise.resolve()),
 };
@@ -50,6 +52,7 @@ function show(state: Partial<typeof mockSession>) {
     error: null,
     sessionExpired: false,
     client: null,
+    versionProblem: null,
     ...state,
   });
   render(
@@ -65,8 +68,10 @@ describe("RootScreen", () => {
   it("asks to sign in without a session or after it expired", () => {
     show({});
     expect(screen.getByText("Login screen")).toBeTruthy();
-    show({ session: SESSION, user: USER, sessionExpired: true });
-    expect(screen.getByText("Login screen")).toBeTruthy();
+    for (const booting of [false, true]) {
+      show({ booting, session: SESSION, user: USER, sessionExpired: true });
+      expect(screen.getByText("Login screen")).toBeTruthy();
+    }
   });
 
   it("keeps the login form on screen while signing in, even while booting", () => {
@@ -74,8 +79,11 @@ describe("RootScreen", () => {
     expect(screen.getByText("Login screen")).toBeTruthy();
   });
 
-  it("spins while the stored session boots", () => {
-    show({ booting: true, session: SESSION });
+  it.each([
+    ["is read", null],
+    ["boots", SESSION],
+  ])("spins while the stored session %s", (_state, session) => {
+    show({ booting: true, session });
     expect(screen.queryByText("Login screen")).toBeNull();
     expect(screen.queryByText("Main screen")).toBeNull();
     expect(screen.UNSAFE_getByType(ActivityIndicator)).toBeTruthy();
@@ -121,5 +129,50 @@ describe("RootScreen", () => {
     });
     expect(screen.getByTestId("session-retry")).toBeBusy();
     expect(screen.getByText("Retry connection…")).toBeTruthy();
+  });
+
+  it("says which side to update instead of showing an app that cannot work", async () => {
+    const versionProblem = {
+      title: "Please update the app",
+      message: "This server runs OpenCuria 2.0.",
+    };
+    const client = { name: "client" };
+    show({ session: SESSION, user: USER, client, versionProblem });
+    expect(screen.getByRole("header")).toHaveTextContent(versionProblem.title);
+    expect(screen.getByText(versionProblem.message)).toBeTruthy();
+    expect(screen.queryByText("Main screen")).toBeNull();
+    // Installed apps work without the server.
+    expect(mockOfflineApps).toHaveBeenLastCalledWith({
+      client,
+      session: SESSION,
+    });
+
+    let checked: () => void = () => undefined;
+    mockSession.checkVersion.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        checked = resolve;
+      }),
+    );
+    fireEvent.press(screen.getByTestId("version-check"));
+    expect(screen.getByTestId("version-check")).toBeBusy();
+    await act(async () => {
+      checked();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("version-check")).not.toBeBusy();
+
+    fireEvent.press(screen.getByTestId("version-sign-out"));
+    expect(mockSession.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains the versions also when the profile cannot load, not on the login form", () => {
+    const versionProblem = {
+      title: "This server is too old",
+      message: "It runs OpenCuria 1.4.",
+    };
+    show({ session: SESSION, error: "Not found.", versionProblem });
+    expect(screen.getByText(versionProblem.title)).toBeTruthy();
+    show({ session: SESSION, sessionExpired: true, versionProblem });
+    expect(screen.getByText("Login screen")).toBeTruthy();
   });
 });

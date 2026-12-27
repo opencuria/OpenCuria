@@ -139,7 +139,10 @@ describe("ChatCatalogStore", () => {
     store.rememberModel(buildRecentEntry("used"));
     await loading;
     const state = store.getSnapshot();
-    expect(state.recentModels).toEqual([buildRecentEntry("used")]);
+    expect(state.recentModels).toEqual([
+      buildRecentEntry("used"),
+      buildRecentEntry("native-model"),
+    ]);
     expect(state.models).toHaveLength(1);
   });
 

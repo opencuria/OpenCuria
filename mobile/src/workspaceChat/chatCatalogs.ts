@@ -139,12 +139,16 @@ export class ChatCatalogStore extends ExternalStore<ChatCatalogState> {
     const loaded = await fetchCatalogs(this.client, previous);
     if (request !== this.generation) return;
     // A message sent meanwhile is newer than the server's answer.
-    const { recentModels } = this.getSnapshot();
-    this.set(
-      recentModels === previous.recentModels
-        ? loaded
-        : { ...loaded, recentModels },
+    const usedMeanwhile = this.getSnapshot().recentModels.filter(
+      (entry) => !previous.recentModels.includes(entry),
     );
+    this.set({
+      ...loaded,
+      recentModels: usedMeanwhile.reduceRight(
+        withRecentModel,
+        loaded.recentModels,
+      ),
+    });
   }
 
   /** A sent message used this model; failing to save it fails nothing else. */

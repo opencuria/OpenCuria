@@ -1,11 +1,11 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { GitController } from "@opencuria/chat-core/gitController";
 import type { GitNotice, GitTransport } from "@opencuria/chat-core/gitSnapshot";
-import { NativeGitSelectionStorage } from "../../platform/gitSelection";
+import { RememberedValue } from "../../platform/rememberedValue";
 import { showToast } from "../../ui/toast";
 
-/** Serialize preference reads/writes across controller lifetimes. */
-const selectedRepos = new NativeGitSelectionStorage();
+/** The repository shown last per server, organization and workspace. */
+const selectedRepos = new RememberedValue("git-selection");
 
 /** The parts of the client a Git controller uses. */
 export interface GitClient {

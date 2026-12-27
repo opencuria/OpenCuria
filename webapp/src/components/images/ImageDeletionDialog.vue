@@ -4,6 +4,7 @@
  * deletion waits until no workspace uses it; admins can force a reviewed,
  * permanent deletion of exactly the previewed images and workspaces.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, ref, watch } from 'vue'
 import { Loader2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -81,7 +82,7 @@ watch(
         if (token === version) graph.value = preview
       }
     } catch (e) {
-      if (token === version) error.value = e instanceof Error ? e.message : 'Preview failed'
+      if (token === version) error.value = errorMessage(e, 'Preview failed')
     } finally {
       if (token === version) busy.value = false
     }
@@ -106,7 +107,7 @@ async function request() {
     emit('requested', result.value)
     if (result.value.phase === 'reconfirmation_required') await rePreview()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Deletion request failed'
+    error.value = errorMessage(e, 'Deletion request failed')
     if (force.value) await rePreview()
   } finally {
     busy.value = false
@@ -119,7 +120,7 @@ async function rePreview() {
       graph.value = await api.previewDeletion(props.target)
     } catch (e) {
       graph.value = null
-      error.value = e instanceof Error ? e.message : 'Preview failed'
+      error.value = errorMessage(e, 'Preview failed')
     }
   }
 }
@@ -130,7 +131,7 @@ async function cancel() {
     result.value = await api.cancelDeletion(result.value.id)
     emit('requested', result.value)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Cancellation failed'
+    error.value = errorMessage(e, 'Cancellation failed')
   } finally {
     busy.value = false
   }

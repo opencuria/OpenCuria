@@ -57,6 +57,7 @@ describe("NativeSessionStorage", () => {
     );
   });
 
+  // LEGACY(first-app-records)
   it("moves an older version's record to the key readable after the first unlock", async () => {
     const store = memoryStore();
     await store.setItemAsync(PREVIOUS_KEY, JSON.stringify(session));
@@ -73,6 +74,7 @@ describe("NativeSessionStorage", () => {
     expect(store.getItemAsync).not.toHaveBeenLastCalledWith(PREVIOUS_KEY);
   });
 
+  // LEGACY(first-app-records)
   it("keeps the older record and the sign-in when moving it fails", async () => {
     const store = memoryStore();
     await store.setItemAsync(PREVIOUS_KEY, JSON.stringify(session));

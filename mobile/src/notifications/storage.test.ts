@@ -45,6 +45,7 @@ describe("NotificationStorage", () => {
     expect(other.deviceId).not.toBe(DEVICE);
   });
 
+  // LEGACY(first-app-records): stored before the app asked for it.
   it("asks again before the server may start Live Activities", async () => {
     const stored = {
       deviceId: DEVICE,

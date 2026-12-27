@@ -1,5 +1,6 @@
 <!-- Account picker and provider-specific account editor. -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -175,7 +176,7 @@ async function saveAccount(): Promise<void> {
     notifyProviderAccountsChanged()
     emit('changed')
   } catch (error: unknown) {
-    dialogError.value = error instanceof Error ? error.message : 'Failed to save account'
+    dialogError.value = errorMessage(error, 'Failed to save account')
   } finally {
     saving.value = false
   }
@@ -190,7 +191,7 @@ async function selectAccount(accountId: string | null): Promise<void> {
     notifyProviderAccountsChanged()
     emit('changed')
   } catch (error: unknown) {
-    dialogError.value = error instanceof Error ? error.message : 'Failed to change active account'
+    dialogError.value = errorMessage(error, 'Failed to change active account')
   } finally {
     saving.value = false
   }
@@ -206,7 +207,7 @@ async function deleteAccount(): Promise<void> {
     emit('changed')
     resetForm()
   } catch (error: unknown) {
-    dialogError.value = error instanceof Error ? error.message : 'Failed to delete account'
+    dialogError.value = errorMessage(error, 'Failed to delete account')
   } finally {
     saving.value = false
     confirmAction.value = null
@@ -231,7 +232,7 @@ async function confirmUnshare(): Promise<void> {
     emit('changed')
     resetForm()
   } catch (error: unknown) {
-    dialogError.value = error instanceof Error ? error.message : 'Failed to unshare account'
+    dialogError.value = errorMessage(error, 'Failed to unshare account')
   } finally {
     saving.value = false
     confirmAction.value = null
@@ -272,7 +273,7 @@ async function pollOAuth(): Promise<void> {
     if (generation !== dialogGeneration || flowId !== oauthFlowId.value) return
     stopPolling()
     oauthPending.value = false
-    oauthError.value = error instanceof Error ? error.message : 'OAuth polling failed'
+    oauthError.value = errorMessage(error, 'OAuth polling failed')
   }
 }
 
@@ -303,7 +304,7 @@ async function startChatGptAuthorization(): Promise<void> {
     pollTimer = setTimeout(() => void pollOAuth(), pollIntervalSec * 1000)
   } catch (error: unknown) {
     oauthPending.value = false
-    oauthError.value = error instanceof Error ? error.message : 'Failed to start OAuth'
+    oauthError.value = errorMessage(error, 'Failed to start OAuth')
   } finally {
     saving.value = false
   }

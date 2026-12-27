@@ -20,6 +20,8 @@ export function buildSessionValue(
     reconnecting: false,
     login: jest.fn(),
     retry: jest.fn(),
+    versionProblem: null,
+    checkVersion: jest.fn(),
     signOut: jest.fn(),
     signOutEverywhere: jest.fn(),
     updateProfile: jest.fn(),

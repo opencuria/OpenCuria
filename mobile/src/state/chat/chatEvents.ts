@@ -25,6 +25,7 @@ import {
   cloneMessage,
   sortHarnessParts,
 } from "@opencuria/chat-core/harnessSnapshots";
+import { missedLength } from "@opencuria/chat-core/streamedOutput";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { cloneTodo, freezeMessages } from "./chatSnapshot";
 import type { ChatControllerOptions, SessionEvent } from "./chatStore";
@@ -42,6 +43,14 @@ const SNAPSHOT_EVENTS = [
   "harness.steer_queue",
   "harness.scheduled_messages",
 ] as const;
+
+/** How much of the event's streamed text got lost on the way so far. */
+function missedText(
+  message: HarnessMessage | undefined,
+  { part_id }: HarnessPartUpdatedEvent,
+): number {
+  return missedLength(message?.parts.find((part) => part.id === part_id));
+}
 
 /** A running turn shows its session's model and effort until it has its own. */
 function inheritRunSettings(
@@ -206,11 +215,14 @@ export abstract class ChatEvents extends ChatSync {
     return { messages, message };
   }
 
-  /** Reload the session's timeline when it is part of the open chat. */
-  private refreshLineageTimeline(sessionId: string): void {
+  /**
+   * Reload the session's timeline when it is part of the open chat; a failure
+   * is reported there.
+   */
+  protected async refreshLineageTimeline(sessionId: string): Promise<void> {
     const context = this.captureSelection();
     if (context && this.isInActiveLineage(sessionId))
-      void this.fetchTimeline(sessionId, context, true).catch(() => undefined);
+      await this.fetchTimeline(sessionId, context, true).catch(() => undefined);
   }
 
   private sessionById(sessionId: string): HarnessSession | undefined {
@@ -230,6 +242,7 @@ export abstract class ChatEvents extends ChatSync {
         step: data.step,
         partId: data.part_id,
         partPosition: data.part_position,
+        textOffset: data.text_offset,
         messageId: data.message_id,
       },
     );
@@ -239,7 +252,12 @@ export abstract class ChatEvents extends ChatSync {
     if (assistant && isRunningAssistant(assistant))
       inheritRunSettings(assistant, this.sessionById(data.session_id));
     this.commitEventMessages(data.session_id, messages);
-    if (data.delta.compaction) this.refreshLineageTimeline(data.session_id);
+    // Text got lost on the way; a snapshot has it (that of reasoning it leaves out).
+    const lost =
+      Boolean(data.delta.text) &&
+      missedText(assistant, data) > missedText(matching, data);
+    if (data.delta.compaction || lost)
+      void this.refreshLineageTimeline(data.session_id);
   }
 
   private onTodoUpdated(event: HarnessTodoUpdatedEvent): void {
@@ -337,7 +355,7 @@ export abstract class ChatEvents extends ChatSync {
     );
     // A run this client did not ask for (a steer follow-up, a scheduled
     // message, another device) brings a user message to load.
-    if (unknownTurn) this.refreshLineageTimeline(event.session_id);
+    if (unknownTurn) void this.refreshLineageTimeline(event.session_id);
     const target = messages.find((message) => message.id === messageId);
     if (target?.role === "assistant") applyRunSettings(target, event, session);
     this.messagesBySession.set(event.session_id, freezeMessages(messages));
@@ -364,7 +382,7 @@ export abstract class ChatEvents extends ChatSync {
       this.bumpSessionRevision(event.session_id);
     }
     this.publish();
-    this.refreshLineageTimeline(event.session_id);
+    void this.refreshLineageTimeline(event.session_id);
     if (this.activeSessionId === event.session_id && marksUnread)
       this.maybeMarkRead(event.session_id);
   }
@@ -372,11 +390,27 @@ export abstract class ChatEvents extends ChatSync {
   private onSteerQueue(event: HarnessSteerQueueEvent): void {
     if (!this.ownsEvent(event)) return;
     this.setSteers(event.session_id, event.steers);
+    this.settleQueued(event);
   }
 
   private onScheduledMessages(event: HarnessScheduledMessagesEvent): void {
     if (!this.ownsEvent(event)) return;
     this.setScheduled(event.session_id, event.messages);
+    this.settleQueued(event);
+  }
+
+  /** A queue changed: messages arrived in it or left it. */
+  private settleQueued(
+    event: HarnessSteerQueueEvent | HarnessScheduledMessagesEvent,
+  ): void {
+    this.settleSent(event.session_id, event.workspace_id);
+    this.settleWithdrawn(event.session_id);
+  }
+
+  /** The chat tells what became of messages taken out of its queues. */
+  protected settleWithdrawn(sessionId: string): void {
+    if (this.withdrawn.waits(sessionId))
+      void this.refreshLineageTimeline(sessionId);
   }
 
   private onPermissionRequired(event: HarnessPermissionRequiredEvent): void {

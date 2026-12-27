@@ -14,7 +14,7 @@ import type { Preview } from '@opencuria/client/previews'
 import { openPreview, previewEntry } from '@/services/previews.api'
 import type { PreviewShowRequest } from '@/lib/previewShow'
 import { omitKeys } from '@/lib/records'
-import { errorMessage } from '@/lib/utils'
+import { errorMessage } from '@opencuria/client/failures'
 
 /** What the iframe of one process's preview loads. */
 export interface PreviewFrame {

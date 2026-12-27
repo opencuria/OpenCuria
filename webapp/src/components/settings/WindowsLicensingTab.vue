@@ -4,6 +4,7 @@
   Admin-only: SettingsSheet never shows it to members, and the backend enforces it.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Key, Plus, X } from '@lucide/vue'
 import {
@@ -205,10 +206,6 @@ watch(mode, (value) => {
   if (!kmsValid.value) kmsHost.value = licensing.value.kms_host
 })
 
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback
-}
-
 async function loadData(): Promise<void> {
   const organizationId = activeOrganizationId.value
   loading.value = true
@@ -221,7 +218,7 @@ async function loadData(): Promise<void> {
     applyForm(next)
   } catch (e: unknown) {
     if (organizationId !== activeOrganizationId.value) return
-    loadError.value = errorText(e, 'Failed to load Windows licensing')
+    loadError.value = errorMessage(e, 'Failed to load Windows licensing')
   } finally {
     if (organizationId === activeOrganizationId.value) loading.value = false
   }
@@ -258,7 +255,7 @@ async function saveKey(
     replaceKey(saved)
     keyDialogOpen.value = false
   } catch (e: unknown) {
-    keyError.value = errorText(e, 'Failed to save the product key')
+    keyError.value = errorMessage(e, 'Failed to save the product key')
   } finally {
     keySaving.value = false
   }
@@ -288,7 +285,7 @@ async function confirmDelete(): Promise<void> {
       }
     deletingKey.value = null
   } catch (e: unknown) {
-    deleteError.value = errorText(e, 'Failed to delete the product key')
+    deleteError.value = errorMessage(e, 'Failed to delete the product key')
   } finally {
     deleteBusy.value = false
   }
@@ -303,7 +300,7 @@ async function setLicensed(userId: string, licensed: boolean): Promise<void> {
     const updated = await setWindowsUserLicensed(organizationId, userId, licensed)
     if (organizationId === activeOrganizationId.value) licensing.value = updated
   } catch (e: unknown) {
-    actionError.value = errorText(e, 'Failed to change the user license')
+    actionError.value = errorMessage(e, 'Failed to change the user license')
   } finally {
     memberBusy.value = null
   }

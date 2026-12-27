@@ -4,6 +4,7 @@
  * lists the runners with the next step for each build. Polls every 3s while
  * something builds or is removed, otherwise every 15s.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ChevronRight, Layers, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -90,10 +91,6 @@ watch(log, async (value) => {
   const output = logOutput.value
   if (output) output.scrollTop = output.scrollHeight
 })
-
-function errorMessage(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback
-}
 
 function runnerName(runner: Runner): string {
   return runner.name || runner.id.slice(0, 8)

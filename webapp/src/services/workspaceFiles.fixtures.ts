@@ -50,7 +50,7 @@ function createFake(): Mocked<WorkspaceFilesApi> {
     link: vi.fn<Api['link']>((_workspaceId, path) => Promise.resolve(makeFileLink(path))),
     peekLink: vi.fn<Api['peekLink']>(() => undefined),
     forget: vi.fn<Api['forget']>(),
-    createUpload: vi.fn<Api['createUpload']>(),
+    uploadWith: vi.fn<Api['uploadWith']>(),
     upload: vi.fn<Api['upload']>((_workspaceId, input) =>
       Promise.resolve({
         path: `${input.directory}/${input.filename}`,

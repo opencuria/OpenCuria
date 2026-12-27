@@ -5,12 +5,14 @@
  * Socket.IO real-time updates.
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
 import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@opencuria/client/types/runners'
 import type { RunnerStatus } from '@opencuria/client/types/runners'
 import * as runnersApi from '@/services/runners.api'
+import { loadFailure } from '@opencuria/client/failures'
 import { useNotificationStore } from './notifications'
 
 /** The runner list with its load state and live status updates. */
@@ -36,7 +38,7 @@ function createRunnerList() {
       // Cleared only on success so a failing background refresh does not blink.
       error.value = null
     } catch (e: unknown) {
-      error.value = e instanceof Error ? e.message : 'Failed to load runners'
+      error.value = loadFailure(e, 'Failed to load runners', loaded.value && error.value === null)
     } finally {
       loading.value = false
       loaded.value = true
@@ -66,6 +68,37 @@ function createRunnerList() {
 
 type RunnerList = ReturnType<typeof createRunnerList>
 
+/** Software updates of a runner; how they go on arrives as `runner:update_changed`. */
+function createRunnerSoftwareUpdates(list: RunnerList) {
+  function show(updated: Runner): void {
+    list.runners.value = list.runners.value.map((r) => (r.id === updated.id ? updated : r))
+  }
+
+  /** Let the runner update itself to the version of this OpenCuria. */
+  async function startRunnerUpdate(id: string): Promise<void> {
+    const notifications = useNotificationStore()
+    try {
+      show(await runnersApi.startRunnerUpdate(id))
+    } catch (e: unknown) {
+      notifications.error('Update not started', errorMessage(e, 'Please try again.'))
+      // What was on screen allowed it; the runner has moved on.
+      await list.fetchRunners()
+    }
+  }
+
+  /** Whether the runner takes new versions without being told. */
+  async function setRunnerAutoUpdate(id: string, enabled: boolean): Promise<void> {
+    const notifications = useNotificationStore()
+    try {
+      show(await runnersApi.updateRunner(id, { auto_update: enabled }))
+    } catch (e: unknown) {
+      notifications.error('Setting not saved', errorMessage(e, 'Please try again.'))
+    }
+  }
+
+  return { startRunnerUpdate, setRunnerAutoUpdate }
+}
+
 /** Register, configure, rotate and delete runners; each reports its outcome as a toast. */
 function createRunnerActions(list: RunnerList) {
   const { runners } = list
@@ -83,7 +116,7 @@ function createRunnerActions(list: RunnerList) {
       )
       return result
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to create runner'
+      const msg = errorMessage(e, 'Failed to create runner')
       notifications.error('Registration failed', msg)
       return null
     }
@@ -103,7 +136,7 @@ function createRunnerActions(list: RunnerList) {
         notifications.success('Runner updated', 'QEMU limits and defaults were saved.')
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to update runner'
+      const msg = errorMessage(e, 'Failed to update runner')
       if (!options.silent) notifications.error('Update failed', msg)
       return false
     }
@@ -117,7 +150,7 @@ function createRunnerActions(list: RunnerList) {
       list.updateRunnerStatus(id, 'offline')
       return result
     } catch (e: unknown) {
-      notifications.error('Token not rotated', e instanceof Error ? e.message : 'Please try again.')
+      notifications.error('Token not rotated', errorMessage(e, 'Please try again.'))
       return null
     }
   }
@@ -137,7 +170,7 @@ function createRunnerActions(list: RunnerList) {
       )
       return true
     } catch (e: unknown) {
-      notifications.error('Runner not moved', e instanceof Error ? e.message : 'Please try again.')
+      notifications.error('Runner not moved', errorMessage(e, 'Please try again.'))
       return false
     }
   }
@@ -151,10 +184,7 @@ function createRunnerActions(list: RunnerList) {
       notifications.success('Runner deleted', 'Its token no longer works.')
       return true
     } catch (e: unknown) {
-      notifications.error(
-        'Runner not deleted',
-        e instanceof Error ? e.message : 'Please try again.',
-      )
+      notifications.error('Runner not deleted', errorMessage(e, 'Please try again.'))
       return false
     }
   }
@@ -164,5 +194,5 @@ function createRunnerActions(list: RunnerList) {
 
 export const useRunnerStore = defineStore('runners', () => {
   const list = createRunnerList()
-  return { ...list, ...createRunnerActions(list) }
+  return { ...list, ...createRunnerActions(list), ...createRunnerSoftwareUpdates(list) }
 })

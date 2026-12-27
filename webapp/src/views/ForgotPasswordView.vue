@@ -3,6 +3,7 @@
   the same whether the address has an account or not.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 import AuthCard from '@/components/branding/AuthCard.vue'
@@ -27,7 +28,7 @@ async function send(): Promise<void> {
     await forgotPassword(address)
     sentTo.value = address
   } catch (e: unknown) {
-    error.value = e instanceof Error && e.message ? e.message : 'Please try again.'
+    error.value = errorMessage(e, 'Please try again.')
   } finally {
     sending.value = false
   }

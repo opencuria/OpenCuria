@@ -12,6 +12,7 @@
  * follows the iframe there. "Logins" lists the test logins of the app on the
  * page's port and fills one through the bridge.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AppWindow, ExternalLink, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -23,9 +24,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import ProgressHint from '@/components/common/ProgressHint.vue'
+import { useInterruptionNotice } from '@/composables/useInterruptionNotice'
 import { useNotificationStore } from '@/stores/notifications'
 import { previewEntryPath, previewViewLabel, usePreviewsStore } from '@/stores/previews'
 import { useProcessesStore } from '@/stores/processes'
+import { isConnected, onEvent, onReconnect } from '@/services/socket'
 import { registerPointingPreview } from '@/services/voicePointing'
 import { previewTestLogins } from '@/services/logins.api'
 import { isRecord } from '@opencuria/chat-core/records'
@@ -128,6 +132,7 @@ function showPage(url: string, messageOrigin: string, label: string, pagePort: u
   port.value = typeof pagePort === 'number' && pagePort > 0 ? pagePort : 0
   view.value = messageOrigin === origin.value ? null : { origin: messageOrigin, label }
   ready.value = true
+  interruption.setAway(false)
   flushShow()
 }
 
@@ -166,7 +171,7 @@ async function loadLogins(): Promise<void> {
   try {
     logins.value = (await previewTestLogins(label, port.value)).files
   } catch (e: unknown) {
-    loginsError.value = e instanceof Error ? e.message : 'Could not load the logins.'
+    loginsError.value = errorMessage(e, 'Could not load the logins.')
   } finally {
     loginsLoading.value = false
   }
@@ -192,23 +197,69 @@ function openInTab(): void {
   if (label) window.open(previewEntryPath(label, page.value), '_blank', 'noopener')
 }
 
-let unregister: (() => void) | null = null
+/** The server is away, or the page did not show yet that it is still there. */
+const interruption = useInterruptionNotice()
+watch(
+  isConnected,
+  (connected) => {
+    // A page on screen is asked first, see `recover`.
+    if (!connected || !frame.value) interruption.setAway(!connected)
+  },
+  { immediate: true },
+)
+
+/** A page answers a ping at once; without an answer it did not load. */
+const PING_TIMEOUT_MS = 3_000
+let pingTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * The server or the runner is back. A page on screen stays as it is; what
+ * failed to load without them loads now.
+ */
+function recover(): void {
+  if (error.value) {
+    interruption.setAway(false)
+    void previews.load(props.workspaceId, current.value)
+    return
+  }
+  if (!frame.value) return
+  const asked = frame.value.revision
+  ready.value = false
+  post({ type: 'opencuria:preview-ping' })
+  clearTimeout(pingTimer)
+  pingTimer = setTimeout(() => {
+    interruption.setAway(false)
+    if (ready.value || frame.value?.revision !== asked) return
+    // A port view was logged in when its page came; the entry logs in again.
+    if (view.value) reload()
+    else void previews.load(props.workspaceId, current.value, page.value)
+  }, PING_TIMEOUT_MS)
+}
+
+const cleanups: (() => void)[] = []
 onMounted(() => {
   window.addEventListener('message', onMessage)
-  unregister = registerPointingPreview(props.workspaceId, () =>
-    iframe.value && frame.value
-      ? {
-          iframe: iframe.value,
-          origin: viewOrigin.value,
-          accepts: (messageOrigin: string) => labelOf(messageOrigin) !== null,
-          context: { name: current.value, url: frame.value.preview.url },
-        }
-      : null,
+  cleanups.push(
+    onReconnect(recover),
+    onEvent('runner:online', (data) => {
+      if (data.workspace_id === props.workspaceId) recover()
+    }),
+    registerPointingPreview(props.workspaceId, () =>
+      iframe.value && frame.value
+        ? {
+            iframe: iframe.value,
+            origin: viewOrigin.value,
+            accepts: (messageOrigin: string) => labelOf(messageOrigin) !== null,
+            context: { name: current.value, url: frame.value.preview.url },
+          }
+        : null,
+    ),
   )
 })
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
-  unregister?.()
+  clearTimeout(pingTimer)
+  for (const cleanup of cleanups) cleanup()
 })
 </script>
 
@@ -301,5 +352,6 @@ onBeforeUnmount(() => {
         data-testid="side-panel-preview-frame"
       />
     </div>
+    <ProgressHint :text="frame && !error && interruption.shown.value ? 'Reconnecting…' : ''" />
   </div>
 </template>

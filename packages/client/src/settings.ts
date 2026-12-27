@@ -1,4 +1,5 @@
 import { ApiRequestError, type ApiClient } from "./api";
+import { isRepeatable } from "./repeat";
 import type {
   CredentialCreateInput,
   CredentialServiceCreateInput,
@@ -32,6 +33,7 @@ import type {
   RunnerCreateInput,
   RunnerUpdateInput,
 } from "./types/runners";
+import type { InstanceUpdateInput } from "./types/instance";
 import type {
   PasswordChangeInput,
   ProfileUpdateInput,
@@ -632,6 +634,9 @@ export function createRunnersApi(getApi: () => ApiClient) {
       input: RunnerUpdateInput,
       signal?: AbortSignal,
     ) => getApi().patch(runner, { path: at(runnerId), body: input, signal }),
+    /** Brings an older runner to the server's version; it goes on by itself. */
+    startUpdate: (runnerId: string, signal?: AbortSignal) =>
+      getApi().post(`${runner}update/`, { path: at(runnerId), signal }),
     /** Revokes the current token and closes the runner's connection. */
     rotateToken: (runnerId: string, signal?: AbortSignal) =>
       getApi().post(`${runner}rotate-token/`, { path: at(runnerId), signal }),
@@ -669,6 +674,19 @@ export function createRunnersApi(getApi: () => ApiClient) {
         path: { operation_id: operationId, action },
         signal,
       }),
+  };
+}
+
+/** The installation itself: its version and the hint at a newer one. */
+export function createInstanceApi(getApi: () => ApiClient) {
+  const update = "/instance/update/" as const;
+  return {
+    /** What the server runs; answers without a login. */
+    version: (signal?: AbortSignal) => getApi().get("/version/", { signal }),
+    /** Instance admins only; asks the project once a day when that is on. */
+    getUpdate: (signal?: AbortSignal) => getApi().get(update, { signal }),
+    changeUpdate: (input: InstanceUpdateInput, signal?: AbortSignal) =>
+      getApi().patch(update, { body: input, signal }),
   };
 }
 
@@ -710,7 +728,11 @@ export function createScheduledTasksApi(getApi: () => ApiClient) {
     list: (signal?: AbortSignal) =>
       getApi().get("/scheduled-tasks/", { signal }),
     create: (input: ScheduledTaskInput, signal?: AbortSignal) =>
-      getApi().post("/scheduled-tasks/", { body: input, signal }),
+      getApi().post("/scheduled-tasks/", {
+        body: input,
+        repeat: isRepeatable(input),
+        signal,
+      }),
     update: (taskId: string, input: ScheduledTaskPatch, signal?: AbortSignal) =>
       getApi().patch(task, { path: at(taskId), body: input, signal }),
     delete: async (taskId: string, signal?: AbortSignal) => {

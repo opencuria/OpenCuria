@@ -2,7 +2,14 @@
 
 import type { HarnessScheduledMessage, HarnessSteer } from '@opencuria/chat-core/harness'
 import { hasDeliveredSteer } from '@opencuria/chat-core/harnessReducer'
-import { ApiRequestError } from '@opencuria/client/api'
+import type { QueuedMessage, StopWatch } from '@opencuria/chat-core/withdrawnMessages'
+import {
+  ApiRequestError,
+  isGone,
+  isNoActiveRun,
+  isRefused,
+  unlessSent,
+} from '@opencuria/client/api'
 import {
   rescheduleHarnessMessage,
   scheduleHarnessMessage,
@@ -11,21 +18,12 @@ import {
   withdrawHarnessScheduledMessage,
   withdrawHarnessSteer,
 } from '@/services/harness.api'
-import { errorMessage } from '@/lib/utils'
+import { deliveryError, errorMessage } from '@opencuria/client/failures'
 import { omitKeys } from '@/lib/records'
 import { useNotificationStore } from '../notifications'
+import { useUnsentMessageStore } from '../unsentMessages'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
 import { harnessMessageIn } from '@opencuria/chat-core/harness'
-
-/** The message or steer is gone from the server (delivered, sent or withdrawn meanwhile). */
-function isGone(error: unknown): boolean {
-  return error instanceof ApiRequestError && error.status === 404
-}
-
-/** The run ended between the click and the steer request. */
-function isNoActiveRun(error: unknown): boolean {
-  return error instanceof ApiRequestError && error.status === 409 && error.code === 'no_active_run'
-}
 
 function bump(revisions: Map<string, number>, sessionId: string): void {
   revisions.set(sessionId, (revisions.get(sessionId) ?? 0) + 1)
@@ -56,38 +54,68 @@ function createSteers(state: HarnessState, harness: HarnessActions) {
     )
   }
 
+  /** Queue the message; null when the chat has it already or it started a run of its own. */
+  async function postSteer(
+    sessionId: string,
+    prompt: string,
+    options: SendOptions,
+    { id, asTurn, stop }: { id: string; asTurn: () => void; stop: StopWatch },
+  ): Promise<HarnessSteer | null> {
+    const input = { prompt, client_message_id: id, skill_ids: options.skillIds ?? [] }
+    try {
+      return await unlessSent(steerHarnessSession(sessionId, input))
+    } catch (e: unknown) {
+      if (!isNoActiveRun(e) || stop.isStopped()) throw e
+    }
+    // The run ended between the click and the request: the same message is a
+    // regular turn now, which the transcript shows.
+    asTurn()
+    const session = await harness.trackUserTurn(sessionId, () =>
+      harness.postTurn(sessionId, prompt, options, id),
+    )
+    if (session) harness.upsertSession(session)
+    return null
+  }
+
   /**
    * Send a message into the running turn. It is queued server-side and flows
    * into the run at the next step boundary. Resolves `true` when the message
-   * was accepted (queued, or sent as a normal prompt because the run had just
-   * ended) and `false` when it failed so the composer can keep the text.
+   * was accepted: queued, or sent as a regular turn because the run had just
+   * ended. Once the user stops the run, a message that did not join it goes back
+   * to the composer like the queued ones.
    */
   async function steerSession(
     sessionId: string,
     prompt: string,
     options: SendOptions = {},
   ): Promise<boolean> {
-    if (harness.sessionTransitioning(sessionId)) return false
-    const notifications = useNotificationStore()
+    const written = { prompt, skillIds: options.skillIds }
+    if (harness.handsBack(sessionId, written)) return false
+    const unsent = useUnsentMessageStore()
     const revision = steerRevisions.get(sessionId) ?? 0
+    const stop = harness.watchStop(sessionId)
+    const answered = unsent.showWhileSending(sessionId, written)
     try {
-      const steer = await steerHarnessSession(sessionId, {
-        prompt,
-        skill_ids: options.skillIds ?? [],
-      })
-      if (fillsGap(sessionId, revision, steer)) {
+      const steer = await unsent.deliver(sessionId, written, ({ id }) =>
+        postSteer(sessionId, prompt, options, { id, asTurn: answered, stop }),
+      )
+      if (!steer) await harness.fetchParts(sessionId)
+      else if (fillsGap(sessionId, revision, steer))
         setQueuedSteers(sessionId, [...(queuedSteers.value[sessionId] ?? []), steer])
-      }
+      if (steer) stop.queued(steer)
+      harness.settleWithdrawn(sessionId)
       return true
     } catch (e: unknown) {
-      // The run ended between the click and the request: send a regular turn.
-      if (isNoActiveRun(e)) return harness.sendMessage(sessionId, prompt, options)
-      notifications.error('Steer failed', errorMessage(e))
+      // Without a run only after a stop: the composer has the text again.
+      if (!isNoActiveRun(e)) useNotificationStore().error('Steer failed', deliveryError(e))
       return false
+    } finally {
+      answered()
     }
   }
 
-  function dropLocalSteer(sessionId: string, steerId: string): void {
+  /** Forget a queued steer the server no longer holds. */
+  function dropSteer(sessionId: string, steerId: string): void {
     const queue = queuedSteers.value[sessionId] ?? []
     if (queue.some((item) => item.id === steerId)) {
       setQueuedSteers(
@@ -97,32 +125,11 @@ function createSteers(state: HarnessState, harness: HarnessActions) {
     }
   }
 
-  /**
-   * Withdraw a queued steer. Resolves with it to put back into the composer,
-   * or `null` when it was already delivered (or the call failed).
-   */
-  async function withdrawSteer(sessionId: string, steerId: string): Promise<HarnessSteer | null> {
-    if (harness.sessionTransitioning(sessionId)) return null
-    const notifications = useNotificationStore()
-    try {
-      const steer = await withdrawHarnessSteer(sessionId, steerId)
-      dropLocalSteer(sessionId, steerId)
-      return steer
-    } catch (e: unknown) {
-      // Delivered in the meantime: it is part of the run now, not queued.
-      if (isGone(e)) dropLocalSteer(sessionId, steerId)
-      else notifications.error('Withdraw failed', errorMessage(e))
-      return null
-    }
-  }
-
-  return { setQueuedSteers, steerSession, withdrawSteer }
+  return { setQueuedSteers, steerSession, dropSteer }
 }
 
 /** Messages scheduled for later, as the server lists them. */
-function createScheduledMessages(state: HarnessState, harness: HarnessActions) {
-  const { sessions, scheduledMessages, scheduledRevisions } = state
-
+function createScheduledLists({ sessions, scheduledMessages, scheduledRevisions }: HarnessState) {
   /** Replace a session's scheduled messages (idempotent snapshot semantics). */
   function setScheduledMessages(sessionId: string, messages: HarnessScheduledMessage[]): void {
     bump(scheduledRevisions, sessionId)
@@ -147,10 +154,33 @@ function createScheduledMessages(state: HarnessState, harness: HarnessActions) {
     return revision === (scheduledRevisions.get(sessionId) ?? 0)
   }
 
+  /** The server keeps the message: show it, if no socket snapshot landed since `revision`. */
+  function showScheduled(
+    sessionId: string,
+    message: HarnessScheduledMessage,
+    revision: number,
+  ): void {
+    if (!unchangedSince(sessionId, revision)) return
+    if (!sessions.value.some((item) => item.id === sessionId)) return
+    const others = (scheduledMessages.value[sessionId] ?? []).filter(({ id }) => id !== message.id)
+    setScheduledMessages(sessionId, [...others, message])
+  }
+
+  return { setScheduledMessages, dropScheduledMessage, unchangedSince, showScheduled }
+}
+
+/** Scheduling a message and moving it to another time. */
+function createScheduling(
+  { scheduledMessages, scheduledRevisions }: HarnessState,
+  harness: HarnessActions,
+  lists: ReturnType<typeof createScheduledLists>,
+) {
+  const { setScheduledMessages, dropScheduledMessage, unchangedSince, showScheduled } = lists
+
   /**
    * Schedule a message for `sendAt`. The server then sends it like a typed
    * message: it steers a running turn or starts one with `options`. Resolves
-   * `false` when it failed so the composer can keep the text.
+   * `true` once the server has it.
    */
   async function scheduleMessage(
     sessionId: string,
@@ -158,27 +188,29 @@ function createScheduledMessages(state: HarnessState, harness: HarnessActions) {
     sendAt: Date,
     options: SendOptions = {},
   ): Promise<boolean> {
-    if (harness.sessionTransitioning(sessionId)) return false
-    const notifications = useNotificationStore()
+    const written = { prompt, skillIds: options.skillIds }
+    if (harness.handsBack(sessionId, written)) return false
+    const unsent = useUnsentMessageStore()
     const revision = scheduledRevisions.get(sessionId) ?? 0
+    const answered = unsent.showWhileSending(sessionId, written)
     try {
-      const message = await scheduleHarnessMessage(sessionId, {
-        ...harnessMessageIn(prompt, options),
-        send_at: sendAt.toISOString(),
-      })
-      const messages = scheduledMessages.value[sessionId] ?? []
-      // The socket snapshot normally lands first; only fill the gap.
-      if (
-        unchangedSince(sessionId, revision) &&
-        sessions.value.some((item) => item.id === sessionId) &&
-        !messages.some((item) => item.id === message.id)
-      ) {
-        setScheduledMessages(sessionId, [...messages, message])
-      }
+      const message = await unsent.deliver(sessionId, written, ({ id }) =>
+        unlessSent(
+          scheduleHarnessMessage(sessionId, {
+            ...harnessMessageIn(prompt, options, id),
+            send_at: sendAt.toISOString(),
+          }),
+        ),
+      )
+      if (message) showScheduled(sessionId, message, revision)
+      // An earlier try reached the server, and the message was sent since.
+      else await harness.fetchParts(sessionId)
       return true
     } catch (e: unknown) {
-      notifications.error('Scheduling failed', errorMessage(e))
+      useNotificationStore().error('Scheduling failed', deliveryError(e))
       return false
+    } finally {
+      answered()
     }
   }
 
@@ -210,34 +242,58 @@ function createScheduledMessages(state: HarnessState, harness: HarnessActions) {
     }
   }
 
-  return { setScheduledMessages, dropScheduledMessage, scheduleMessage, rescheduleMessage }
+  return { scheduleMessage, rescheduleMessage }
 }
 
-/** Taking a scheduled message back into the composer, or sending it right away. */
-function createScheduledReleases(
+/** Drops a message the server no longer holds from the list that shows it. */
+type DropMessage = (sessionId: string, messageId: string) => void
+
+/** Taking queued and scheduled messages back into the composer, or sending one right away. */
+function createReleases(
+  state: HarnessState,
   harness: HarnessActions,
-  dropScheduledMessage: (sessionId: string, messageId: string) => void,
+  {
+    dropSteer,
+    dropScheduledMessage,
+  }: { dropSteer: DropMessage; dropScheduledMessage: DropMessage },
 ) {
   /**
-   * Withdraw a scheduled message. Resolves with its text and skills to put
-   * back into the composer, or `null` when it is gone (or the call failed).
+   * Take a message out of its queue: its text goes back to the chat's composer
+   * unless it was sent meanwhile. Resolves `true` once it is out.
    */
-  async function withdrawScheduledMessage(
+  async function takeOut(
     sessionId: string,
-    messageId: string,
-  ): Promise<{ content: string; skillIds: string[] } | null> {
-    if (harness.sessionTransitioning(sessionId)) return null
-    const notifications = useNotificationStore()
+    message: QueuedMessage | undefined,
+    drop: DropMessage,
+    request: (messageId: string) => Promise<QueuedMessage>,
+  ): Promise<boolean> {
+    if (!message || harness.sessionTransitioning(sessionId)) return false
+    const ended = harness.beginWithdrawal(sessionId, [message])
     try {
-      const message = await withdrawHarnessScheduledMessage(sessionId, messageId)
-      dropScheduledMessage(sessionId, messageId)
-      return { content: message.content, skillIds: message.skill_ids }
+      await request(message.id)
     } catch (e: unknown) {
-      // Sent in the meantime: it is part of the chat now, not scheduled.
-      if (isGone(e)) dropScheduledMessage(sessionId, messageId)
-      else notifications.error('Withdraw failed', errorMessage(e))
-      return null
+      ended(isRefused(e) ? 'refused' : 'unknown')
+      // It was sent, or a request before this one took it out: the chat tells.
+      if (isGone(e)) drop(sessionId, message.id)
+      else useNotificationStore().error('Withdraw failed', errorMessage(e))
+      harness.settleWithdrawn(sessionId)
+      return false
     }
+    ended('taken out')
+    drop(sessionId, message.id)
+    return true
+  }
+
+  function withdrawSteer(sessionId: string, steerId: string): Promise<boolean> {
+    const steer = state.queuedSteers.value[sessionId]?.find(({ id }) => id === steerId)
+    return takeOut(sessionId, steer, dropSteer, (id) => withdrawHarnessSteer(sessionId, id))
+  }
+
+  function withdrawScheduledMessage(sessionId: string, messageId: string): Promise<boolean> {
+    const message = state.scheduledMessages.value[sessionId]?.find(({ id }) => id === messageId)
+    return takeOut(sessionId, message, dropScheduledMessage, (id) =>
+      withdrawHarnessScheduledMessage(sessionId, id),
+    )
   }
 
   /** Already on its way (its own time or a second click): not a failure. */
@@ -268,14 +324,18 @@ function createScheduledReleases(
     })
   }
 
-  return { withdrawScheduledMessage, sendScheduledMessageNow }
+  return { withdrawSteer, withdrawScheduledMessage, sendScheduledMessageNow }
 }
 
 export function createQueues(state: HarnessState, harness: HarnessActions) {
-  const scheduled = createScheduledMessages(state, harness)
+  const steers = createSteers(state, harness)
+  const lists = createScheduledLists(state)
+  const { setScheduledMessages, dropScheduledMessage } = lists
   return {
-    ...createSteers(state, harness),
-    ...scheduled,
-    ...createScheduledReleases(harness, scheduled.dropScheduledMessage),
+    ...steers,
+    setScheduledMessages,
+    dropScheduledMessage,
+    ...createScheduling(state, harness, lists),
+    ...createReleases(state, harness, { ...steers, dropScheduledMessage }),
   }
 }

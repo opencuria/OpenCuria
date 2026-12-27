@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, Loader2, Play, RefreshCw, Trash2 } from '@lucide/vue'
@@ -18,6 +19,7 @@ import ScheduledTaskSchedule from '@/components/scheduled-tasks/ScheduledTaskSch
 import ScheduledTaskWork from '@/components/scheduled-tasks/ScheduledTaskWork.vue'
 import { useScheduledTaskForm } from '@/composables/scheduledTasks/useScheduledTaskForm'
 import { useScheduledTaskRuns } from '@/composables/scheduledTasks/useScheduledTaskRuns'
+import { useSelectableSkills } from '@/composables/useSelectableSkills'
 import { runScheduledTaskNow } from '@/services/scheduledTasks.api'
 import {
   isScheduleRunActive,
@@ -27,7 +29,6 @@ import {
 } from '@opencuria/chat-core/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
-import { useSkillStore } from '@/stores/skills'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useNotificationStore } from '@/stores/notifications'
 import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
@@ -37,7 +38,7 @@ const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 const router = useRouter()
 const workspaceStore = useWorkspaceStore()
 const authStore = useAuthStore()
-const skillStore = useSkillStore()
+const skills = useSelectableSkills()
 const taskStore = useScheduledTaskStore()
 const notifications = useNotificationStore()
 
@@ -116,7 +117,7 @@ function sameOrganization(organizationId: string | null): boolean {
 }
 
 function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback
+  return errorMessage(error, fallback)
 }
 
 function syncSelection(): void {
@@ -282,10 +283,7 @@ onUnmounted(() => {
 })
 onMounted(async () => {
   if (props.open) openDialog()
-  const jobs: Promise<unknown>[] = []
-  if (!workspaceStore.workspaces.length) jobs.push(workspaceStore.fetchWorkspaces())
-  if (!skillStore.skills.length) jobs.push(skillStore.fetchSkills())
-  await Promise.all(jobs)
+  if (!workspaceStore.workspaces.length) await workspaceStore.fetchWorkspaces()
 })
 </script>
 
@@ -355,7 +353,7 @@ onMounted(async () => {
                 :form="form"
                 :errors="errors"
                 :workspaces="visibleWorkspaces"
-                :skills="skillStore.skills"
+                :skills="skills"
                 :busy="busy"
                 :reset-key="composerResetKey"
                 @update="updateForm"

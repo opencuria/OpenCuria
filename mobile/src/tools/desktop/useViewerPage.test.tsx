@@ -1,4 +1,5 @@
 import type { SetStateAction } from "react";
+import { AppState } from "react-native";
 import { act, renderHook } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { useDesktopViewer } from "./desktopSession";
@@ -161,5 +162,57 @@ describe("useViewerPage", () => {
       result.current.onLoadError();
     });
     expect(result.current.viewerStatus).toBe("disconnected");
+  });
+
+  it("brings a lost viewer back at once when the server or its runner returns", async () => {
+    Object.assign(AppState, { currentState: "active" });
+    const fake = fakeClient();
+    const { result } = renderPage(fake.client);
+    await flush();
+    const lose = () => {
+      act(() => {
+        result.current.onMessage('{"type":"state","state":"connected"}');
+      });
+      act(() => {
+        result.current.onMessage('{"type":"state","state":"disconnected"}');
+      });
+      expect(result.current.viewerStatus).toBe("disconnected");
+    };
+    lose();
+    const { viewerKey } = result.current;
+    act(() => {
+      fake.reconnect();
+    });
+    await flush();
+    expect(result.current.viewerStatus).toBe("connecting");
+    expect(result.current.viewerKey).not.toBe(viewerKey);
+
+    lose();
+    act(() => {
+      fake.emit("runner:online", { workspace_id: "other" });
+    });
+    expect(result.current.viewerStatus).toBe("disconnected");
+    act(() => {
+      fake.emit("runner:online", { workspace_id: "ws" });
+    });
+    await flush();
+    expect(result.current.viewerStatus).toBe("connecting");
+  });
+
+  it("checks the lease of a viewer that is still connected", async () => {
+    const fake = fakeClient();
+    const { result, unmount } = renderPage(fake.client);
+    await flush();
+    act(() => {
+      result.current.onMessage('{"type":"state","state":"connected"}');
+    });
+    const renewals = fake.desktop.renew.mock.calls.length;
+    act(() => {
+      fake.reconnect();
+    });
+    await flush();
+    expect(result.current.viewerStatus).toBe("connected");
+    expect(fake.desktop.renew.mock.calls.length).toBeGreaterThan(renewals);
+    unmount();
   });
 });

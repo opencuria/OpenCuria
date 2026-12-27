@@ -99,6 +99,28 @@ describe('HarnessChatInput chat upload', () => {
     expect(useFileExplorerStore().fetchDirectory).toHaveBeenCalledWith('ws-1', '/workspace')
   })
 
+  it('goes on in the composer after an upload, unless the user types elsewhere', async () => {
+    const pending = holdUploads()
+    const wrapper = mountInput({}, document.body)
+    const search = document.body.appendChild(document.createElement('input'))
+
+    await pickFiles(wrapper, [new File(['a'], 'a.txt')])
+    search.focus()
+    nth(pending, 0).resolve(`${CHAT_UPLOAD_DIR}/a.txt`)
+    await vi.waitFor(() => {
+      expect(editorText(wrapper)).toContain('a.txt')
+    })
+    expect(document.activeElement).toBe(search)
+
+    search.remove()
+    await pickFiles(wrapper, [new File(['b'], 'b.txt')])
+    nth(pending, 1).resolve(`${CHAT_UPLOAD_DIR}/b.txt`)
+    await vi.waitFor(() => {
+      expect(editorText(wrapper)).toContain('b.txt')
+    })
+    expect(wrapper.element.contains(document.activeElement)).toBe(true)
+  })
+
   it('uploads dropped files on the composer card', async () => {
     const wrapper = mountInput()
     const card = wrapper.find('[data-testid="composer-card"]')

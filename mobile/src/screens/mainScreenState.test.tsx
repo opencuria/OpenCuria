@@ -25,6 +25,7 @@ jest.mock("../notifications/native", () => ({
 const mockReleased: string[] = [];
 jest.mock("../tools/terminal/terminalSession", () => ({
   releaseTerminalSessions: () => mockReleased.push("terminal"),
+  leaveTerminalSessions: () => mockReleased.push("terminal kept"),
 }));
 jest.mock("../tools/git/gitController", () => ({
   releaseGitControllers: () => mockReleased.push("git"),
@@ -95,7 +96,7 @@ beforeEach(() => {
 });
 
 describe("useClientResources", () => {
-  it("releases terminals and Git state with the session or the client", () => {
+  it("closes terminals with the session and leaves them to screens that return", () => {
     const { client } = restClient(() => [200, {}]);
     const disposers = new Set<() => void>();
     const register = jest.fn((dispose: () => void) => {
@@ -112,7 +113,7 @@ describe("useClientResources", () => {
     expect(mockReleased).toEqual(["terminal", "git"]);
     hook.rerender({ client: null });
     expect(disposers.size).toBe(0);
-    expect(mockReleased).toEqual(["terminal", "git", "terminal", "git"]);
+    expect(mockReleased).toEqual(["terminal", "git", "terminal kept", "git"]);
     hook.rerender({ client: null });
     expect(register).toHaveBeenCalledTimes(1);
   });
@@ -251,19 +252,23 @@ describe("useNotificationNavigation", () => {
     expect(chat.requestNavigation).not.toHaveBeenCalled();
   });
 
-  it("asks to retry when the server cannot be reached", async () => {
+  it("asks to retry when the server stays away", async () => {
+    jest.useFakeTimers();
     mockNotifications.target = target;
     const { client } = restClient(answers([], 503));
     const chat = navigationHost(client);
     renderHook(() => {
       useNotificationNavigation(chat, 0);
     });
-    await waitFor(() => {
-      expect(chat.setError).toHaveBeenCalledWith(
-        "Could not open this conversation. Check your connection and retry.",
-      );
-    });
+    // A server that restarts is asked again for a while.
+    await act(() => jest.advanceTimersByTimeAsync(10_000));
+    expect(chat.setError).not.toHaveBeenCalled();
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(chat.setError).toHaveBeenCalledWith(
+      "Could not open this conversation. Check your connection and retry.",
+    );
     expect(mockNotifications.consumeTarget).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it("waits for the notification's organization, a loaded screen and a connection", () => {
